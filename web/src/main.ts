@@ -7604,7 +7604,11 @@ const SHARE_ORIGIN = 'https://current-radar.pages.dev';
 async function shareEvent(ev: EventOut): Promise<void> {
   const url = `${SHARE_ORIGIN}/e/${ev.id}`;
   const title = titleOf(ev);
-  const text = `${title}\n${ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : eventTimeText(ev)}・${placeLine(ev)}`;
+  // 店家沒有開始時間（v1.878 使用者說分享不要寫幾點開始發放）：寫類型、營業時間、地點，跟分享連結的預覽卡片一樣
+  const store = ev.kind === 'store';
+  const text = store
+    ? `${title}\n${[storeTypeLabel(ev), storeOf(ev).hours ? `營業時間 ${storeOf(ev).hours}` : null, placeLine(ev)].filter(Boolean).join('・')}`
+    : `${title}\n${ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : eventTimeText(ev)}・${placeLine(ev)}`;
   const phone = window.matchMedia('(pointer: coarse)').matches;
   if (phone && typeof navigator.share === 'function') {
     try {
@@ -7617,9 +7621,9 @@ async function shareEvent(ev: EventOut): Promise<void> {
   }
   try {
     await navigator.clipboard.writeText(url);
-    showBanner(bannerEl, `已複製活動連結：${url}`, 4000);
+    showBanner(bannerEl, `已複製${store ? '店家' : '活動'}連結：${url}`, 4000);
   } catch {
-    showBanner(bannerEl, `活動連結：${url}`, 10_000);
+    showBanner(bannerEl, `${store ? '店家' : '活動'}連結：${url}`, 10_000);
   }
 }
 
