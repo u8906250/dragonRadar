@@ -1,7 +1,7 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, setManualTitle, setStoreType, setTopic, storePost, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, setManualTitle, setStoreHours, setStoreType, setTopic, storePost, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -704,6 +704,19 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     const type = (await readJson<{ type?: unknown }>(req)).type;
     if (typeof type !== 'string' || !(isStoreType(type) || Object.prototype.hasOwnProperty.call(BOOK_TYPES, type))) throw new HttpError(400, 'type 要是店家類型的 key');
     return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now) });
+  }
+
+  // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
+  const storeHoursMatch = /^\/api\/admin\/events\/(\d+)\/store-hours$/.exec(path);
+  if (req.method === 'POST' && storeHoursMatch) {
+    const body = await readJson<{ hours?: unknown; from?: unknown }>(req);
+    const hours = typeof body.hours === 'string' ? body.hours.replace(/\s+/g, ' ').trim() : '';
+    if (!hours || [...hours].length > 200) throw new HttpError(400, 'hours 要是 1～200 字');
+    const from = typeof body.from === 'string' && body.from.trim() ? [...body.from.trim()].slice(0, 40).join('') : null;
+    const changed = await setStoreHours(env, Number(storeHoursMatch[1]), hours, from, now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    });
+    return jsonResponse({ changed });
   }
 
   // 管理者改地點文字（同一則貼文、同一個地點還沒結束的一起改）：{ place_text }

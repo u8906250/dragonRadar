@@ -403,6 +403,8 @@ interface StoreExtra {
   profile_from?: string;
   /** 每週的營業時段 [星期幾 1–7, 開始分鐘, 結束分鐘]（伺服器的 hours.ts 讀的，開到半夜以後超過 1440）；讀不出來是 null */
   open?: Array<[number, number, number]> | null;
+  /** 營業時間是管理者從別的地方補的（例如 OpenStreetMap，市民之夜的店家）：卡片上寫來源 */
+  hours_from?: string | null;
 }
 const storeOf = (ev: { extra?: Record<string, unknown> | null }): StoreExtra => (ev.extra ?? {}) as StoreExtra;
 const storeTypeLabel = (ev: { extra?: Record<string, unknown> | null }): string => ALL_STORE_TYPES.find((t) => t.key === storeOf(ev).type)?.label ?? '其他';
@@ -470,7 +472,7 @@ function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
-  return `<p>類型：${esc(storeTypeLabel(ev))}<br>營業時間：${esc(x.hours ?? '沒寫')}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">營業時間可能有變動，出發前請先確認。</p>`;
+  return `<p>類型：${esc(storeTypeLabel(ev))}<br>營業時間：${esc(x.hours ?? '沒寫')}${x.hours && x.hours_from ? `<small class="muted">（資料：${esc(x.hours_from)}）</small>` : ''}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">營業時間可能有變動，出發前請先確認。</p>`;
 }
 /** 雷達、地圖、清單的顏色：店家跟活動一樣 */
 const blipKind = (ev: { kind: EventKind }): EventKind => (ev.kind === 'store' ? 'activity' : ev.kind);

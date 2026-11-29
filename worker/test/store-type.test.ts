@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { feedbackMessage, SELF_TYPE_NOTE, setStoreTypeDirect, submitFeedback } from '../src/feedback';
+import { setStoreHours } from '../src/events';
 import { PushError } from '../src/push';
 
 /** 假的 D1：照 SQL 回答；記下跑過的寫入（batch 的也記） */
@@ -80,5 +81,34 @@ describe('店家回報類型錯誤送管理者', () => {
     expect(await status(submitFeedback(envWith({ status: 'active', kind: 'activity', module: 'current' }).env, 7, { kind: 'topic', topic: 'venue' }, 'dev2', 'ip', 1000))).toBe(400);
     expect(await status(submitFeedback(envWith({ status: 'active', kind: 'activity', module: 'current' }).env, 7, { kind: 'topic', topic: '講座' }, 'dev2', 'ip', 1000))).toBe(200);
     expect(await status(submitFeedback(envWith({ status: 'active', kind: 'giveaway', module: 'current' }).env, 7, { kind: 'topic', topic: '講座' }, 'dev2', 'ip', 1000))).toBe(400);
+  });
+});
+
+describe('管理者補店家的營業時間', () => {
+  const env = (kind = 'store') => {
+    const writes: Array<{ q: string; b: unknown[] }> = [];
+    const stmt = (q: string, b: unknown[] = []): { bind: (...x: unknown[]) => unknown; first: () => Promise<unknown>; run: () => Promise<unknown> } => ({
+      bind: (...x: unknown[]) => stmt(q, x),
+      async first() {
+        return /FROM events WHERE id/.test(q) ? { post_id: 'night-v-1.taipai', place_text: '台北市中正區', kind } : null;
+      },
+      async run() {
+        writes.push({ q, b });
+        return { meta: { changes: 1 } };
+      },
+    });
+    return { env: { DB: { prepare: (q: string) => stmt(q) } } as never, writes };
+  };
+  it('stores the text, the weekly slots and where it came from', async () => {
+    const { env: e, writes } = env();
+    expect(await setStoreHours(e, 7, '週二至週日 18:00–02:00，週一公休', 'OpenStreetMap', 1000)).toBe(1);
+    const w = writes[0];
+    expect(w.b[0]).toBe('週二至週日 18:00–02:00，週一公休');
+    expect(JSON.parse(w.b[1] as string)).toContainEqual([2, 1080, 1560]);
+    expect(w.b[2]).toBe('OpenStreetMap');
+  });
+  it('refuses hours it cannot read and non-stores', async () => {
+    await expect(setStoreHours(env().env, 7, '看心情', null, 1000)).rejects.toThrow();
+    expect(await setStoreHours(env('activity').env, 7, '每天 10:00–20:00', null, 1000)).toBe(0);
   });
 });

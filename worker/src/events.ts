@@ -8,6 +8,7 @@ import { FOOD_SPEC } from './food';
 import { JOB_SPEC, jobRisks, WORK_SPEC } from './jobs';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { taipaiWordLists } from './taipaiWords';
+import { parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { storeTypesOf } from './stores';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
@@ -1902,6 +1903,25 @@ export async function setStoreType(env: Env, eventId: number, type: string, now:
        ON CONFLICT(post_id, kind, place_key, at_key) DO UPDATE SET topic = excluded.topic, created_at = excluded.created_at`,
     ).bind(ev.post_id, placeKeyOf(ev.place_text), type, now),
   ]);
+  return r.meta.changes ?? 0;
+}
+
+/**
+ * 管理者補店家的營業時間（2026-11-29 使用者說市民之夜的店家補上營業時間；資料從 OpenStreetMap 來）：
+ * extra 的 hours、open（讀成每週的時段）、hours_from（營業時間是哪裡來的，卡片上寫）；同一則貼文、同一個地點還沒下架的一起改。
+ * 讀不懂的營業時間不收（不然雷達不知道有沒有開）
+ */
+export async function setStoreHours(env: Env, eventId: number, hours: string, from: string | null, now: number): Promise<number> {
+  const ev = await env.DB.prepare('SELECT post_id, place_text, kind FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string; kind: string }>();
+  if (!ev || ev.kind !== 'store') return 0;
+  const open = parseHours(hours);
+  if (!open) throw new Error('看不懂這個營業時間');
+  const r = await env.DB.prepare(
+    `UPDATE events SET extra = json_set(COALESCE(NULLIF(extra, ''), '{}'), '$.hours', ?, '$.open', json(?), '$.hours_from', ?), updated_at = ?
+      WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated')`,
+  )
+    .bind(hours, JSON.stringify(open), from, now, ev.post_id, ev.place_text)
+    .run();
   return r.meta.changes ?? 0;
 }
 
