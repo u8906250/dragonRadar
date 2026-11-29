@@ -3038,6 +3038,41 @@ yearBox.querySelector('.ey-labels')!.addEventListener('click', (e) => {
   const b = (e.target as Element).closest<HTMLButtonElement>('[data-year]');
   if (b) setElectionYear(Number(b.dataset.year));
 });
+/** 往舊（-）或新（+）移幾格 */
+const stepElectionYear = (n: number): void => {
+  const i = Math.max(0, ELECTION_YEARS.indexOf(electionYear));
+  setElectionYear(ELECTION_YEARS[Math.max(0, Math.min(ELECTION_YEARS.length - 1, i + n))]);
+};
+// 電腦版（v1.874 使用者說的）：滑鼠滾輪、觸控板在卷軸上滑動一格一格換年（往下滑是舊的，跟卷軸一樣下面舊上面新），雷達不跟著縮放
+let yearWheel = 0;
+yearBox.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // 滑鼠滾一格（約 100 像素）換一屆；觸控板的小幅滑動累積起來才換
+    yearWheel += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
+    if (Math.abs(yearWheel) < 90) return;
+    const dir = Math.sign(yearWheel);
+    yearWheel = 0;
+    stepElectionYear(-dir);
+  },
+  { passive: false },
+);
+// 按住年份那一欄上下拖也能換（像拖卷軸）
+const yearLabels = yearBox.querySelector<HTMLElement>('.ey-labels')!;
+const yearAtY = (y: number): number => {
+  const r = yearLabels.getBoundingClientRect();
+  const k = Math.max(0, Math.min(1, (y - r.top) / Math.max(1, r.height)));
+  return ELECTION_YEARS[Math.round((1 - k) * (ELECTION_YEARS.length - 1))];
+};
+yearLabels.addEventListener('pointerdown', (e) => {
+  yearLabels.setPointerCapture(e.pointerId);
+  setElectionYear(yearAtY(e.clientY));
+});
+yearLabels.addEventListener('pointermove', (e) => {
+  if (yearLabels.hasPointerCapture(e.pointerId)) setElectionYear(yearAtY(e.clientY));
+});
 
 /** 右上角的說明：沒選的時候是圖例，選了一區列那一區每位候選人的票數、那個縣市的當選人 */
 const electionPanel = document.createElement('div');

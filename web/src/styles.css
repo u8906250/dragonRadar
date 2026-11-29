@@ -2934,7 +2934,7 @@ path.map-canal-flow { --p: 14px; }
 /* 年份卷軸（v1.863）：左上角直的，由下往上 1994 → 2026（v1.868 九格），年份對齊卷軸的每一格，點年份也可以換 */
 .election-years { display: flex; align-items: stretch; gap: 4px; padding: 8px 8px 8px 10px; background: var(--card); color: var(--text); border: 1.5px solid #15171c; border-radius: 10px; box-shadow: 2px 2px 0 #15171c; }
 .election-years[hidden] { display: none; }
-.election-years .ey-labels { display: flex; flex-direction: column; justify-content: space-between; height: var(--ey-h, 200px); }
+.election-years .ey-labels { display: flex; flex-direction: column; justify-content: space-between; height: var(--ey-h, 200px); touch-action: none; cursor: ns-resize; }
 .election-years .ey-labels button { height: 15px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 15px; text-align: left; white-space: nowrap; cursor: pointer; }
 /* 總統選舉的格（v1.873）：字換顏色，跟縣市長分得出來 */
 .election-years .ey-labels button.pres { color: #b8577a; }
