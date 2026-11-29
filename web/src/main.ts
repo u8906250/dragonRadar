@@ -101,6 +101,17 @@ function lsSet(key: string, value: string | null): void {
     /* 隱私模式等情況忽略 */
   }
 }
+/**
+ * 第一次來（這個瀏覽器還沒存過任何 dr. 開頭的設定）：預設全螢幕（v1.870 使用者說的，wireFullScreen）。
+ * 要在任何東西寫進去之前看，所以放在最前面；存不了（隱私模式）的每次都當第一次
+ */
+const FIRST_VISIT = ((): boolean => {
+  try {
+    return !Object.keys(localStorage).some((k) => k.startsWith('dr.'));
+  } catch {
+    return true;
+  }
+})();
 
 function loadOrigin(): Origin | null {
   const raw = lsGet(LS_ORIGIN);
@@ -10345,8 +10356,9 @@ function wireFullScreen(): void {
     listBtn.setAttribute('aria-pressed', String(!off));
     listBtn.title = off ? '打開清單' : '收起清單';
   };
-  // 市民之夜（2026-11-27 晚上 10 點前）打開網頁直接全螢幕（不記進設定）
-  setFull(lsGet(LS_FULL) === '1' || nightToday(), true);
+  // 第一次來預設全螢幕（記下來，之後照自己按的）；市民之夜（2026-11-27 晚上 10 點前）打開網頁直接全螢幕（不記進設定）
+  if (FIRST_VISIT) lsSet(LS_FULL, '1');
+  setFull(lsGet(LS_FULL) === '1' || FIRST_VISIT || nightToday(), true);
   setListOff(lsGet(LS_LIST_OFF) === '1');
   fullBtn.addEventListener('click', () => {
     const on = !appEl.classList.contains('full');
