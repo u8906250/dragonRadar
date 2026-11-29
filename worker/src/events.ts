@@ -187,7 +187,8 @@ export interface NewPost {
   permalink: string | null;
   posted_at: number;
   keyword: string | null;
-  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma';
+  /** night：市民之夜直播派對的店家觀看點（2026-11-29 放到台派雷達，night.ts importNightShops） */
+  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night';
   /** 哪個模組，沒給就是洋流 */
   module?: ModuleId;
 }
@@ -2124,15 +2125,18 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
 /** 店名比對用：小寫、拿掉空白和符號、臺台不分 */
 const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').replace(/臺/g, '台');
 
-/** 同一個雷達上同一家店（約 150 m 內、店名一樣或一個包含另一個），不算這則貼文自己的；台派雷達、書店雷達各放各的 */
-async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string): Promise<number | null> {
+/**
+ * 同一個雷達上同一家店（約 150 m 內、店名一樣或一個包含另一個），不算這則貼文自己的；台派雷達、書店雷達各放各的。
+ * module 沒給就照這則貼文的雷達（貼文還沒寫進去時要給，例如市民之夜的店家先試放）
+ */
+export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
   const { results } = await env.DB.prepare(
     `SELECT e.id, e.title FROM events e JOIN posts p ON p.id = e.post_id
      WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store'
        AND e.lat BETWEEN ? AND ? AND e.lng BETWEEN ? AND ? AND e.post_id != ?
-       AND p.module = (SELECT module FROM posts WHERE id = ?) LIMIT 50`,
+       AND p.module = ${module ? '?' : '(SELECT module FROM posts WHERE id = ?)'} LIMIT 50`,
   )
-    .bind(lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, postId, postId)
+    .bind(lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, postId, module ?? postId)
     .all<{ id: number; title: string }>();
   const k = storeKey(title);
   if (!k) return null;

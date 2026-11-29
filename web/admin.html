@@ -579,7 +579,7 @@
               : `<button type="button" class="btn" data-id="${f.id}" data-to="open">改回未處理</button>`,
           ].join('');
           // 套用：說明當成補充、重新判讀；不是發放活動、重複的直接下架
-          const canReprocess = f.source !== 'official' && f.source !== 'news';
+          const canReprocess = f.source !== 'official' && f.source !== 'news' && f.source !== 'night';
           const prefill = f.note ? (f.kind === 'location' ? `地點：${f.note}` : f.kind === 'time' ? `時間：${f.note}` : f.note) : '';
           const takedownScope = f.kind === 'not_event' ? 'post' : 'event';
           const curTitle = f.event_title || f.title;
@@ -621,7 +621,7 @@
                     : `<button type="button" class="btn" data-apply="takedown" data-scope="${takedownScope}" data-id="${f.id}">${takedownScope === 'post' ? '整則從雷達下架' : '從雷達下架'}</button>`
                 }
               </div>
-              <p class="hint">${canReprocess ? '套用：把上面的內容加到這則貼文的補充，用現在的規則重新判讀（手動改過的地點、時間、標題、類型會保留）。' : '官方行程、新聞不能重新判讀。'}${f.stop ? '刪除這一站：從車掃的時間表、路線、雷達拿掉這一站，其他站照舊。' : ''}套用或下架後自動標成已處理。</p>
+              <p class="hint">${canReprocess ? '套用：把上面的內容加到這則貼文的補充，用現在的規則重新判讀（手動改過的地點、時間、標題、類型會保留）。' : '官方行程、新聞、市民之夜的店家不能重新判讀。'}${f.stop ? '刪除這一站：從車掃的時間表、路線、雷達拿掉這一站，其他站照舊。' : ''}套用或下架後自動標成已處理。</p>
             </div>`
               : '';
           return `<li class="fb">

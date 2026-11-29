@@ -14,7 +14,7 @@ import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
 import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
-import { nightVenues, storeNightVenues, syncNightVenues } from './night';
+import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -512,6 +512,13 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 市民之夜的直播派對地點：伺服器讀不到時管理者從本機送上來 { venues }
   if (req.method === 'POST' && path === '/api/admin/night-venues') {
     return jsonResponse({ stored: await storeNightVenues(env, await readJson<unknown>(req), now) });
+  }
+  // 存著的直播派對地點（過了 10 點也讀得到）、店家觀看點放到台派雷達（{ types, skip, dry }，night.ts importNightShops）
+  if (req.method === 'GET' && path === '/api/admin/night-venues') {
+    return jsonResponse(await storedNightVenues(env));
+  }
+  if (req.method === 'POST' && path === '/api/admin/night-venues/import') {
+    return jsonResponse(await importNightShops(env, await readJson<unknown>(req), now, nightImportDeps(env, now)));
   }
   // 讀 Threads 帳號的公開名稱、簡介（確認伺服器抓得到）
   if (req.method === 'POST' && path === '/api/admin/profile') {

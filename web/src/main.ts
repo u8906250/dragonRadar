@@ -8392,6 +8392,8 @@ function fmtClock(totalMin: number): string {
 
 function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'site') return `${ev.post.username ?? '主辦單位'}（主辦單位公告）`;
+  // 市民之夜的店家觀看點（2026-11-29 放到台派雷達）
+  if (ev.post.source === 'night') return '選前之夜直播派對地圖（2026/11/27 市民之夜的店家觀看點）';
   if (ev.post.source === 'news') return `新聞・${ev.post.username ?? ''}`;
   if (ev.post.source === 'official') return '台北大洋流官網「未來航線」';
   if (ev.post.source === 'note') return '大家回報（沒有原貼文，未查證）';
@@ -8406,6 +8408,7 @@ function sourceLabel(ev: EventOut): string {
 
 function sourceLinkText(ev: EventOut): string {
   if (ev.post.source === 'site') return '看主辦單位公告';
+  if (ev.post.source === 'night') return '看洋流好店';
   if (ev.post.source === 'news') return '看新聞原文';
   if (ev.post.source === 'official') return '看官方航線';
   if (ev.post.source === 'accupass' || ev.post.source === 'opentix' || ev.post.source === 'peatix' || ev.post.source === 'luma') return '看活動頁';
