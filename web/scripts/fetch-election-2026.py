@@ -32,15 +32,24 @@ def text(s):
 
 
 def parse(page):
-    """候選人得票數頁：號次、姓名、得票數、得票率、推薦之政黨；已送／總投票所數"""
+    """
+    候選人得票數頁：號次、姓名、得票數、得票率、推薦之政黨；已送／總投票所數。
+    開完票後縣市的頁面前面多一欄「註記」（◎ 當選、? 同票待抽籤、＜ 未達最低當選票數），victor 是 ◎ 的號次
+    """
     m = re.search(r'已送投票所數/總投票所數:\s*(\d+)\s*/\s*(\d+)', text(page))
     rows = []
+    victor = None
     for tr in re.findall(r'<tr>(.*?)</tr>', page, flags=re.S):
         tds = [text(td) for td in re.findall(r'<td[^>]*>(.*?)</td>', tr, flags=re.S)]
+        mark = ''
+        if len(tds) >= 7 and not tds[0].isdigit() and tds[1].isdigit():
+            mark, tds = tds[0], tds[1:]
         if len(tds) >= 6 and tds[0].isdigit():
             rows.append({'no': int(tds[0]), 'name': tds[1], 'votes': int(tds[3].replace(',', '')), 'pct': float(tds[4]), 'party': tds[5]})
-    t = re.search(r'資料更新時間:\s*([\d/]+ [\d:]+)', text(page))
-    return {'sent': int(m.group(1)) if m else None, 'total': int(m.group(2)) if m else None, 'updated': t.group(1) if t else None, 'candidates': rows}
+            if '◎' in mark:
+                victor = int(tds[0])
+    t = re.search(r'資料(?:更新)?時間:\s*([\d/]+ [\d:]+)', text(page))
+    return {'sent': int(m.group(1)) if m else None, 'total': int(m.group(2)) if m else None, 'updated': t.group(1) if t else None, 'victor': victor, 'candidates': rows}
 
 
 tree = json.loads(get(f'{BASE}/assets/def/tree-compiled.2026-local.min.json', 'tree.json'))
