@@ -5724,7 +5724,7 @@ function renderDetail(items: Item[], now: number): void {
       <div class="sheet-actions">
         <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
         <button type="button" class="btn" data-act="center">定位到活動</button>
-        ${ev.post.permalink ? `<a class="btn" href="${esc(ev.post.permalink)}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
+        ${ev.post.permalink ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         <button type="button" class="btn" data-act="feedback">回報問題</button>
@@ -8581,9 +8581,18 @@ function sourceLabel(ev: EventOut): string {
   return ev.post.source === 'link' ? `${who}（大家回報）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
 }
 
+/**
+ * 原文按鈕連到哪：市民之夜的店家（v1.878 使用者說「看洋流好店」換成 Google 地圖）用店名＋地址搜尋 Google 地圖，
+ * 營業時間、照片在那邊看得到（雷達不抓 Google 的資料）；其他照貼文的連結
+ */
+function sourceLinkHref(ev: EventOut): string {
+  if (ev.post.source === 'night') return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
+  return ev.post.permalink ?? '';
+}
+
 function sourceLinkText(ev: EventOut): string {
   if (ev.post.source === 'site') return '看主辦單位公告';
-  if (ev.post.source === 'night') return '看洋流好店';
+  if (ev.post.source === 'night') return '在 Google 地圖查看';
   if (ev.post.source === 'news') return '看新聞原文';
   if (ev.post.source === 'official') return '看官方航線';
   if (ev.post.source === 'accupass' || ev.post.source === 'opentix' || ev.post.source === 'peatix' || ev.post.source === 'luma') return '看活動頁';
