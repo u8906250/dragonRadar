@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countyLead, loadYear, nationalLead, partyColor, shadeOf, shapeAt, SHAPES, YEARS } from '../src/election';
+import { countyLead, loadVillages, loadYear, nationalLead, partyColor, shadeOf, shapeAt, SHAPES, YEARS } from '../src/election';
 
 const winner = async (year: number, county: string): Promise<string> => {
   const d = await loadYear(year);
@@ -63,6 +63,17 @@ describe('政黨雷達的資料', () => {
     expect(await winner(2024, '臺北市')).toBe('賴清德／蕭美琴');
     expect(await winner(2024, '新竹縣')).toBe('侯友宜／趙少康');
     expect(nationalLead((await loadYear(2022)).data)).toBeNull();
+  });
+  it('has village results for presidential elections (2024)', async () => {
+    const d = await loadYear(2024);
+    const v = await loadVillages(d)!;
+    expect(v.list.filter((x) => x.votes).length).toBeGreaterThan(7600);
+    const at = v.at(25.0336, 121.5648)!; // 台北 101
+    expect(at.town.code).toBe('63000020'); // 信義區
+    expect(at.shape.name).toMatch(/里$/);
+    expect(at.votes).not.toBeNull();
+    expect(at.votes!.reduce((a, b) => a + b, 0)).toBe(at.total);
+    expect(loadVillages(await loadYear(2026))).toBeNull(); // 2026 還沒有村里資料
   });
   it('colors by party and shades by share', () => {
     expect(partyColor('民主進步黨')).toBe('#1b9431');

@@ -93,6 +93,9 @@ export function partyColor(party: string): string {
 }
 /** 清單、介紹寫的政黨簡稱 */
 export const partyShort = (party: string): string => (party === '無黨籍及未經政黨推薦' ? '無黨籍' : party);
+/** 右上角每組候選人後面寫的更短的簡稱（手機上卡片窄，「中國國民黨」會斷成兩行，v1.876） */
+const PARTY_ABBR: Record<string, string> = { 中國國民黨: '國民黨', 民主進步黨: '民進黨', 台灣民眾黨: '民眾黨', 無黨籍及未經政黨推薦: '無黨籍' };
+export const partyAbbr = (party: string): string => PARTY_ABBR[party] ?? party;
 
 /** 塗色的深淺：得票最高的那位在這一區的得票率 SHARE_LO 以下最淡、SHARE_HI 以上最深 */
 export const SHARE_LO = 0.35;
@@ -224,6 +227,131 @@ export function shapeAt(lat: number, lng: number): TownShape | null {
     if (inside) return t;
   }
   return null;
+}
+
+/** 點在哪一個形狀裡（evenodd：外圈、洞一起算） */
+function insideRings(rings: Array<Array<[number, number]>>, lat: number, lng: number): boolean {
+  let inside = false;
+  for (const r of rings) {
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [yi, xi] = r[i];
+      const [yj, xj] = r[j];
+      if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// ---- 村里（v1.876 使用者說投票資料細到里，先做總統跟 2014 以後的縣市長）：拉近才載入形狀、那一年的得票 ----
+
+export interface VillageShape {
+  /** 內政部的村里代碼（鄉鎮市區 8 碼 + 3 碼） */
+  code: string;
+  name: string;
+  rings: Array<Array<[number, number]>>;
+  box: [number, number, number, number];
+}
+export interface VillageResult {
+  shape: VillageShape;
+  /** 所在的鄉鎮市區（候選人、縣市照這個） */
+  town: TownResult;
+  /** 這一里的得票（照縣市的候選人順序）；這一年對不上這個里（改名、合併）是 null，顏色用區的 */
+  votes: number[] | null;
+  lead: number;
+  share: number;
+  total: number;
+}
+export interface VillageSet {
+  year: number;
+  list: VillageResult[];
+  byCode: Map<string, VillageResult>;
+  at: (lat: number, lng: number) => VillageResult | null;
+}
+
+let villageShapes: Promise<VillageShape[]> | null = null;
+function loadVillageShapes(): Promise<VillageShape[]> {
+  villageShapes ??= import('./election-villages').then(({ VILLAGE_ARCS, VILLAGE_SHAPES }) => {
+    const varcs = VILLAGE_ARCS.map((flat) => {
+      const out: Array<[number, number]> = [];
+      let x = 0;
+      let y = 0;
+      for (let i = 0; i < flat.length; i += 2) {
+        x += flat[i];
+        y += flat[i + 1];
+        out.push([y / 10000, x / 10000]);
+      }
+      return out;
+    });
+    const ringOfV = (ids: number[]): Array<[number, number]> => {
+      const out: Array<[number, number]> = [];
+      for (const id of ids) {
+        const pts = id >= 0 ? varcs[id] : [...varcs[~id]].reverse();
+        out.push(...(out.length > 0 ? pts.slice(1) : pts));
+      }
+      return out;
+    };
+    return Object.entries(VILLAGE_SHAPES).map(([code, [name, shape]]) => {
+      const rings = shape.flatMap((poly) => poly.map(ringOfV)).filter((r) => r.length >= 4);
+      const box: [number, number, number, number] = [90, 180, -90, -180];
+      for (const r of rings)
+        for (const [lat, lng] of r) {
+          box[0] = Math.min(box[0], lat);
+          box[1] = Math.min(box[1], lng);
+          box[2] = Math.max(box[2], lat);
+          box[3] = Math.max(box[3], lng);
+        }
+      return { code, name, rings, box };
+    });
+  });
+  villageShapes.catch(() => (villageShapes = null));
+  return villageShapes;
+}
+
+const VILLAGE_LOADERS: Record<number, () => Promise<{ VILLAGE_VOTES: Record<string, number[]> }>> = {
+  1996: () => import('./election-1996-li'),
+  2000: () => import('./election-2000-li'),
+  2004: () => import('./election-2004-li'),
+  2008: () => import('./election-2008-li'),
+  2012: () => import('./election-2012-li'),
+  2014: () => import('./election-2014-li'),
+  2016: () => import('./election-2016-li'),
+  2018: () => import('./election-2018-li'),
+  2020: () => import('./election-2020-li'),
+  2022: () => import('./election-2022-li'),
+  2024: () => import('./election-2024-li'),
+};
+const villageSets = new Map<number, Promise<VillageSet>>();
+/** 那一年各村里的得票（第一次用到才載入形狀、得票，載過的記住）；沒有村里資料的年是 null */
+export function loadVillages(d: YearResult): Promise<VillageSet> | null {
+  const load = VILLAGE_LOADERS[d.year];
+  if (!load) return null;
+  let p = villageSets.get(d.year);
+  if (!p) {
+    p = Promise.all([loadVillageShapes(), load()]).then(([shapes, { VILLAGE_VOTES }]) => {
+      const list = shapes.flatMap((shape): VillageResult[] => {
+        const town = d.byCode.get(shape.code.slice(0, 8));
+        if (!town) return [];
+        const votes = VILLAGE_VOTES[shape.code] ?? null;
+        if (!votes) return [{ shape, town, votes: null, lead: town.lead, share: town.share, total: town.total }];
+        const total = votes.reduce((a, b) => a + b, 0);
+        let lead = -1;
+        for (let i = 0; i < votes.length; i++) if (votes[i] > 0 && (lead < 0 || votes[i] > votes[lead])) lead = i;
+        return [{ shape, town, votes, lead, share: lead >= 0 && total > 0 ? votes[lead] / total : 0, total }];
+      });
+      const at = (lat: number, lng: number): VillageResult | null => {
+        for (const v of list) {
+          const b = v.shape.box;
+          if (lat < b[0] || lat > b[2] || lng < b[1] || lng > b[3]) continue;
+          if (insideRings(v.shape.rings, lat, lng)) return v;
+        }
+        return null;
+      };
+      return { year: d.year, list, byCode: new Map(list.map((v) => [v.shape.code, v])), at };
+    });
+    p.catch(() => villageSets.delete(d.year));
+    villageSets.set(d.year, p);
+  }
+  return p;
 }
 
 /** 縣市的範圍（[南, 西, 北, 東]，照這個縣市的各區；以前的縣市跟現在的不一樣，不能照代碼），清單點縣市時拉到那裡 */

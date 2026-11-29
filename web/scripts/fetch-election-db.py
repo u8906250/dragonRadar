@@ -30,6 +30,8 @@ THEMES = {
     2020: [('P0', '1f7d9f4f6bfe06fdaf4db7df2ed4d60c', '2020-01-11')],
     2024: [('P0', '4d83db17c1707e3defae5dc4d4e9c800', '2024-01-13')],
 }
+# 有抓到里的格（v1.876 使用者說先做總統跟 2014 以後的縣市長）：每個縣市多抓一個 L（村里）的檔案
+VILLAGE_YEARS = {1996, 2000, 2004, 2008, 2012, 2016, 2020, 2024, 2014, 2018, 2022}
 out = sys.argv[1]
 last = [0.0]
 
@@ -76,6 +78,13 @@ for year, themes in THEMES.items():
             towns = {}
             for r in next(iter(d.values())):
                 towns.setdefault((r['dept_code'], r['area_name']), []).append(r)
+            # 村里：一個縣市一個檔案，裡面照鄉鎮市區分
+            villages = {}
+            if year in VILLAGE_YEARS:
+                lv = get(f'{BASE}/{subject}/00/{theme}/L/{prv}_{city}_00_000_0000.json', f'{out}/{year}/json/{theme}-L-{code}.json')
+                for rows in lv.values():
+                    for r in rows:
+                        villages.setdefault(r['dept_code'], {}).setdefault((r['li_code'], r['area_name']), []).append(r)
             victor = [r['cand_no'] for r in rs if (r['is_victor'] or '').strip() and (r.get('is_vice') or '').strip() != 'Y']
             president = subject == 'P0'
             counties[code] = {
@@ -83,7 +92,9 @@ for year, themes in THEMES.items():
                 'victor': None if president else (victor[0] if victor else None),
                 **({'national_victor': victor[0] if victor else None} if president else {}),
                 'candidates': cands(rs),
-                'towns': [{'code': dept, 'name': tn, 'sent': 1, 'total': 1, 'candidates': cands(trs)} for (dept, tn), trs in towns.items()],
+                'towns': [{'code': dept, 'name': tn, 'sent': 1, 'total': 1, 'candidates': cands(trs),
+                           **({'villages': [{'code': li, 'name': vn, 'candidates': cands(vrs)} for (li, vn), vrs in villages[dept].items()]} if dept in villages else {})}
+                          for (dept, tn), trs in towns.items()],
             }
     result = list(counties.values())
     json.dump(result, open(f'{out}/{year}/mayor-{year}.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)

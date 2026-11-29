@@ -108,11 +108,69 @@ export const TOWN_ARCS: number[][] = {json.dumps(enc, separators=(',', ':'))};
 export const TOWN_SHAPES: Record<string, number[][][]> = {json.dumps(shapes, separators=(',', ':'))};
 """)
 
+# 村里的形狀（v1.876 使用者說投票資料細到里，先做總統跟 2014 以後的縣市長）：taiwan-atlas 的 villages-10t.json（跟 towns 同一個資料夾），
+# 共用邊簡化到約 10 公尺、座標存 0.0001 度；寫到 election-villages.ts（拉近到看里才載入）
+vtopo_path = os.path.join(os.path.dirname(sys.argv[1]), 'villages-10t.json')
+# 里名比對：臺台不分、去掉最後的村、里（2010、2014 年鄉改區時「○○村」都改成「○○里」）
+vbase = lambda name: re.sub(r'[村里]$', '', norm(name)) or norm(name)
+vtopo = json.load(open(vtopo_path, encoding='utf-8'))
+vsx, vsy = vtopo['transform']['scale']
+vtx, vty = vtopo['transform']['translate']
+def vdecode(arc):
+    x = y = 0
+    out = []
+    for dx, dy in arc:
+        x += dx
+        y += dy
+        out.append((x * vsx + vtx, y * vsy + vty))
+    return out
+varcs = [dp(vdecode(a), 0.0001) for a in vtopo['arcs']]
+vused = set()
+villages = {}
+vill_by_name = {}
+for g in vtopo['objects']['villages']['geometries']:
+    pr = g['properties']
+    if not pr.get('VILLCODE') or g.get('type') not in ('Polygon', 'MultiPolygon'):
+        continue
+    polys = [g['arcs']] if g['type'] == 'Polygon' else g['arcs']
+    villages[pr['VILLCODE']] = (pr['VILLNAME'], polys)
+    vill_by_name[(pr['TOWNCODE'], vbase(pr['VILLNAME']))] = pr['VILLCODE']
+    for p_ in polys:
+        for r in p_:
+            for i in r:
+                vused.add(i if i >= 0 else ~i)
+vorder = sorted(vused)
+vnew = {old: i for i, old in enumerate(vorder)}
+venc = []
+for old in vorder:
+    q = [(round(x * Q), round(y * Q)) for x, y in varcs[old]]
+    flat = [q[0][0], q[0][1]]
+    for (x0, y0), (x1, y1) in zip(q, q[1:]):
+        if (x1, y1) != (x0, y0):
+            flat += [x1 - x0, y1 - y0]
+    venc.append(flat)
+vshapes = {code: [name, [[[vnew[i] if i >= 0 else ~vnew[~i] for i in r] for r in p_] for p_ in polys]] for code, (name, polys) in villages.items()}
+print(f'村里形狀：邊 {len(venc)} 條、{sum(len(e) // 2 for e in venc)} 點、{len(vshapes)} 里', file=sys.stderr)
+open(os.path.join(SRC, 'election-villages.ts'), 'w', encoding='utf-8').write(f"""/**
+ * 政黨雷達：村里的形狀（拉近到看里才載入）。內政部國土測繪中心的村里界（政府資料開放授權條款第 1 版），
+ * 經 taiwan-atlas（MIT）轉成 TopoJSON，共用邊簡化到約 10 公尺。由 web/scripts/gen-election.py 產生，不要手改。
+ */
+
+/** 村里的邊：每條是 [經度, 緯度, 差值…]（0.0001 度的整數），相鄰兩里共用 */
+export const VILLAGE_ARCS: number[][] = {json.dumps(venc, separators=(',', ':'))};
+
+/** 每個村里（內政部代碼：鄉鎮市區 8 碼 + 3 碼）：[名稱, 多邊形 → 外圈、洞 → 邊的編號（負的是 ~編號，反過來走）] */
+export const VILLAGE_SHAPES: Record<string, [string, number[][][]]> = {json.dumps(vshapes, ensure_ascii=False, separators=(',', ':'))};
+""")
+
 for path in sys.argv[2:]:
     year = int(re.search(r'(\d{4})', os.path.basename(path)).group(1))
     mayor = json.load(open(path, encoding='utf-8'))
     counties = []
     problems = []
+    # 村里的得票：內政部村里代碼 → 每位候選人的票數（照縣市的候選人順序）；里的代碼是鄉鎮市區代碼加中選會的里代碼後 3 碼，名稱對不上照名稱找
+    vvotes = {}
+    vmiss = 0
     for c in mayor:
         cands = sorted(c['candidates'], key=lambda x: x['no'])
         nos = [x['no'] for x in cands]
@@ -138,8 +196,27 @@ for path in sys.argv[2:]:
                 old['name'] = '中西區' if OLD_TOWN.get((cname, b)) == '中西' else old['name']
             else:
                 tw[code] = {'code': code, 'name': t['name'], 'sent': t['sent'] or 0, 'total': t['total'] or 0, 'votes': votes}
+            for v in t.get('villages', []):
+                vn = vbase(v['name'])
+                vcode = code + v['code'][-3:]
+                if vcode not in villages or vbase(villages[vcode][0]) != vn:
+                    vcode = vill_by_name.get((code, vn))
+                if vcode is None:
+                    vmiss += 1
+                    continue
+                vb = {x['no']: x['votes'] for x in v['candidates']}
+                vv = [vb.get(n, 0) for n in nos]
+                vvotes[vcode] = [a + b for a, b in zip(vvotes[vcode], vv)] if vcode in vvotes else vv
         counties.append({'code': c['code'], 'name': c['name'], 'date': c.get('date'), 'sent': c['sent'], 'total': c['total'], 'victor': c.get('victor'),
                          'cands': [[x['no'], x['name'], x['party'], x['votes']] for x in cands], 'towns': list(tw.values())})
+    if vvotes:
+        print(f'{year}：村里 {len(vvotes)} 里有得票、對不上 {vmiss} 里', file=sys.stderr)
+        open(os.path.join(SRC, f'election-{year}-li.ts'), 'w', encoding='utf-8').write(f"""/**
+ * 政黨雷達：{year} 年各村里的候選人得票數（中選會選舉資料庫），照那個縣市的候選人順序。由 web/scripts/gen-election.py 產生，不要手改。
+ */
+
+export const VILLAGE_VOTES: Record<string, number[]> = {json.dumps(vvotes, separators=(',', ':'))};
+""")
     covered = {t['code'] for c in counties for t in c['towns']}
     missing = [k for k in shapes if k not in covered]
     updated = max((c.get('updated') or '') for c in mayor) or None
