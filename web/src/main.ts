@@ -3021,7 +3021,9 @@ const yearBox = document.createElement('div');
 yearBox.className = 'election-years';
 yearBox.hidden = true;
 const ELECTION_YEARS: number[] = ELECTION_STOPS.map((s) => s.id);
-yearBox.innerHTML = `<div class="ey-labels">${[...ELECTION_STOPS].reverse().map((s) => `<button type="button" data-year="${s.id}">${s.label}</button>`).join('')}</div><input type="range" min="0" max="${ELECTION_YEARS.length - 1}" step="1" aria-label="選舉年份" />`;
+yearBox.innerHTML = `<div class="ey-labels">${[...ELECTION_STOPS].reverse().map((s) => `<button type="button" data-year="${s.id}"${s.president ? ' class="pres"' : ''}>${s.label}</button>`).join('')}</div><input type="range" min="0" max="${ELECTION_YEARS.length - 1}" step="1" aria-label="選舉年份" />`;
+// 卷軸的高度照格數（總統穿插進來後 17 格）
+yearBox.style.setProperty('--ey-h', `${(ELECTION_STOPS.length - 1) * 16 + 15}px`);
 document.querySelector('#stage .overlay-tl')!.appendChild(yearBox);
 const yearRange = yearBox.querySelector('input')!;
 function syncYearSlider(): void {
@@ -3099,11 +3101,17 @@ function renderElectionPanel(): void {
   const restVotes = rest.reduce((a, r) => a + r.v, 0);
   const rows =
     shown.map(({ x, v }) => `<li><i style="background:${m.partyColor(x[2])}"></i><span class="el-name">${esc(x[1])}<small>${esc(m.partyShort(x[2]))}</small></span><span class="el-num">${v.toLocaleString('zh-TW')}<small>${pctText(v, t.total)}</small></span></li>`).join('') +
-    (rest.length > 0 ? `<li><i style="background:transparent"></i><span class="el-name">其他 ${rest.length} 位</span><span class="el-num">${restVotes.toLocaleString('zh-TW')}<small>${pctText(restVotes, t.total)}</small></span></li>` : '');
+    (rest.length > 0 ? `<li><i style="background:transparent"></i><span class="el-name">其他 ${rest.length} ${d.data.kind === 'president' ? '組' : '位'}</span><span class="el-num">${restVotes.toLocaleString('zh-TW')}<small>${pctText(restVotes, t.total)}</small></span></li>` : '');
+  // 總統選舉（v1.873）：當選人是全國的
+  const nation = m.nationalLead(d.data);
   // 開票當晚的寫開票進度；選舉資料庫的寫投票日（2014 年以前一格合兩次選舉，各縣市不一定同一天）
   const progress = d.data.updated ? `<small>${t.town.sent < t.town.total ? `開票中：${t.town.sent}/${t.town.total} 個投票所` : `${t.town.total} 個投票所開票完畢`}</small>` : c.date ? `<small>${c.date.replace(/-/g, '/')} 投票</small>` : '';
   electionPanel.innerHTML = `<div class="election-info"><b>${esc(d.data.label)}・${esc(c.name)}${esc(t.town.name)}</b>${progress}<ol class="el-cands">${rows}</ol>${
-    winner ? `<span class="el-winner">${lead.done ? '當選人' : '目前領先'}：<b style="color:${m.partyColor(winner[2])}">${esc(winner[1])}</b>（${esc(m.partyShort(winner[2]))}，${esc(c.name)}得票率 ${pctText(winner[3], countyTotal)}）</span>` : ''
+    nation
+      ? `<span class="el-winner">當選：<b style="color:${m.partyColor(nation.cand[2])}">${esc(nation.cand[1])}</b>（${esc(m.partyShort(nation.cand[2]))}，全國得票率 ${(nation.share * 100).toFixed(1)}%）</span>`
+      : winner
+        ? `<span class="el-winner">${lead.done ? '當選人' : '目前領先'}：<b style="color:${m.partyColor(winner[2])}">${esc(winner[1])}</b>（${esc(m.partyShort(winner[2]))}，${esc(c.name)}得票率 ${pctText(winner[3], countyTotal)}）</span>`
+        : ''
   }<small>${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
 }
 
@@ -3120,7 +3128,8 @@ function renderElectionList(): void {
     loadElection();
     return;
   }
-  countLabel.textContent = `${d.data.title}・${d.data.counties.length} 個縣市`;
+  const nation = m.nationalLead(d.data);
+  countLabel.textContent = nation ? `${d.data.title}・${nation.cand[1]} 當選（全國 ${(nation.share * 100).toFixed(1)}%）` : `${d.data.title}・${d.data.counties.length} 個縣市`;
   for (const c of d.data.counties) {
     const lead = m.countyLead(c);
     const w = lead.index >= 0 ? c.cands[lead.index] : null;

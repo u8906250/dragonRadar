@@ -40,6 +40,9 @@ export interface ElectionYear {
   label: string;
   /** 標題（1997 縣市長・1998 直轄市長選舉） */
   title: string;
+  /** 總統選舉（v1.873）：縣市的 victor 是空的（各縣市得票最多的照票數），全國的得票、當選人在 national */
+  kind?: 'president';
+  national?: { cands: Array<[number, string, string, number]>; victor: number | null };
   /** 開票網頁的資料時間（開票當晚抓的才有）；選舉資料庫的是 null */
   updated: string | null;
   counties: ElectionCounty[];
@@ -49,13 +52,21 @@ export interface ElectionYear {
 export const YEARS: number[] = ELECTION_STOPS.map((s) => s.id);
 const LOADERS: Record<number, () => Promise<{ ELECTION: ElectionYear }>> = {
   1994: () => import('./election-1994'),
+  1996: () => import('./election-1996'),
   1998: () => import('./election-1998'),
+  2000: () => import('./election-2000'),
   2002: () => import('./election-2002'),
+  2004: () => import('./election-2004'),
   2006: () => import('./election-2006'),
+  2008: () => import('./election-2008'),
   2010: () => import('./election-2010'),
+  2012: () => import('./election-2012'),
   2014: () => import('./election-2014'),
+  2016: () => import('./election-2016'),
   2018: () => import('./election-2018'),
+  2020: () => import('./election-2020'),
   2022: () => import('./election-2022'),
+  2024: () => import('./election-2024'),
   2026: () => import('./election-2026'),
 };
 
@@ -176,6 +187,15 @@ export function loadYear(year: number): Promise<YearResult> {
     loaded.set(year, p);
   }
   return p;
+}
+
+/** 總統選舉的全國當選人（中選會標的；沒有就照全國最高票）和全國得票率；不是總統選舉是 null */
+export function nationalLead(d: ElectionYear): { cand: [number, string, string, number]; share: number } | null {
+  const n = d.national;
+  if (!n || n.cands.length === 0) return null;
+  const cand = n.cands.find((c) => c[0] === n.victor) ?? n.cands.reduce((a, b) => (b[3] > a[3] ? b : a));
+  const total = n.cands.reduce((a, c) => a + c[3], 0);
+  return { cand, share: total > 0 ? cand[3] / total : 0 };
 }
 
 /** 縣市的當選人：有中選會標的當選人就用；沒有的（開票當晚）開票完畢時得票最高的，還沒開完是「目前領先」 */

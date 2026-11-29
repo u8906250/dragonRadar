@@ -62,6 +62,10 @@ STOPS = {
     2006: ('2005/06', '2005 縣市長・2006 直轄市長選舉'),
     2010: ('2009/10', '2009 縣市長・2010 直轄市長選舉'),
 }
+# 總統選舉（v1.873 使用者說跟縣市長放在同一個卷軸）：卷軸上寫「1996 總統」
+PRESIDENT_YEARS = {1996, 2000, 2004, 2008, 2012, 2016, 2020, 2024}
+for _y in PRESIDENT_YEARS:
+    STOPS[_y] = (f'{_y} 總統', f'{_y} 總統選舉')
 OLD_COUNTY = {'臺北縣': '新北市', '桃園縣': '桃園市', '臺中縣': '臺中市', '臺南縣': '臺南市', '高雄縣': '高雄市'}
 # （以前的縣市, 鄉鎮市區去掉最後一個字）→ 現在的名稱（去掉最後一個字）
 OLD_TOWN = {('高雄縣', '三民'): '那瑪夏', ('臺南市', '中'): '中西', ('臺南市', '西'): '中西'}
@@ -142,11 +146,20 @@ for path in sys.argv[2:]:
     print(f'{year}：縣市 {len(counties)}、鄉鎮市區 {len(covered)}' + (f'；對不上形狀：{"、".join(problems)}' if problems else '') + (f'；沒有得票 {len(missing)} 區' + (f'：{"、".join(missing)}' if len(missing) <= 20 else '') if missing else ''), file=sys.stderr)
     source = f'中選會開票網頁（vote.cec.gov.tw），{updated} 抓的；正式結果以中選會公告為準' if updated else '中選會選舉資料庫（db.cec.gov.tw）'
     label, title = STOPS.get(year, (str(year), f'{year} 縣市長選舉'))
+    # 總統：全國的得票（各縣市加起來）、當選的號次（中選會標的）
+    extra = {}
+    if year in PRESIDENT_YEARS:
+        nat = {}
+        for c in counties:
+            for no, name, party, votes in c['cands']:
+                nat.setdefault(no, [no, name, party, 0])[3] += votes
+        victors = {c.get('national_victor') for c in mayor} - {None}
+        extra = {'kind': 'president', 'national': {'cands': sorted(nat.values()), 'victor': victors.pop() if len(victors) == 1 else None}}
     open(os.path.join(SRC, f'election-{year}.ts'), 'w', encoding='utf-8').write(f"""/**
  * 政黨雷達：{title}各鄉鎮市區的候選人得票數。資料：{source}。
  * 由 web/scripts/gen-election.py 產生，不要手改。
  */
 import type {{ ElectionYear }} from './election';
 
-export const ELECTION: ElectionYear = {json.dumps({'year': year, 'label': label, 'title': title, 'updated': updated, 'counties': counties}, ensure_ascii=False, separators=(',', ':'))};
+export const ELECTION: ElectionYear = {json.dumps({'year': year, 'label': label, 'title': title, 'updated': updated, **extra, 'counties': counties}, ensure_ascii=False, separators=(',', ':'))};
 """)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countyLead, loadYear, partyColor, shadeOf, shapeAt, SHAPES, YEARS } from '../src/election';
+import { countyLead, loadYear, nationalLead, partyColor, shadeOf, shapeAt, SHAPES, YEARS } from '../src/election';
 
 const winner = async (year: number, county: string): Promise<string> => {
   const d = await loadYear(year);
@@ -10,8 +10,8 @@ const winner = async (year: number, county: string): Promise<string> => {
 describe('政黨雷達的資料', () => {
   it('has all 368 town shapes and every year covers them (1994 only Taipei and Kaohsiung)', async () => {
     expect(SHAPES).toHaveLength(368);
-    expect(YEARS).toEqual([1994, 1998, 2002, 2006, 2010, 2014, 2018, 2022, 2026]);
-    const counties: Record<number, number> = { 1994: 2, 1998: 25, 2002: 25, 2006: 25 };
+    expect(YEARS).toEqual([1994, 1996, 1998, 2000, 2002, 2004, 2006, 2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026]);
+    const counties: Record<number, number> = { 1994: 2, 1996: 25, 1998: 25, 2000: 25, 2002: 25, 2004: 25, 2006: 25, 2008: 25 };
     for (const y of YEARS) {
       const d = await loadYear(y);
       expect(d.data.counties).toHaveLength(counties[y] ?? 22);
@@ -52,6 +52,17 @@ describe('政黨雷達的資料', () => {
     expect(await winner(2018, '高雄市')).toBe('韓國瑜');
     expect(await winner(2022, '新竹市')).toBe('高虹安');
     expect(await winner(2022, '嘉義市')).toBe('黃敏惠'); // 12/18 重行選舉
+  });
+  it('shows the national winner for presidential elections, and each county’s top pair', async () => {
+    const lead = async (y: number): Promise<string> => nationalLead((await loadYear(y)).data)!.cand[1];
+    expect(await lead(1996)).toBe('李登輝／連戰');
+    expect(await lead(2000)).toBe('陳水扁／呂秀蓮');
+    expect(await lead(2024)).toBe('賴清德／蕭美琴');
+    expect(nationalLead((await loadYear(2024)).data)!.share).toBeCloseTo(0.4005, 3);
+    // 2024 臺北市：賴清德 587,899、侯友宜 587,258（縣市不套用全國的當選）
+    expect(await winner(2024, '臺北市')).toBe('賴清德／蕭美琴');
+    expect(await winner(2024, '新竹縣')).toBe('侯友宜／趙少康');
+    expect(nationalLead((await loadYear(2022)).data)).toBeNull();
   });
   it('colors by party and shades by share', () => {
     expect(partyColor('民主進步黨')).toBe('#1b9431');

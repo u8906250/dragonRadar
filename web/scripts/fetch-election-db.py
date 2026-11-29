@@ -3,7 +3,9 @@
 存成跟 fetch-election-2026.py 一樣格式的 JSON（mayor-年.json），給 gen-election.py 用。
 用法：python3 fetch-election-db.py 輸出目錄（每秒最多一個請求；抓過的檔案存在 輸出目錄/年/json/，重跑只抓沒有的）
 2014 年起直轄市長、縣市長同一天選；以前分開選，卷軸的一格合兩次（例如 2010 那格是 2009 縣市長＋2010 直轄市長），
-1994 只有直轄市長（臺北市、高雄市；1993 縣市長資料庫沒有）。2022 年嘉義市長延到 12 月 18 日重行選舉，嘉義市用重行選舉的結果
+1994 只有直轄市長（臺北市、高雄市；1993 縣市長資料庫沒有）。2022 年嘉義市長延到 12 月 18 日重行選舉，嘉義市用重行選舉的結果。
+總統（P0，1996～2024，v1.873 使用者說跟縣市長放在同一個卷軸）：正、副總統各一列，合成「正／副」一組；is_victor 標的是全國當選，
+縣市的 victor 不填（各縣市得票最多的照票數算），全國當選的號次記在 national_victor
 """
 import json, os, sys, time, urllib.request
 
@@ -19,6 +21,14 @@ THEMES = {
     2002: [('C2', '333346bf02c9949349a6735cebaddf4f', '2001-12-01'), ('C1', 'a31daef43bd42a9613254e2d3d18fdbd', '2002-12-07')],
     1998: [('C2', '8a062c6eb5089dceb912a02713b136d8', '1997-11-29'), ('C1', '1cc537ea416941769d8e715a4c37ee6b', '1998-12-05')],
     1994: [('C1', '81714e9f8f0072a65451bac5810796fa', '1994-12-03')],
+    1996: [('P0', 'c818e628012243a0ea7eb3c3c3b81565', '1996-03-23')],
+    2000: [('P0', 'bc69efc4ab84479137e749aac2078116', '2000-03-18')],
+    2004: [('P0', '38b0ef91b5866696f58891ecf69cb3c7', '2004-03-20')],
+    2008: [('P0', '54deeba50d3cc135f45018059c0cb062', '2008-03-22')],
+    2012: [('P0', 'fddf766f2a250a2e3688d644fda346d2', '2012-01-14')],
+    2016: [('P0', '61b4dda0ebac3332203ef3729a9a0ada', '2016-01-16')],
+    2020: [('P0', '1f7d9f4f6bfe06fdaf4db7df2ed4d60c', '2020-01-11')],
+    2024: [('P0', '4d83db17c1707e3defae5dc4d4e9c800', '2024-01-13')],
 }
 out = sys.argv[1]
 last = [0.0]
@@ -40,7 +50,16 @@ def get(url, cache):
 
 
 def cands(rows):
-    return [{'no': r['cand_no'], 'name': r['cand_name'], 'votes': r['ticket_num'], 'pct': r['ticket_percent'], 'party': r['party_name']} for r in sorted(rows, key=lambda r: r['cand_no'])]
+    """候選人（總統是正、副兩列，合成「正／副」一組，票數照正的那列）"""
+    out = {}
+    for r in sorted(rows, key=lambda r: (r['cand_no'], (r.get('is_vice') or '').strip() == 'Y')):
+        vice = (r.get('is_vice') or '').strip() == 'Y'
+        c = out.get(r['cand_no'])
+        if c is None:
+            out[r['cand_no']] = {'no': r['cand_no'], 'name': r['cand_name'], 'votes': r['ticket_num'], 'pct': r['ticket_percent'], 'party': r['party_name']}
+        elif vice:
+            c['name'] += '／' + r['cand_name']
+    return list(out.values())
 
 
 for year, themes in THEMES.items():
@@ -57,9 +76,12 @@ for year, themes in THEMES.items():
             towns = {}
             for r in next(iter(d.values())):
                 towns.setdefault((r['dept_code'], r['area_name']), []).append(r)
-            victor = [r['cand_no'] for r in rs if r['is_victor'].strip()]
+            victor = [r['cand_no'] for r in rs if (r['is_victor'] or '').strip() and (r.get('is_vice') or '').strip() != 'Y']
+            president = subject == 'P0'
             counties[code] = {
-                'code': code, 'name': name, 'date': date, 'sent': 1, 'total': 1, 'updated': None, 'victor': victor[0] if victor else None,
+                'code': code, 'name': name, 'date': date, 'sent': 1, 'total': 1, 'updated': None,
+                'victor': None if president else (victor[0] if victor else None),
+                **({'national_victor': victor[0] if victor else None} if president else {}),
                 'candidates': cands(rs),
                 'towns': [{'code': dept, 'name': tn, 'sent': 1, 'total': 1, 'candidates': cands(trs)} for (dept, tn), trs in towns.items()],
             }
