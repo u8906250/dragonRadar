@@ -1,17 +1,24 @@
 """
-抓中選會選舉資料庫（db.cec.gov.tw）2022、2018 年直轄市長、縣市長選舉各縣市、各鄉鎮市區的候選人得票數，
+抓中選會選舉資料庫（db.cec.gov.tw）1994～2022 年直轄市長、縣市長選舉各縣市、各鄉鎮市區的候選人得票數，
 存成跟 fetch-election-2026.py 一樣格式的 JSON（mayor-年.json），給 gen-election.py 用。
 用法：python3 fetch-election-db.py 輸出目錄（每秒最多一個請求；抓過的檔案存在 輸出目錄/年/json/，重跑只抓沒有的）
-2022 年嘉義市長延到 12 月 18 日重行選舉，嘉義市用重行選舉的結果
+2014 年起直轄市長、縣市長同一天選；以前分開選，卷軸的一格合兩次（例如 2010 那格是 2009 縣市長＋2010 直轄市長），
+1994 只有直轄市長（臺北市、高雄市；1993 縣市長資料庫沒有）。2022 年嘉義市長延到 12 月 18 日重行選舉，嘉義市用重行選舉的結果
 """
 import json, os, sys, time, urllib.request
 
 BASE = 'https://db.cec.gov.tw/static/elections/data/tickets/ELC'
 UA = 'Mozilla/5.0 (compatible; CurrentRadar/1.0; +https://current-radar.pages.dev)'
-# 年 → [(類別, theme_id)]：C1 直轄市長、C2 縣市長；後面的蓋掉前面同一個縣市的
+# 卷軸的一格 → [(類別, theme_id, 投票日)]：C1 直轄市長、C2 縣市長；後面的蓋掉前面同一個縣市的
 THEMES = {
-    2022: [('C1', '05cc7b904c7a30cc7c88d5b10898c98e'), ('C2', '63615098f5afa8ec53159c4a86fc01d3'), ('C2', '1275d73551f2c0caf202e803b1766057')],
-    2018: [('C1', 'a0222f6529a3ff2192a1a04f209eaac3'), ('C2', 'f75e94cad2958f8764f9d090e72b5567')],
+    2022: [('C1', '05cc7b904c7a30cc7c88d5b10898c98e', '2022-11-26'), ('C2', '63615098f5afa8ec53159c4a86fc01d3', '2022-11-26'), ('C2', '1275d73551f2c0caf202e803b1766057', '2022-12-18')],
+    2018: [('C1', 'a0222f6529a3ff2192a1a04f209eaac3', '2018-11-24'), ('C2', 'f75e94cad2958f8764f9d090e72b5567', '2018-11-24')],
+    2014: [('C1', '45ca615ee3ff7b12238c79783524bd8f', '2014-11-29'), ('C2', '4d5371ae79267a6fd9bb78199c636cfb', '2014-11-29')],
+    2010: [('C2', 'ca9356e2d1cdde43ef4f7115f4898bf5', '2009-12-05'), ('C1', 'e613c42ee1eddb1fc8c7a75a420ef033', '2010-11-27')],
+    2006: [('C2', '0da76d11a1f55dded2bbc358b26cd293', '2005-12-03'), ('C1', 'd2ce132760640611c410338a3136e810', '2006-12-09')],
+    2002: [('C2', '333346bf02c9949349a6735cebaddf4f', '2001-12-01'), ('C1', 'a31daef43bd42a9613254e2d3d18fdbd', '2002-12-07')],
+    1998: [('C2', '8a062c6eb5089dceb912a02713b136d8', '1997-11-29'), ('C1', '1cc537ea416941769d8e715a4c37ee6b', '1998-12-05')],
+    1994: [('C1', '81714e9f8f0072a65451bac5810796fa', '1994-12-03')],
 }
 out = sys.argv[1]
 last = [0.0]
@@ -38,7 +45,7 @@ def cands(rows):
 
 for year, themes in THEMES.items():
     counties = {}
-    for subject, theme in themes:
+    for subject, theme, date in themes:
         top = get(f'{BASE}/{subject}/00/{theme}/C/00_000_00_000_0000.json', f'{out}/{year}/json/{theme}-C.json')
         rows = next(iter(top.values()))
         by = {}
@@ -52,7 +59,7 @@ for year, themes in THEMES.items():
                 towns.setdefault((r['dept_code'], r['area_name']), []).append(r)
             victor = [r['cand_no'] for r in rs if r['is_victor'].strip()]
             counties[code] = {
-                'code': code, 'name': name, 'sent': 1, 'total': 1, 'updated': None, 'victor': victor[0] if victor else None,
+                'code': code, 'name': name, 'date': date, 'sent': 1, 'total': 1, 'updated': None, 'victor': victor[0] if victor else None,
                 'candidates': cands(rs),
                 'towns': [{'code': dept, 'name': tn, 'sent': 1, 'total': 1, 'candidates': cands(trs)} for (dept, tn), trs in towns.items()],
             }

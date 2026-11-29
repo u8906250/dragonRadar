@@ -6,6 +6,7 @@ import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, ha
 import { TAIWAN_RINGS } from './taiwan';
 import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, launchNow, tripSvg } from './rocket-art';
 import type { SceneKind } from './hq-scenes';
+import { ELECTION_STOPS } from './election-years';
 import { LANDMARKS } from './landmarks';
 import { getModule, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
@@ -2916,7 +2917,7 @@ function loadElection(): void {
   void (electionMod ? Promise.resolve(electionMod) : import('./election'))
     .then(async (m) => {
       electionMod = m;
-      if (!m.YEARS.includes(year as (typeof m.YEARS)[number])) electionYear = m.YEARS[m.YEARS.length - 1];
+      if (!m.YEARS.includes(year)) electionYear = m.YEARS[m.YEARS.length - 1];
       const data = await m.loadYear(electionYear);
       if (data.year !== electionYear) return;
       electionData = data;
@@ -3006,14 +3007,14 @@ function pickTown(at: LatLng): void {
 const yearBox = document.createElement('div');
 yearBox.className = 'election-years';
 yearBox.hidden = true;
-const ELECTION_YEARS = [2018, 2022, 2026];
-yearBox.innerHTML = `<div class="ey-labels">${[...ELECTION_YEARS].reverse().map((y) => `<button type="button" data-year="${y}">${y}</button>`).join('')}</div><input type="range" min="0" max="${ELECTION_YEARS.length - 1}" step="1" aria-label="選舉年份" />`;
+const ELECTION_YEARS: number[] = ELECTION_STOPS.map((s) => s.id);
+yearBox.innerHTML = `<div class="ey-labels">${[...ELECTION_STOPS].reverse().map((s) => `<button type="button" data-year="${s.id}">${s.label}</button>`).join('')}</div><input type="range" min="0" max="${ELECTION_YEARS.length - 1}" step="1" aria-label="選舉年份" />`;
 document.querySelector('#stage .overlay-tl')!.appendChild(yearBox);
 const yearRange = yearBox.querySelector('input')!;
 function syncYearSlider(): void {
   const i = Math.max(0, ELECTION_YEARS.indexOf(electionYear));
   yearRange.value = String(i);
-  yearRange.setAttribute('aria-valuetext', `${electionYear} 年`);
+  yearRange.setAttribute('aria-valuetext', `${ELECTION_STOPS.find((s) => s.id === electionYear)?.label ?? electionYear} 年`);
   for (const b of yearBox.querySelectorAll<HTMLButtonElement>('[data-year]')) b.classList.toggle('on', Number(b.dataset.year) === electionYear);
 }
 syncYearSlider();
@@ -3070,8 +3071,8 @@ function renderElectionPanel(): void {
       return `<span class="el-legend"><i style="background:linear-gradient(90deg,${hexAlpha(c, m.ALPHA_LO)},${hexAlpha(c, m.ALPHA_HI)})"></i>${esc(m.partyShort(party))}</span>`;
     };
     electionPanel.innerHTML = electionLegendOpen
-      ? `<div class="election-info"><b>${d.year} 縣市長選舉</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數・資料：${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
-      : `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${d.year} 圖例</button></div>`;
+      ? `<div class="election-info"><b>${esc(d.data.title)}</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數・資料：${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
+      : `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${esc(d.data.label)} 圖例</button></div>`;
     return;
   }
   const c = t.county;
@@ -3086,8 +3087,9 @@ function renderElectionPanel(): void {
   const rows =
     shown.map(({ x, v }) => `<li><i style="background:${m.partyColor(x[2])}"></i><span class="el-name">${esc(x[1])}<small>${esc(m.partyShort(x[2]))}</small></span><span class="el-num">${v.toLocaleString('zh-TW')}<small>${pctText(v, t.total)}</small></span></li>`).join('') +
     (rest.length > 0 ? `<li><i style="background:transparent"></i><span class="el-name">其他 ${rest.length} 位</span><span class="el-num">${restVotes.toLocaleString('zh-TW')}<small>${pctText(restVotes, t.total)}</small></span></li>` : '');
-  const progress = d.data.updated ? `<small>${t.town.sent < t.town.total ? `開票中：${t.town.sent}/${t.town.total} 個投票所` : `${t.town.total} 個投票所開票完畢`}</small>` : '';
-  electionPanel.innerHTML = `<div class="election-info"><b>${d.year}・${esc(c.name)}${esc(t.town.name)}</b>${progress}<ol class="el-cands">${rows}</ol>${
+  // 開票當晚的寫開票進度；選舉資料庫的寫投票日（2014 年以前一格合兩次選舉，各縣市不一定同一天）
+  const progress = d.data.updated ? `<small>${t.town.sent < t.town.total ? `開票中：${t.town.sent}/${t.town.total} 個投票所` : `${t.town.total} 個投票所開票完畢`}</small>` : c.date ? `<small>${c.date.replace(/-/g, '/')} 投票</small>` : '';
+  electionPanel.innerHTML = `<div class="election-info"><b>${esc(d.data.label)}・${esc(c.name)}${esc(t.town.name)}</b>${progress}<ol class="el-cands">${rows}</ol>${
     winner ? `<span class="el-winner">${lead.done ? '當選人' : '目前領先'}：<b style="color:${m.partyColor(winner[2])}">${esc(winner[1])}</b>（${esc(m.partyShort(winner[2]))}，${esc(c.name)}得票率 ${pctText(winner[3], countyTotal)}）</span>` : ''
   }<small>${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
 }
@@ -3105,7 +3107,7 @@ function renderElectionList(): void {
     loadElection();
     return;
   }
-  countLabel.textContent = `${d.year} 縣市長選舉・${d.data.counties.length} 個縣市`;
+  countLabel.textContent = `${d.data.title}・${d.data.counties.length} 個縣市`;
   for (const c of d.data.counties) {
     const lead = m.countyLead(c);
     const w = lead.index >= 0 ? c.cands[lead.index] : null;
@@ -3117,7 +3119,7 @@ function renderElectionList(): void {
     const state = !d.data.updated ? '' : c.sent < c.total ? `開票中 ${c.sent}/${c.total}` : '開票完畢';
     b.innerHTML = `<i style="background:${w ? m.partyColor(w[2]) : '#ccc'}"></i><span><b>${esc(c.name)}</b>${state ? `<small>${state}</small>` : ''}</span><span class="el-who">${w ? `${lead.done ? '' : '領先 '}${esc(w[1])}<small>${esc(m.partyShort(w[2]))}・${pctText(w[3], total)}</small>` : '—'}</span>`;
     b.addEventListener('click', () => {
-      const box = m.countyBox(c.code);
+      const box = m.countyBox(c);
       if (!box) return;
       const center = { lat: (box[0] + box[2]) / 2, lng: (box[1] + box[3]) / 2 };
       const half = Math.max(((box[2] - box[0]) * 111) / 2, ((box[3] - box[1]) * 111 * Math.cos((center.lat * Math.PI) / 180)) / 2);

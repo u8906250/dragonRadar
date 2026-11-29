@@ -1,10 +1,12 @@
 """
-產生政黨雷達的資料：web/src/election-shapes.ts（鄉鎮市區的形狀，各年共用）、web/src/election-年.ts（那一年縣市長選舉各鄉鎮市區的得票）。
-用法：python3 gen-election.py towns-10t.json mayor-2018.json mayor-2022.json mayor-2026.json（檔名裡的年就是那一年；寫到 ../src/）
-- mayor-年.json：fetch-election-2026.py（2026 開票網頁）、fetch-election-db.py（2018、2022 選舉資料庫）抓的
+產生政黨雷達的資料：web/src/election-shapes.ts（鄉鎮市區的形狀，各年共用）、web/src/election-年.ts（卷軸那一格縣市長選舉各鄉鎮市區的得票）。
+用法：python3 gen-election.py towns-10t.json mayor-1994.json … mayor-2026.json（檔名裡的年就是卷軸那一格；寫到 ../src/）
+- mayor-年.json：fetch-election-2026.py（2026 開票網頁）、fetch-election-db.py（1994～2022 選舉資料庫）抓的
 - towns-10t.json：taiwan-atlas（npm，MIT）的鄉鎮市區界 TopoJSON，原始資料是內政部國土測繪中心的鄉鎮市區界線（政府資料開放授權條款）
 鄉鎮市區的形狀照 TopoJSON 的共用邊簡化（相鄰兩區的邊一起簡化，不會有縫），座標存成 0.0001 度的整數、差值。
-中選會的縣市代碼（省市 2 碼 + 縣市 3 碼）、鄉鎮市區代碼（3 碼）跟內政部的一樣；對不上的照名稱找
+2014 年起中選會的縣市代碼（省市 2 碼 + 縣市 3 碼）、鄉鎮市區代碼（3 碼）跟內政部的一樣；以前的（直轄市是 01000 這種、
+2010 年合併前的縣）照名稱找現在的區：臺北縣 → 新北市、桃園縣 → 桃園市、臺中縣 → 臺中市、臺南縣 → 臺南市、高雄縣 → 高雄市，
+鄉鎮市改區照名稱（板橋市 → 板橋區）；高雄縣三民鄉是現在的那瑪夏區（不是高雄市三民區），臺南市 2004 年前的中區、西區合成中西區（票加起來）
 """
 import json, os, re, sys
 
@@ -52,6 +54,18 @@ def dp(pts, tol):
 
 
 norm = lambda s: s.replace('台', '臺')
+# 卷軸每一格：標籤、標題（2014 年以前直轄市長、縣市長分開選，一格合兩次）
+STOPS = {
+    1994: ('1994', '1994 直轄市長選舉'),
+    1998: ('1997/98', '1997 縣市長・1998 直轄市長選舉'),
+    2002: ('2001/02', '2001 縣市長・2002 直轄市長選舉'),
+    2006: ('2005/06', '2005 縣市長・2006 直轄市長選舉'),
+    2010: ('2009/10', '2009 縣市長・2010 直轄市長選舉'),
+}
+OLD_COUNTY = {'臺北縣': '新北市', '桃園縣': '桃園市', '臺中縣': '臺中市', '臺南縣': '臺南市', '高雄縣': '高雄市'}
+# （以前的縣市, 鄉鎮市區去掉最後一個字）→ 現在的名稱（去掉最後一個字）
+OLD_TOWN = {('高雄縣', '三民'): '那瑪夏', ('臺南市', '中'): '中西', ('臺南市', '西'): '中西'}
+base = lambda name: name[:-1] if len(name) > 1 and name[-1] in '鄉鎮市區' else name
 arcs = [dp(decode(a), TOL) for a in topo['arcs']]
 used = set()
 towns = {}
@@ -60,7 +74,7 @@ for g in topo['objects']['towns']['geometries']:
     pr = g['properties']
     polys = [g['arcs']] if g['type'] == 'Polygon' else g['arcs']
     towns[pr['TOWNCODE']] = polys
-    by_name[norm(pr['COUNTYNAME'] + pr['TOWNNAME'])] = pr['TOWNCODE']
+    by_name[(norm(pr['COUNTYNAME']), base(norm(pr['TOWNNAME'])))] = pr['TOWNCODE']
     for p in polys:
         for r in p:
             for i in r:
@@ -98,27 +112,41 @@ for path in sys.argv[2:]:
     for c in mayor:
         cands = sorted(c['candidates'], key=lambda x: x['no'])
         nos = [x['no'] for x in cands]
-        tw = []
+        cname = norm(c['name'])
+        tw = {}
         for t in c['towns']:
+            # 代碼對得上、名稱也一樣才用代碼；不然照名稱找現在的區
+            b = base(norm(t['name']))
             code = c['code'] + t['code']
-            if code not in shapes:
-                code = by_name.get(norm(c['name'] + t['name']), code)
-            if code not in shapes:
+            if by_name.get((OLD_COUNTY.get(cname, cname), b)) != code:
+                code = by_name.get((OLD_COUNTY.get(cname, cname), OLD_TOWN.get((cname, b), b)))
+            if code is None:
                 problems.append(f"{c['name']}{t['name']}")
+                continue
             by = {x['no']: x['votes'] for x in t['candidates']}
-            tw.append({'code': code, 'name': t['name'], 'sent': t['sent'], 'total': t['total'], 'votes': [by.get(n, 0) for n in nos]})
-        counties.append({'code': c['code'], 'name': c['name'], 'sent': c['sent'], 'total': c['total'], 'victor': c.get('victor'),
-                         'cands': [[x['no'], x['name'], x['party'], x['votes']] for x in cands], 'towns': tw})
+            votes = [by.get(n, 0) for n in nos]
+            if code in tw:
+                # 合併過的區（臺南市中區＋西區）：票加起來
+                old = tw[code]
+                old['votes'] = [a + v for a, v in zip(old['votes'], votes)]
+                old['sent'] += t['sent'] or 0
+                old['total'] += t['total'] or 0
+                old['name'] = '中西區' if OLD_TOWN.get((cname, b)) == '中西' else old['name']
+            else:
+                tw[code] = {'code': code, 'name': t['name'], 'sent': t['sent'] or 0, 'total': t['total'] or 0, 'votes': votes}
+        counties.append({'code': c['code'], 'name': c['name'], 'date': c.get('date'), 'sent': c['sent'], 'total': c['total'], 'victor': c.get('victor'),
+                         'cands': [[x['no'], x['name'], x['party'], x['votes']] for x in cands], 'towns': list(tw.values())})
     covered = {t['code'] for c in counties for t in c['towns']}
     missing = [k for k in shapes if k not in covered]
     updated = max((c.get('updated') or '') for c in mayor) or None
-    print(f'{year}：縣市 {len(counties)}、鄉鎮市區 {len(covered)}' + (f'；對不上形狀：{"、".join(problems)}' if problems else '') + (f'；沒有得票：{"、".join(missing)}' if missing else ''), file=sys.stderr)
+    print(f'{year}：縣市 {len(counties)}、鄉鎮市區 {len(covered)}' + (f'；對不上形狀：{"、".join(problems)}' if problems else '') + (f'；沒有得票 {len(missing)} 區' + (f'：{"、".join(missing)}' if len(missing) <= 20 else '') if missing else ''), file=sys.stderr)
     source = f'中選會開票網頁（vote.cec.gov.tw），{updated} 抓的；正式結果以中選會公告為準' if updated else '中選會選舉資料庫（db.cec.gov.tw）'
+    label, title = STOPS.get(year, (str(year), f'{year} 縣市長選舉'))
     open(os.path.join(SRC, f'election-{year}.ts'), 'w', encoding='utf-8').write(f"""/**
- * 政黨雷達：{year} 年直轄市長、縣市長選舉各鄉鎮市區的候選人得票數。資料：{source}。
+ * 政黨雷達：{title}各鄉鎮市區的候選人得票數。資料：{source}。
  * 由 web/scripts/gen-election.py 產生，不要手改。
  */
 import type {{ ElectionYear }} from './election';
 
-export const ELECTION: ElectionYear = {json.dumps({'year': year, 'updated': updated, 'counties': counties}, ensure_ascii=False, separators=(',', ':'))};
+export const ELECTION: ElectionYear = {json.dumps({'year': year, 'label': label, 'title': title, 'updated': updated, 'counties': counties}, ensure_ascii=False, separators=(',', ':'))};
 """)

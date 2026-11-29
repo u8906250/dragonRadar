@@ -1,9 +1,11 @@
 /**
  * 政黨雷達（2026-11-28 使用者說的）：縣市長選舉（含直轄市長）各鄉鎮市區得票最高的政黨塗那一黨的顏色，
- * 得票率越高越深；點一區看那一區每位候選人的票數和那個縣市的當選人。2018、2022、2026 三屆（使用者說的，旁邊的卷軸拉）：
- * 形狀在 election-shapes.ts（各年共用），得票在 election-年.ts，用到哪一年才載入那一年
+ * 得票率越高越深；點一區看那一區每位候選人的票數和那個縣市的當選人。旁邊的卷軸拉年份（v1.863 2018、2022、2026，
+ * v1.868 中選會資料庫有的都放：1994 起，卷軸的格在 election-years.ts）：形狀在 election-shapes.ts（各年共用），
+ * 得票在 election-年.ts，用到哪一年才載入那一年
  */
 import { TOWN_ARCS, TOWN_SHAPES } from './election-shapes';
+import { ELECTION_STOPS } from './election-years';
 
 export interface ElectionTown {
   /** 內政部的鄉鎮市區代碼（縣市 5 碼 + 3 碼），對得上 TOWN_SHAPES */
@@ -18,7 +20,10 @@ export interface ElectionTown {
 
 export interface ElectionCounty {
   code: string;
+  /** 當時的縣市名稱（2010 年以前有臺北縣、高雄縣這些） */
   name: string;
+  /** 投票日（選舉資料庫的才有；2014 年以前一格合兩次選舉，各縣市不一定同一天） */
+  date?: string | null;
   sent: number;
   total: number;
   /** 中選會標的當選人號次（選舉資料庫有；開票當晚的沒有，開完照得票最高的） */
@@ -29,15 +34,26 @@ export interface ElectionCounty {
 }
 
 export interface ElectionYear {
+  /** 卷軸那一格（ELECTION_STOPS 的 id） */
   year: number;
+  /** 卷軸上寫的（1997/98 這種） */
+  label: string;
+  /** 標題（1997 縣市長・1998 直轄市長選舉） */
+  title: string;
   /** 開票網頁的資料時間（開票當晚抓的才有）；選舉資料庫的是 null */
   updated: string | null;
   counties: ElectionCounty[];
 }
 
 /** 有資料的年（卷軸由舊到新） */
-export const YEARS = [2018, 2022, 2026] as const;
+export const YEARS: number[] = ELECTION_STOPS.map((s) => s.id);
 const LOADERS: Record<number, () => Promise<{ ELECTION: ElectionYear }>> = {
+  1994: () => import('./election-1994'),
+  1998: () => import('./election-1998'),
+  2002: () => import('./election-2002'),
+  2006: () => import('./election-2006'),
+  2010: () => import('./election-2010'),
+  2014: () => import('./election-2014'),
   2018: () => import('./election-2018'),
   2022: () => import('./election-2022'),
   2026: () => import('./election-2026'),
@@ -190,9 +206,9 @@ export function shapeAt(lat: number, lng: number): TownShape | null {
   return null;
 }
 
-/** 縣市的範圍（[南, 西, 北, 東]，鄉鎮市區代碼的前 5 碼是縣市），清單點縣市時拉到那裡 */
-export function countyBox(code: string): [number, number, number, number] | null {
-  const ts = SHAPES.filter((t) => t.code.startsWith(code));
+/** 縣市的範圍（[南, 西, 北, 東]，照這個縣市的各區；以前的縣市跟現在的不一樣，不能照代碼），清單點縣市時拉到那裡 */
+export function countyBox(c: ElectionCounty): [number, number, number, number] | null {
+  const ts = c.towns.flatMap((t) => shapeOf.get(t.code) ?? []);
   if (ts.length === 0) return null;
   return [Math.min(...ts.map((t) => t.box[0])), Math.min(...ts.map((t) => t.box[1])), Math.max(...ts.map((t) => t.box[2])), Math.max(...ts.map((t) => t.box[3]))];
 }

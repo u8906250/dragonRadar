@@ -8,14 +8,27 @@ const winner = async (year: number, county: string): Promise<string> => {
 };
 
 describe('政黨雷達的資料', () => {
-  it('has all 368 town shapes and every year covers them', async () => {
+  it('has all 368 town shapes and every year covers them (1994 only Taipei and Kaohsiung)', async () => {
     expect(SHAPES).toHaveLength(368);
+    expect(YEARS).toEqual([1994, 1998, 2002, 2006, 2010, 2014, 2018, 2022, 2026]);
+    const counties: Record<number, number> = { 1994: 2, 1998: 25, 2002: 25, 2006: 25 };
     for (const y of YEARS) {
       const d = await loadYear(y);
-      expect(d.data.counties).toHaveLength(22);
-      expect(d.towns).toHaveLength(368);
+      expect(d.data.counties).toHaveLength(counties[y] ?? 22);
+      expect(d.towns).toHaveLength(y === 1994 ? 23 : 368);
       for (const t of d.towns) expect(t.town.votes).toHaveLength(t.county.cands.length);
     }
+  });
+  it('maps old counties and renamed towns to today’s districts', async () => {
+    const d = await loadYear(1998);
+    const of = (lat: number, lng: number): string => {
+      const t = d.byCode.get(shapeAt(lat, lng)!.code)!;
+      return `${t.county.name}${t.town.name}`;
+    };
+    expect(of(25.0136, 121.4626)).toBe('臺北縣板橋市'); // 板橋車站
+    expect(of(22.6400, 120.3150)).toBe('高雄市三民區'); // 高雄市三民區（不是高雄縣三民鄉）
+    expect(of(23.2770, 120.7320)).toBe('高雄縣三民鄉'); // 現在的那瑪夏區
+    expect(of(22.9970, 120.2030)).toBe('臺南市中西區'); // 1998 年的中區＋西區合成中西區
   });
   it('finds the town a point is in', async () => {
     const d = await loadYear(2022);
@@ -31,6 +44,10 @@ describe('政黨雷達的資料', () => {
     expect(at(23.5, 122.5)).toBeUndefined(); // 太平洋
   });
   it('uses the official winners for past years', async () => {
+    expect(await winner(1994, '臺北市')).toBe('陳水扁');
+    expect(await winner(1998, '臺北市')).toBe('馬英九');
+    expect(await winner(2006, '臺北縣')).toBe('周錫瑋');
+    expect(await winner(2010, '新北市')).toBe('朱立倫');
     expect(await winner(2018, '臺北市')).toBe('柯文哲');
     expect(await winner(2018, '高雄市')).toBe('韓國瑜');
     expect(await winner(2022, '新竹市')).toBe('高虹安');
