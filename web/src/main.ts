@@ -2950,9 +2950,12 @@ const electionOn = (): boolean => !!mod.election && youOn === 'earth';
 /** 卷軸換年：記住，載那一年（載過的馬上換） */
 function setElectionYear(year: number): void {
   if (year === electionYear) return;
+  const kindChanged = kindOfYear(year) !== kindOfYear(electionYear);
   electionYear = year;
+  lastElectionYear[kindOfYear(year)] = year;
   lsSet(LS_ELECTION_YEAR, String(year));
-  syncYearSlider();
+  if (kindChanged) buildYearSlider();
+  else syncYearSlider();
   loadElection();
 }
 
@@ -3016,32 +3019,63 @@ function pickTown(at: LatLng): void {
   updateElection();
 }
 
-/** 左上角的年份卷軸：由下往上 2018 → 2026，拉或點年份換（v1.863） */
+/**
+ * 左上角的年份卷軸：由下往上舊到新，拉或點年份換（v1.863）。上面「縣市長｜總統」切換兩個卷軸（v1.875 使用者說總統分開卷軸、可以切換），
+ * 各自記住上次看的那一年；點選、拖曳、滾輪都掛在外框上（換卷軸時裡面整個重建）
+ */
 const yearBox = document.createElement('div');
 yearBox.className = 'election-years';
 yearBox.hidden = true;
-const ELECTION_YEARS: number[] = ELECTION_STOPS.map((s) => s.id);
-yearBox.innerHTML = `<div class="ey-labels">${[...ELECTION_STOPS].reverse().map((s) => `<button type="button" data-year="${s.id}"${s.president ? ' class="pres"' : ''}>${s.label}</button>`).join('')}</div><input type="range" min="0" max="${ELECTION_YEARS.length - 1}" step="1" aria-label="選舉年份" />`;
-// 卷軸的高度照格數（總統穿插進來後 17 格）
-yearBox.style.setProperty('--ey-h', `${(ELECTION_STOPS.length - 1) * 16 + 15}px`);
 document.querySelector('#stage .overlay-tl')!.appendChild(yearBox);
-const yearRange = yearBox.querySelector('input')!;
+const isPresidentYear = (y: number): boolean => !!ELECTION_STOPS.find((s) => s.id === y)?.president;
+type ElectionKind = 'mayor' | 'president';
+const kindOfYear = (y: number): ElectionKind => (isPresidentYear(y) ? 'president' : 'mayor');
+/** 兩個卷軸各自上次看的年（換卷軸時回到那一年） */
+const lastElectionYear: Record<ElectionKind, number> = { mayor: 2026, president: 2024 };
+lastElectionYear[kindOfYear(electionYear)] = electionYear;
+/** 現在這個卷軸的格（由舊到新） */
+let yearStops = ELECTION_STOPS.filter((st) => kindOfYear(st.id) === kindOfYear(electionYear));
+function buildYearSlider(): void {
+  const kind = kindOfYear(electionYear);
+  yearStops = ELECTION_STOPS.filter((st) => kindOfYear(st.id) === kind);
+  const tab = (k: ElectionKind, text: string): string => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}"${k === kind ? ' class="on"' : ''}>${text}</button>`;
+  yearBox.innerHTML = `<div class="ey-kind" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('president', '總統')}</div><div class="ey-body"><div class="ey-labels">${[...yearStops]
+    .reverse()
+    .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
+    .join('')}</div><input type="range" min="0" max="${yearStops.length - 1}" step="1" aria-label="選舉年份" /></div>`;
+  // 卷軸的高度照格數
+  yearBox.style.setProperty('--ey-h', `${(yearStops.length - 1) * 16 + 15}px`);
+  syncYearSlider();
+}
 function syncYearSlider(): void {
-  const i = Math.max(0, ELECTION_YEARS.indexOf(electionYear));
-  yearRange.value = String(i);
-  yearRange.setAttribute('aria-valuetext', `${ELECTION_STOPS.find((s) => s.id === electionYear)?.label ?? electionYear} 年`);
+  const range = yearBox.querySelector<HTMLInputElement>('input[type="range"]');
+  const i = Math.max(0, yearStops.findIndex((st) => st.id === electionYear));
+  if (range) {
+    range.value = String(i);
+    range.setAttribute('aria-valuetext', `${yearStops[i]?.label ?? electionYear} 年`);
+  }
   for (const b of yearBox.querySelectorAll<HTMLButtonElement>('[data-year]')) b.classList.toggle('on', Number(b.dataset.year) === electionYear);
 }
-syncYearSlider();
-yearRange.addEventListener('input', () => setElectionYear(ELECTION_YEARS[Number(yearRange.value)] ?? 2026));
-yearBox.querySelector('.ey-labels')!.addEventListener('click', (e) => {
-  const b = (e.target as Element).closest<HTMLButtonElement>('[data-year]');
+buildYearSlider();
+yearBox.addEventListener('input', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.type === 'range') setElectionYear(yearStops[Number(t.value)]?.id ?? electionYear);
+});
+yearBox.addEventListener('click', (e) => {
+  const t = e.target as Element;
+  const k = t.closest<HTMLButtonElement>('[data-kind]')?.dataset.kind as ElectionKind | undefined;
+  if (k && k !== kindOfYear(electionYear)) {
+    // 換卷軸：回到那個卷軸上次看的年
+    setElectionYear(lastElectionYear[k]);
+    return;
+  }
+  const b = t.closest<HTMLButtonElement>('[data-year]');
   if (b) setElectionYear(Number(b.dataset.year));
 });
 /** 往舊（-）或新（+）移幾格 */
 const stepElectionYear = (n: number): void => {
-  const i = Math.max(0, ELECTION_YEARS.indexOf(electionYear));
-  setElectionYear(ELECTION_YEARS[Math.max(0, Math.min(ELECTION_YEARS.length - 1, i + n))]);
+  const i = Math.max(0, yearStops.findIndex((st) => st.id === electionYear));
+  setElectionYear(yearStops[Math.max(0, Math.min(yearStops.length - 1, i + n))].id);
 };
 // 電腦版（v1.874 使用者說的）：滑鼠滾輪、觸控板在卷軸上滑動一格一格換年（往下滑是舊的，跟卷軸一樣下面舊上面新），雷達不跟著縮放
 let yearWheel = 0;
@@ -3060,18 +3094,20 @@ yearBox.addEventListener(
   { passive: false },
 );
 // 按住年份那一欄上下拖也能換（像拖卷軸）
-const yearLabels = yearBox.querySelector<HTMLElement>('.ey-labels')!;
-const yearAtY = (y: number): number => {
-  const r = yearLabels.getBoundingClientRect();
+const yearAtY = (labels: HTMLElement, y: number): number => {
+  const r = labels.getBoundingClientRect();
   const k = Math.max(0, Math.min(1, (y - r.top) / Math.max(1, r.height)));
-  return ELECTION_YEARS[Math.round((1 - k) * (ELECTION_YEARS.length - 1))];
+  return yearStops[Math.round((1 - k) * (yearStops.length - 1))].id;
 };
-yearLabels.addEventListener('pointerdown', (e) => {
-  yearLabels.setPointerCapture(e.pointerId);
-  setElectionYear(yearAtY(e.clientY));
+yearBox.addEventListener('pointerdown', (e) => {
+  const labels = (e.target as Element).closest<HTMLElement>('.ey-labels');
+  if (!labels) return;
+  labels.setPointerCapture(e.pointerId);
+  setElectionYear(yearAtY(labels, e.clientY));
 });
-yearLabels.addEventListener('pointermove', (e) => {
-  if (yearLabels.hasPointerCapture(e.pointerId)) setElectionYear(yearAtY(e.clientY));
+yearBox.addEventListener('pointermove', (e) => {
+  const labels = yearBox.querySelector<HTMLElement>('.ey-labels');
+  if (labels?.hasPointerCapture(e.pointerId)) setElectionYear(yearAtY(labels, e.clientY));
 });
 
 /** 右上角的說明：沒選的時候是圖例，選了一區列那一區每位候選人的票數、那個縣市的當選人 */
