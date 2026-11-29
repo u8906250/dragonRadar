@@ -3023,8 +3023,16 @@ const electionPanel = document.createElement('div');
 electionPanel.className = 'hq-panel election-panel';
 electionPanel.hidden = true;
 document.querySelector('#stage .overlay-tr')!.appendChild(electionPanel);
+/** 圖例預設收起來，只留一個小按鈕（v1.866 使用者說的）；點了打開、按「收起」再收 */
+let electionLegendOpen = false;
 electionPanel.addEventListener('click', (e) => {
-  if (!(e.target as Element).closest('.hq-close')) return;
+  const t = e.target as Element;
+  if (t.closest('.el-legend-toggle')) {
+    electionLegendOpen = !electionLegendOpen;
+    renderElectionPanel();
+    return;
+  }
+  if (!t.closest('.hq-close')) return;
   electionPick = null;
   electionFor = '';
   updateElection();
@@ -3039,7 +3047,7 @@ function renderElectionPanel(): void {
   const m = electionMod;
   const d = electionData;
   const on = electionOn();
-  const key = `${on}|${!!m}|${d?.year ?? ''}|${electionPick ?? ''}`;
+  const key = `${on}|${!!m}|${d?.year ?? ''}|${electionPick ?? ''}|${electionLegendOpen}`;
   if (key === electionPanelFor) return;
   electionPanelFor = key;
   electionPanel.hidden = !on;
@@ -3056,7 +3064,9 @@ function renderElectionPanel(): void {
       const c = m.partyColor(party);
       return `<span class="el-legend"><i style="background:linear-gradient(90deg,${hexAlpha(c, m.ALPHA_LO)},${hexAlpha(c, m.ALPHA_HI)})"></i>${esc(m.partyShort(party))}</span>`;
     };
-    electionPanel.innerHTML = `<div class="election-info"><b>${d.year} 縣市長選舉</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數・資料：${esc(electionSource(d.data))}</small></div>`;
+    electionPanel.innerHTML = electionLegendOpen
+      ? `<div class="election-info"><b>${d.year} 縣市長選舉</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數・資料：${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
+      : `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${d.year} 圖例</button></div>`;
     return;
   }
   const c = t.county;
