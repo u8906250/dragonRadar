@@ -7,6 +7,8 @@ import { alongLine, BOAT_SVG, crackSvg, FITBUS_BODY, FITBUS_SVG, hqMotionKm, HQ_
 export interface RadarItem {
   id: number;
   kind: EventKind;
+  /** 店家（台派、書店雷達；顏色跟活動一樣，kind 是 activity）：營業中不閃、不擴散（v1.871，幾百家店一起閃會卡） */
+  store?: boolean;
   distanceKm: number;
   bearing: number;
   phase: Phase;
@@ -820,6 +822,10 @@ export class Radar {
   /** 鋪滿時看得到的範圍變了（換方向、改視窗大小）：main.ts 重抓道路 */
   onView?: () => void;
   private flashOf = new WeakMap<SVGGElement, HTMLDivElement>();
+  /** 光點在閃光層的位置、光暈大小：閃光層那一組等真的要閃才建（v1.871，台派雷達幾百家店每次重畫都先建一千多個元素會卡） */
+  private flashPos = new WeakMap<SVGGElement, { x: number; y: number; r: number }>();
+  /** 有沒有會閃爍的光點（進行中的活動）：沒有就不切換整個雷達的 blink class（切一次所有光點的樣式都要重算） */
+  private hasBlink = false;
   /** 主圖層的瓶子 → 特效層裡同位置、同 class（顏色照舊）的那一組 */
   private fxOf = new WeakMap<SVGGElement, SVGGElement>();
   /** 掃描動畫：掃到光點的時間照它的進度算；沒有（瀏覽器不支援）就不閃 */
@@ -3979,17 +3985,30 @@ export class Radar {
     return sp;
   }
 
-  /** 掃到時閃一下：g 裡要有 .body（光點本身），光暈和亮環畫在閃光層（同位置、同 class，顏色照舊），記下一圈裡第幾毫秒會被掃到 */
+  /**
+   * 掃到時閃一下：g 裡要有 .body（光點本身），光暈和亮環畫在閃光層（同位置、同 class，顏色照舊），記下一圈裡第幾毫秒會被掃到。
+   * 閃光層那一組先不建，只記位置（flashTwin 用到才建）
+   */
   private addFlash(g: SVGGElement, angleDeg: number, radiusPx: number, r: number): void {
     const p = polar(angleDeg, radiusPx);
-    const twin = document.createElement('div');
-    twin.className = g.getAttribute('class') ?? '';
-    Object.assign(twin.style, { left: `calc(${p.x.toFixed(1)} * var(--u))`, top: `calc(${p.y.toFixed(1)} * var(--u))` });
-    twin.append(this.fxSpan('fx-glow', r), this.fxSpan('fx-ring', r * RING_GROW));
-    this.flashSquare.appendChild(twin);
-    this.flashOf.set(g, twin);
+    this.flashPos.set(g, { x: p.x, y: p.y, r });
     const periodMs = SWEEP_SEC[this.style.sweep] * 1000;
     g.dataset.hit = String((((this.sweepHitSec(angleDeg, radiusPx) * 1000) % periodMs) + periodMs) % periodMs);
+  }
+
+  /** 光點在閃光層的那一組（光暈、亮環）：第一次用到（掃到、進行中的擴散圈）才建 */
+  private flashTwin(g: SVGGElement): HTMLDivElement | null {
+    let twin = this.flashOf.get(g);
+    if (twin) return twin;
+    const at = this.flashPos.get(g);
+    if (!at) return null;
+    twin = document.createElement('div');
+    twin.className = g.getAttribute('class') ?? '';
+    Object.assign(twin.style, { left: `calc(${at.x.toFixed(1)} * var(--u))`, top: `calc(${at.y.toFixed(1)} * var(--u))` });
+    twin.append(this.fxSpan('fx-glow', at.r), this.fxSpan('fx-ring', at.r * RING_GROW));
+    this.flashSquare.appendChild(twin);
+    this.flashOf.set(g, twin);
+    return twin;
   }
 
   /**
@@ -4004,8 +4023,14 @@ export class Radar {
     }
     const now = performance.now();
     this.stepLit(now);
-    // 進行中的光點閃爍：每 0.6 秒換一段（主圖層一秒改不到兩次）
-    if (!this.calm?.matches) {
+    if (this.flashDirty) {
+      this.flashDirty = false;
+      this.flashTargets = Array.from(this.svg.querySelectorAll<SVGGElement>('[data-hit]'), (g) => ({ g, at: Number(g.dataset.hit) }));
+      // 店家（台派、書店雷達）營業中不閃（v1.871），只剩活動雷達進行中的會閃
+      this.hasBlink = !!this.blipLayer.querySelector('.blip.phase-active:not(.store)');
+    }
+    // 進行中的光點閃爍：每 0.6 秒換一段（主圖層一秒改不到兩次）；沒有會閃的就不切（切一次所有光點的樣式都要重算）
+    if (!this.calm?.matches && this.hasBlink) {
       const step = Math.floor(now / 600) % 2;
       if (step !== this.blinkStep) {
         this.blinkStep = step;
@@ -4015,10 +4040,6 @@ export class Radar {
     } else if (this.blinkStep !== -1) {
       this.blinkStep = -1;
       this.svg.classList.remove('blink-dim', 'blink-on');
-    }
-    if (this.flashDirty) {
-      this.flashDirty = false;
-      this.flashTargets = Array.from(this.svg.querySelectorAll<SVGGElement>('[data-hit]'), (g) => ({ g, at: Number(g.dataset.hit) }));
     }
     // 全螢幕鋪滿時沒有掃描線：掃到時亮一下也不用（汪星的狗在樹下也不亮）
     if (this.fill) {
@@ -4080,7 +4101,7 @@ export class Radar {
    */
   private flash(g: SVGGElement): void {
     const calm = !!this.calm?.matches;
-    const fx = this.flashOf.get(g);
+    const fx = this.flashTwin(g);
     for (const part of calm ? FLASH_PARTS_CALM : FLASH_PARTS) {
       const target = fx?.querySelector<SVGElement>(part.sel);
       if (target) target.animate([part.from, part.to], { duration: part.ms, easing: 'linear' });
@@ -4232,6 +4253,7 @@ export class Radar {
     this.fxOf = new WeakMap();
     this.flashSquare.replaceChildren();
     this.flashOf = new WeakMap();
+    this.flashPos = new WeakMap();
     this.lit = [];
     this.drawStreets();
     this.drawPark();
@@ -4314,7 +4336,7 @@ export class Radar {
       for (const it of [...g.filter((x) => x !== lead), lead]) {
         const p = pos.get(it.id)!;
         const node = el('g', {
-          class: `blip phase-${it.phase} kind-${it.kind}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${p.out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
+          class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${p.out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
           transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`,
           tabindex: 0,
           role: 'button',
@@ -4366,8 +4388,8 @@ export class Radar {
         }
         node.appendChild(body);
         this.addFlash(node, p.angle, p.r, (p.out ? 5 : 7) * bs * big);
-        // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組
-        this.flashOf.get(node)?.appendChild(this.fxSpan('ping', 22 * bs));
+        // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組；店家營業中不擴散（v1.871，幾百家店一起一直播動畫會卡）
+        if (it.phase === 'active' && !it.store) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
         const lbl = it === lead ? labelLines.get(it.id) : undefined;
         // 還有多久開始：寫在光點正下方，不跟著變淡；有名稱標籤時不寫，免得疊在一起
         if (it === lead && it.badge && !lbl) {

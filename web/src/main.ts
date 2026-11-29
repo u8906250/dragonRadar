@@ -3489,6 +3489,7 @@ function render(): void {
     drawn.map((it) => ({
       id: it.ev.id,
       kind: blipKind(it.ev),
+      store: it.ev.kind === 'store',
       spot: !!it.spot,
       office: !!it.spot && isOffice(it.ev),
       approx: !!it.ev.approxArea,
