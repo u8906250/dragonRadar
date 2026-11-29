@@ -27,6 +27,8 @@ export interface CardDef {
   got: string;
   /** 照片的出處、授權（寫在卡片介紹下面的小字） */
   credit?: string;
+  /** 卡冊裡卡片下面的按鈕（拿到、還沒拿到都有）：按了收起卡冊，openAlbum 的 onAction 收到卡片 id */
+  action?: { label: string; title: string };
 }
 
 const BASE = import.meta.env.BASE_URL;
@@ -62,13 +64,15 @@ export const CARD_DEFS: CardDef[] = [
     img: `${BASE}cards/mayor.webp`,
     // 使用者給的個性特質的精華；卡片固定大小，字多照片就被擠小（v1.508 使用者說照片被擠壓），所以只留兩行左右
     about: '你的市長沈伯洋。中二熱血的動漫迷、跨領域學霸，相信「最短的捷徑是繞遠路」。',
-    hints: ['洋流總部看完政策'],
+    hints: ['看完政策'],
     series: '洋流總部',
     found: () => '看完洋流總部的政策',
     serial: (c) => `第 ${c.serial} 位看完的人`,
     got: '你的市長沈伯洋！',
     // 照片從官網政策專區（公務員政策的代表圖）裁出來，政策專區圖文採用 CC BY 4.0，要標出處、授權、有修改
     credit: '照片：沈伯洋競選官網政策專區・CC BY 4.0・經裁切',
+    // v1.867 使用者說洋流總部的星星拿掉，原本點總部出現的政策改放在這張卡：按「看政策」播洋流號和政策（看完、點完政策按鈕照樣領卡）
+    action: { label: '看政策', title: '播放洋流總部的政策：洋流號繞台北、各項政策' },
   },
 ];
 
@@ -369,20 +373,27 @@ export function openPick(fresh = true, onClose?: () => void): void {
 
 /**
  * 卡冊：拿到的卡、還沒拿到的（背面加問號和一點點提示）。打開時再跟伺服器對一次（syncMine）；
- * 換裝置（引繼碼）在選單的「說明」裡（openHelp）
+ * 換裝置（引繼碼）在選單的「說明」裡（openHelp）。卡片有 action 的在下面放按鈕，按了收起卡冊、呼叫 onAction（卡片 id）
  */
-export function openAlbum(): void {
+export function openAlbum(onAction?: (id: string) => void): void {
   const list = (): string => {
     const mine = myCards();
     const got = CARD_DEFS.filter((d) => mine.some((c) => c.card === d.id)).length;
     const slots = CARD_DEFS.map((d) => {
       const c = mine.find((x) => x.card === d.id);
-      return `<div class="tc-slot${c ? '' : ' missing'}"><div class="tc-card">${c ? frontHtml(d, c) : backHtml(d, true)}</div></div>`;
+      const act = d.action && onAction ? `<button type="button" class="chip tc-action" data-action="${esc(d.id)}" title="${esc(d.action.title)}">${esc(d.action.label)}</button>` : '';
+      return `<div class="tc-slot${c ? '' : ' missing'}"><div class="tc-card">${c ? frontHtml(d, c) : backHtml(d, true)}</div>${act}</div>`;
     });
     return `<div class="tc-head"><h2>卡冊</h2><span class="tc-count">已收集 ${got} / ${CARD_DEFS.length}</span><button type="button" class="chip" data-close>關閉</button></div>
       <div class="tc-list">${slots.join('')}</div>`;
   };
   const el = overlay('tc-album', `<div class="tc-box"><div class="tc-main">${list()}</div></div>`);
+  el.addEventListener('click', (e) => {
+    const id = (e.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
+    if (!id) return;
+    el.querySelector<HTMLElement>('[data-close]')?.click();
+    onAction?.(id);
+  });
   syncMine(el, () => {
     const main = el.querySelector('.tc-main');
     if (main) main.innerHTML = list();

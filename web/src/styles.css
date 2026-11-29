@@ -2734,6 +2734,8 @@ body.letters-open { overflow: hidden; }
 .tc-list { display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .tc-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .tc-slot.missing .tc-face { filter: saturate(0.6); }
+/* 卡片下面的按鈕（v1.867「你的市長」的「看政策」） */
+.tc-slot .tc-action { font-weight: 700; }
 /* 道具欄（選單裡的「道具」，openItems）：像背包一格一格排（一排三格，多了往下排），跟卡片（金邊、米色底）分開：深色的格子、右下角有幾個、下面名字 */
 .tc-head [data-close] { margin-left: auto; }
 .tc-bag .tc-main, .tc-wishes .tc-main { align-self: stretch; display: flex; flex-direction: column; gap: 14px; }

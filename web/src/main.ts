@@ -261,6 +261,11 @@ const categoryOf = (it: Item): Category => (it.ev.kind === 'job' ? 'job' : it.sp
  * 市民之夜的直播派對（2026-11-27 只限今晚，使用者說的）：晚上 10 點前打開網頁直接進活動雷達的全螢幕、播點洋流總部的效果（startNightStars）。
  * 網址指定了雷達（?module=）的照網址；10 點後回到平常（上次選的雷達、全螢幕照自己的設定）
  */
+/**
+ * 洋流總部的星星（v1.867 使用者說拿掉）：雷達上不畫，政策改從卡冊「你的市長」的「看政策」打開（playPolicies）；
+ * 地標資料留著（市民之夜的總部位置也用），改成 true 星星就回來
+ */
+const HQ_STAR = false;
 const NIGHT_END_MS = Date.parse('2026-11-27T22:00:00+08:00');
 const nightToday = (): boolean => Date.now() < NIGHT_END_MS;
 
@@ -3591,7 +3596,7 @@ function render(): void {
   radar.setFound(found ? { id: `${found.lat},${found.lng}`, bearing: bearingDeg(origin, found), distanceKm: haversineKm(origin, found), label: found.name } : null);
   syncFindBtn();
   radar.setLandmarks(
-    (mod.current ? LANDMARKS : []).map((lm) => ({ id: lm.id, label: lm.name, bearing: bearingDeg(origin, lm), distanceKm: haversineKm(origin, lm), selected: lm.id === selectedLandmark })),
+    (mod.current && HQ_STAR ? LANDMARKS : []).map((lm) => ({ id: lm.id, label: lm.name, bearing: bearingDeg(origin, lm), distanceKm: haversineKm(origin, lm), selected: lm.id === selectedLandmark })),
   );
   radar.setNightStars(nightRadar());
   radar.setNight(nightAt !== null && youOn === 'earth' && mod.current);
@@ -6089,6 +6094,15 @@ function selectLandmark(id: string | null): void {
  * 改成市民之夜的直播派對星星（startNightStars）。程式、資料都留著，改成 true 就回來
  */
 const HQ_POLICIES = false;
+/** 卡冊「你的市長」的「看政策」：在活動雷達播洋流號和政策（汪星、太空上不播；別的雷達先切回活動雷達） */
+function playPolicies(): void {
+  if (youOn !== 'earth') {
+    showBanner(bannerEl, '回到地球才看得到洋流總部的政策', 3000);
+    return;
+  }
+  if (!mod.current) switchModule('current');
+  startHqVoyage();
+}
 /**
  * 市民之夜的直播派對（2026-11-27 只限今晚，使用者說的）：點洋流總部，總部的星星轉走、雷達拉到看得到整個台北市，
  * 橘色小星星從總部飛散到每個直播派對地點（店家觀看點、議員服務處；選前之夜直播派對地圖的公開資料，伺服器每 30 分鐘讀一次）。
@@ -10461,7 +10475,9 @@ function wireControls(): void {
   });
   $('#admin-link').hidden = !lsGet(LS_ADMIN_TOKEN);
   // 卡冊（尋找小法）：在選單裡（主題、通知旁邊），一開始就在，讓人知道可以去收集
-  $('#cards-btn').addEventListener('click', () => openAlbum());
+  $('#cards-btn').addEventListener('click', () => openAlbum((id) => {
+    if (id === 'mayor') playPolicies();
+  }));
   // 道具欄：跟卡冊分開，也在選單裡（之後會有更多道具）
   $('#items-btn').addEventListener('click', () => openItems());
   // 願望（v1.636 從道具欄獨立出來）：許願、我的願望
