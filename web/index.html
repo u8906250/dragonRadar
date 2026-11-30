@@ -268,6 +268,13 @@
             <p id="feedback-move-why" class="muted small"></p>
             <button type="button" class="btn primary" id="feedback-move-btn">在雷達上移動位置</button>
           </div>
+          <!-- 管理者直接改（2026-11-30 使用者說回報問題管理者可以改地點、時間、店名、類型等）：標題／店名、時間；不是活動、重複的直接下架 -->
+          <p id="feedback-admin-why" class="muted small" hidden></p>
+          <label id="feedback-title-row" class="feedback-stop" hidden><span id="feedback-title-label">正確的標題</span><input id="feedback-title" type="text" maxlength="40" enterkeyhint="done" /></label>
+          <div id="feedback-time-row" class="feedback-time" hidden>
+            <label class="feedback-stop">開始<input id="feedback-start" type="datetime-local" /></label>
+            <label class="feedback-stop">結束（沒寫可以空著）<input id="feedback-end" type="datetime-local" /></label>
+          </div>
           <!-- 店家營業時間錯誤：自己回報的那家或管理者，說明欄寫新的營業時間直接改（v1.881） -->
           <p id="feedback-hours-why" class="muted small" hidden></p>
           <textarea id="feedback-note" rows="3" maxlength="200" placeholder="補充說明（選填），例如：實際在 2 號出口、15:00 才開始" aria-label="補充說明"></textarea>

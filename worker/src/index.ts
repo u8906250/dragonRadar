@@ -1,7 +1,7 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, setManualTitle, setStoreHours, setStoreType, setTopic, storePost, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -16,7 +16,7 @@ import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfe
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
-import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from './feedback';
+import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
@@ -709,8 +709,28 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'POST' && titleMatch) {
     const body = await readJson<{ title?: string }>(req);
     const title = (body.title ?? '').replace(/\s+/g, ' ').trim();
-    if (!title || [...title].length > 30) throw new HttpError(400, 'title must be 1-30 chars');
+    if (!title || [...title].length > 40) throw new HttpError(400, '標題要 1 到 40 個字');
     return jsonResponse({ changed: await setManualTitle(env, Number(titleMatch[1]), title, now) });
+  }
+
+  // 管理者在回報問題直接改時間（2026-11-30 使用者說回報問題管理者可以改地點、時間、店名、類型等）：
+  // { start, end? }（unix 秒，沒有 end 是沒寫結束）；車掃的站（時間表要重排）、店家（營業時間）不走這裡
+  const timeMatch = /^\/api\/admin\/events\/(\d+)\/time$/.exec(path);
+  if (req.method === 'POST' && timeMatch) {
+    const id = Number(timeMatch[1]);
+    const ev = await env.DB.prepare('SELECT e.kind, (SELECT 1 FROM routes r WHERE r.post_id = e.post_id LIMIT 1) AS route FROM events e WHERE e.id = ?').bind(id).first<{ kind: string; route: number | null }>();
+    if (!ev) throw new HttpError(404, '找不到這一則');
+    if (ev.route) throw new HttpError(400, '車掃的站請到管理頁改時間');
+    if (ev.kind === 'store') throw new HttpError(400, '店家請改營業時間');
+    const body = await readJson<{ start?: unknown; end?: unknown }>(req);
+    const t = newTimes(body.start, body.end, now, OPEN_END_SEC);
+    return jsonResponse({ changed: await setEventTime(env, id, t.start, t.end, now) });
+  }
+  // 管理者在回報問題直接下架（不是活動、重複）：{ scope?: 'event' | 'post' }，回傳下架幾筆
+  const downMatch = /^\/api\/admin\/events\/(\d+)\/takedown$/.exec(path);
+  if (req.method === 'POST' && downMatch) {
+    const body = await readJson<{ scope?: unknown }>(req);
+    return jsonResponse({ removed: await takeDown(env, Number(downMatch[1]), body.scope === 'post' ? 'post' : 'event', 'feedback', now) });
   }
 
   // 管理者改活動的主題（「講座」「市集」，雷達、地圖的小圖示照這個；同一則貼文、同一個地點還沒結束的一起改）：{ topic }

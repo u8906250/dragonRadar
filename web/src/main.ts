@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -5874,6 +5874,10 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   feedbackEventId = ev.id;
   feedbackEv = ev;
   feedbackForm.reset();
+  // 管理者直接改的欄位先帶現在的
+  $<HTMLInputElement>('#feedback-title').value = titleOf(ev);
+  $<HTMLInputElement>('#feedback-start').value = timeInput(ev.startAt);
+  $<HTMLInputElement>('#feedback-end').value = ev.endOpen ? '' : timeInput(ev.endAt);
   const r = fromRoute ?? routeOf(ev);
   const route = r && isReported(r) ? r : null;
   feedbackStops = route ? route.stops : null;
@@ -6051,6 +6055,27 @@ async function findFeedbackPlace(): Promise<void> {
   feedbackPinState();
 }
 
+/**
+ * 管理者在回報問題直接改（2026-11-30 使用者說回報問題管理者可以改地點、時間、店名、類型等）：選的問題是哪一種可以直接改。
+ * 地點、店家的類型和營業時間照原本的直接改（回報的人也可以）；這裡是標題／店名、時間、活動類型、下架（不是活動、重複）。
+ * 車掃的站（時間表、路線要一起改）到管理頁改；固定據點、國外時區的時間也是
+ */
+function adminDirect(kind: string): 'title' | 'time' | 'topic' | 'down' | null {
+  const ev = feedbackEv;
+  if (!ev || !lsGet(LS_ADMIN_TOKEN) || routeOf(ev)) return null;
+  if (kind === 'content') return 'title';
+  if (kind === 'time' && ev.kind !== 'store' && !ev.spot && (!ev.tz || ev.tz === 'Asia/Taipei')) return 'time';
+  if (kind === 'topic' && ev.kind === 'activity') return 'topic';
+  if (kind === 'not_event' || kind === 'duplicate') return 'down';
+  return null;
+}
+/** 時間欄位（台灣時間「2026-11-30T14:00」）和 unix 秒互換 */
+const timeInput = (t: number): string => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 16);
+const unixOfInput = (v: string): number | null => {
+  const ms = v ? Date.parse(`${v.slice(0, 16)}:00+08:00`) : NaN;
+  return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
+};
+
 /** 選了「地點錯誤」才顯示查地點、在雷達上標；換站時標過的清掉 */
 function syncFeedbackPin(): void {
   const kind = (feedbackForm.elements.namedItem('kind') as RadioNodeList).value;
@@ -6063,6 +6088,24 @@ function syncFeedbackPin(): void {
   const why = $('#feedback-topic-why');
   why.hidden = !directType;
   if (directType) why.textContent = myReportIds.has(feedbackEv!.post.id) ? '這家店是你回報的，選了按「改類型」直接改，不用等管理者確認。' : '你是管理者，選了按「改類型」直接改。';
+  // 管理者：標題／店名、時間、活動類型、下架直接改（不用送回報再到管理頁處理）
+  const fix = adminDirect(kind);
+  const store = feedbackEv?.kind === 'store';
+  const adminWhy = $('#feedback-admin-why');
+  adminWhy.hidden = !fix;
+  adminWhy.textContent =
+    fix === 'title'
+      ? `你是管理者，改好按「改${store ? '店名' : '標題'}」直接改。`
+      : fix === 'time'
+        ? '你是管理者，改好按「改時間」直接改（台灣時間）。'
+        : fix === 'topic'
+          ? '你是管理者，選了按「改類型」直接改。'
+          : fix === 'down'
+            ? '你是管理者，按「從雷達下架」直接拿掉這一則（固定據點連同同一個地點的每天時段）。'
+            : '';
+  $('#feedback-title-row').hidden = fix !== 'title';
+  $('#feedback-title-label').textContent = store ? '正確的店名' : '正確的標題';
+  $('#feedback-time-row').hidden = fix !== 'time';
   // 店家的營業時間錯誤也一樣（v1.881 使用者說回報的人自己也可以直接改營業時間）：說明欄寫新的營業時間，按「改營業時間」直接改
   const directHours = kind === 'time' && feedbackEv?.kind === 'store' && canMoveDirect(feedbackEv);
   const hoursWhy = $('#feedback-hours-why');
@@ -6071,10 +6114,10 @@ function syncFeedbackPin(): void {
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
   feedbackNote.maxLength = kind === 'time' ? 500 : 200;
   feedbackNote.placeholder = directHours ? '新的營業時間，例如：週二至週日 11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）' : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
-  feedbackSubmit.textContent = directType ? '改類型' : directHours ? '改營業時間' : '送出';
-  feedbackNote.hidden = direct || directType;
+  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? '改營業時間' : fix === 'title' ? `改${store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
+  feedbackNote.hidden = direct || directType || !!fix;
   feedbackSubmit.hidden = direct;
-  $('#feedback-foot').hidden = direct || directType || directHours;
+  $('#feedback-foot').hidden = direct || directType || directHours || !!fix;
   const box = $('#feedback-pin');
   box.hidden = kind !== 'location' || !feedbackEv || direct;
   if (box.hidden || !feedbackEv) return;
@@ -6153,6 +6196,57 @@ async function submitFeedback(): Promise<void> {
     feedbackSheet.hidden = true;
     feedbackEventId = null;
     showBanner(bannerEl, r.data.changed > 0 ? `類型改成「${label}」了` : '這家店已經不在雷達上了', 3000);
+    await refresh();
+    return;
+  }
+  // 管理者直接改：標題／店名、時間、活動類型、下架
+  const fix = adminDirect(kind);
+  const token = lsGet(LS_ADMIN_TOKEN);
+  if (fix && token && feedbackEv) {
+    const id = feedbackEventId;
+    let r: { ok: true; data: { changed?: number; removed?: number } } | { ok: false; message: string };
+    let done: string;
+    if (fix === 'title') {
+      const title = $<HTMLInputElement>('#feedback-title').value.replace(/\s+/g, ' ').trim();
+      if (!title) {
+        showBanner(bannerEl, '請寫正確的名稱', 3000);
+        $<HTMLInputElement>('#feedback-title').focus();
+        return;
+      }
+      feedbackSubmit.disabled = true;
+      r = await fixEventTitle(id, title, token);
+      done = `改成「${title}」了`;
+    } else if (fix === 'time') {
+      const start = unixOfInput($<HTMLInputElement>('#feedback-start').value);
+      const end = unixOfInput($<HTMLInputElement>('#feedback-end').value);
+      if (start === null) {
+        showBanner(bannerEl, '請填開始時間', 3000);
+        return;
+      }
+      feedbackSubmit.disabled = true;
+      r = await fixEventTime(id, start, end, token);
+      done = '時間改好了';
+    } else if (fix === 'topic') {
+      const label = feedbackForm.querySelector<HTMLInputElement>('input[name="topic"]:checked')?.dataset.label ?? topic;
+      feedbackSubmit.disabled = true;
+      r = await fixEventTopic(id, topic, token);
+      done = `類型改成「${label}」了`;
+    } else {
+      if (!window.confirm(`把「${titleOf(feedbackEv)}」從雷達下架？其他人也看不到了。`)) return;
+      feedbackSubmit.disabled = true;
+      r = await takeDownEvent(id, token);
+      done = '從雷達下架了';
+    }
+    feedbackSubmit.disabled = false;
+    if (!r.ok) {
+      showBanner(bannerEl, r.message, 4000);
+      return;
+    }
+    feedbackSheet.hidden = true;
+    feedbackEventId = null;
+    const n = fix === 'down' ? r.data.removed : r.data.changed;
+    if (fix === 'down' && n) select(null);
+    showBanner(bannerEl, n ? done : '這則已經不在雷達上了', 3000);
     await refresh();
     return;
   }

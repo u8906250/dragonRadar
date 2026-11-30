@@ -317,6 +317,13 @@ export interface ShopForm {
 export const addFoodShop = (body: ShopForm, adminToken?: string): Promise<Result<{ ok: true; eventId: number; postId: string; title: string; hours: string | null; approxArea: string | null }>> =>
   directFix('/api/food/shops', body, adminToken);
 
+/** 管理者在回報問題直接改（2026-11-30）：標題／店名、活動類型（名稱）、時間（unix 秒，end null 是沒寫結束）、下架 */
+export const fixEventTitle = (id: number, title: string, adminToken: string): Promise<Result<{ changed: number }>> => directFix(`/api/admin/events/${id}/title`, { title }, adminToken);
+export const fixEventTopic = (id: number, topic: string, adminToken: string): Promise<Result<{ changed: number }>> => directFix(`/api/admin/events/${id}/topic`, { topic }, adminToken);
+export const fixEventTime = (id: number, start: number, end: number | null, adminToken: string): Promise<Result<{ changed: number }>> =>
+  directFix(`/api/admin/events/${id}/time`, { start, end }, adminToken);
+export const takeDownEvent = (id: number, adminToken: string): Promise<Result<{ removed: number }>> => directFix(`/api/admin/events/${id}/takedown`, { scope: 'event' }, adminToken);
+
 export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
   directFix(`/api/events/${id}/store-type`, { type }, adminToken);
 

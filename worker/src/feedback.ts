@@ -490,7 +490,7 @@ export async function applyFeedback(
     )?.id ?? null;
   if (b.action === 'title') {
     const title = cleanNote(b.title);
-    if (!title || [...title].length > 30) throw new PushError(400, '標題要 1 到 30 個字');
+    if (!title || [...title].length > 40) throw new PushError(400, '標題要 1 到 40 個字');
     const target = await liveId();
     if (target === null) throw new PushError(400, '這則已經不在雷達上了');
     changed = await setManualTitle(env, target, title, now);
