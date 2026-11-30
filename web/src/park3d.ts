@@ -825,8 +825,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   orionLabel.renderOrder = -8;
   orion.add(orionLabel);
   /** 星等 → 畫多大（CSS 像素，中間亮的那一點約三成）、多亮（暗的星在城市裡淡一點） */
-  const starPx = (mag: number): number => Math.max(6, 17.5 - 3 * mag);
-  const starAlpha = (mag: number): number => Math.max(0.5, Math.min(1, 1.15 - 0.17 * mag));
+  // 2026-11-30 使用者說獵戶座太亮：小一點、淡一點（原本 17.5 − 3 × 星等、1.15 − 0.17 × 星等）
+  const starPx = (mag: number): number => Math.max(4, 12 - 2 * mag);
+  const starAlpha = (mag: number): number => Math.max(0.3, Math.min(0.7, 0.8 - 0.15 * mag));
   /** 天上的東西的高度：0～8 度慢慢變亮（地平線附近被光害、霧擋掉） */
   const rise = (alt: number): number => Math.max(0, Math.min(1, alt / 8));
   /** 天球的北極（世界座標：x 往東、y 往上、-z 往北），月亮的北邊朝這裡 */
@@ -2790,9 +2791,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     for (const st of orionStars) {
       const d = starEnu(at, st.s.ra, st.s.dec, O[0], O[1]);
       st.p.position.copy(toWorld(d)).multiplyScalar(STAR_D);
-      const a = dark * rise(altOf(d)) * (st.s === ORION_NEBULA ? 0.32 : starAlpha(st.s.mag));
+      const a = dark * rise(altOf(d)) * (st.s === ORION_NEBULA ? 0.2 : starAlpha(st.s.mag));
       st.mat.opacity = a;
-      st.mat.size = (st.s === ORION_NEBULA ? 16 : starPx(st.s.mag)) * px;
+      st.mat.size = (st.s === ORION_NEBULA ? 12 : starPx(st.s.mag)) * px;
       st.p.visible = a > 0.01;
     }
     const lp = orionLines.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -2805,10 +2806,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 腰帶中間那顆（參宿二）的高度：線、字照它淡出
     const belt = starEnu(at, ORION_STARS[5].ra, ORION_STARS[5].dec, O[0], O[1]);
     const up = dark * rise(altOf(belt) - 4);
-    orionLines.material.opacity = 0.26 * up;
+    orionLines.material.opacity = 0.14 * up;
     orionLines.visible = up > 0.01;
     orionLabel.position.copy(toWorld(starEnu(at, ORION_LABEL.ra, ORION_LABEL.dec, O[0], O[1]))).multiplyScalar(STAR_D);
-    orionLabel.material.opacity = 0.7 * up;
+    orionLabel.material.opacity = 0.45 * up;
     orionLabel.visible = up > 0.01;
     root.dataset.orion = `${altOf(belt).toFixed(1)},${azOf(belt).toFixed(1)}`;
     root.dataset.sky = `${sAlt.toFixed(1)},${azOf(sd).toFixed(1)};${mAlt.toFixed(1)},${azOf(md).toFixed(1)},${lit.toFixed(2)};${look.night.toFixed(2)}`;

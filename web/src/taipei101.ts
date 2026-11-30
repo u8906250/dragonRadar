@@ -351,11 +351,11 @@ export function buildTaipei101(): Taipei101 {
     update(night, horizon) {
       setDay(taipeiDay());
       haze.color.value.copy(horizon);
-      // 白天蒙多一點（遠的樓看起來淡淡的），晚上燈光蒙得少
-      haze.amt.value = 0.42 - 0.3 * night;
+      // 白天蒙多一點（遠的樓看起來淡淡的），晚上燈光蒙得少（2026-11-30 使用者說太亮：燈 1.1 → 0.7、晚上多蒙一點）
+      haze.amt.value = 0.42 - 0.22 * night;
       haze.low.value = 0.75 - 0.25 * night;
-      for (const m of lit) m.emissiveIntensity = 1.1 * night;
-      tip.material.opacity = night;
+      for (const m of lit) m.emissiveIntensity = 0.7 * night;
+      tip.material.opacity = 0.7 * night;
       tip.visible = night > 0.02;
     },
   };
