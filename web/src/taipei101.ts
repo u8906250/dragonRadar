@@ -7,8 +7,8 @@
  * OSM 的主體是直直一根：八節（每節 8 層樓、往外斜 7 度，公開資料）是照這個畫的，一層樓當 4.2 公尺，八節在 117.2～386 公尺，
  * 每節上面照 386 公尺的平台約 50 公尺寬、底下照 7 度算約 41.7 公尺；底座從地面 54 公尺往上收到第一節的底（估的）。
  * 白天是藍綠色玻璃；晚上照使用者的照片：八節冰藍白色（每節上緣一圈白邊、一層層樓板的線、零星亮著的窗），
- * 轉角缺角紅色（每節底下最紅，看得到的那個轉角是一條紅線、兩邊的轉角只看得到底下的紅點），平台白色、轉角紅，
- * 頂部紅色方塊每面兩排白色橫條，上面一節白色，尖塔白色、最頂端暖黃色的燈。
+ * 轉角缺角一條線（每節底下最濃，看得到的那個轉角是一條線、兩邊的轉角只看得到底下的點），平台白色、轉角那頭有顏色，
+ * 頂部方塊每面兩排白色橫條，上面一節白色，尖塔白色、最頂端暖黃色的燈。照片上是紅色（週一），線、平台兩頭、頂部方塊照星期幾換顏色（DAY_COLORS）。
  * 離國館八百多公尺：不用場景的霧（700 公尺外就整片白了），自己照天邊的顏色淡淡蒙一層（越低越濃，底下融進地平線），晚上燈光蒙得少
  */
 import * as THREE from 'three';
@@ -124,6 +124,8 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   t.anisotropy = 4;
   return t;
 }
+/** 台北現在星期幾（0 是週日） */
+const taipeiDay = (): number => new Date(Date.now() + 8 * 3600_000).getUTCDay();
 /** 固定的亂數（亮著的窗每次都一樣） */
 const rand = (n: number): number => {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
@@ -167,8 +169,19 @@ const segNight = (): THREE.CanvasTexture =>
       g.fill();
     }
   });
-/** 晚上的轉角缺角（照片）：兩邊跟正面一樣冰藍，中間一條細細的粉紅線、每一節底下比較紅，上緣白邊 */
-const cornerNight = (): THREE.CanvasTexture =>
+/**
+ * 每天的顏色（2026-11-30 使用者說照星期幾換顏色）：101 一週七天照彩虹的七個顏色，週一紅、週二橙、週三黃、週四綠、週五藍、週六靛、週日紫
+ * （照台北時間的星期幾；陣列照 getUTCDay，0 是週日）。照片上紅色的地方（轉角的線、平台兩頭、頂部方塊）都換成當天的顏色，這是我判斷的，
+ * 冰藍白的八節、頂部的白色橫條不換
+ */
+const DAY_COLORS = ['#a64dff', '#ff2236', '#ff8a1f', '#ffd21f', '#2fe05a', '#2f7dff', '#4b3cff'];
+/** 兩個顏色照比例混（t = 0 是 a） */
+const mix = (a: string, b: string, t: number): string => {
+  const n = (h: string, i: number): number => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return `rgb(${[0, 1, 2].map((i) => Math.round(n(a, i) + (n(b, i) - n(a, i)) * t)).join(',')})`;
+};
+/** 晚上的轉角缺角（照片）：兩邊跟正面一樣冰藍，中間一條當天顏色的線（上面淡、每一節底下最濃），上緣白邊 */
+const cornerNight = (color: string): THREE.CanvasTexture =>
   canvasTex(64, 256, (g) => {
     const grd = g.createLinearGradient(0, 0, 0, 256);
     grd.addColorStop(0, '#d8fbff');
@@ -176,13 +189,13 @@ const cornerNight = (): THREE.CanvasTexture =>
     grd.addColorStop(1, '#5fb6c8');
     g.fillStyle = grd;
     g.fillRect(0, 0, 64, 256);
-    const red = g.createLinearGradient(0, 0, 0, 256);
-    red.addColorStop(0, '#ff9aa8');
-    red.addColorStop(0.55, '#ff7487');
-    red.addColorStop(1, '#ff2f48');
-    g.fillStyle = red;
+    const line = g.createLinearGradient(0, 0, 0, 256);
+    line.addColorStop(0, mix(color, '#ffffff', 0.45));
+    line.addColorStop(0.55, mix(color, '#ffffff', 0.3));
+    line.addColorStop(1, mix(color, '#ffffff', 0.08));
+    g.fillStyle = line;
     g.fillRect(22, 0, 20, 256);
-    g.fillStyle = '#ff1c38';
+    g.fillStyle = color;
     g.fillRect(19, 176, 26, 80);
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, 64, 6);
@@ -195,27 +208,27 @@ const baseNight = (): THREE.CanvasTexture =>
     g.fillStyle = 'rgba(10,30,40,0.5)';
     for (let i = 0; i < 26; i++) g.fillRect(0, Math.round((i * 256) / 26), 64, 2);
   });
-/** 晚上的平台：白色，兩頭（轉角那邊）紅色 */
-const deckNight = (): THREE.CanvasTexture =>
+/** 晚上的平台：白色，兩頭（轉角那邊）當天的顏色 */
+const deckNight = (color: string): THREE.CanvasTexture =>
   canvasTex(128, 16, (g) => {
     g.fillStyle = '#f2fbff';
     g.fillRect(0, 0, 128, 16);
-    g.fillStyle = '#ff3a52';
+    g.fillStyle = mix(color, '#ffffff', 0.12);
     g.fillRect(0, 0, 12, 16);
     g.fillRect(116, 0, 12, 16);
   });
-/** 晚上的頂部：紅色方塊，每面中間偏上兩排白色橫條（左右各一組） */
-const crownNight = (): THREE.CanvasTexture =>
+/** 晚上的頂部：當天顏色的方塊，每面中間偏上兩排白色橫條（左右各一組） */
+const crownNight = (color: string): THREE.CanvasTexture =>
   canvasTex(128, 256, (g) => {
-    g.fillStyle = '#ff2236';
+    g.fillStyle = color;
     g.fillRect(0, 0, 128, 256);
-    g.fillStyle = '#ffe9ec';
+    g.fillStyle = mix(color, '#ffffff', 0.9);
     for (let i = 0; i < 8; i++) {
       const y = 46 + i * 18;
       g.fillRect(14, y, 44, 7);
       g.fillRect(70, y, 44, 7);
     }
-    g.fillStyle = '#ff6a7a';
+    g.fillStyle = mix(color, '#ffffff', 0.3);
     g.fillRect(0, 0, 128, 10);
   });
 const flat = (color: string): THREE.CanvasTexture => canvasTex(4, 4, (g) => {
@@ -278,7 +291,7 @@ export function buildTaipei101(): Taipei101 {
   const day8 = glassDay(SEG_FLOORS, true);
   const dayCorner = glassDay(SEG_FLOORS, false);
   const segMat = glass(day8, segNight(), THREE.DoubleSide);
-  const cornerMat = glass(dayCorner, cornerNight(), THREE.DoubleSide);
+  const cornerMat = glass(dayCorner, flat('#000000'), THREE.DoubleSide);
   const lidMat = glass(flat('#7d9896'), flat('#cdeff4'));
   // 底座：地面往上收到第一節的底，26 層樓
   const base = frustum(notched(), 0, BASE_TOP, HALF_GROUND, HALF_SEG_BOTTOM);
@@ -295,13 +308,15 @@ export function buildTaipei101(): Taipei101 {
   }
   // 平台
   const deck = frustum(notched(), DECK[0], DECK[1], DECK[2], DECK[2]);
-  const deckMat = glass(flat('#9fb3b1'), deckNight(), THREE.DoubleSide);
+  const deckMat = glass(flat('#9fb3b1'), flat('#000000'), THREE.DoubleSide);
   add(deck.face, deckMat);
-  add(deck.corner, glass(flat('#9fb3b1'), flat('#ff3a52'), THREE.DoubleSide));
+  const deckCornerMat = glass(flat('#9fb3b1'), flat('#000000'), THREE.DoubleSide);
+  add(deck.corner, deckCornerMat);
   add(deck.lid, lidMat);
   // 頂部（晚上紅色）、上面那節（白色）
   const crown = frustum(square(), CROWN[0], CROWN[1], CROWN[2], CROWN[2]);
-  add(crown.face, glass(glassDay(12, false), crownNight(), THREE.DoubleSide));
+  const crownMat = glass(glassDay(12, false), flat('#000000'), THREE.DoubleSide);
+  add(crown.face, crownMat);
   add(crown.lid, lidMat);
   const cap = frustum(octagon(), CAP[0], CAP[1], CAP[2], CAP[2] * 0.82);
   const whiteMat = glass(flat('#a9b6b5'), flat('#f4fbff'), THREE.DoubleSide);
@@ -319,9 +334,22 @@ export function buildTaipei101(): Taipei101 {
   group.add(tip);
   group.updateMatrixWorld(true);
 
+  /** 換成那一天的燈（每天的貼圖畫過就留著） */
+  const dayTex = new Map<number, THREE.Texture[]>();
+  let shownDay = -1;
+  const setDay = (d: number): void => {
+    if (d === shownDay) return;
+    shownDay = d;
+    let t = dayTex.get(d);
+    if (!t) dayTex.set(d, (t = [cornerNight(DAY_COLORS[d]), deckNight(DAY_COLORS[d]), flat(mix(DAY_COLORS[d], '#ffffff', 0.12)), crownNight(DAY_COLORS[d])]));
+    [cornerMat.emissiveMap, deckMat.emissiveMap, deckCornerMat.emissiveMap, crownMat.emissiveMap] = t;
+  };
+  setDay(taipeiDay());
+
   return {
     group,
     update(night, horizon) {
+      setDay(taipeiDay());
       haze.color.value.copy(horizon);
       // 白天蒙多一點（遠的樓看起來淡淡的），晚上燈光蒙得少
       haze.amt.value = 0.42 - 0.3 * night;
