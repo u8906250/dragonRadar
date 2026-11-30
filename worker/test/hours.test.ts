@@ -98,3 +98,25 @@ describe('營業時間寫成好讀的說明（formatHours）', () => {
     expect(parseHours(want)).toEqual(open);
   });
 });
+
+describe('Google 地圖中文版寫上午、下午的營業時間（2026-11-30）', () => {
+  const gmaps = '星期日\n\n休息\n\n星期一\n\n休息\n\n' + ['二', '三', '四', '五', '六'].map((d) => `星期${d}\n\n上午11:30 – 下午2:30\n下午5:30 – 晚上8:30\n\n`).join('');
+  it('讀成 24 小時制，星期幾不會對錯', () => {
+    expect(joinDayLines(gmaps)).toBe('週二至週六 11:30–14:30、17:30–20:30，週一、週日公休');
+    const open = parseHours(gmaps)!;
+    expect(open).toHaveLength(10);
+    expect(open.filter((s) => s[0] === 7 || s[0] === 1)).toEqual([]);
+    expect(open).toContainEqual([2, 690, 870]);
+    expect(open).toContainEqual([6, 1050, 1230]);
+    expect(formatHours(open)).toBe('週二至週六 11:30–14:30、17:30–20:30，週一、週日公休');
+  });
+  it('連在一起、中午、開到半夜也可以', () => {
+    expect(joinDayLines(gmaps.replace(/\s+/g, ''))).toBe('週二至週六 11:30–14:30、17:30–20:30，週一、週日公休');
+    const late = '星期五 中午12:00 – 晚上11:00 星期六 下午6:00 – 凌晨2:00 星期日 休息';
+    expect(joinDayLines(late)).toBe('週五 12:00–23:00，週六 18:00–02:00，週日公休');
+    expect(parseHours(late)).toEqual([
+      [5, 720, 1380],
+      [6, 1080, 1560],
+    ]);
+  });
+});

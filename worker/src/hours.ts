@@ -103,14 +103,24 @@ type Tok = { at: number; end: number } & ({ kind: 'days'; days: number[] } | { k
  * 整段都是這種寫法才整理成「週一公休，週三 16:00–23:00」再讀（「休息」在這裡是那天不開，不是中間休息；一天兩段時間接起來）；
  * 不是的原樣回傳
  */
-const DAY_ENTRY = /(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\s*(休息|公休|店休|休假|不營業|24\s*小時營業|(?:\d{1,2}:\d{2}\s*[–\-~～—]\s*\d{1,2}:\d{2}\s*[、,，]?\s*)+)/g;
+// Google 地圖中文版的時間前面寫上午、下午、晚上（「上午11:30 – 下午2:30」，2026-11-30 使用者貼的），也有 24 小時制的「16:00–23:00」
+const DAY_TIME = '(?:上午|早上|中午|下午|晚上|凌晨)?\\s*\\d{1,2}:\\d{2}';
+const DAY_RANGE = `${DAY_TIME}\\s*[–\\-~～—]\\s*${DAY_TIME}`;
+const DAY_ENTRY = new RegExp(`(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\\s*(休息|公休|店休|休假|不營業|24\\s*小時營業|(?:${DAY_RANGE}\\s*[、,，]?\\s*)+)`, 'g');
+const DAY_RANGE_RE = new RegExp(DAY_RANGE, 'g');
 export function joinDayLines(raw: string): string {
   const entries = [...raw.matchAll(DAY_ENTRY)];
   if (entries.length < 2 || raw.replace(DAY_ENTRY, '').replace(/[\s、,，。;；]/g, '') !== '') return raw;
-  // 每天的時段（公休是 null），照星期一到星期日排
+  // 每天的時段（公休是 null），照星期一到星期日排；時段一律換成 24 小時制「11:30–14:30」
   const byDay = new Map<number, string | null>();
   for (const [, d, v] of entries) {
-    byDay.set(DAY_CHAR[d], /^\d|^24/.test(v) ? v.replace(/\s*[、,，]\s*/g, '、').replace(/\s+/g, ' ').replace(/、$/, '').trim() : null);
+    if (/^24/.test(v)) byDay.set(DAY_CHAR[d], '24 小時營業');
+    else if (!/^\D*\d/.test(v)) byDay.set(DAY_CHAR[d], null);
+    else {
+      const ranges = [...v.matchAll(DAY_RANGE_RE)].map((m) => rangeOf(m[0].replace(/[–~～—]/g, '-')));
+      if (ranges.some((r) => !r)) return raw;
+      byDay.set(DAY_CHAR[d], (ranges as Array<[number, number]>).map(([a, b]) => rangeText(a, b)).join('、'));
+    }
   }
   return groupDays(byDay);
 }
@@ -147,6 +157,8 @@ function groupDays(byDay: Map<number, string | null>): string {
 }
 
 const hhmm = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+/** 一個時段「11:30–14:30」，開到半夜寫「18:00–02:00」，到 12 點寫「24:00」 */
+const rangeText = (a: number, b: number): string => `${hhmm(a)}–${b === 1440 ? '24:00' : hhmm(b % 1440)}`;
 
 /**
  * 讀好的每週時段寫回好讀的說明（回報的人、管理者改的營業時間存這個，不存原文）：
@@ -160,7 +172,7 @@ export function formatHours(open: OpenSlot[]): string {
       d,
       slots.length === 0
         ? null
-        : slots.map(([, a, b]) => (a === 0 && b === 1440 ? '24 小時營業' : `${hhmm(a)}–${b === 1440 ? '24:00' : hhmm(b % 1440)}`)).join('、'),
+        : [...new Set(slots.map(([, a, b]) => (a === 0 && b === 1440 ? '24 小時營業' : rangeText(a, b))))].join('、'),
     );
   }
   return groupDays(byDay);
