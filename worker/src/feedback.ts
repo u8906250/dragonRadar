@@ -3,7 +3,7 @@
  * 回報的內容只有管理者看得到；存裝置代碼與 IP 的加鹽雜湊（限制次數、同一個人同一則同一種問題只算一次），30 天後刪除。
  */
 import type { Env } from './env';
-import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreType, setTopic, takeDown } from './events';
+import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreHours, setStoreType, setTopic, takeDown } from './events';
 import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
 import { isStoreTypeOf, STORE_TYPE_NAMES, storeTypesOf } from './stores';
@@ -416,7 +416,7 @@ export async function applyFeedback(
     .bind(id)
     .first<{ id: number; event_id: number; post_id: string | null; place_text: string | null; kind: FeedbackKind; note: string | null; stop: string | null; stop_at: number | null; topic: string | null }>();
   if (!fb) throw new PushError(404, '找不到這筆回報');
-  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown };
+  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown; hours?: unknown };
   const postId = fb.post_id;
   if (!postId) throw new PushError(400, '這筆回報沒有對應的貼文');
   let removed: number | undefined;
@@ -486,6 +486,16 @@ export async function applyFeedback(
       if (!isTopic(topic)) throw new PushError(400, `類型要是 ${FEEDBACK_TOPICS.join('、')} 其中一個`);
       changed = await setTopic(env, target, topic, now);
     }
+  } else if (b.action === 'store_hours') {
+    // 店家的營業時間錯誤（v1.880）：管理者改成回報的人寫的（Google 地圖複製的格式也看得懂），讀不懂的不收
+    const hours = typeof b.hours === 'string' ? b.hours.trim() : '';
+    if (!hours || [...hours].length > 300) throw new PushError(400, '請寫營業時間');
+    const target = await liveId();
+    if (target === null) throw new PushError(400, '這則已經不在雷達上了');
+    changed = await setStoreHours(env, target, hours, null, now).catch((e: Error) => {
+      throw new PushError(400, e.message);
+    });
+    if (changed === 0) throw new PushError(400, '這一則不是店家');
   } else if (b.action === 'stop_time') {
     if (!fb.stop) throw new PushError(400, '這筆回報沒有指定哪一站');
     const t = newTimes(b.start, null, now, ROUTE_KEEP_SEC);
@@ -498,7 +508,7 @@ export async function applyFeedback(
     removed = r.events;
     removedStops = r.stops;
   } else {
-    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time' 或 'topic'");
+    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time'、'topic' 或 'store_hours'");
   }
   await env.DB.prepare("UPDATE event_feedback SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(now, id).run();
   return {

@@ -598,6 +598,9 @@
               ${
                 f.kind !== 'time'
                   ? ''
+                  : f.event_kind === 'store'
+                    ? `<div class="row"><textarea rows="3" class="title-input" data-hours="${f.id}" maxlength="300" placeholder="例如：週二至週日 11:00–20:00，週一公休；Google 地圖複製的「星期一 休息…」也可以">${esc(f.note || '')}</textarea><button type="button" class="btn primary" data-apply="store_hours" data-id="${f.id}">改營業時間</button></div>
+              <p class="hint">改這家店的營業時間（雷達照這個標營業中、休息中），上面先帶回報的人寫的，確認或修改再按。Google 地圖複製的格式（一行星期幾、一行時間或「休息」）也看得懂，會整理成「週一公休，週三 16:00–23:00」；讀不懂的不會存。</p>`
                   : f.stop
                     ? `<div class="row"><label class="time-input">預計經過<input type="datetime-local" data-start="${f.id}" value="${localInput(f.stop_at)}" /></label><button type="button" class="btn primary" data-apply="stop_time" data-id="${f.id}">修改這一站的時間</button></div>
               <p class="hint">改這一站的預計經過時間（台灣時間）：雷達上是經過前 10 分到經過後 15 分，時間表照時間重新排，其他站不動。之後重新判讀也會保留。</p>`
@@ -801,6 +804,12 @@
             // 欄位預先帶的是回報的說明，不一定是地名：先確認會寫成什麼
             if (!confirm(`${what || '這個地點（同一則貼文同一個地點的每一場）'}改到地圖上標的位置，地點名稱${body.place ? `寫成「${body.place}」` : '不變'}？`)) return;
           }
+        } else if (action === 'store_hours') {
+          body.hours = document.querySelector(`textarea[data-hours="${id}"]`)?.value ?? '';
+          if (!body.hours.trim()) {
+            showResult('請先寫營業時間。', true);
+            return;
+          }
         } else if (action === 'event_time' || action === 'stop_time') {
           body.start = unixOf(document.querySelector(`input[data-start="${id}"]`)?.value);
           if (body.start === null) {
@@ -817,7 +826,7 @@
           if (!confirm(body.scope === 'post' ? '確定把這則貼文的發放、活動都從雷達下架？' : '確定把這一則從雷達下架？')) return;
         }
         for (const x of a.closest('.apply').querySelectorAll('button, textarea, input')) x.disabled = true;
-        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' ? '修改中…' : action === 'remove_stop' ? '刪除中…' : '下架中…';
+        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' || action === 'store_hours' ? '修改中…' : action === 'remove_stop' ? '刪除中…' : '下架中…';
         try {
           const r = await api(`/api/admin/feedback/${id}/apply`, { method: 'POST', body: JSON.stringify(body) });
           forget(id);
@@ -836,6 +845,8 @@
                   ? `已修改地點（${r.changed ?? 0} 筆），標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'event_time'
                   ? `已修改時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
+                  : action === 'store_hours'
+                  ? `已改營業時間（${r.changed ?? 0} 筆），標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'stop_time'
                   ? `已修改這一站的時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'remove_stop'

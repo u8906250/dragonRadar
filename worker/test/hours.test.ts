@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSlots, parseHours } from '../src/hours';
+import { cleanSlots, joinDayLines, parseHours } from '../src/hours';
 
 /** 每天的時段寫成「1:11:00-20:00」好比對 */
 const fmt = (s: ReturnType<typeof parseHours>): string[] =>
@@ -49,5 +49,37 @@ describe('parseHours', () => {
   it('存起來的時段', () => {
     expect(cleanSlots([[1, 660, 1200], [8, 0, 10], 'x', [2, 1300, 1200]])).toEqual([[1, 660, 1200]]);
     expect(cleanSlots(null)).toBeNull();
+  });
+});
+
+describe('Google 地圖複製的營業時間（v1.880）', () => {
+  const gmaps = '星期一\n休息\n\n星期二\n休息\n\n星期三\n16:00–23:00\n\n星期四\n16:00–23:00\n\n星期五\n16:00–23:00\n\n星期六\n15:00–23:00\n\n星期日\n15:00–23:00';
+  const want = [
+    [3, 960, 1380],
+    [4, 960, 1380],
+    [5, 960, 1380],
+    [6, 900, 1380],
+    [7, 900, 1380],
+  ];
+  it('讀一行星期幾、一行時間或休息', () => {
+    expect(parseHours(gmaps)).toEqual(want);
+  });
+  it('換行被壓成空格、連在一起也一樣', () => {
+    expect(parseHours(gmaps.replace(/\s+/g, ' '))).toEqual(want);
+    expect(parseHours(gmaps.replace(/\s+/g, ''))).toEqual(want);
+  });
+  it('整理成好讀的文字', () => {
+    expect(joinDayLines(gmaps)).toBe('週一公休，週二公休，週三 16:00–23:00，週四 16:00–23:00，週五 16:00–23:00，週六 15:00–23:00，週日 15:00–23:00');
+  });
+  it('一天兩段、24 小時營業', () => {
+    const two = '星期一\n11:00–14:00\n17:00–21:00\n星期二\n24 小時營業';
+    expect(parseHours(two)).toEqual([
+      [1, 660, 840],
+      [1, 1020, 1260],
+      [2, 0, 1440],
+    ]);
+  });
+  it('平常的寫法不動', () => {
+    expect(joinDayLines('週二至週日 11:00–20:00，週一公休')).toBe('週二至週日 11:00–20:00，週一公休');
   });
 });

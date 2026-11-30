@@ -6,7 +6,7 @@
  * 回報的人可以送給管理者判斷（NOT_TAIPAI），通過才放上雷達。
  */
 import { aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
-import { parseHours } from './hours';
+import { joinDayLines, parseHours } from './hours';
 import { cleanTaipaiWord, SEED_TAIPAI_WORDS, type TaipaiWordLists } from './taipaiWords';
 
 /** 一則貼文最多幾家（「台派店家推薦」這種清單） */
@@ -132,7 +132,9 @@ export const cleanHours = (v: unknown): string | null => {
 
 /** 一家店存在 events.extra 的欄位：類型（types 是這個雷達的店家類型）、營業時間（原文和讀出來的每週時段） */
 export function storeExtra(type: unknown, hours: string | null, types: Record<string, string> = STORE_TYPES): Record<string, unknown> {
-  return { type: typeof type === 'string' && Object.prototype.hasOwnProperty.call(types, type) ? type : 'other', hours, open: parseHours(hours) };
+  // Google 地圖複製的「星期一 休息 星期二 …」先整理成「週一公休，…」（v1.880），卡片上好讀
+  const h = hours ? joinDayLines(hours) : hours;
+  return { type: typeof type === 'string' && Object.prototype.hasOwnProperty.call(types, type) ? type : 'other', hours: h, open: parseHours(h) };
 }
 
 /** 從帳號簡介讀的是哪幾項（預覽、詳細資料寫明「店家帳號簡介寫的」）：沒有就不帶 */

@@ -98,13 +98,28 @@ function subtract(ranges: Array<[number, number]>, cut: [number, number]): Array
 type Tok = { at: number; end: number } & ({ kind: 'days'; days: number[] } | { kind: 'range'; range: [number, number] } | { kind: 'closed'; word: string });
 
 /**
+ * Google 地圖複製下來的營業時間（v1.880 使用者說回報營業時間錯誤要看得懂）：每天一個「星期幾」接著時段或「休息」，
+ * 例如「星期一\n休息\n\n星期三\n16:00–23:00」（換行被壓成空格、貼進單行輸入框連在一起也一樣）。
+ * 整段都是這種寫法才整理成「週一公休，週三 16:00–23:00」再讀（「休息」在這裡是那天不開，不是中間休息；一天兩段時間接起來）；
+ * 不是的原樣回傳
+ */
+const DAY_ENTRY = /(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\s*(休息|公休|店休|休假|不營業|24\s*小時營業|(?:\d{1,2}:\d{2}\s*[–\-~～—]\s*\d{1,2}:\d{2}\s*[、,，]?\s*)+)/g;
+export function joinDayLines(raw: string): string {
+  const entries = [...raw.matchAll(DAY_ENTRY)];
+  if (entries.length < 2 || raw.replace(DAY_ENTRY, '').replace(/[\s、,，。;；]/g, '') !== '') return raw;
+  return entries
+    .map(([, d, v]) => (/^\d|^24/.test(v) ? `週${d} ${v.replace(/\s+/g, ' ').replace(/[、,，]\s*$/, '').trim()}` : `週${d}公休`))
+    .join('，');
+}
+
+/**
  * 讀營業時間。寫了星期幾的那一段照那幾天；沒寫星期幾的時段是其他天都這樣（扣掉公休的、另外寫了的）。
  * 「週一公休」「公休日：週一」那幾天不開；「14:00-17:00 休息」「午休 14:00-17:00」從時段裡扣掉。
  * 讀不出任何時段（只寫「週一公休」、「營業到賣完」）回傳 null
  */
 export function parseHours(raw: string | null | undefined): OpenSlot[] | null {
   if (!raw) return null;
-  const text = normalize(raw);
+  const text = normalize(joinDayLines(raw));
   const toks: Tok[] = [];
   for (const m of text.matchAll(TOKEN)) {
     const g = m.groups ?? {};

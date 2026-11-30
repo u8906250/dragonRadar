@@ -5909,7 +5909,7 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
     : route
       ? '補充說明（選填）。某一站的地點錯了，請寫那一站正確的地址或店名'
       : ev.kind === 'store'
-        ? '補充說明（選填），例如：營業時間改成 11:00–21:00、搬到隔壁巷子'
+        ? '補充說明（選填），例如：營業時間改成 11:00–21:00（可以直接貼 Google 地圖的營業時間）、搬到隔壁巷子'
         : '補充說明（選填），例如：實際在 2 號出口、15:00 才開始';
   $('#feedback-target').textContent = route ? `「${route.title}」哪裡有問題？` : `「${titleOf(ev)}」哪裡有問題？`;
   feedbackSheet.hidden = false;

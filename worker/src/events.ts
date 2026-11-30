@@ -8,7 +8,7 @@ import { FOOD_SPEC } from './food';
 import { JOB_SPEC, jobRisks, WORK_SPEC } from './jobs';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { taipaiWordLists } from './taipaiWords';
-import { parseHours } from './hours';
+import { joinDayLines, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { storeTypesOf } from './stores';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
@@ -1914,6 +1914,8 @@ export async function setStoreType(env: Env, eventId: number, type: string, now:
 export async function setStoreHours(env: Env, eventId: number, hours: string, from: string | null, now: number): Promise<number> {
   const ev = await env.DB.prepare('SELECT post_id, place_text, kind FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string; kind: string }>();
   if (!ev || ev.kind !== 'store') return 0;
+  // Google 地圖複製的「星期一 休息 星期二 …」整理成「週一公休，…」再存（v1.880）
+  hours = joinDayLines(hours);
   const open = parseHours(hours);
   if (!open) throw new Error('看不懂這個營業時間');
   const r = await env.DB.prepare(
