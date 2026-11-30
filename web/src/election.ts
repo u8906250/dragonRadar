@@ -319,6 +319,7 @@ const VILLAGE_LOADERS: Record<number, () => Promise<{ VILLAGE_VOTES: Record<stri
   2020: () => import('./election-2020-li'),
   2022: () => import('./election-2022-li'),
   2024: () => import('./election-2024-li'),
+  2026: () => import('./election-2026-li'),
 };
 const villageSets = new Map<number, Promise<VillageSet>>();
 /** 那一年各村里的得票（第一次用到才載入形狀、得票，載過的記住）；沒有村里資料的年是 null */

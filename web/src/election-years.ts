@@ -25,5 +25,5 @@ export const ELECTION_STOPS: ReadonlyArray<{ id: number; label: string; presiden
   { id: 2026, label: '2026' },
 ];
 
-/** 有村里得票的格（v1.876 使用者說先做總統跟 2014 以後的縣市長；2026 等中選會選舉資料庫放上去再加） */
-export const VILLAGE_YEARS: ReadonlySet<number> = new Set([1996, 2000, 2004, 2008, 2012, 2014, 2016, 2018, 2020, 2022, 2024]);
+/** 有村里得票的格（v1.876 使用者說先做總統跟 2014 以後的縣市長；2026 是 11/30 中選會選舉資料庫放上去後加的） */
+export const VILLAGE_YEARS: ReadonlySet<number> = new Set([1996, 2000, 2004, 2008, 2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026]);

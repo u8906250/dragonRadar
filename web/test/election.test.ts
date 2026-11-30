@@ -73,7 +73,17 @@ describe('政黨雷達的資料', () => {
     expect(at.shape.name).toMatch(/里$/);
     expect(at.votes).not.toBeNull();
     expect(at.votes!.reduce((a, b) => a + b, 0)).toBe(at.total);
-    expect(loadVillages(await loadYear(2026))).toBeNull(); // 2026 還沒有村里資料
+    expect(loadVillages(await loadYear(2010))).toBeNull(); // 2014 年以前的縣市長沒有村里資料
+  });
+  it('has village results for 2026 from the election database (2026-11-30)', async () => {
+    const d = await loadYear(2026);
+    expect(d.data.updated).toBeNull();
+    const v = await loadVillages(d)!;
+    expect(v.list.filter((x) => x.votes).length).toBeGreaterThan(7600);
+    // 中選會用造字寫的「糖廍里」（里代碼一樣、罕用字不比）也對得上
+    const sugar = v.byCode.get('63000070015');
+    expect(sugar?.shape.name).toBe('糖廍里');
+    expect(sugar?.votes?.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
   });
   it('colors by party and shades by share', () => {
     expect(partyColor('民主進步黨')).toBe('#1b9431');

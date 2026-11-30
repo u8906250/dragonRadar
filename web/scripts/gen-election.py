@@ -1,7 +1,7 @@
 """
 產生政黨雷達的資料：web/src/election-shapes.ts（鄉鎮市區的形狀，各年共用）、web/src/election-年.ts（卷軸那一格縣市長選舉各鄉鎮市區的得票）。
 用法：python3 gen-election.py towns-10t.json mayor-1994.json … mayor-2026.json（檔名裡的年就是卷軸那一格；寫到 ../src/）
-- mayor-年.json：fetch-election-2026.py（2026 開票網頁）、fetch-election-db.py（1994～2022 選舉資料庫）抓的
+- mayor-年.json：fetch-election-db.py（1994～2026 選舉資料庫；2026 開票當晚用過 fetch-election-2026.py 抓開票網頁）抓的
 - towns-10t.json：taiwan-atlas（npm，MIT）的鄉鎮市區界 TopoJSON，原始資料是內政部國土測繪中心的鄉鎮市區界線（政府資料開放授權條款）
 鄉鎮市區的形狀照 TopoJSON 的共用邊簡化（相鄰兩區的邊一起簡化，不會有縫），座標存成 0.0001 度的整數、差值。
 2014 年起中選會的縣市代碼（省市 2 碼 + 縣市 3 碼）、鄉鎮市區代碼（3 碼）跟內政部的一樣；以前的（直轄市是 01000 這種、
@@ -113,6 +113,17 @@ export const TOWN_SHAPES: Record<string, number[][][]> = {json.dumps(shapes, sep
 vtopo_path = os.path.join(os.path.dirname(sys.argv[1]), 'villages-10t.json')
 # 里名比對：臺台不分、去掉最後的村、里（2010、2014 年鄉改區時「○○村」都改成「○○里」）
 vbase = lambda name: re.sub(r'[村里]$', '', norm(name)) or norm(name)
+
+
+def vtokens(name):
+    """里名一個字一個字：罕用字當成任一個字（None）——中選會用私用區的造字（廍、磘…，每屆的編碼不一樣），內政部寫成「[那]」這種"""
+    return [None if t.startswith('[') or '\ue000' <= t <= '\uf8ff' else t for t in re.findall(r'\[[^\]]*\]|.', vbase(name))]
+
+
+def vsame(a, b):
+    """兩個里名一樣（罕用字不比；只用在里代碼一樣的時候，不然「後廍里」會對到別的「後壁里」）"""
+    x, y = vtokens(a), vtokens(b)
+    return len(x) == len(y) and all(p is None or q is None or p == q for p, q in zip(x, y))
 vtopo = json.load(open(vtopo_path, encoding='utf-8'))
 vsx, vsy = vtopo['transform']['scale']
 vtx, vty = vtopo['transform']['translate']
@@ -199,8 +210,9 @@ for path in sys.argv[2:]:
             for v in t.get('villages', []):
                 vn = vbase(v['name'])
                 vcode = code + v['code'][-3:]
-                if vcode not in villages or vbase(villages[vcode][0]) != vn:
+                if vcode not in villages or not vsame(villages[vcode][0], v['name']):
                     vcode = vill_by_name.get((code, vn))
+
                 if vcode is None:
                     vmiss += 1
                     continue
