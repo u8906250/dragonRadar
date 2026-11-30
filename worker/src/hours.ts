@@ -108,7 +108,11 @@ const DAY_TIME = '(?:上午|早上|中午|下午|晚上|凌晨)?\\s*\\d{1,2}:\\d
 const DAY_RANGE = `${DAY_TIME}\\s*[–\\-~～—]\\s*${DAY_TIME}`;
 const DAY_ENTRY = new RegExp(`(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\\s*(休息|公休|店休|休假|不營業|24\\s*小時營業|(?:${DAY_RANGE}\\s*[、,，]?\\s*)+)`, 'g');
 const DAY_RANGE_RE = new RegExp(DAY_RANGE, 'g');
-export function joinDayLines(raw: string): string {
+// 看不見的字元：Google 地圖網頁上的小圖示是私用區字元，複製下來夾在每天後面（2026-11-30 使用者貼的每天後面都有 U+E14D，週日休息因此沒讀出來）；
+// 還有零寬字元、文字方向標記。先拿掉再讀
+const INVISIBLE = /[-​-‏‪-‮⁠-⁩﻿]/g;
+export function joinDayLines(text: string): string {
+  const raw = text.replace(INVISIBLE, '');
   const entries = [...raw.matchAll(DAY_ENTRY)];
   if (entries.length < 2 || raw.replace(DAY_ENTRY, '').replace(/[\s、,，。;；]/g, '') !== '') return raw;
   // 每天的時段（公休是 null），照星期一到星期日排；時段一律換成 24 小時制「11:30–14:30」

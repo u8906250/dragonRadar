@@ -120,3 +120,18 @@ describe('Google 地圖中文版寫上午、下午的營業時間（2026-11-30�
     ]);
   });
 });
+
+describe('Google 地圖複製下來夾著看不見的圖示字元（2026-11-30）', () => {
+  // 使用者貼的：每天的時段後面都有一個私用區字元 U+E14D（網頁上的小圖示）
+  const gmaps = ['一', '二', '三', '四', '五', '六'].map((d) => `星期${d}\n11:30–14:30\n16:30–21:30\n\n`).join('') + '星期日\n休息\n';
+  it('拿掉再讀，週日休息讀得出來', () => {
+    expect(joinDayLines(gmaps)).toBe('週一至週六 11:30–14:30、16:30–21:30，週日公休');
+    const open = parseHours(gmaps)!;
+    expect(open).toHaveLength(12);
+    expect(open.filter((s) => s[0] === 7)).toEqual([]);
+    expect(formatHours(open)).toBe('週一至週六 11:30–14:30、16:30–21:30，週日公休');
+  });
+  it('零寬字元、方向標記也拿掉', () => {
+    expect(joinDayLines('星期一‎ 休息﻿ 星期二 ​11:00–20:00‬')).toBe('週二 11:00–20:00，週一公休');
+  });
+});
