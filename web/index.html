@@ -25,17 +25,16 @@
           <span id="mode-badge" class="badge" hidden></span>
         </div>
         <div class="controls">
-          <!-- 全螢幕、窄的畫面：主題、通知、卡冊、收藏、願望、帳號、說明收進「⋯」，電腦全螢幕多一個「清單」收起右邊的清單 -->
+          <!-- 全螢幕、窄的畫面：主題、通知、收藏、願望、帳號、說明收進「⋯」，電腦全螢幕多一個「清單」收起右邊的清單（卡冊在收藏裡，2026-11-30 使用者說的） -->
           <!-- 道具、全螢幕（全螢幕時寫「雷達」）一直在標題列（v1.836 全螢幕、v1.837 一般雷達也是；排列順序在 styles.css） -->
           <button type="button" id="items-btn" class="chip" title="收集到的道具">道具</button>
           <button type="button" id="view-btn" class="chip primary" aria-pressed="false" title="全螢幕">全螢幕</button>
           <button type="button" id="list-btn" class="chip" aria-pressed="true" title="收起清單">清單</button>
-          <button type="button" id="more-btn" class="chip icon-chip" aria-expanded="false" aria-controls="controls-more" title="主題、通知、卡冊、道具、收藏、願望、帳號、說明" aria-label="主題、通知、卡冊、道具、收藏、願望、帳號、說明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+          <button type="button" id="more-btn" class="chip icon-chip" aria-expanded="false" aria-controls="controls-more" title="主題、通知、道具、收藏、願望、帳號、說明" aria-label="主題、通知、道具、收藏、願望、帳號、說明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
           <div class="controls-more" id="controls-more">
             <button type="button" id="theme-btn" class="chip" title="切換主題">主題</button>
             <button type="button" id="notify-btn" class="chip" title="開啟聲音與通知" aria-pressed="false">通知</button>
-            <button type="button" id="cards-btn" class="chip" title="尋找小法：收集卡片">卡冊</button>
-            <button type="button" id="letters-btn" class="chip" title="漂流瓶收藏、我丟的瓶子">收藏</button>
+            <button type="button" id="letters-btn" class="chip" title="卡冊、漂流瓶收藏、我丟的瓶子">收藏</button>
             <button type="button" id="wishes-btn" class="chip" title="用順幣許願、我的願望">願望</button>
             <button type="button" id="account-btn" class="chip" title="帳號（選用，passkey 登入）：手機、電腦看到同一份">帳號</button>
             <button type="button" id="help-btn" class="chip" title="使用說明、換裝置">說明</button>
@@ -309,9 +308,11 @@
       <section id="letters-page" class="letters-page" hidden aria-labelledby="letters-title">
         <header class="letters-head">
           <button type="button" class="chip" data-act="back">← 回雷達</button>
-          <h2 id="letters-title">漂流瓶收藏</h2>
+          <h2 id="letters-title">收藏</h2>
         </header>
         <div class="letters-body">
+          <!-- 卡冊（尋找小法；2026-11-30 使用者說把卡冊放到收藏裡面）：按了打開卡冊 -->
+          <div id="letters-album"></div>
           <div id="letters-list"></div>
           <div id="letters-mine"></div>
         </div>

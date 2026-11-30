@@ -228,7 +228,7 @@ function showReveal(d: CardDef, c: CardClaim, extra = '', onClose?: () => void, 
     `<div class="tc-box">
       <h2 class="tc-title">${esc(d.got)}</h2>
       <div class="tc-flip"><div class="tc-inner">${frontHtml(d, c)}${backHtml(d)}</div></div>
-      <p class="tc-note">收進卡冊了，選單裡的「卡冊」隨時看得到。${extra ? `<br>${esc(extra)}` : ''}</p>
+      <p class="tc-note">收進卡冊了，選單的「收藏」裡隨時看得到。${extra ? `<br>${esc(extra)}` : ''}</p>
       <button type="button" class="chip primary" data-close>${esc(ok)}</button>
     </div>`,
     onClose,
@@ -372,10 +372,11 @@ export function openPick(fresh = true, onClose?: () => void): void {
 }
 
 /**
- * 卡冊：拿到的卡、還沒拿到的（背面加問號和一點點提示）。打開時再跟伺服器對一次（syncMine）；
+ * 卡冊（2026-11-30 起在選單的「收藏」裡，原本是選單的「卡冊」）：拿到的卡、還沒拿到的（背面加問號和一點點提示）。打開時再跟伺服器對一次（syncMine）；
  * 換裝置（引繼碼）在選單的「說明」裡（openHelp）。卡片有 action 的在下面放按鈕，按了收起卡冊、呼叫 onAction（卡片 id）
  */
-export function openAlbum(onAction?: (id: string) => void): void {
+/** onClose：關起來的時候（收藏頁重畫收集了幾張） */
+export function openAlbum(onAction?: (id: string) => void, onClose?: () => void): void {
   const list = (): string => {
     const mine = myCards();
     const got = CARD_DEFS.filter((d) => mine.some((c) => c.card === d.id)).length;
@@ -387,7 +388,7 @@ export function openAlbum(onAction?: (id: string) => void): void {
     return `<div class="tc-head"><h2>卡冊</h2><span class="tc-count">已收集 ${got} / ${CARD_DEFS.length}</span><button type="button" class="chip" data-close>關閉</button></div>
       <div class="tc-list">${slots.join('')}</div>`;
   };
-  const el = overlay('tc-album', `<div class="tc-box"><div class="tc-main">${list()}</div></div>`);
+  const el = overlay('tc-album', `<div class="tc-box"><div class="tc-main">${list()}</div></div>`, onClose);
   el.addEventListener('click', (e) => {
     const id = (e.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
     if (!id) return;

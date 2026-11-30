@@ -13,7 +13,7 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
@@ -5082,6 +5082,13 @@ let openLetter: number | null = null;
  * 收藏還沒滿 24 小時的瓶子還在原地，不放進櫃子（v1.653、v1.654 使用者說的）
  */
 function renderLettersPage(): void {
+  // 卡冊（2026-11-30 使用者說把卡冊放到收藏裡面；原本在選單）：收集了幾張，按了打開卡冊
+  const got = CARD_DEFS.filter((d) => myCards().some((c) => c.card === d.id)).length;
+  $('#letters-album').innerHTML = `<h3>卡冊</h3><button type="button" class="album-entry" data-open-album aria-label="打開卡冊，已收集 ${got} / ${CARD_DEFS.length} 張">
+      <svg class="album-ic" viewBox="0 0 40 40" aria-hidden="true"><rect x="9" y="5" width="21" height="29" rx="3" transform="rotate(-10 20 20)" fill="#c8a96b"/><rect x="12" y="6" width="21" height="29" rx="3" fill="#f3e2b8" stroke="#8a6a3c" stroke-width="1.4"/><path d="M22.5 25.5 c-3.2 -2.1 -4.8 -3.7 -4.8 -5.7 a2.4 2.4 0 0 1 4.8 -0.8 a2.4 2.4 0 0 1 4.8 0.8 c0 2 -1.6 3.6 -4.8 5.7 z" fill="#d96a6a"/></svg>
+      <span class="album-text"><b>尋找小法</b><small>已收集 ${got} / ${CARD_DEFS.length} 張</small></span>
+      <span class="album-go" aria-hidden="true">打開 ›</span>
+    </button>`;
   const data = myBottlesData;
   if (!data) {
     lettersList.innerHTML = '<p class="muted">讀取中…</p>';
@@ -5126,6 +5133,18 @@ function closeLetter(): void {
 
 async function onLettersClick(e: Event): Promise<void> {
   const t = e.target as Element;
+  // 卡冊：蓋在收藏頁上面；關了重畫收集了幾張（打開時跟伺服器對過）。「你的市長」的看政策要回到雷達播
+  if (t.closest('[data-open-album]')) {
+    openAlbum(
+      (id) => {
+        if (id !== 'mayor') return;
+        openLettersPage(false);
+        playPolicies();
+      },
+      () => renderLettersPage(),
+    );
+    return;
+  }
   // 櫃子裡的瓶子：點了把信拿出來看；✕、點信紙旁邊放回瓶子
   const openL = t.closest<HTMLElement>('[data-open-letter]');
   if (openL) {
@@ -10948,10 +10967,6 @@ function wireControls(): void {
     if (taps.length >= 5) location.href = 'admin.html';
   });
   $('#admin-link').hidden = !lsGet(LS_ADMIN_TOKEN);
-  // 卡冊（尋找小法）：在選單裡（主題、通知旁邊），一開始就在，讓人知道可以去收集
-  $('#cards-btn').addEventListener('click', () => openAlbum((id) => {
-    if (id === 'mayor') playPolicies();
-  }));
   // 道具欄：跟卡冊分開，也在選單裡（之後會有更多道具）
   $('#items-btn').addEventListener('click', () => openItems());
   // 願望（v1.636 從道具欄獨立出來）：許願、我的願望
