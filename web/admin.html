@@ -599,8 +599,8 @@
                 f.kind !== 'time'
                   ? ''
                   : f.event_kind === 'store'
-                    ? `<div class="row"><textarea rows="3" class="title-input" data-hours="${f.id}" maxlength="300" placeholder="例如：週二至週日 11:00–20:00，週一公休；Google 地圖複製的「星期一 休息…」也可以">${esc(f.note || '')}</textarea><button type="button" class="btn primary" data-apply="store_hours" data-id="${f.id}">改營業時間</button></div>
-              <p class="hint">改這家店的營業時間（雷達照這個標營業中、休息中），上面先帶回報的人寫的，確認或修改再按。Google 地圖複製的格式（一行星期幾、一行時間或「休息」）也看得懂，會整理成「週一公休，週三 16:00–23:00」；讀不懂的不會存。</p>`
+                    ? `<div class="row"><textarea rows="3" class="title-input" data-hours="${f.id}" maxlength="300" placeholder="例如：週二至週日 11:00–20:00，週一公休；Google 地圖複製的「星期一 休息…」也可以">${esc(f.hours_text || f.note || '')}</textarea><button type="button" class="btn primary" data-apply="store_hours" data-id="${f.id}">改營業時間</button></div>
+              <p class="hint">改這家店的營業時間（雷達照這個標營業中、休息中）。${f.hours_text ? '上面先帶回報的人寫的、整理好的說明' : '上面先帶回報的人寫的（讀不懂，請改寫）'}，確認或修改再按。存的是整理好的說明（例如「週三至週五 16:00–23:00，週六、週日 15:00–23:00，週一、週二公休」），不存原文；Google 地圖複製的格式也看得懂，讀不懂的不會存。</p>`
                   : f.stop
                     ? `<div class="row"><label class="time-input">預計經過<input type="datetime-local" data-start="${f.id}" value="${localInput(f.stop_at)}" /></label><button type="button" class="btn primary" data-apply="stop_time" data-id="${f.id}">修改這一站的時間</button></div>
               <p class="hint">改這一站的預計經過時間（台灣時間）：雷達上是經過前 10 分到經過後 15 分，時間表照時間重新排，其他站不動。之後重新判讀也會保留。</p>`
@@ -846,7 +846,7 @@
                   : action === 'event_time'
                   ? `已修改時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'store_hours'
-                  ? `已改營業時間（${r.changed ?? 0} 筆），標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
+                  ? `已改營業時間（${r.changed ?? 0} 筆）：${esc(r.hours ?? '')}，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'stop_time'
                   ? `已修改這一站的時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'remove_stop'

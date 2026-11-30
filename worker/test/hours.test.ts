@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSlots, joinDayLines, parseHours } from '../src/hours';
+import { cleanSlots, formatHours, joinDayLines, parseHours } from '../src/hours';
 
 /** 每天的時段寫成「1:11:00-20:00」好比對 */
 const fmt = (s: ReturnType<typeof parseHours>): string[] =>
@@ -69,7 +69,7 @@ describe('Google 地圖複製的營業時間（v1.880）', () => {
     expect(parseHours(gmaps.replace(/\s+/g, ''))).toEqual(want);
   });
   it('整理成好讀的文字', () => {
-    expect(joinDayLines(gmaps)).toBe('週一公休，週二公休，週三 16:00–23:00，週四 16:00–23:00，週五 16:00–23:00，週六 15:00–23:00，週日 15:00–23:00');
+    expect(joinDayLines(gmaps)).toBe('週三至週五 16:00–23:00，週六、週日 15:00–23:00，週一、週二公休');
   });
   it('一天兩段、24 小時營業', () => {
     const two = '星期一\n11:00–14:00\n17:00–21:00\n星期二\n24 小時營業';
@@ -81,5 +81,20 @@ describe('Google 地圖複製的營業時間（v1.880）', () => {
   });
   it('平常的寫法不動', () => {
     expect(joinDayLines('週二至週日 11:00–20:00，週一公休')).toBe('週二至週日 11:00–20:00，週一公休');
+  });
+});
+
+describe('營業時間寫成好讀的說明（formatHours）', () => {
+  const cases: Array<[string, string]> = [
+    ['週二至週日 11:00–20:00，週一公休', '週二至週日 11:00–20:00，週一公休'],
+    ['每天24小時營業', '每天 24 小時營業'],
+    ['週一到週五 18:00-02:00 週六日 11:00-14:00 17:00-21:00', '週一至週五 18:00–02:00，週六、週日 11:00–14:00、17:00–21:00'],
+    ['週一、週四公休，其他 12:00-22:00', '週二、週三、週五至週日 12:00–22:00，週一、週四公休'],
+    ['11:00-21:00 週三公休 14:00-17:00 休息', '週一、週二、週四至週日 11:00–14:00、17:00–21:00，週三公休'],
+  ];
+  it.each(cases)('%s → %s，再讀一次一樣', (raw, want) => {
+    const open = parseHours(raw)!;
+    expect(formatHours(open)).toBe(want);
+    expect(parseHours(want)).toEqual(open);
   });
 });

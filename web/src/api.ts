@@ -290,6 +290,10 @@ export const moveEvent = (id: number, at: LatLng, adminToken?: string): Promise<
   directFix(`/api/events/${id}/move`, { lat: at.lat, lng: at.lng }, adminToken);
 
 /** 店家類型錯誤直接改（type 是店家類型 key）：自己回報的那家，或管理者（帶管理 token） */
+/** 店家營業時間錯誤直接改（Google 地圖複製的格式也可以）：自己回報的那家，或管理者（帶管理 token） */
+export const fixStoreHours = (id: number, hours: string, adminToken?: string): Promise<Result<{ ok: true; changed: number; hours: string }>> =>
+  directFix(`/api/events/${id}/store-hours`, { hours }, adminToken);
+
 export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
   directFix(`/api/events/${id}/store-type`, { type }, adminToken);
 

@@ -16,7 +16,7 @@ import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfe
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
-import { adminLocate, applyFeedback, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreTypeDirect, submitFeedback } from './feedback';
+import { adminLocate, applyFeedback, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
@@ -62,7 +62,7 @@ async function sha1Hex(s: string): Promise<string> {
 }
 
 /** 使用者回報會寫入的 API（管理者的不算） */
-const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type)|spot-requests)$/;
+const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours)|spot-requests)$/;
 
 function isAdmin(req: Request, env: Env): boolean {
   if (!env.ADMIN_TOKEN) return false;
@@ -439,6 +439,14 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return jsonResponse(await moveEventPlace(env, Number(mvMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now));
   }
 
+  // 店家營業時間錯誤直接改：{ hours }，自己回報的那家或管理者才可以
+  const shMatch = /^\/api\/events\/(\d+)\/store-hours$/.exec(path);
+  if (req.method === 'POST' && shMatch) {
+    const admin = isAdmin(req, env);
+    if (!admin) await assertEventReportsOpen(env, Number(shMatch[1]));
+    return jsonResponse(await setStoreHoursDirect(env, Number(shMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now));
+  }
+
   // 店家類型錯誤直接改：{ type }（店家類型 key），自己回報的那家或管理者才可以
   const stMatch = /^\/api\/events\/(\d+)\/store-type$/.exec(path);
   if (req.method === 'POST' && stMatch) {
@@ -713,10 +721,10 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     const hours = typeof body.hours === 'string' ? body.hours.replace(/\s+/g, ' ').trim() : '';
     if (!hours || [...hours].length > 200) throw new HttpError(400, 'hours 要是 1～200 字');
     const from = typeof body.from === 'string' && body.from.trim() ? [...body.from.trim()].slice(0, 40).join('') : null;
-    const changed = await setStoreHours(env, Number(storeHoursMatch[1]), hours, from, now).catch((e: Error) => {
+    const r = await setStoreHours(env, Number(storeHoursMatch[1]), hours, from, now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     });
-    return jsonResponse({ changed });
+    return jsonResponse(r);
   }
 
   // 管理者改地點文字（同一則貼文、同一個地點還沒結束的一起改）：{ place_text }

@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -5911,6 +5911,8 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
       : ev.kind === 'store'
         ? '補充說明（選填），例如：營業時間改成 11:00–21:00（可以直接貼 Google 地圖的營業時間）、搬到隔壁巷子'
         : '補充說明（選填），例如：實際在 2 號出口、15:00 才開始';
+  // 換成直接改營業時間時會改掉，換回來用這個
+  feedbackNote.dataset.base = feedbackNote.placeholder;
   $('#feedback-target').textContent = route ? `「${route.title}」哪裡有問題？` : `「${titleOf(ev)}」哪裡有問題？`;
   feedbackSheet.hidden = false;
   resetFeedbackPin();
@@ -6056,10 +6058,16 @@ function syncFeedbackPin(): void {
   const why = $('#feedback-topic-why');
   why.hidden = !directType;
   if (directType) why.textContent = myReportIds.has(feedbackEv!.post.id) ? '這家店是你回報的，選了按「改類型」直接改，不用等管理者確認。' : '你是管理者，選了按「改類型」直接改。';
-  feedbackSubmit.textContent = directType ? '改類型' : '送出';
+  // 店家的營業時間錯誤也一樣（v1.881 使用者說回報的人自己也可以直接改營業時間）：說明欄寫新的營業時間，按「改營業時間」直接改
+  const directHours = kind === 'time' && feedbackEv?.kind === 'store' && canMoveDirect(feedbackEv);
+  const hoursWhy = $('#feedback-hours-why');
+  hoursWhy.hidden = !directHours;
+  if (directHours) hoursWhy.textContent = myReportIds.has(feedbackEv!.post.id) ? '這家店是你回報的，在下面寫新的營業時間，按「改營業時間」直接改，不用等管理者確認。卡片上會整理成「週三至週五 16:00–23:00，週一公休」這樣。' : '你是管理者，在下面寫新的營業時間，按「改營業時間」直接改（卡片上會整理成好讀的說明）。';
+  feedbackNote.placeholder = directHours ? '新的營業時間，例如：週二至週日 11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）' : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
+  feedbackSubmit.textContent = directType ? '改類型' : directHours ? '改營業時間' : '送出';
   feedbackNote.hidden = direct || directType;
   feedbackSubmit.hidden = direct;
-  $('#feedback-foot').hidden = direct || directType;
+  $('#feedback-foot').hidden = direct || directType || directHours;
   const box = $('#feedback-pin');
   box.hidden = kind !== 'location' || !feedbackEv || direct;
   if (box.hidden || !feedbackEv) return;
@@ -6103,6 +6111,26 @@ async function submitFeedback(): Promise<void> {
   const topic = kind === 'topic' ? (feedbackForm.elements.namedItem('topic') as RadioNodeList | null)?.value || '' : '';
   if (kind === 'topic' && !topic) {
     showBanner(bannerEl, '請選正確的類型', 3000);
+    return;
+  }
+  // 店家營業時間錯誤，自己回報的那家、管理者：說明欄寫的就是新的營業時間，直接改
+  if (kind === 'time' && feedbackEv?.kind === 'store' && canMoveDirect(feedbackEv)) {
+    if (!note) {
+      showBanner(bannerEl, '請寫新的營業時間', 3000);
+      feedbackNote.focus();
+      return;
+    }
+    feedbackSubmit.disabled = true;
+    const r = await fixStoreHours(feedbackEventId, feedbackNote.value, lsGet(LS_ADMIN_TOKEN) ?? undefined);
+    feedbackSubmit.disabled = false;
+    if (!r.ok) {
+      showBanner(bannerEl, r.message, 5000);
+      return;
+    }
+    feedbackSheet.hidden = true;
+    feedbackEventId = null;
+    showBanner(bannerEl, r.data.changed > 0 ? `營業時間改成：${r.data.hours}` : '這家店已經不在雷達上了', 5000);
+    await refresh();
     return;
   }
   // 店家類型錯誤，自己回報的那家、管理者：直接改

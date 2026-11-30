@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feedbackMessage, SELF_TYPE_NOTE, setStoreTypeDirect, submitFeedback } from '../src/feedback';
+import { feedbackMessage, SELF_HOURS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
 import { setStoreHours } from '../src/events';
 import { PushError } from '../src/push';
 
@@ -12,7 +12,7 @@ function envWith(o: { status?: string; kind?: string; module?: string; owner?: s
     b,
     bind: (...x: unknown[]) => stmt(q, x),
     async first() {
-      if (/FROM events e LEFT JOIN posts p/.test(q)) return ev;
+      if (/FROM events e LEFT JOIN posts p/.test(q) || /FROM events e WHERE e\.id/.test(q)) return ev;
       if (/SELECT post_id, place_text, kind FROM events WHERE id/.test(q)) return ev;
       if (/FROM submissions/.test(q)) return o.owner && b[1] === o.owner ? { ok: 1 } : null;
       if (/COUNT\(\*\) AS n FROM event_feedback/.test(q)) return { n: o.fixes ?? 0 };
@@ -101,7 +101,7 @@ describe('管理者補店家的營業時間', () => {
   };
   it('stores the text, the weekly slots and where it came from', async () => {
     const { env: e, writes } = env();
-    expect(await setStoreHours(e, 7, '週二至週日 18:00–02:00，週一公休', 'OpenStreetMap', 1000)).toBe(1);
+    expect(await setStoreHours(e, 7, '週二至週日 18:00–02:00，週一公休', 'OpenStreetMap', 1000)).toEqual({ changed: 1, hours: '週二至週日 18:00–02:00，週一公休' });
     const w = writes[0];
     expect(w.b[0]).toBe('週二至週日 18:00–02:00，週一公休');
     expect(JSON.parse(w.b[1] as string)).toContainEqual([2, 1080, 1560]);
@@ -109,6 +109,30 @@ describe('管理者補店家的營業時間', () => {
   });
   it('refuses hours it cannot read and non-stores', async () => {
     await expect(setStoreHours(env().env, 7, '看心情', null, 1000)).rejects.toThrow();
-    expect(await setStoreHours(env('activity').env, 7, '每天 10:00–20:00', null, 1000)).toBe(0);
+    expect((await setStoreHours(env('activity').env, 7, '每天 10:00–20:00', null, 1000)).changed).toBe(0);
+  });
+});
+
+describe('店家營業時間直接改（回報的人和管理者）', () => {
+  const gmaps = '星期一\n休息\n星期二\n16:00–23:00\n星期三\n16:00–23:00\n星期四\n16:00–23:00\n星期五\n16:00–23:00\n星期六\n15:00–23:00\n星期日\n15:00–23:00';
+  it('lets the reporter fix their store’s hours (Google Maps format too) and records it', async () => {
+    const { env, writes } = envWith({ status: 'active', owner: 'dev1' });
+    expect(await setStoreHoursDirect(env, 7, { hours: gmaps }, false, 'dev1', 'ip', 1000)).toEqual({ ok: true, changed: 1, hours: '週二至週五 16:00–23:00，週六、週日 15:00–23:00，週一公休' });
+    const upd = writes.find((w) => /UPDATE events SET extra = json_set/.test(w.q) && w.q.includes("'$.hours'"));
+    expect(upd?.b[0]).toBe('週二至週五 16:00–23:00，週六、週日 15:00–23:00，週一公休');
+    const audit = writes.find((w) => /INSERT INTO event_feedback/.test(w.q));
+    expect(String(audit?.b[4])).toContain(SELF_HOURS_NOTE);
+  });
+  it('lets the admin fix any store without a record', async () => {
+    const { env, writes } = envWith({ status: 'active', owner: null });
+    expect(await setStoreHoursDirect(env, 7, { hours: '每天10點到20點' }, true, null, 'ip', 1000)).toEqual({ ok: true, changed: 1, hours: '每天 10:00–20:00' });
+    expect(writes.some((w) => /INSERT INTO event_feedback/.test(w.q))).toBe(false);
+  });
+  it('refuses others, unreadable hours, activities and too many fixes', async () => {
+    expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { hours: '每天 10:00–20:00' }, false, 'dev2', 'ip', 1000))).toBe(403);
+    expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { hours: '看心情' }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { hours: '' }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1', kind: 'activity' }).env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1', fixes: 20 }).env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000))).toBe(429);
   });
 });

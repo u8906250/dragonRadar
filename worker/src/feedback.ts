@@ -4,6 +4,7 @@
  */
 import type { Env } from './env';
 import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreHours, setStoreType, setTopic, takeDown } from './events';
+import { formatHours, parseHours } from './hours';
 import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
 import { isStoreTypeOf, STORE_TYPE_NAMES, storeTypesOf } from './stores';
@@ -160,15 +161,17 @@ const MOVES_PER_HOUR = 20;
 export const SELF_MOVE_NOTE = '回報的人直接在雷達上移了位置';
 /** 回報的人自己改的店家類型記一筆已處理的類型錯誤（管理頁看得到誰改了、改成什麼） */
 export const SELF_TYPE_NOTE = '回報的人直接改了類型';
+/** 回報的人自己改的營業時間記一筆已處理的時間錯誤，後面接改成的營業時間 */
+export const SELF_HOURS_NOTE = '回報的人直接改了營業時間';
 
 /** 這則貼文是這個裝置（或帳號）回報的（回報紀錄 30 天內） */
 async function reportedBy(env: Env, postId: string, device: string): Promise<boolean> {
   return !!(await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>());
 }
 
-/** 這個裝置一小時內自己改了幾次（note 是 SELF_MOVE_NOTE 或 SELF_TYPE_NOTE） */
+/** 這個裝置一小時內自己改了幾次（note 開頭是 SELF_MOVE_NOTE、SELF_TYPE_NOTE 或 SELF_HOURS_NOTE） */
 async function selfFixes(env: Env, device: string, note: string, now: number): Promise<number> {
-  return (await env.DB.prepare('SELECT COUNT(*) AS n FROM event_feedback WHERE device = ? AND note = ? AND created_at > ?').bind(device, note, now - 3600).first<{ n: number }>())?.n ?? 0;
+  return (await env.DB.prepare("SELECT COUNT(*) AS n FROM event_feedback WHERE device = ? AND note LIKE ? || '%' AND created_at > ?").bind(device, note, now - 3600).first<{ n: number }>())?.n ?? 0;
 }
 
 /**
@@ -233,6 +236,40 @@ export async function setStoreTypeDirect(env: Env, eventId: number, body: unknow
       .run();
   }
   return { ok: true, changed };
+}
+
+/**
+ * 店家營業時間錯誤直接改（2026-11-30 使用者說回報的人自己也可以直接改營業時間；跟類型、地點一樣是回報的人和管理者）：
+ * { hours }（Google 地圖複製的格式也看得懂，hours.ts），讀不懂的不收；同一則同一個地點還沒下架的一起改；
+ * 回報的人改的管理頁記一筆已處理的時間錯誤（寫改成什麼）。其他人照舊用「回報問題」送給管理者
+ */
+export async function setStoreHoursDirect(env: Env, eventId: number, body: unknown, admin: boolean, device: string | null, ip: string, now: number): Promise<{ ok: true; changed: number; hours: string }> {
+  const raw = ((body ?? {}) as { hours?: unknown }).hours;
+  const hours = typeof raw === 'string' ? raw.trim() : '';
+  if (!hours || [...hours].length > 300) throw new PushError(400, '請寫營業時間');
+  const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.status FROM events e WHERE e.id = ?')
+    .bind(eventId)
+    .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string }>();
+  if (!ev) throw new PushError(404, '找不到這家店，可能已經下架了');
+  if (ev.kind !== 'store') throw new PushError(400, '只有店家可以直接改營業時間');
+  if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
+  if (!admin) {
+    if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改營業時間；請用「回報問題」送給管理者');
+    if ((await selfFixes(env, device, SELF_HOURS_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
+  }
+  const { changed, hours: saved } = await setStoreHours(env, ev.id, hours, null, now).catch(() => {
+    throw new PushError(400, '看不懂這個營業時間，請寫成「週二至週日 11:00–20:00，週一公休」，或直接貼 Google 地圖的營業時間');
+  });
+  if (!admin && changed > 0) {
+    await env.DB.prepare(
+      `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at)
+       VALUES (?, ?, ?, ?, 'time', ?, ?, ?, 'resolved', ?, ?)`,
+    )
+      .bind(ev.id, ev.post_id, ev.title, ev.place_text, cleanNote(`${SELF_HOURS_NOTE}：${saved}`), device, ip, now, now)
+      .run();
+  }
+  return { ok: true, changed, hours: saved };
 }
 
 export interface FeedbackRow {
@@ -314,7 +351,14 @@ export async function listFeedback(env: Env, status: string | null): Promise<unk
   }
   return results.map((r) => {
     const st = r.stop && r.post_id ? stops.get(`${r.post_id}|${r.stop}|${r.stop_at ?? ''}`) : null;
-    return { ...r, kind_label: FEEDBACK_KINDS[r.kind as FeedbackKind] ?? r.kind, ...(r.stop ? { stop_lat: st?.lat ?? null, stop_lng: st?.lng ?? null } : {}) };
+    // 店家的營業時間錯誤：回報的人寫的讀得懂的話，先整理成好讀的說明（管理頁「改營業時間」先帶這個，不帶原文）
+    const open = r.kind === 'time' && r.event_kind === 'store' && r.note ? parseHours(String(r.note)) : null;
+    return {
+      ...r,
+      kind_label: FEEDBACK_KINDS[r.kind as FeedbackKind] ?? r.kind,
+      ...(r.stop ? { stop_lat: st?.lat ?? null, stop_lng: st?.lng ?? null } : {}),
+      ...(open ? { hours_text: formatHours(open) } : {}),
+    };
   });
 }
 
@@ -422,6 +466,8 @@ export async function applyFeedback(
   let removed: number | undefined;
   let removedStops: number | undefined;
   let changed: number | undefined;
+  /** 店家營業時間改成的說明（管理頁顯示） */
+  let savedHours: string | undefined;
   let lostPlaces: string[] | undefined;
   // 回報的那一則現在的事件；被重新判讀換掉時，用同一則貼文同一個地點的（沒有才用第一則）
   const liveId = async (): Promise<number | null> =>
@@ -492,9 +538,11 @@ export async function applyFeedback(
     if (!hours || [...hours].length > 300) throw new PushError(400, '請寫營業時間');
     const target = await liveId();
     if (target === null) throw new PushError(400, '這則已經不在雷達上了');
-    changed = await setStoreHours(env, target, hours, null, now).catch((e: Error) => {
+    const r = await setStoreHours(env, target, hours, null, now).catch((e: Error) => {
       throw new PushError(400, e.message);
     });
+    changed = r.changed;
+    savedHours = r.hours;
     if (changed === 0) throw new PushError(400, '這一則不是店家');
   } else if (b.action === 'stop_time') {
     if (!fb.stop) throw new PushError(400, '這筆回報沒有指定哪一站');
@@ -517,6 +565,7 @@ export async function applyFeedback(
     ...(removed !== undefined ? { removed } : {}),
     ...(removedStops !== undefined ? { removedStops } : {}),
     ...(changed !== undefined ? { changed } : {}),
+    ...(savedHours !== undefined ? { hours: savedHours } : {}),
     ...(lostPlaces?.length ? { lostPlaces } : {}),
     events: await currentEvents(env, postId),
   };

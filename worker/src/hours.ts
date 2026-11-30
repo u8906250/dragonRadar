@@ -107,9 +107,63 @@ const DAY_ENTRY = /(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\
 export function joinDayLines(raw: string): string {
   const entries = [...raw.matchAll(DAY_ENTRY)];
   if (entries.length < 2 || raw.replace(DAY_ENTRY, '').replace(/[\s、,，。;；]/g, '') !== '') return raw;
-  return entries
-    .map(([, d, v]) => (/^\d|^24/.test(v) ? `週${d} ${v.replace(/\s+/g, ' ').replace(/[、,，]\s*$/, '').trim()}` : `週${d}公休`))
-    .join('，');
+  // 每天的時段（公休是 null），照星期一到星期日排
+  const byDay = new Map<number, string | null>();
+  for (const [, d, v] of entries) {
+    byDay.set(DAY_CHAR[d], /^\d|^24/.test(v) ? v.replace(/\s*[、,，]\s*/g, '、').replace(/\s+/g, ' ').replace(/、$/, '').trim() : null);
+  }
+  return groupDays(byDay);
+}
+
+const DAY_NAME = ['', '一', '二', '三', '四', '五', '六', '日'];
+/**
+ * 每天的時段寫成好讀的一句（2026-11-30 使用者說營業時間不要直接貼回報內容，改成可讀性比較高的說明）：
+ * 時段一樣的幾天合起來，「週三至週五 16:00–23:00，週六、週日 15:00–23:00，週一、週二公休」（連續三天以上寫「至」）；
+ * 七天都一樣寫「每天」；公休的幾天寫在最後
+ */
+function groupDays(byDay: Map<number, string | null>): string {
+  // 同樣時段的幾天放一起（照第一天排），不連續的也合起來
+  const byValue = new Map<string | null, number[]>();
+  for (const d of [...byDay.keys()].sort((a, b) => a - b)) {
+    const v = byDay.get(d) ?? null;
+    byValue.set(v, [...(byValue.get(v) ?? []), d]);
+  }
+  const all = byValue.size === 1 ? [...byValue.entries()][0] : null;
+  if (all && all[0] && all[1].length === 7) return `每天 ${all[0]}`;
+  // 連續三天以上寫「週三至週五」，其他一天一天寫
+  const name = (ds: number[]): string => {
+    const runs: number[][] = [];
+    for (const d of ds) {
+      const r = runs.at(-1);
+      if (r && r.at(-1) === d - 1) r.push(d);
+      else runs.push([d]);
+    }
+    return runs.map((r) => (r.length >= 3 ? `週${DAY_NAME[r[0]]}至週${DAY_NAME[r.at(-1)!]}` : r.map((d) => `週${DAY_NAME[d]}`).join('、'))).join('、');
+  };
+  const out = [...byValue.entries()].filter(([v]) => v).map(([v, ds]) => `${name(ds)} ${v}`);
+  const closed = byValue.get(null);
+  if (closed?.length) out.push(`${name(closed)}公休`);
+  return out.join('，');
+}
+
+const hhmm = (m: number): string => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * 讀好的每週時段寫回好讀的說明（回報的人、管理者改的營業時間存這個，不存原文）：
+ * 「週二至週日 11:00–20:00，週一公休」「每天 24 小時營業」，開到半夜以後寫「18:00–02:00」
+ */
+export function formatHours(open: OpenSlot[]): string {
+  const byDay = new Map<number, string | null>();
+  for (let d = 1; d <= 7; d++) {
+    const slots = open.filter((s) => s[0] === d).sort((a, b) => a[1] - b[1]);
+    byDay.set(
+      d,
+      slots.length === 0
+        ? null
+        : slots.map(([, a, b]) => (a === 0 && b === 1440 ? '24 小時營業' : `${hhmm(a)}–${b === 1440 ? '24:00' : hhmm(b % 1440)}`)).join('、'),
+    );
+  }
+  return groupDays(byDay);
 }
 
 /**
