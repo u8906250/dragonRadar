@@ -599,6 +599,8 @@ const reportSheet = $('#report-sheet');
 const reportForm = $<HTMLFormElement>('#report-form');
 const shopAdd = $<HTMLDetailsElement>('#shop-add');
 const shopForm = $<HTMLFormElement>('#shop-form');
+/** 手動新增店家的關鍵字欄（跟補充資料的關鍵字欄同一套：editTags、wireEditTags） */
+const shopTagBox = $('#shop-tags');
 const reportInput = $<HTMLInputElement>('#report-input');
 const reportSubmit = $<HTMLButtonElement>('#report-submit');
 const reportPaste = $<HTMLButtonElement>('#report-paste');
@@ -8957,7 +8959,10 @@ function openReportSheet(open: boolean): void {
   myReportsExpanded = false;
   void loadMyReports();
   void loadJudgeInfo();
-  if (mod.shopTypes) renderShopTypes();
+  if (mod.shopTypes) {
+    renderShopTypes();
+    renderEditTags(shopTagBox);
+  }
   themeSheet.hidden = true;
   kwSheet.hidden = true;
   bottleSheet.hidden = true;
@@ -9452,16 +9457,26 @@ function renderEditTags(card: HTMLElement): void {
   const input = card.querySelector<HTMLInputElement>('[name="tag"]');
   const full = tags.length >= MAX_EDIT_TAGS;
   if (list) list.innerHTML = tags.map((t) => `<button type="button" class="chip on" data-del="${esc(t)}" aria-label="拿掉 #${esc(t)}">#${esc(t)} <span aria-hidden="true">×</span></button>`).join('');
-  if (common) {
-    // 常見的加上目前活動裡兩場以上用到的，用得多的在前面
+  const chip = (t: string): string => `<button type="button" class="chip" data-add="${esc(t)}" aria-label="加上 #${esc(t)}">＋${esc(t)}</button>`;
+  if (common?.dataset.groups !== undefined) {
+    // 美食品味手動新增店家：建議的關鍵字分組列出
+    common.innerHTML = (mod.shopTagGroups ?? [])
+      .map((g) => ({ ...g, tags: g.tags.filter((t) => !tags.includes(t)) }))
+      .filter((g) => g.tags.length > 0)
+      .map((g) => `<div class="shop-tag-group"><small>${esc(g.title)}</small>${g.tags.map(chip).join('')}</div>`)
+      .join('');
+    common.hidden = full;
+  } else if (common) {
+    // 常見的（美食品味用手動新增店家的建議）加上目前活動裡兩場以上用到的，用得多的在前面
     const used = [...tagUse].filter(([t, n]) => n >= 2 && cleanEditTag(t) === t).map(([t]) => t);
-    const offer = [...new Set([...COMMON_TAGS, ...used])].sort(byTagUse);
-    common.innerHTML = offer.filter((t) => !tags.includes(t)).map((t) => `<button type="button" class="chip" data-add="${esc(t)}" aria-label="加上 #${esc(t)}">＋${esc(t)}</button>`).join('');
+    const offer = [...new Set([...(mod.shopTagGroups?.flatMap((g) => g.tags) ?? COMMON_TAGS), ...used])].sort(byTagUse);
+    common.innerHTML = offer.filter((t) => !tags.includes(t)).map(chip).join('');
     common.hidden = full;
   }
   if (input) {
     input.disabled = full;
-    input.placeholder = full ? `最多 ${MAX_EDIT_TAGS} 個，要加請先拿掉一個` : '加關鍵字，打完按 Enter，例如：彩虹';
+    input.dataset.base ??= input.placeholder;
+    input.placeholder = full ? `最多 ${MAX_EDIT_TAGS} 個，要加請先拿掉一個` : input.dataset.base;
   }
 }
 
@@ -10217,6 +10232,17 @@ async function submitShop(): Promise<void> {
     place.focus();
     return;
   }
+  // 關鍵字打了還沒按 Enter 的也算
+  const tagInput = shopTagBox.querySelector<HTMLInputElement>('[name="tag"]');
+  if (tagInput?.value.trim()) {
+    const bad = tagInput.value.split(/[\s,，、#]+/).filter((t) => t && !addEditTag(shopTagBox, t));
+    tagInput.value = bad.join(' ');
+    if (bad.length > 0) {
+      showBanner(bannerEl, BAD_TAG, 2500);
+      tagInput.focus();
+      return;
+    }
+  }
   const btn = $<HTMLButtonElement>('#shop-submit');
   if (btn.disabled) return;
   btn.disabled = true;
@@ -10228,6 +10254,7 @@ async function submitShop(): Promise<void> {
       place: place.value,
       hours: field('#shop-hours').value,
       link: field('#shop-link').value,
+      tags: editTags.get(shopTagBox) ?? [],
     },
     lsGet(LS_ADMIN_TOKEN) ?? undefined,
   ).finally(() => {
@@ -10240,6 +10267,8 @@ async function submitShop(): Promise<void> {
   }
   shopForm.reset();
   renderShopTypes();
+  editTags.set(shopTagBox, []);
+  renderEditTags(shopTagBox);
   shopAdd.open = false;
   void loadMyReports();
   await refresh();
@@ -10965,6 +10994,7 @@ function wireControls(): void {
     e.preventDefault();
     void submitShop();
   });
+  wireEditTags(shopTagBox, []);
   bottleBtn.addEventListener('click', () => openBottleSheet(bottleSheet.hidden));
   wireTapOutside();
   wireSheetDrag();

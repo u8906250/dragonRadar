@@ -2623,6 +2623,10 @@ body.letters-open { overflow: hidden; }
 .shop-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .shop-field input, .shop-field textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; }
 .shop-field textarea { resize: vertical; }
+/* 關鍵字建議分組列出、換行（不是一排橫向捲動） */
+.edit-tag-common.shop-tag-groups { display: block; overflow: visible; }
+.shop-tag-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.shop-tag-group > small { flex-basis: 100%; font-size: 12px; color: var(--muted); }
 .admin-link { display: block; color: var(--muted); margin-top: -4px; }
 .admin-link[hidden] { display: none; }
 

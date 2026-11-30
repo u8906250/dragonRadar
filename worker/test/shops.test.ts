@@ -63,8 +63,13 @@ describe('美食品味手動新增店家的欄位', () => {
   const env = fakeEnv().env;
   it('名稱、地點必填，類型沒選是其他，營業時間整理成好讀的說明', async () => {
     const s = await readShopInput(env, { name: ' 國王的 大肉排 ', place: '台北市大安區復興南路一段 1 號', hours: '星期一\n11:30–14:30\n16:30–21:30\n星期日\n休息' });
-    expect(s).toEqual({ type: 'other', name: '國王的 大肉排', place: '台北市大安區復興南路一段 1 號', hours: '週一 11:30–14:30、16:30–21:30，週二至週日公休', link: null });
+    expect(s).toEqual({ type: 'other', name: '國王的 大肉排', place: '台北市大安區復興南路一段 1 號', hours: '週一 11:30–14:30、16:30–21:30，週二至週日公休', link: null, tags: [] });
     expect((await readShopInput(env, { type: 'snack', name: '阿城鵝肉', place: '吉林路 105 號', hours: '' })).hours).toBeNull();
+  });
+  it('關鍵字拿掉 #、符號，不重複，太短太長的不要，最多 8 個', async () => {
+    const s = await readShopInput(env, { name: '阿城鵝肉', place: '吉林路 105 號', tags: ['#甜點', '輕食', '輕食', '早午餐!', 'x', '一二三四五六七八九十十一', '123', '寵物友善', '老店', '平價', '外帶', '宵夜', '素食'] });
+    expect(s.tags).toEqual(['甜點', '輕食', '早午餐', '寵物友善', '老店', '平價', '外帶', '宵夜']);
+    expect((await readShopInput(env, { name: '阿城鵝肉', place: '吉林路 105 號', tags: '甜點' })).tags).toEqual([]);
   });
   it('缺名稱、地點，類型不對，營業時間看不懂都不收', async () => {
     expect(await status(readShopInput(env, { name: '', place: '吉林路 105 號' }))).toBe(400);
@@ -79,8 +84,8 @@ describe('美食品味手動新增店家的欄位', () => {
     expect(storeTypeName('drink')).toBe('飲料');
   });
   it('貼文內容寫填了什麼', () => {
-    expect(shopPostText({ type: 'restaurant', name: '國王的大肉排', place: '復興南路一段 1 號', hours: null, link: 'https://www.instagram.com/kingsteak/' })).toBe(
-      '國王的大肉排（餐廳）\n地點：復興南路一段 1 號\n營業時間：沒寫\n連結：https://www.instagram.com/kingsteak/\n（網友在美食品味手動新增）',
+    expect(shopPostText({ type: 'restaurant', name: '國王的大肉排', place: '復興南路一段 1 號', hours: null, link: 'https://www.instagram.com/kingsteak/', tags: ['牛排', '聚餐'] })).toBe(
+      '國王的大肉排（餐廳）\n地點：復興南路一段 1 號\n營業時間：沒寫\n關鍵字：#牛排 #聚餐\n連結：https://www.instagram.com/kingsteak/\n（網友在美食品味手動新增）',
     );
   });
   it('「我的回報」、刪除認得手動新增的貼文 id', () => {
@@ -98,7 +103,7 @@ describe('美食品味手動新增店家', () => {
   });
   it('定位後放上雷達，記成這個裝置回報的', async () => {
     const { env, writes } = fakeEnv();
-    const r = await addFoodShop(env, { type: 'restaurant', name: '國王的大肉排', place: '台北市大安區復興南路一段 1 號', hours: '週一至週六 11:30–14:30、16:30–21:30，週日公休', link: 'https://www.instagram.com/kingsteak/?igsh=x' }, 'ip', 'dev1', false, 1000);
+    const r = await addFoodShop(env, { type: 'restaurant', name: '國王的大肉排', place: '台北市大安區復興南路一段 1 號', hours: '週一至週六 11:30–14:30、16:30–21:30，週日公休', link: 'https://www.instagram.com/kingsteak/?igsh=x', tags: ['牛排', '#聚餐'] }, 'ip', 'dev1', false, 1000);
     expect(r).toMatchObject({ ok: true, eventId: 99, title: '國王的大肉排', hours: '週一至週六 11:30–14:30、16:30–21:30，週日公休', approxArea: null });
     expect(r.postId).toMatch(/^shop-[0-9a-z]{8}$/);
     expect(calls.posts[0]).toMatchObject({ id: r.postId, source: 'shop', module: 'food', permalink: 'https://www.instagram.com/kingsteak/' });
@@ -108,6 +113,7 @@ describe('美食品味手動新增店家', () => {
     const extra = JSON.parse(ev.extra);
     expect(extra.type).toBe('restaurant');
     expect(extra.open).toHaveLength(12);
+    expect(extra.tags).toEqual(['牛排', '聚餐']);
     expect(writes.some((w) => /INSERT INTO submissions/.test(w.q) && w.b.includes('dev1'))).toBe(true);
     expect(writes.some((w) => /confirm_state = 'confirmed'/.test(w.q))).toBe(true);
   });

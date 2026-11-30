@@ -302,7 +302,7 @@ export const fixStoreHours = (id: number, hours: string, adminToken?: string): P
   directFix(`/api/events/${id}/store-hours`, { hours }, adminToken);
 
 /**
- * 美食品味手動新增店家（2026-11-30）：{ type, name, place, hours, link }，名稱、地點必填，直接放上雷達；
+ * 美食品味手動新增店家（2026-11-30）：{ type, name, place, hours, link, tags }，名稱、地點必填，直接放上雷達；
  * 新增的人算這家店的回報人（我的回報、直接改類型、營業時間、位置）
  */
 export interface ShopForm {
@@ -311,6 +311,8 @@ export interface ShopForm {
   place: string;
   hours: string;
   link: string;
+  /** 關鍵字（不含 #），最多 8 個 */
+  tags: string[];
 }
 export const addFoodShop = (body: ShopForm, adminToken?: string): Promise<Result<{ ok: true; eventId: number; postId: string; title: string; hours: string | null; approxArea: string | null }>> =>
   directFix('/api/food/shops', body, adminToken);

@@ -1,5 +1,5 @@
 /**
- * 美食品味手動新增店家（2026-11-30 使用者說「美食品味 新增手動輸入 類型 名稱 地點 營業時間 ig/fb/threads連結」）：
+ * 美食品味手動新增店家（2026-11-30 使用者說「美食品味 新增手動輸入 類型 名稱 地點 營業時間 ig/fb/threads連結」，之後加了關鍵字）：
  * 不用貼文、不經過 AI 判讀，填的就是放上雷達的。使用者選的：任何人都能新增、直接上雷達；只有名稱、地點必填；
  * 跟台派雷達的店家一樣一直顯示（STORE_DAYS），照營業時間標營業中。
  *
@@ -10,6 +10,7 @@
 import { loadCustomTypes } from './customTypes';
 import type { Env } from './env';
 import { findSameStore, insertPlanned, locateOrCity, storePost } from './events';
+import { cleanTags } from './extract';
 import { foodShopTypes } from './food';
 import { formatHours, HOURS_TEXT_MAX, parseHours } from './hours';
 import { checkSubmitLimits, ReportError } from './reports';
@@ -69,6 +70,7 @@ export interface ShopBody {
   place?: unknown;
   hours?: unknown;
   link?: unknown;
+  tags?: unknown;
 }
 
 /** 檢查好的欄位（還沒定位） */
@@ -79,6 +81,8 @@ export interface ShopInput {
   /** 整理好的營業時間（formatHours）；沒寫是 null */
   hours: string | null;
   link: string | null;
+  /** 關鍵字（2026-11-30 使用者說 hashtag 手動加入）：清過、不重複，最多 MAX_TAGS 個 */
+  tags: string[];
 }
 
 /** 檢查、整理填的欄位：名稱、地點必填；營業時間寫了要讀得懂；類型沒選是「其他」 */
@@ -102,13 +106,13 @@ export async function readShopInput(env: Env, body: unknown): Promise<ShopInput>
     if (!open) throw new ReportError(400, '看不懂這個營業時間，可以寫成「週二至週日 11:00–20:00，週一公休」，或直接貼 Google 地圖的營業時間；不知道可以不寫');
     hours = formatHours(open);
   }
-  return { type, name, place, hours, link: cleanShopLink(b.link) };
+  return { type, name, place, hours, link: cleanShopLink(b.link), tags: cleanTags(Array.isArray(b.tags) ? b.tags : []) };
 }
 
 /** 貼文內容（卡片不顯示，管理頁、搜尋看得到）：填了什麼 */
 export function shopPostText(s: ShopInput): string {
   const label = foodShopTypes()[s.type] ?? '其他';
-  return [`${s.name}（${label}）`, `地點：${s.place}`, `營業時間：${s.hours ?? '沒寫'}`, ...(s.link ? [`連結：${s.link}`] : []), '（網友在美食品味手動新增）'].join('\n');
+  return [`${s.name}（${label}）`, `地點：${s.place}`, `營業時間：${s.hours ?? '沒寫'}`, ...(s.tags.length ? [`關鍵字：${s.tags.map((t) => `#${t}`).join(' ')}`] : []), ...(s.link ? [`連結：${s.link}`] : []), '（網友在美食品味手動新增）'].join('\n');
 }
 
 const randomId = (): string => {
@@ -164,7 +168,7 @@ export async function addFoodShop(env: Env, body: unknown, ip: string, device: s
       until_open: false,
       weekdays: null,
       tz: null,
-      extra: JSON.stringify(storeExtra(s.type, s.hours, foodShopTypes())),
+      extra: JSON.stringify({ ...storeExtra(s.type, s.hours, foodShopTypes()), ...(s.tags.length ? { tags: s.tags } : {}) }),
     },
     now,
   );

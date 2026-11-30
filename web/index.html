@@ -202,6 +202,14 @@
             <label class="shop-field">店名<input id="shop-name" name="name" type="text" maxlength="40" enterkeyhint="next" placeholder="例如：阿城鵝肉" /></label>
             <label class="shop-field">地點<input id="shop-place" name="place" type="text" maxlength="100" enterkeyhint="next" placeholder="地址，或店名加路名，例如：台北市中山區吉林路 105 號" /></label>
             <label class="shop-field">營業時間（選填）<textarea id="shop-hours" name="hours" rows="3" maxlength="500" placeholder="例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間"></textarea></label>
+            <div class="shop-field" id="shop-tags">
+              <div class="edit-tags">
+                <span class="edit-tags-label">關鍵字（選填）<small>最多 8 個，讓人搜尋得到；點下面的加上，也可以自己打</small></span>
+                <div class="edit-tag-list"></div>
+                <input name="tag" type="text" maxlength="12" autocomplete="off" enterkeyhint="done" placeholder="自己加，打完按 Enter，例如：酸菜白肉鍋" aria-label="自己加關鍵字" />
+                <div class="edit-tag-common shop-tag-groups" data-groups></div>
+              </div>
+            </div>
             <label class="shop-field">連結（選填）<input id="shop-link" name="link" type="text" inputmode="url" maxlength="300" placeholder="Instagram、Facebook 或 Threads 的網址" /></label>
             <button type="submit" class="btn primary" id="shop-submit">新增到雷達</button>
           </form>
