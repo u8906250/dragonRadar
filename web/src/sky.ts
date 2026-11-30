@@ -109,6 +109,47 @@ export const ORION_NEBULA: SkyStar = { name: '獵戶座大星雲', ra: 5.588139,
 /** 「獵戶座」三個字寫在哪：星座西邊（參宿五、參宿七中間外面一點） */
 export const ORION_LABEL = { ra: 5.02, dec: 1.2 };
 
+/** 一個星座：亮星、連線（stars 的第幾顆）、一小團霧（星雲、星團：多淡、多大）、名字寫在哪、線和字照哪一顆的高度淡出 */
+export interface Constellation {
+  name: string;
+  stars: SkyStar[];
+  lines: Array<[number, number]>;
+  soft: Array<{ s: SkyStar; alpha: number; px: number }>;
+  label: { ra: number; dec: number };
+  anchor: number;
+}
+export const ORION: Constellation = { name: '獵戶座', stars: ORION_STARS, lines: ORION_LINES, soft: [{ s: ORION_NEBULA, alpha: 0.2, px: 12 }], label: ORION_LABEL, anchor: 5 };
+/**
+ * 金牛座（2026-11-30 使用者說把金牛座也畫上去）：獵戶座西北邊，11 月晚上 7 點左右從東北東升起。座標 J2000、星等是視星等；
+ * 畢宿五（金牛的眼睛，橘色）、五車五（北邊的角尖）、天關（南邊的角尖），畢宿星團排成 V 字的牛臉（γ、δ¹、ε、θ²，γ、δ¹、ε 是橘色的巨星），
+ * τ 接到五車五，前腳 λ、ξ、ο；昴宿星團（七姊妹）畫一小團淡淡的光加最亮的昴宿六，不連線。連線照常見的畫法
+ */
+export const TAURUS_STARS: SkyStar[] = [
+  { name: '畢宿五（α Tau）', ra: 4.598677, dec: 16.509303, mag: 0.86, color: '#ffbf85' },
+  { name: '五車五（β Tau）', ra: 5.438198, dec: 28.607453, mag: 1.65, color: '#d8e2ff' },
+  { name: '天關（ζ Tau）', ra: 5.627413, dec: 21.142544, mag: 2.97, color: '#d6e0ff' },
+  { name: '昴宿六（η Tau）', ra: 3.79141, dec: 24.105136, mag: 2.87, color: '#d6e0ff' },
+  { name: 'θ² Tau', ra: 4.477706, dec: 15.870889, mag: 3.4, color: '#eef0ff' },
+  { name: 'γ Tau', ra: 4.32989, dec: 15.627642, mag: 3.65, color: '#ffd9a8' },
+  { name: 'δ¹ Tau', ra: 4.382248, dec: 17.542514, mag: 3.76, color: '#ffd9a8' },
+  { name: 'ε Tau', ra: 4.476944, dec: 19.180431, mag: 3.53, color: '#ffd9a8' },
+  { name: 'τ Tau', ra: 4.704083, dec: 22.956917, mag: 4.27, color: '#d6e0ff' },
+  { name: 'λ Tau', ra: 4.011338, dec: 12.490344, mag: 3.47, color: '#d6e0ff' },
+  { name: 'ξ Tau', ra: 3.452819, dec: 9.732667, mag: 3.74, color: '#d6e0ff' },
+  { name: 'ο Tau', ra: 3.413553, dec: 9.028861, mag: 3.6, color: '#ffe6c0' },
+];
+export const TAURUS: Constellation = {
+  name: '金牛座',
+  stars: TAURUS_STARS,
+  // 北邊的角：γ → δ¹ → ε → τ → 五車五；南邊的角：γ → θ² → 畢宿五 → 天關；前腳：γ → λ → ξ → ο
+  lines: [[5, 6], [6, 7], [7, 8], [8, 1], [5, 4], [4, 0], [0, 2], [5, 9], [9, 10], [10, 11]],
+  soft: [{ s: { name: '昴宿星團（M45）', ra: 3.79, dec: 24.117, mag: 1.6, color: '#cfdcff' }, alpha: 0.34, px: 16 }],
+  // 「金牛座」寫在牛臉南邊（畢宿五和 λ 中間下面一點）
+  label: { ra: 4.3, dec: 10.6 },
+  anchor: 0,
+};
+export const CONSTELLATIONS: Constellation[] = [ORION, TAURUS];
+
 /** 高度（度，地平線 0、頭頂 90） */
 export const altOf = (d: Enu): number => Math.asin(Math.max(-1, Math.min(1, d[2]))) / RAD;
 /** 方位（度，北 0、東 90） */

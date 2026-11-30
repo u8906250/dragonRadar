@@ -22,7 +22,7 @@ import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceS
 import { openItems, spendTeleportCoin, teleportFlash } from './cards';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
-import { altOf, azOf, boneMoonEnu, type Enu, moonEnu, moonLit, ORION_LABEL, ORION_LINES, ORION_NEBULA, ORION_STARS, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
+import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
@@ -792,38 +792,41 @@ export function openPark3D(o: Park3DOptions): () => void {
     orion.add(p);
     return { s, p, mat };
   };
-  const orionStars = [...ORION_STARS.map((s) => starDot(s, false)), starDot(ORION_NEBULA, true)];
-  const orionLines = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(ORION_LINES.length * 6), 3)),
-    new THREE.LineBasicMaterial({ color: 0xaebdff, transparent: true, opacity: 0, depthWrite: false, fog: false }),
-  );
-  orionLines.renderOrder = -9;
-  orion.add(orionLines);
-  const orionLabel = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: (() => {
-        const cv = document.createElement('canvas');
-        [cv.width, cv.height] = [192, 64];
-        const g = cv.getContext('2d')!;
-        g.font = '600 40px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillStyle = '#c9d4ff';
-        g.fillText('獵戶座', 96, 34);
-        const t = new THREE.CanvasTexture(cv);
-        t.colorSpace = THREE.SRGBColorSpace;
-        return t;
-      })(),
-      transparent: true,
-      depthWrite: false,
-      fog: false,
-    }),
-  );
-  // 字高約 2.6 度
+  /** 星座的名字（字高約 2.6 度） */
   const labelH = 2 * STAR_D * Math.tan((1.3 * Math.PI) / 180);
-  orionLabel.scale.set(labelH * 3, labelH, 1);
-  orionLabel.renderOrder = -8;
-  orion.add(orionLabel);
+  const nameSprite = (name: string): THREE.Sprite => {
+    const cv = document.createElement('canvas');
+    [cv.width, cv.height] = [192, 64];
+    const g = cv.getContext('2d')!;
+    g.font = '600 40px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#c9d4ff';
+    g.fillText(name, 96, 34);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
+    sp.scale.set(labelH * 3, labelH, 1);
+    sp.renderOrder = -8;
+    orion.add(sp);
+    return sp;
+  };
+  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）、淡淡的線、名字
+  const constellations = CONSTELLATIONS.map((c) => {
+    const lines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(c.lines.length * 6), 3)),
+      new THREE.LineBasicMaterial({ color: 0xaebdff, transparent: true, opacity: 0, depthWrite: false, fog: false }),
+    );
+    lines.renderOrder = -9;
+    orion.add(lines);
+    return {
+      c,
+      stars: c.stars.map((s) => ({ ...starDot(s, false), alpha: null as number | null, px: null as number | null })),
+      soft: c.soft.map((x) => ({ ...starDot(x.s, true), alpha: x.alpha as number | null, px: x.px as number | null })),
+      lines,
+      label: nameSprite(c.name),
+    };
+  });
   /** 星等 → 畫多大（CSS 像素，中間亮的那一點約三成）、多亮（暗的星在城市裡淡一點） */
   // 2026-11-30 使用者說獵戶座太亮：小一點、淡一點（原本 17.5 − 3 × 星等、1.15 − 0.17 × 星等）
   const starPx = (mag: number): number => Math.max(4, 12 - 2 * mag);
@@ -2785,33 +2788,36 @@ export function openPark3D(o: Park3DOptions): () => void {
       m.opacity = look.night * (m.userData.k as number);
       m.visible = look.night > 0.02;
     }
-    // 獵戶座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）
+    // 星座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）
     const dark = Math.max(0, Math.min(1, (look.night - 0.2) / 0.6));
     const px = renderer.getPixelRatio();
-    for (const st of orionStars) {
-      const d = starEnu(at, st.s.ra, st.s.dec, O[0], O[1]);
-      st.p.position.copy(toWorld(d)).multiplyScalar(STAR_D);
-      const a = dark * rise(altOf(d)) * (st.s === ORION_NEBULA ? 0.2 : starAlpha(st.s.mag));
-      st.mat.opacity = a;
-      st.mat.size = (st.s === ORION_NEBULA ? 12 : starPx(st.s.mag)) * px;
-      st.p.visible = a > 0.01;
+    for (const k of constellations) {
+      for (const st of [...k.stars, ...k.soft]) {
+        const d = starEnu(at, st.s.ra, st.s.dec, O[0], O[1]);
+        st.p.position.copy(toWorld(d)).multiplyScalar(STAR_D);
+        const a = dark * rise(altOf(d)) * (st.alpha ?? starAlpha(st.s.mag));
+        st.mat.opacity = a;
+        st.mat.size = (st.px ?? starPx(st.s.mag)) * px;
+        st.p.visible = a > 0.01;
+      }
+      const lp = k.lines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      k.c.lines.forEach(([i, j], n) => {
+        const [a, b] = [k.stars[i].p.position, k.stars[j].p.position];
+        lp.setXYZ(n * 2, a.x, a.y, a.z);
+        lp.setXYZ(n * 2 + 1, b.x, b.y, b.z);
+      });
+      lp.needsUpdate = true;
+      // 線、字照一顆星的高度淡出（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
+      const anchor = k.c.stars[k.c.anchor];
+      const ad = starEnu(at, anchor.ra, anchor.dec, O[0], O[1]);
+      const up = dark * rise(altOf(ad) - 4);
+      k.lines.material.opacity = 0.14 * up;
+      k.lines.visible = up > 0.01;
+      k.label.position.copy(toWorld(starEnu(at, k.c.label.ra, k.c.label.dec, O[0], O[1]))).multiplyScalar(STAR_D);
+      k.label.material.opacity = 0.45 * up;
+      k.label.visible = up > 0.01;
+      root.dataset[k.c === CONSTELLATIONS[0] ? 'orion' : 'taurus'] = `${altOf(ad).toFixed(1)},${azOf(ad).toFixed(1)}`;
     }
-    const lp = orionLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-    ORION_LINES.forEach(([i, j], k) => {
-      const [a, b] = [orionStars[i].p.position, orionStars[j].p.position];
-      lp.setXYZ(k * 2, a.x, a.y, a.z);
-      lp.setXYZ(k * 2 + 1, b.x, b.y, b.z);
-    });
-    lp.needsUpdate = true;
-    // 腰帶中間那顆（參宿二）的高度：線、字照它淡出
-    const belt = starEnu(at, ORION_STARS[5].ra, ORION_STARS[5].dec, O[0], O[1]);
-    const up = dark * rise(altOf(belt) - 4);
-    orionLines.material.opacity = 0.14 * up;
-    orionLines.visible = up > 0.01;
-    orionLabel.position.copy(toWorld(starEnu(at, ORION_LABEL.ra, ORION_LABEL.dec, O[0], O[1]))).multiplyScalar(STAR_D);
-    orionLabel.material.opacity = 0.45 * up;
-    orionLabel.visible = up > 0.01;
-    root.dataset.orion = `${altOf(belt).toFixed(1)},${azOf(belt).toFixed(1)}`;
     root.dataset.sky = `${sAlt.toFixed(1)},${azOf(sd).toFixed(1)};${mAlt.toFixed(1)},${azOf(md).toFixed(1)},${lit.toFixed(2)};${look.night.toFixed(2)}`;
     dirty = true;
   }
