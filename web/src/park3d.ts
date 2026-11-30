@@ -21,6 +21,7 @@ import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDog
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
 import { openItems, spendTeleportCoin, teleportFlash } from './cards';
 import { compassSupported, startOrientation } from './compass';
+import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, type Enu, moonEnu, moonLit, ORION_LABEL, ORION_LINES, ORION_NEBULA, ORION_STARS, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
 import type { WoofCity, WoofWorld } from './woof-city3d';
@@ -929,6 +930,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   const outsideMat = mat(0xffffff, { map: earthGround });
   const outsideMesh = add(flatGeo([shapeOf(far, [outline])], -0.01), outsideMat);
   outsideMesh.userData.noCut = true;
+  // 台北 101（2026-11-30 使用者說把國館的 101 畫出來，晚上照使用者給的照片）：只在地球（taipei101.ts），天色照 updateSky
+  const t101 = buildTaipei101();
+  scene.add(t101.group);
   const waters = Z.water.map(([outer, ...islands]) => ({ outer: ringEN(outer), islands: islands.map(ringEN) }));
   add(flatGeo([shapeOf(outline, waters.map((w) => w.outer))], 0), mat(0xe2dccf));
   // 草地：淡綠色上面一叢叢密密的草（畫在一張 GRASS_TILE 公尺見方、重複鋪的圖上，遠處也看得到草；近的還有立體的草）
@@ -2742,6 +2746,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     scene.background = domeU.horizon.value.clone();
     fog.color.copy(domeU.horizon.value);
     SKY.copy(domeU.horizon.value);
+    t101.update(look.night, domeU.horizon.value);
     // 太陽：沉到地平線下面就不畫；低的時候偏橘
     sunDisc.visible = sAlt > -1;
     sunDisc.position.copy(sw).multiplyScalar(SKY_D);
@@ -3193,6 +3198,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const woof = world === 'woof';
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
+    t101.group.visible = !woof;
     fogBase = woof && city ? [300, 1600] : [140, 700];
     [fog.near, fog.far] = fogBase;
     camera.far = woof ? 2500 : 1500;
