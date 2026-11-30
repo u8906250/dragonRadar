@@ -5731,7 +5731,7 @@ function renderDetail(items: Item[], now: number): void {
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       <div class="sheet-actions">
         <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
-        <button type="button" class="btn" data-act="center">定位到活動</button>
+        <button type="button" class="btn" data-act="center">定位</button>
         ${sourceLinkHref(ev) ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
@@ -7572,7 +7572,7 @@ function select(id: number | null, group: number[] = []): void {
  * center：雷達中心飛到那一點，範圍不變（v1.644 使用者說回報後點「看」要把畫面移到那個點；推播通知點進來的照舊只選取）
  */
 /**
- * 活動卡片的「定位到活動」（v1.689 使用者說點了直接定位過去）：像「定位」一樣移過去當中間、範圍拉到外圈 2 km（本來就比較近的不動）。
+ * 活動卡片的「定位」（v1.689 使用者說點了直接定位過去；2026-11-30 使用者說「定位到活動」改成「定位」）：像「定位」一樣移過去當中間、範圍拉到外圈 2 km（本來就比較近的不動）。
  * 雷達只能以你的位置為中心，所以你的位置移過去（跟拖曳雷達一樣變手動位置，按「定位」回來）；地圖只移地圖，藍點「我的位置」不動
  */
 function centerOnEvent(ev: EventOut): void {
