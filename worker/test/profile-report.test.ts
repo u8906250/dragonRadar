@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planPost } from '../src/events';
 import { normalizeFoodShop } from '../src/food';
+import { storeTypesOf } from '../src/stores';
+import { storeExtra } from '../src/taipai';
 import { parseEditItems, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
 import { fetchProfilePage, parseThreadsProfileUrl } from '../src/sources/profile';
 
@@ -77,5 +79,13 @@ describe('美食品味的個人頁判斷是不是吃的店家', () => {
     const items = parseEditItems([{ title: '甜甜圈小店', place: '師大路 100 號', hours: '12:00-19:00', storeType: 'dessert' }], 'food', true);
     expect(items[0]).toMatchObject({ title: '甜甜圈小店', storeType: 'dessert', hours: '12:00-19:00', endAt: null });
     expect(() => parseEditItems([{ title: '甜甜圈小店', place: '師大路 100 號' }], 'food')).toThrow(/請填哪天幾點開始/);
+  });
+  it('補充資料的營業時間貼得下 Google 地圖複製的一整週（2026-11-30）', () => {
+    const week = ['一', '二', '三', '四', '五', '六'].map((d) => `星期${d}\uE14D\n上午11:30 – 下午2:30\n下午4:30 – 晚上9:30`).join('\n') + '\n星期日\uE14D\n休息';
+    expect([...week].length).toBeGreaterThan(100);
+    const [it] = parseEditItems([{ title: '國王的大肉排', place: '復興南路一段 1 號', hours: week, storeType: 'restaurant' }], 'food', true);
+    expect(it.hours).toBe(week.replace(/\s+/g, ' '));
+    expect(storeExtra('restaurant', it.hours ?? null, storeTypesOf('food'))).toMatchObject({ hours: '週一至週六 11:30–14:30、16:30–21:30，週日公休' });
+    expect([...(parseEditItems([{ title: 'x', place: '復興南路一段 1 號', hours: '好'.repeat(600) }], 'taipai')[0].hours ?? '')]).toHaveLength(500);
   });
 });

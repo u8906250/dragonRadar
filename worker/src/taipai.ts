@@ -127,11 +127,11 @@ const taipaiSchema = (): Record<string, unknown> => ({
   required: ['is_event', 'taipai', 'reason', 'taipai_by', 'taipai_hints', 'tags', 'events'],
 });
 
-/** 營業時間最多幾個字 */
+/** 營業時間最多幾個字（AI 判讀的）；補充資料網友自己填的可以到 HOURS_TEXT_MAX（貼得下 Google 地圖複製的一整週，2026-11-30 使用者說的） */
 export const HOURS_MAX = 100;
-export const cleanHours = (v: unknown): string | null => {
+export const cleanHours = (v: unknown, max = HOURS_MAX): string | null => {
   const t = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
-  return t ? [...t].slice(0, HOURS_MAX).join('') : null;
+  return t ? [...t].slice(0, max).join('') : null;
 };
 
 /** 一家店存在 events.extra 的欄位：類型（types 是這個雷達的店家類型）、營業時間（原文和讀出來的每週時段） */

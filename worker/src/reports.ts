@@ -22,6 +22,7 @@ import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLi
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
+import { HOURS_TEXT_MAX } from './hours';
 import { customTypesSig } from './customTypes';
 import { isStoreTypeOf, storeTypeName } from './stores';
 import { pushAdmins } from './push';
@@ -1165,7 +1166,7 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     if (store) {
       const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
       const ref = Number.isSafeInteger(o.ref) && (o.ref as number) >= 0 && (o.ref as number) < 1000 ? (o.ref as number) : null;
-      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours), storeType: isStoreTypeOf(module, o.storeType) ? o.storeType : 'other', ...(ref !== null ? { ref } : {}) };
+      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours, HOURS_TEXT_MAX), storeType: isStoreTypeOf(module, o.storeType) ? o.storeType : 'other', ...(ref !== null ? { ref } : {}) };
     }
     if (!Number.isSafeInteger(o.startAt)) throw new ReportError(400, days ? `${at}請填哪天開始做` : `${at}請填哪天幾點開始`);
     const startAt = o.startAt as number;

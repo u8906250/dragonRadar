@@ -9530,7 +9530,7 @@ function editCardHtml(it: EditItem | null): string {
   const storeTypes = editTypes();
   const when = storeTypes
     ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
-      <label>營業時間<input name="hours" maxlength="100" value="${esc(it?.hours ?? '')}" placeholder="例如：週二至週日 11:00–20:00，週一公休"></label>
+      <label>營業時間<textarea name="hours" rows="2" maxlength="500" placeholder="例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間">${esc(it?.hours ?? '')}</textarea></label>
       <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
     : editDays()
     ? `<div class="edit-row">
