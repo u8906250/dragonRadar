@@ -135,3 +135,20 @@ describe('Google 地圖複製下來夾著看不見的圖示字元（2026-11-30�
     expect(joinDayLines('星期一\u200e 休息\ufeff 星期二 \u200b11:00–20:00\u202c')).toBe('週二 11:00–20:00，週一公休');
   });
 });
+
+describe('Google 地圖中文版開到半夜寫「午夜12:00」（2026-11-30）', () => {
+  // 使用者貼的：星期日開始，星期二休息
+  const gmaps = '星期日\n下午6:00 – 午夜12:00\n星期一\n下午6:00 – 午夜12:00\n星期二\n休息\n星期三\n下午6:00 – 午夜12:00\n星期四\n下午6:00 – 午夜12:00\n星期五\n下午6:00 – 午夜12:00\n星期六\n下午6:00 – 午夜12:00';
+  it('開到 24:00，週二公休', () => {
+    expect(joinDayLines(gmaps)).toBe('週一、週三至週日 18:00–24:00，週二公休');
+    const open = parseHours(gmaps)!;
+    expect(open).toHaveLength(6);
+    expect(open).toContainEqual([1, 1080, 1440]);
+    expect(open.filter((s) => s[0] === 2)).toEqual([]);
+    expect(formatHours(open)).toBe('週一、週三至週日 18:00–24:00，週二公休');
+  });
+  it('午夜、凌晨 12 點開始是 0 點', () => {
+    expect(parseHours('每天 午夜12:00 – 凌晨2:00')).toEqual([1, 2, 3, 4, 5, 6, 7].map((d) => [d, 0, 120]));
+    expect(parseHours('週五 晚上10點到凌晨12點')).toEqual([[5, 1320, 1440]]);
+  });
+});

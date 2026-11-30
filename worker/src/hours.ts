@@ -43,7 +43,7 @@ const namedDays = (w: string): number[] => (w === '平日' ? [1, 2, 3, 4, 5] : /
 
 const WEEKDAY_SPEC = '週[一二三四五六日天](?:\\s*(?:-|至|到|、|,|，|/|及|和|與)?\\s*週?[一二三四五六日天])*';
 const NAMED_SPEC = '每天|每日|天天|全年無休|平日|假日|週末|例假日';
-const AMPM = '(?:上午|早上|中午|下午|晚上|凌晨|AM|am|PM|pm)?';
+const AMPM = '(?:上午|早上|中午|下午|晚上|凌晨|午夜|AM|am|PM|pm)?';
 const TIME = `${AMPM}\\s*\\d{1,2}(?:\\s*[:.]\\s*\\d{2}|\\d{2})?\\s*(?:點|時)?\\s*半?`;
 const TOKEN = new RegExp(
   [
@@ -56,9 +56,9 @@ const TOKEN = new RegExp(
   'g',
 );
 
-/** 「下午 2 點」「14:30」「1430」「9 點半」換成分鐘；看不懂是 null */
+/** 「下午 2 點」「14:30」「1430」「9 點半」「午夜12:00」換成分鐘；看不懂是 null */
 function minutesOf(text: string): number | null {
-  const m = /^(上午|早上|中午|下午|晚上|凌晨|AM|am|PM|pm)?\s*(\d{1,2})(?:\s*[:.]\s*(\d{2})|(\d{2}))?\s*(?:點|時)?\s*(半)?$/.exec(text.trim());
+  const m = /^(上午|早上|中午|下午|晚上|凌晨|午夜|AM|am|PM|pm)?\s*(\d{1,2})(?:\s*[:.]\s*(\d{2})|(\d{2}))?\s*(?:點|時)?\s*(半)?$/.exec(text.trim());
   if (!m) return null;
   let h = Number(m[2]);
   const min = m[5] ? 30 : Number(m[3] ?? m[4] ?? 0);
@@ -67,6 +67,8 @@ function minutesOf(text: string): number | null {
   if ((ap === '下午' || ap === '晚上' || ap === 'pm') && h < 12) h += 12;
   else if (ap === '晚上' && h === 12) h = 24;
   else if (ap === '中午' && h < 6) h += 12;
+  // Google 地圖中文版寫到半夜是「午夜12:00」（2026-11-30 使用者貼的）：0 點，當結束時照開到隔天算（24:00）
+  else if ((ap === '午夜' || ap === '凌晨') && h === 12) h = 0;
   return h * 60 + min;
 }
 
@@ -78,7 +80,7 @@ function rangeOf(text: string): [number, number] | null {
   let to = minutesOf(parts[1]);
   if (from === null || to === null || from >= 1440) return null;
   // 「晚上 6 點到 10 點」：後面沒寫上午、晚上，照前面的
-  if (to <= from && to < 720 && /^(?:下午|晚上|pm)/i.test(parts[0].trim()) && !/^(?:上午|早上|凌晨|am)/i.test(parts[1].trim())) to += 720;
+  if (to <= from && to < 720 && /^(?:下午|晚上|pm)/i.test(parts[0].trim()) && !/^(?:上午|早上|凌晨|午夜|am)/i.test(parts[1].trim())) to += 720;
   if (to <= from) to += 1440;
   if (to - from > 1440) return null;
   return [from, to];
@@ -104,7 +106,7 @@ type Tok = { at: number; end: number } & ({ kind: 'days'; days: number[] } | { k
  * 不是的原樣回傳
  */
 // Google 地圖中文版的時間前面寫上午、下午、晚上（「上午11:30 – 下午2:30」，2026-11-30 使用者貼的），也有 24 小時制的「16:00–23:00」
-const DAY_TIME = '(?:上午|早上|中午|下午|晚上|凌晨)?\\s*\\d{1,2}:\\d{2}';
+const DAY_TIME = '(?:上午|早上|中午|下午|晚上|凌晨|午夜)?\\s*\\d{1,2}:\\d{2}';
 const DAY_RANGE = `${DAY_TIME}\\s*[–\\-~～—]\\s*${DAY_TIME}`;
 const DAY_ENTRY = new RegExp(`(?:星期|禮拜|礼拜|週|周)([一二三四五六日天])\\s*(休息|公休|店休|休假|不營業|24\\s*小時營業|(?:${DAY_RANGE}\\s*[、,，]?\\s*)+)`, 'g');
 const DAY_RANGE_RE = new RegExp(DAY_RANGE, 'g');
