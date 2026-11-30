@@ -988,8 +988,9 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 許願：列表（scope=open 待處理、done 結案的）、改進度和回覆（{ status?, reply? }，不通過、做不出來會退順幣）
   // 台派雷達：等判斷的店家、判斷 { action: 'approve' | 'refuse', reason? }
   if (req.method === 'GET' && path === '/api/admin/reviews') return jsonResponse({ reviews: await adminListReviews(env, now) });
-  const adminReview = /^\/api\/admin\/reviews\/(link-[\w-]+(?:\.[a-z]+)?)$/.exec(path);
-  if (req.method === 'POST' && adminReview) return jsonResponse(await adminDecideReview(env, adminReview[1], await readJson<unknown>(req), now));
+  // 貼文（link-）和 Threads 個人頁（prof-，v1.889 起）的回報都會送來判斷；v1.889 只認 link- 的，個人頁按放上雷達回 not found
+  const adminReview = /^\/api\/admin\/reviews\/([^/]+)$/.exec(path);
+  if (req.method === 'POST' && adminReview && REPORT_POST_ID_RE.test(adminReview[1])) return jsonResponse(await adminDecideReview(env, adminReview[1], await readJson<unknown>(req), now));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });
@@ -1165,7 +1166,7 @@ async function flushUsage(db: D1Database, force = false): Promise<void> {
 }
 
 /** API 的標籤：路徑裡的編號換成 :id */
-const usageLabel = (method: string, path: string): string => `${method} ${path.replace(/\/(?:link-[\w.-]+|spot-[\w-]+|\d+)(?=\/|$)/g, '/:id')}`;
+const usageLabel = (method: string, path: string): string => `${method} ${path.replace(/\/(?:link-[\w.-]+|prof-[\w.-]+|shop-[\w-]+|spot-[\w-]+|\d+)(?=\/|$)/g, '/:id')}`;
 
 export default {
   async fetch(req, rawEnv, ctx) {
