@@ -110,9 +110,12 @@ const DAY_ENTRY = new RegExp(`(?:星期|禮拜|礼拜|週|周)([一二三四五�
 const DAY_RANGE_RE = new RegExp(DAY_RANGE, 'g');
 // 看不見的字元：Google 地圖網頁上的小圖示是私用區字元，複製下來夾在每天後面（2026-11-30 使用者貼的每天後面都有 U+E14D，週日休息因此沒讀出來）；
 // 還有零寬字元、文字方向標記。先拿掉再讀
-const INVISIBLE = /[-​-‏‪-‮⁠-⁩﻿]/g;
+const INVISIBLE = /[\ue000-\uf8ff\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+export const stripInvisible = (s: string): string => s.replace(INVISIBLE, '');
+/** 營業時間最多幾個字：Google 地圖中文版一週兩段的（上午、下午寫法）可以到 300 字左右 */
+export const HOURS_TEXT_MAX = 500;
 export function joinDayLines(text: string): string {
-  const raw = text.replace(INVISIBLE, '');
+  const raw = stripInvisible(text);
   const entries = [...raw.matchAll(DAY_ENTRY)];
   if (entries.length < 2 || raw.replace(DAY_ENTRY, '').replace(/[\s、,，。;；]/g, '') !== '') return raw;
   // 每天的時段（公休是 null），照星期一到星期日排；時段一律換成 24 小時制「11:30–14:30」

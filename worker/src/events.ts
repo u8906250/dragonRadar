@@ -189,7 +189,7 @@ export interface NewPost {
   posted_at: number;
   keyword: string | null;
   /** night：市民之夜直播派對的店家觀看點（2026-11-29 放到台派雷達，night.ts importNightShops） */
-  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night';
+  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop';
   /** 哪個模組，沒給就是洋流 */
   module?: ModuleId;
 }
@@ -2026,7 +2026,7 @@ async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: nu
 }
 
 /** 定位；只寫到縣市（「台中市區」）的刊登常這樣寫：放在縣市中心、標成約略位置 */
-async function locateOrCity(env: Env, placeQuery: string, placeText: string, rawText: string | null, deadline: number): Promise<{ point: GeoPoint | null; approxArea: string | null }> {
+export async function locateOrCity(env: Env, placeQuery: string, placeText: string, rawText: string | null, deadline: number): Promise<{ point: GeoPoint | null; approxArea: string | null }> {
   const loc = await locatePlaceForEvent(env, placeQuery, rawText, deadline);
   if (loc.point) return loc;
   const city = cityLevel(placeQuery) ?? cityLevel(placeText);

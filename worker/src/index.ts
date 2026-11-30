@@ -21,7 +21,7 @@ import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
 import { PUSH_RADIUS_KM, PushError, b64urlEncode, deleteSubscription, encryptPayload, purgeSubscriptions, pushStarted, saveSubscription, sendPush, vapidKeys } from './push';
-import { adminDecideReview, adminListReviews, assertEventReportsOpen, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, withdrawReport } from './reports';
+import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, withdrawReport } from './reports';
 import { D1Meter, isTransient, withResilientDb } from './db';
 import { addressCacheKey, geocodeAddress, parseTwAddress } from './address';
 import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejects, moderate, moderatePhoto, purgeBottleReads, purgeBottleRejects, BOTTLE_MAX_WEIGHT, bottleInfo, bottlePhoto, bottlesEnabled, photosEnabled, readBottle, SEE_RADIUS_KM, deleteBottle, DRIFT_EVERY_SEC, driftBottles, dropBottle, listBottles, myBottles, PER_DEVICE_PER_DAY, PICK_RADIUS_M, pickBottle, proofFor, purgeBottles, reportBottle, SEA_AFTER_SEC, uncollectLetter, verifyProof, WOOF_STAY_SEC } from './bottles';
@@ -31,8 +31,12 @@ import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { listUnmapped, setCountryDismissed } from './countries';
-import { isStoreType, STORE_TYPES } from './taipai';
-import { BOOK_TYPES, bookTypes } from './books';
+import { STORE_TYPES } from './taipai';
+import { BOOK_TYPES } from './books';
+import { FOOD_SHOP_TYPES } from './food';
+import { addFoodShop } from './shops';
+import { HOURS_TEXT_MAX } from './hours';
+import { storeTypeName } from './stores';
 import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, type TypeScope } from './customTypes';
 import { CALLBACK_PATH, DELETE_PATH, DELETION_STATUS_PATH, UNINSTALL_PATH, deletionStatus, handleCallback, handleDelete, handleUninstall, startAuth } from './oauth';
 import { etagMatches, jsonResponse, nowSec, parseIsoToUnix } from './util';
@@ -63,7 +67,7 @@ async function sha1Hex(s: string): Promise<string> {
 }
 
 /** 使用者回報會寫入的 API（管理者的不算） */
-const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours)|spot-requests)$/;
+const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours)|spot-requests|food\/shops)$/;
 
 function isAdmin(req: Request, env: Env): boolean {
   if (!env.ADMIN_TOKEN) return false;
@@ -444,6 +448,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     return jsonResponse(await moveEventPlace(env, Number(mvMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now));
   }
 
+  // 美食品味手動新增店家（2026-11-30）：{ type, name, place, hours, link }，任何人都可以、直接上雷達（shops.ts）
+  if (req.method === 'POST' && path === '/api/food/shops') {
+    assertReportsOpen(env, 'food');
+    return jsonResponse(await addFoodShop(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
+  }
+
   // 店家營業時間錯誤直接改：{ hours }，自己回報的那家或管理者才可以
   const shMatch = /^\/api\/events\/(\d+)\/store-hours$/.exec(path);
   if (req.method === 'POST' && shMatch) {
@@ -715,16 +725,16 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   const storeTypeMatch = /^\/api\/admin\/events\/(\d+)\/store-type$/.exec(path);
   if (req.method === 'POST' && storeTypeMatch) {
     const type = (await readJson<{ type?: unknown }>(req)).type;
-    if (typeof type !== 'string' || !(isStoreType(type) || Object.prototype.hasOwnProperty.call(bookTypes(), type))) throw new HttpError(400, 'type 要是店家類型的 key');
+    if (typeof type !== 'string' || storeTypeName(type) === undefined) throw new HttpError(400, 'type 要是店家類型的 key');
     return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now) });
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
-  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books, label, icon }
+  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food, label, icon }
   if (req.method === 'POST' && path === '/api/admin/types') {
     const body = await readJson<{ scope?: unknown }>(req);
     const scope = body.scope as TypeScope;
-    const builtin = scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : STORE_TYPES);
+    const builtin = scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES);
     const type = await addCustomType(env, body, builtin, now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     });
@@ -738,7 +748,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'POST' && storeHoursMatch) {
     const body = await readJson<{ hours?: unknown; from?: unknown }>(req);
     const hours = typeof body.hours === 'string' ? body.hours.replace(/\s+/g, ' ').trim() : '';
-    if (!hours || [...hours].length > 200) throw new HttpError(400, 'hours 要是 1～200 字');
+    if (!hours || [...hours].length > HOURS_TEXT_MAX) throw new HttpError(400, `hours 要是 1～${HOURS_TEXT_MAX} 字`);
     const from = typeof body.from === 'string' && body.from.trim() ? [...body.from.trim()].slice(0, 40).join('') : null;
     const r = await setStoreHours(env, Number(storeHoursMatch[1]), hours, from, now).catch((e: Error) => {
       throw new HttpError(400, e.message);

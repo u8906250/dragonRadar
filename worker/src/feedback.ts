@@ -4,7 +4,7 @@
  */
 import type { Env } from './env';
 import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreHours, setStoreType, setTopic, takeDown } from './events';
-import { formatHours, parseHours } from './hours';
+import { formatHours, HOURS_TEXT_MAX, parseHours, stripInvisible } from './hours';
 import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
 import { customTypes, loadCustomTypes } from './customTypes';
@@ -84,10 +84,10 @@ export function pinOf(lat: unknown, lng: unknown): { lat: number; lng: number } 
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
 }
 
-/** 整理備註：去掉頭尾空白、連續空白，最多 NOTE_MAX 字；沒寫是 null */
-export function cleanNote(v: unknown): string | null {
+/** 整理備註：去掉看不見的字元、頭尾空白、連續空白，最多 max 字；沒寫是 null */
+export function cleanNote(v: unknown, max = NOTE_MAX): string | null {
   if (typeof v !== 'string') return null;
-  const t = [...v.replace(/\s+/g, ' ').trim()].slice(0, NOTE_MAX).join('');
+  const t = [...stripInvisible(v).replace(/\s+/g, ' ').trim()].slice(0, max).join('');
   return t.length > 0 ? t : null;
 }
 
@@ -112,7 +112,8 @@ export async function submitFeedback(
 ): Promise<{ result: FeedbackResult; created: FeedbackRow | null }> {
   const b = (body ?? {}) as { kind?: unknown; note?: unknown; stop?: unknown; stopAt?: unknown; lat?: unknown; lng?: unknown; topic?: unknown };
   if (!isKind(b.kind)) throw new PushError(400, '請選擇問題類型');
-  const note = cleanNote(b.note);
+  // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
+  const note = cleanNote(b.note, b.kind === 'time' ? HOURS_TEXT_MAX : NOTE_MAX);
   if (b.kind === 'other' && !note) throw new PushError(400, '選「其他」請寫一下是什麼問題');
   if (b.kind === 'topic' && typeof b.topic !== 'string') throw new PushError(400, '請選正確的類型');
   const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
@@ -255,7 +256,7 @@ export async function setStoreTypeDirect(env: Env, eventId: number, body: unknow
 export async function setStoreHoursDirect(env: Env, eventId: number, body: unknown, admin: boolean, device: string | null, ip: string, now: number): Promise<{ ok: true; changed: number; hours: string }> {
   const raw = ((body ?? {}) as { hours?: unknown }).hours;
   const hours = typeof raw === 'string' ? raw.trim() : '';
-  if (!hours || [...hours].length > 300) throw new PushError(400, '請寫營業時間');
+  if (!hours || [...hours].length > HOURS_TEXT_MAX) throw new PushError(400, hours ? `營業時間最多 ${HOURS_TEXT_MAX} 個字` : '請寫營業時間');
   const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.status FROM events e WHERE e.id = ?')
     .bind(eventId)
     .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string }>();
@@ -543,7 +544,7 @@ export async function applyFeedback(
   } else if (b.action === 'store_hours') {
     // 店家的營業時間錯誤（v1.880）：管理者改成回報的人寫的（Google 地圖複製的格式也看得懂），讀不懂的不收
     const hours = typeof b.hours === 'string' ? b.hours.trim() : '';
-    if (!hours || [...hours].length > 300) throw new PushError(400, '請寫營業時間');
+    if (!hours || [...hours].length > HOURS_TEXT_MAX) throw new PushError(400, hours ? `營業時間最多 ${HOURS_TEXT_MAX} 個字` : '請寫營業時間');
     const target = await liveId();
     if (target === null) throw new PushError(400, '這則已經不在雷達上了');
     const r = await setStoreHours(env, target, hours, null, now).catch((e: Error) => {

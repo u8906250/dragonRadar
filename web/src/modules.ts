@@ -2,7 +2,7 @@
  * 模組：同一套雷達、地圖、清單、回報，換不同主題的資料（跟伺服器的 worker/src/modules.ts 對應）。
  * 洋流有自己的官方航線、車掃、漂流瓶、地標、搜尋關鍵字；其他模組只有大家回報的貼文。
  */
-import { BOOK_TYPES, STORE_TYPES } from './topic-icons';
+import { BOOK_TYPES, FOOD_SHOP_TYPES, STORE_TYPES } from './topic-icons';
 
 export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'party';
 
@@ -25,6 +25,11 @@ export interface ModuleDef {
   election?: boolean;
   /** 收店家的雷達（台派雷達、書店雷達）才有：店家類型，補充資料的類型選單、類型按鈕照這個 */
   storeTypes?: Array<{ key: string; label: string }>;
+  /**
+   * 美食品味手動新增的店家（2026-11-30）：店家類型。這個雷達本身不是店家雷達（出攤、推薦、揪團照舊），
+   * 只有手動新增的那幾家是店家，類型按鈕、回報問題的類型照這個
+   */
+  shopTypes?: Array<{ key: string; label: string }>;
   emptyText: string;
   searchPlaceholder: string;
   /** 回報面板的說明 */
@@ -194,9 +199,11 @@ MODULES.push({
     '收三種：出攤（餐車、市集攤位公告哪天幾點在哪裡）、推薦（網友推薦某家店）、揪團（揪人一起吃飯）。店家自己的優惠、限量、新開幕廣告不收。',
     '只收單次的：出攤要寫出哪天幾點、在哪裡；「每週六都在 xx 市集」這種每週固定擺攤、網友推薦的店（長期都在）不收。',
     '揪團要寫出約的時間，顯示到那時；沒寫時間的不收。原貼文刪除或改成「今天不出攤」「揪滿了」會自動下架。',
+    '沒有貼文也可以按「手動新增店家」：填類型、店名、地點、營業時間和 Instagram／Facebook／Threads 連結（店名、地點一定要填），直接放上雷達、一直顯示，照營業時間標營業中、休息中。',
   ],
   notEventText: '這則看起來不是出攤、推薦或揪團吃飯的貼文。要寫出店名、攤位或地點，雷達才會收。',
   noPlaceText: '看得出是吃的，但貼文沒寫店名、地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補充地點再判讀一次。',
+  shopTypes: FOOD_SHOP_TYPES,
   helpPage: 'help-food.html',
 });
 

@@ -997,9 +997,9 @@ async function submitEventPage(env: Env, p: PageLink, ip: string, now: number, d
 
 /**
  * 使用者回報的貼文 id（確認、修改、補充、刪除我的回報都認這個）：Threads（link-）、沒有連結的（note-）、活動頁（acc-、otx-、ptx-、lum-）、
- * YouTube 社群貼文（yt-，v1.806 漏加，確認時都說代碼不對），後面可能接 .雷達
+ * YouTube 社群貼文（yt-，v1.806 漏加，確認時都說代碼不對）、美食品味手動新增的店家（shop-，shops.ts），後面可能接 .雷達
  */
-export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|yt)-[\w-]+(?:\.[a-z]+)?$/;
+export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|yt|shop)-[\w-]+(?:\.[a-z]+)?$/;
 
 async function checkConfirm(env: Env, body: { postId?: unknown; token?: unknown }): Promise<PostRow> {
   const postId = typeof body.postId === 'string' ? body.postId : '';
@@ -1433,7 +1433,7 @@ export async function myReports(env: Env, device: string): Promise<MyReport[]> {
     `SELECT p.id, p.permalink, p.username, p.text, p.confirm_state, p.link_role, p.module, m.reported_at
        FROM (SELECT post_id, MAX(created_at) AS reported_at FROM submissions WHERE device = ? GROUP BY post_id) m
        CROSS JOIN posts p ON p.id = m.post_id
-      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma') AND p.confirm_state = 'confirmed'
+      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop') AND p.confirm_state = 'confirmed'
         AND (p.link_role = 'related' OR EXISTS (SELECT 1 FROM events e WHERE e.post_id = p.id))
       ORDER BY m.reported_at DESC LIMIT 30`,
   )
@@ -1472,7 +1472,7 @@ export async function withdrawReport(env: Env, postId: string, device: string, n
   const owned = await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>();
   if (!owned) throw new ReportError(403, '只能刪除自己回報的貼文，而且要用回報時的同一個瀏覽器（30 天內）');
   const post = await getPost(env, postId);
-  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
+  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
   if (post.confirm_state === 'withdrawn') return { ok: true, removed: 0 };
   const removed = (await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE post_id = ? AND status IN ('upcoming', 'active')").bind(postId).first<{ n: number }>())?.n ?? 0;
   const { results: prev } = await env.DB.prepare("SELECT id FROM posts WHERE linked_to = ? AND link_role = 'previous' ORDER BY posted_at DESC").bind(postId).all<{ id: string }>();

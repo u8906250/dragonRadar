@@ -1,14 +1,14 @@
 /**
  * 管理者新增的類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型；店家類型和活動類型都可以）：
- * 活動雷達的活動類型、台派雷達的店家類型、書店雷達的書店類型。存在 settings 的 custom_types（JSON 陣列），
+ * 活動雷達的活動類型、台派雷達的店家類型、書店雷達的書店類型、美食品味手動新增的店家類型。存在 settings 的 custom_types（JSON 陣列），
  * 每個請求、排程開始時讀（同一個 isolate 30 秒內不重讀；新增、刪除後馬上換）。
  * 圖示從固定的一組選（CUSTOM_ICONS，網頁 topic-icons.ts 畫），顏色新增時自動配（同一個雷達還沒用過的 CUSTOM_PALETTE）。
  * AI 判讀也會用（使用者選的）：判讀說明、schema 加上新類型，判讀規則的版本跟著變（reports.ts planVersion）
  */
 import type { Env } from './env';
 
-export type TypeScope = 'activity' | 'taipai' | 'books';
-export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books'];
+export type TypeScope = 'activity' | 'taipai' | 'books' | 'food';
+export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books', 'food'];
 export interface CustomType {
   /** 代碼（u_ 開頭，不跟內建的重複）：店家存在 extra.type、網頁的圖示和類型按鈕照這個分 */
   key: string;
@@ -95,7 +95,7 @@ const randomKey = (): string => {
  */
 export async function addCustomType(env: Env, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
   const b = (body ?? {}) as { scope?: unknown; label?: unknown; icon?: unknown };
-  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai 或 books');
+  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai、books 或 food');
   const scope = b.scope as TypeScope;
   const label = typeof b.label === 'string' ? b.label.replace(/\s+/g, '').trim() : '';
   if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);

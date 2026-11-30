@@ -69,8 +69,23 @@ export const BOOK_TYPES: Array<{ key: string; label: string }> = [
   { key: 'comic', label: '漫畫' },
   { key: 'other', label: '其他' },
 ];
-/** 所有雷達的店家類型（查名稱用） */
-export const ALL_STORE_TYPES = [...STORE_TYPES, ...BOOK_TYPES.filter((t) => t.key !== 'other')];
+/**
+ * 美食品味手動新增的店家類型（2026-11-30 使用者說美食品味新增手動輸入；跟伺服器 worker/src/food.ts 的 FOOD_SHOP_TYPES 一樣）：
+ * 飲料、酒吧跟台派雷達共用 key（名稱、圖示、顏色一樣）
+ */
+export const FOOD_SHOP_TYPES: Array<{ key: string; label: string }> = [
+  { key: 'restaurant', label: '餐廳' },
+  { key: 'snack', label: '小吃' },
+  { key: 'coffee', label: '咖啡' },
+  { key: 'dessert', label: '甜點' },
+  { key: 'brunch', label: '早午餐' },
+  { key: 'drink', label: '飲料' },
+  { key: 'bar', label: '酒吧' },
+  { key: 'truck', label: '餐車' },
+  { key: 'other', label: '其他' },
+];
+/** 所有雷達的店家類型（查名稱用；名稱一樣共用 key 的只列一次） */
+export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES].filter((t) => !STORE_TYPES.some((x) => x.key === t.key))];
 const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
 export const isStoreType = (v: unknown): v is string => typeof v === 'string' && STORE_KEYS.has(v);
 
@@ -81,7 +96,7 @@ export const isStoreType = (v: unknown): v is string => typeof v === 'string' &&
 export interface CustomType {
   key: string;
   label: string;
-  scope: 'activity' | 'taipai' | 'books';
+  scope: 'activity' | 'taipai' | 'books' | 'food';
   icon: string;
   color: string;
 }
@@ -122,7 +137,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
   for (const [key, t] of customs) {
     const n = next.get(key);
     if (n && n.label === t.label && n.icon === t.icon && n.color === t.color && n.scope === t.scope) continue;
-    for (const l of [STORE_TYPES, BOOK_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
+    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
     STORE_KEYS.delete(key);
     customs.delete(key);
     changed = true;
@@ -132,7 +147,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
     const item = { key: t.key, label: t.label };
     if (t.scope === 'activity') TOPIC_TYPES.push(item);
     else {
-      beforeOther(t.scope === 'books' ? BOOK_TYPES : STORE_TYPES, item);
+      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES, item);
       ALL_STORE_TYPES.push(item);
       STORE_KEYS.add(t.key);
     }
@@ -166,6 +181,13 @@ const STORE_COLORS: Record<string, string> = {
   arts: '#a8326e',
   venue: '#7a8a12',
   other: '#66788a',
+  // 美食品味手動新增的店家（飲料、酒吧照台派的）
+  restaurant: '#ee7a1a',
+  snack: '#d93a48',
+  coffee: '#9a6640',
+  dessert: '#e0458e',
+  brunch: '#c98a00',
+  truck: '#2f6fd6',
   general: '#2f6fd6',
   issue: '#e0458e',
   used: '#9a6640',
@@ -247,9 +269,20 @@ export function glyphSvg(key: string, c: string): string {
     case 'eat': // 碗和筷子
       return `<path d="M-7 -1 h14 a7 6.5 0 0 1 -14 0 z" fill="${c}"/><path d="M-3.5 6.5 h7" ${s} stroke-width="1.6"/><path d="M1 -2.5 L5.5 -8 M3 -2.5 L7.5 -7" ${s} stroke-width="1.4"/>`;
     case 'cafe': // 咖啡杯冒煙
+    case 'coffee':
       return `<path d="M-6.5 -1.5 h10 v4 a5 5 0 0 1 -10 0 z" fill="${c}"/><path d="M3.5 0 h1.4 a2 2 0 0 1 0 4 h-1.6" ${s} stroke-width="1.5"/><path d="M-3.5 -4 q-1 -1.6 0 -3.2 M0 -4 q-1 -1.6 0 -3.2" ${s} stroke-width="1.3"/>`;
     case 'drink': // 手搖杯和吸管
       return `<path d="M-4.6 -3.5 h9.2 l-1.4 10.5 h-6.4 z" fill="${c}"/><path d="M-5.6 -3.5 h11.2" ${s} stroke-width="1.6"/><path d="M0.5 -3.5 L2.5 -8.5" ${s} stroke-width="1.5"/><circle cx="-1.6" cy="4.6" r="0.9" fill="#00000055"/><circle cx="1.4" cy="4.8" r="0.9" fill="#00000055"/>`;
+    case 'restaurant': // 叉子和刀子（餐廳）
+      return `<path d="M-4.5 -7.5 V-3 a1.8 1.8 0 0 0 3.6 0 V-7.5 M-2.7 -7.5 V-3" ${s} stroke-width="1.3"/><path d="M-2.7 -1.4 V7.2" ${s} stroke-width="1.9"/><path d="M4.4 7.2 V-7.6 C1.6 -6 1.4 -1.4 2.4 0.6 H4.4" fill="${c}"/><path d="M4.4 0 V7.2" ${s} stroke-width="1.9"/>`;
+    case 'snack': // 竹籤串（小吃）
+      return `<path d="M-6.8 6.8 L6.4 -6.4" ${s} stroke-width="1.3"/><circle cx="-2.6" cy="2.6" r="2.6" fill="${c}"/><circle cx="0.9" cy="-0.9" r="2.6" fill="${c}"/><circle cx="4.4" cy="-4.4" r="2.3" fill="${c}"/>`;
+    case 'dessert': // 一塊蛋糕上面一顆櫻桃（甜點）
+      return `<path d="M-7 6 V0 L6.5 -4.5 V6 Z" fill="${c}"/><path d="M-7 2.6 L6.5 -1.6" stroke="#00000055" stroke-width="1.1"/><circle cx="1.4" cy="-5.2" r="1.9" fill="${c}"/><path d="M1.6 -7 q0.8 -1.4 2.4 -1.5" ${s} stroke-width="1"/>`;
+    case 'brunch': // 荷包蛋（早午餐）
+      return `<path d="M-1 -7 C3.5 -7.4 7.4 -4.2 6.8 0.4 C6.4 4.4 3 7 -1 6.8 C-5.2 6.6 -7.6 3.6 -7.2 0 C-6.8 -3.8 -4.8 -6.8 -1 -7 Z" fill="${c}"/><circle cx="-0.4" cy="-0.2" r="3" fill="#00000055"/>`;
+    case 'truck': // 餐車（車身、遮雨棚、輪子）
+      return `<path d="M-7.5 4 V-3.5 a1.2 1.2 0 0 1 1.2 -1.2 H3 L6.2 -0.8 L7.5 0.2 V4 Z" fill="${c}"/><path d="M-6.6 -6.6 H2.4 L1.6 -4.7 H-5.8 Z" fill="${c}"/><rect x="-5.6" y="-2.8" width="6" height="3.2" rx="0.6" fill="#00000055"/><circle cx="-4" cy="4.6" r="2" fill="${c}" stroke="#00000055" stroke-width="1"/><circle cx="4" cy="4.6" r="2" fill="${c}" stroke="#00000055" stroke-width="1"/>`;
     case 'bar': // 雞尾酒杯
       return `<path d="M-6.5 -6 h13 l-6.5 7 z" fill="${c}"/><path d="M0 1 V6.5 M-3.5 6.8 h7" ${s} stroke-width="1.6"/>`;
     case 'book': // 打開的書

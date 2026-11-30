@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -366,13 +366,15 @@ interface FoodExtra {
 const foodOf = (ev: { extra?: Record<string, unknown> | null }): FoodExtra => (ev.extra ?? {}) as FoodExtra;
 const foodRole = (ev: { kind: string; extra?: Record<string, unknown> | null }): FoodExtra['role'] | null => (ev.kind === 'food' ? (foodOf(ev).role ?? 'recommend') : null);
 
-/** 刊登的角色在清單上另外一段：找臨打、網友推薦、揪團吃飯；台派雷達沒寫營業時間的店家 */
-const POSTING_SECTION: Record<string, string> = { seek: '找臨打', recommend: '網友推薦', meetup: '揪團吃飯', nohours: '沒寫營業時間' };
+/** 刊登的角色在清單上另外一段：找臨打、網友推薦、揪團吃飯；台派雷達沒寫營業時間的店家；美食品味手動新增的店家 */
+const POSTING_SECTION: Record<string, string> = { seek: '找臨打', recommend: '網友推薦', meetup: '揪團吃飯', nohours: '沒寫營業時間', shop: '店家' };
+/** 這個雷達的店家類型：台派、書店雷達，美食品味手動新增的店家（shopTypes） */
+const modStoreTypes = (): Array<{ key: string; label: string }> | undefined => mod.storeTypes ?? mod.shopTypes;
 /** 每週固定的那一段叫什麼 */
 const SPOT_SECTION: Record<string, string> = { badminton: '每週固定場', food: '每週固定擺攤' };
 function postingRole(ev: { kind: string; extra?: Record<string, unknown> | null }): string | null {
-  // 店家有營業時間的照營業中、休息中分（phaseOf），沒寫的另外一段
-  if (ev.kind === 'store') return storeSlots(ev) ? null : 'nohours';
+  // 店家有營業時間的照營業中、休息中分（phaseOf），沒寫的另外一段；美食品味手動新增的店家（出攤、推薦、揪團以外）都在「店家」一段
+  if (ev.kind === 'store') return mod.shopTypes ? 'shop' : storeSlots(ev) ? null : 'nohours';
   if (ev.kind !== 'session' && ev.kind !== 'food') return null;
   const role = (ev.extra?.role as string | undefined) ?? (ev.kind === 'food' ? 'recommend' : null);
   return role && POSTING_SECTION[role] ? role : null;
@@ -386,7 +388,7 @@ function moduleSummary(singles: Row[], spotsIn: Row[], postings: Map<string, Row
     const transfers = [...singles, ...spotsIn].filter((r) => r.it && isTransfer(r.it.ev)).length;
     return join([[singles.length + spotsIn.length - transfers, '場招臨打'], [transfers, '個場地出讓'], [n('seek'), '個找臨打']]);
   }
-  if (mod.id === 'food') return join([[singles.length + spotsIn.length, '個出攤'], [n('recommend'), '家推薦'], [n('meetup'), '個揪團']]);
+  if (mod.id === 'food') return join([[singles.length + spotsIn.length, '個出攤'], [n('recommend'), '家推薦'], [n('meetup'), '個揪團'], [n('shop'), '家店']]);
   if (mod.storeTypes) {
     const open = singles.filter((r) => r.phase === 'active').length;
     return join([[open, '家營業中'], [singles.length - open, '家休息中'], [n('nohours'), '家沒寫營業時間']]);
@@ -595,6 +597,8 @@ function syncFindBtn(): void {
 const reportBtn = $<HTMLButtonElement>('#report-btn');
 const reportSheet = $('#report-sheet');
 const reportForm = $<HTMLFormElement>('#report-form');
+const shopAdd = $<HTMLDetailsElement>('#shop-add');
+const shopForm = $<HTMLFormElement>('#shop-form');
 const reportInput = $<HTMLInputElement>('#report-input');
 const reportSubmit = $<HTMLButtonElement>('#report-submit');
 const reportPaste = $<HTMLButtonElement>('#report-paste');
@@ -3932,7 +3936,8 @@ function renderList(items: Item[], now: number): void {
       ? [{ title: '由近到遠', rows: sorted(singles) }]
       : (['active', 'soon', 'later'] as const).map((ph) => ({ title: mod.storeTypes ? STORE_PHASE_TITLE[ph] : !mod.current && ph === 'active' ? '刊登中' : (PHASE_TITLE[ph] as string), rows: byPhase(ph) }))),
     { title: SPOT_SECTION[mod.id] ?? '固定據點', rows: sorted(spotsIn) },
-    ...Object.entries(POSTING_SECTION).map(([role, title]) => ({ title, rows: sorted(postingRows.get(role) ?? []) })),
+    // 店家：營業中的在前面，再照距離
+    ...Object.entries(POSTING_SECTION).map(([role, title]) => ({ title, rows: role === 'shop' ? [...(postingRows.get(role) ?? [])].sort((a, b) => Number(a.phase !== 'active') - Number(b.phase !== 'active') || near(a, b)) : sorted(postingRows.get(role) ?? []) })),
     { title: laterLabel(), rows: sorted(laterRows) },
     { title: '雷達範圍外', rows: sorted(outRange) },
   ];
@@ -5716,15 +5721,16 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
       ${sessionsHtml(it, now)}
       ${tagsOf(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(tagsOf(ev), true)}</p>` : ''}
-      <blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.text)}</blockquote>
+      ${ev.post.source === 'shop' ? '' : `<blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.text)}</blockquote>`}
       ${ev.post.supplement ? `<p class="muted supplement-line">回報的人補充：${esc(ev.post.supplement)}</p>` : ''}
       <p class="muted source-line">來源：${esc(sourceLabel(ev))}</p>
       ${ev.post.source === 'note' ? '<p class="muted sheet-note small preview-warn">⚠️ 沒有原貼文，是回報的人提供的，沒有查證過；出發前可以再確認一下；不對的話按「回報問題」。</p>' : ''}
+      ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       <div class="sheet-actions">
         <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
         <button type="button" class="btn" data-act="center">定位到活動</button>
-        ${ev.post.permalink ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
+        ${sourceLinkHref(ev) ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         <button type="button" class="btn" data-act="feedback">回報問題</button>
@@ -5880,10 +5886,10 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   $('#feedback-remove-stop').hidden = !route;
   // 類型錯誤：活動雷達的活動（車掃不算）選活動類型，台派、書店雷達的店家選這個雷達的店家類型（送 key）；
   // 選項跟搜尋框下面的類型按鈕一樣，現在的類型不能選
-  const store = ev.kind === 'store' && !!mod.storeTypes;
+  const store = ev.kind === 'store' && !!modStoreTypes();
   const types = store || (mod.current && ev.kind === 'activity' && !route);
   $('#feedback-topic-kind').hidden = !types;
-  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
+  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'food' ? 'food' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
   renderFeedbackTypes();
   // 管理者可以新增類型（2026-11-30 使用者說的）
   const newType = $<HTMLDetailsElement>('#feedback-newtype');
@@ -6060,6 +6066,8 @@ function syncFeedbackPin(): void {
   const hoursWhy = $('#feedback-hours-why');
   hoursWhy.hidden = !directHours;
   if (directHours) hoursWhy.textContent = myReportIds.has(feedbackEv!.post.id) ? '這家店是你回報的，在下面寫新的營業時間，按「改營業時間」直接改，不用等管理者確認。卡片上會整理成「週三至週五 16:00–23:00，週一公休」這樣。' : '你是管理者，在下面寫新的營業時間，按「改營業時間」直接改（卡片上會整理成好讀的說明）。';
+  // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
+  feedbackNote.maxLength = kind === 'time' ? 500 : 200;
   feedbackNote.placeholder = directHours ? '新的營業時間，例如：週二至週日 11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）' : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
   feedbackSubmit.textContent = directType ? '改類型' : directHours ? '改營業時間' : '送出';
   feedbackNote.hidden = direct || directType;
@@ -8285,6 +8293,8 @@ function applyModule(): void {
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix 或 Luma 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix 或 Luma 活動頁的連結' : posts);
   if (!mod.current) bottleBtn.hidden = true;
+  shopAdd.hidden = !mod.shopTypes;
+  shopAdd.open = false;
   applyReportsOpen();
   renderReportTips();
   renderModuleList();
@@ -8598,6 +8608,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'site') return `${ev.post.username ?? '主辦單位'}（主辦單位公告）`;
   // 市民之夜的店家觀看點（2026-11-29 放到台派雷達）
   if (ev.post.source === 'night') return '選前之夜直播派對地圖（2026/11/27 市民之夜的店家觀看點）';
+  // 美食品味手動新增的店家（2026-11-30）
+  if (ev.post.source === 'shop') return `網友手動新增${shopSite(ev) ? `・附 ${shopSite(ev)} 連結` : ''}（未查證）`;
   if (ev.post.source === 'news') return `新聞・${ev.post.username ?? ''}`;
   if (ev.post.source === 'official') return '台北大洋流官網「未來航線」';
   if (ev.post.source === 'note') return '大家回報（沒有原貼文，未查證）';
@@ -8610,18 +8622,35 @@ function sourceLabel(ev: EventOut): string {
   return ev.post.source === 'link' ? `${who}（大家回報）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
 }
 
+/** 手動新增的店家填的連結是哪個網站（Instagram、Facebook、Threads）；沒填是 null */
+function shopSite(ev: EventOut): string | null {
+  const host = (() => {
+    try {
+      return new URL(ev.post.permalink ?? '').hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  })();
+  if (/(^|\.)instagram\.com$|^instagr\.am$/.test(host)) return 'Instagram';
+  if (/(^|\.)facebook\.com$|^fb\.(com|me|watch)$/.test(host)) return 'Facebook';
+  if (/(^|\.)threads\.(net|com)$/.test(host)) return 'Threads';
+  return null;
+}
+
 /**
  * 原文按鈕連到哪：市民之夜的店家（v1.878 使用者說「看洋流好店」換成 Google 地圖）用店名＋地址搜尋 Google 地圖，
  * 營業時間、照片在那邊看得到（雷達不抓 Google 的資料）；其他照貼文的連結
  */
 function sourceLinkHref(ev: EventOut): string {
-  if (ev.post.source === 'night') return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
+  // 美食品味手動新增的店家：有填連結開連結，沒填用店名＋地點查 Google 地圖
+  if (ev.post.source === 'night' || (ev.post.source === 'shop' && !ev.post.permalink)) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
   return ev.post.permalink ?? '';
 }
 
 function sourceLinkText(ev: EventOut): string {
   if (ev.post.source === 'site') return '看主辦單位公告';
   if (ev.post.source === 'night') return '在 Google 地圖查看';
+  if (ev.post.source === 'shop') return shopSite(ev) ? `在 ${shopSite(ev)} 查看` : '在 Google 地圖查看';
   if (ev.post.source === 'news') return '看新聞原文';
   if (ev.post.source === 'official') return '看官方航線';
   if (ev.post.source === 'accupass' || ev.post.source === 'opentix' || ev.post.source === 'peatix' || ev.post.source === 'luma') return '看活動頁';
@@ -8738,7 +8767,7 @@ let feedbackTypeCtx: { store: boolean; scope: CustomType['scope']; cur: string |
 /** 類型錯誤的選項（跟搜尋框下面的類型按鈕一樣，現在的類型不能選）；pick 是要先選好的（剛新增的類型） */
 function renderFeedbackTypes(pick?: string): void {
   const c = feedbackTypeCtx;
-  const types = !c ? [] : c.store ? (mod.storeTypes ?? []) : TOPIC_TYPES;
+  const types = !c ? [] : c.store ? (modStoreTypes() ?? []) : TOPIC_TYPES;
   $('#feedback-topic-list').innerHTML = types
     .map(
       (t) =>
@@ -8807,7 +8836,7 @@ function renderSearchTags(items: Item[]): void {
   const top = [...count.keys()].sort(byTagUse).slice(0, 8);
   const has = new Set(items.map((it) => typeOf(it.ev)));
   // 店家照這個雷達的類型順序（台派雷達、書店雷達各自的）
-  const types = [...TOPIC_TYPES, ...(mod.storeTypes ?? [])].filter((t) => has.has(t.key) || typePicks.has(t.key));
+  const types = [...TOPIC_TYPES, ...(modStoreTypes() ?? [])].filter((t) => has.has(t.key) || typePicks.has(t.key));
   if (count.size === 0 && types.length === 0) {
     box.hidden = true;
     return;
@@ -8928,6 +8957,7 @@ function openReportSheet(open: boolean): void {
   myReportsExpanded = false;
   void loadMyReports();
   void loadJudgeInfo();
+  if (mod.shopTypes) renderShopTypes();
   themeSheet.hidden = true;
   kwSheet.hidden = true;
   bottleSheet.hidden = true;
@@ -10161,6 +10191,66 @@ const MY_REPORT_STATE: Record<MyReport['state'], string> = {
   not_listed: '不在雷達上（已結束）',
 };
 
+/** 手動新增店家的類型選項（跟類型按鈕一樣有小圖示）；換雷達、管理者新增了類型都重畫，選了的留著 */
+function renderShopTypes(): void {
+  const cur = shopForm.querySelector<HTMLInputElement>('input[name="shop-type"]:checked')?.value ?? 'other';
+  $('#shop-type-list').innerHTML = (mod.shopTypes ?? [])
+    .map((t) => `<label><input type="radio" name="shop-type" value="${esc(t.key)}"${t.key === cur ? ' checked' : ''} />${topicChipSvg(t.key)}${esc(t.label)}</label>`)
+    .join('');
+}
+
+/**
+ * 美食品味手動新增店家（2026-11-30 使用者說的）：送出就放上雷達，新增的人算這家店的回報人（我的回報、直接改）；
+ * 放好後關掉回報面板、打開那一家
+ */
+async function submitShop(): Promise<void> {
+  const field = (id: string): HTMLInputElement | HTMLTextAreaElement => $<HTMLInputElement>(id);
+  const name = field('#shop-name');
+  const place = field('#shop-place');
+  if (!name.value.trim()) {
+    showBanner(bannerEl, '請寫店名', 3000);
+    name.focus();
+    return;
+  }
+  if (place.value.trim().length < 2) {
+    showBanner(bannerEl, '請寫地點（地址，或店名加路名）', 3000);
+    place.focus();
+    return;
+  }
+  const btn = $<HTMLButtonElement>('#shop-submit');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = '查地點中…';
+  const r = await addFoodShop(
+    {
+      type: shopForm.querySelector<HTMLInputElement>('input[name="shop-type"]:checked')?.value ?? 'other',
+      name: name.value,
+      place: place.value,
+      hours: field('#shop-hours').value,
+      link: field('#shop-link').value,
+    },
+    lsGet(LS_ADMIN_TOKEN) ?? undefined,
+  ).finally(() => {
+    btn.disabled = false;
+    btn.textContent = '新增到雷達';
+  });
+  if (!r.ok) {
+    showBanner(bannerEl, r.message, 5000);
+    return;
+  }
+  shopForm.reset();
+  renderShopTypes();
+  shopAdd.open = false;
+  void loadMyReports();
+  await refresh();
+  await reveal(r.data.eventId, true);
+  showBanner(
+    bannerEl,
+    r.data.approxArea ? `放上雷達了。只查到${r.data.approxArea}，請按「回報問題」→「地點錯誤」把位置移到正確的地方` : `「${r.data.title}」放上雷達了${r.data.hours ? `，營業時間：${r.data.hours}` : ''}`,
+    r.data.approxArea ? 7000 : 5000,
+  );
+}
+
 /** 我的回報：30 天內用這個瀏覽器回報、已經放上雷達的，可以看、開原文、刪除 */
 async function loadMyReports(): Promise<void> {
   const r = await fetchMyReports();
@@ -10870,6 +10960,10 @@ function wireControls(): void {
   reportForm.addEventListener('submit', (e) => {
     e.preventDefault();
     void submitReport();
+  });
+  shopForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void submitShop();
   });
   bottleBtn.addEventListener('click', () => openBottleSheet(bottleSheet.hidden));
   wireTapOutside();

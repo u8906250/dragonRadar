@@ -5,6 +5,7 @@
  * - meetup 揪團（網友）：揪人一起吃飯；當成刊登，寫了約的時間就到那個時段結束
  * 店名、吃什麼、價位、營業時間、缺幾人、怎麼報名放在 extra。店家自己的優惠、限量、新開幕廣告不收。
  */
+import { withCustomTypes } from './customTypes';
 import { aiTags, conf, normalizeWeekdays, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 
 const MAX_FOOD = 6;
@@ -125,3 +126,22 @@ export function normalizeFood(raw: unknown): Extraction | null {
 
 /** 美食品味的判讀 */
 export const FOOD_SPEC: ExtractSpec = { system: FOOD_PROMPT, schema: FOOD_SCHEMA, normalize: normalizeFood };
+
+/**
+ * 手動新增的店家（2026-11-30 使用者說美食品味新增手動輸入：類型、名稱、地點、營業時間、IG／FB／Threads 連結；shops.ts）的類型。
+ * 跟台派雷達一樣放上雷達後一直顯示、照營業時間標營業中；key 跟台派的不重複（飲料、酒吧名稱一樣，共用 key 和圖示）。
+ * 管理者可以再新增（customTypes.ts scope food）
+ */
+export const FOOD_SHOP_TYPES: Record<string, string> = {
+  restaurant: '餐廳',
+  snack: '小吃',
+  coffee: '咖啡',
+  dessert: '甜點',
+  brunch: '早午餐',
+  drink: '飲料',
+  bar: '酒吧',
+  truck: '餐車',
+  other: '其他',
+};
+/** 美食品味的店家類型加上管理者新增的（排在「其他」前面） */
+export const foodShopTypes = (): Record<string, string> => withCustomTypes(FOOD_SHOP_TYPES, 'food');

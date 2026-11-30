@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_STORE_TYPES, CUSTOM_ICONS, glyphSvg, registerCustomTypes, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
+import { ALL_STORE_TYPES, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, registerCustomTypes, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
 
 describe('店家圖示（v1.776）', () => {
   it('gives every store type a colour and activities none', () => {
@@ -58,5 +58,29 @@ describe('管理者新增的類型（2026-11-30）', () => {
   });
   it('draws every icon you can pick', () => {
     for (const ic of CUSTOM_ICONS) expect(glyphSvg(ic.key, '#fff')).not.toBe('');
+  });
+});
+
+describe('美食品味手動新增的店家類型（2026-11-30）', () => {
+  afterEach(() => registerCustomTypes([]));
+  it('每個類型都有圖示、顏色，飲料、酒吧跟台派共用', () => {
+    for (const t of FOOD_SHOP_TYPES) {
+      expect(topicGlyph(t.key)).toBe(t.key);
+      expect(glyphSvg(t.key, '#fff')).not.toBe('');
+      expect(storeColor(t.key)).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    expect(ALL_STORE_TYPES.filter((t) => t.key === 'drink')).toHaveLength(1);
+    expect(ALL_STORE_TYPES.find((t) => t.key === 'dessert')?.label).toBe('甜點');
+    // 同一個雷達的顏色不重複
+    const colors = FOOD_SHOP_TYPES.map((t) => storeColor(t.key));
+    expect(new Set(colors).size).toBe(colors.length);
+  });
+  it('管理者新增的美食類型排在「其他」前面', () => {
+    registerCustomTypes([{ key: 'u_hotpo', label: '火鍋', scope: 'food', icon: 'sun', color: '#4f46e5' }]);
+    expect(FOOD_SHOP_TYPES.map((t) => t.key).slice(-2)).toEqual(['u_hotpo', 'other']);
+    expect(STORE_TYPES.some((t) => t.key === 'u_hotpo')).toBe(false);
+    expect(storeColor('u_hotpo')).toBe('#4f46e5');
+    registerCustomTypes([]);
+    expect(FOOD_SHOP_TYPES.some((t) => t.key === 'u_hotpo')).toBe(false);
   });
 });
