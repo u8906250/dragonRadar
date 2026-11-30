@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { planPost } from '../src/events';
+import { normalizeFoodShop } from '../src/food';
+import { parseEditItems, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
+import { fetchProfilePage, parseThreadsProfileUrl } from '../src/sources/profile';
+
+describe('Threads 個人頁的連結（2026-11-30）', () => {
+  it('只認個人頁，貼文、其他分頁不算', () => {
+    expect(parseThreadsProfileUrl('https://www.threads.com/@SlowCafe')).toBe('slowcafe');
+    expect(parseThreadsProfileUrl('https://www.threads.net/@lu.guo_cafe/?igshid=abc')).toBe('lu.guo_cafe');
+    expect(parseThreadsProfileUrl('  https://threads.com/@slowcafe/  ')).toBe('slowcafe');
+    expect(parseThreadsProfileUrl('https://www.threads.com/@slowcafe/post/DAbc123xyz')).toBeNull();
+    expect(parseThreadsProfileUrl('https://www.threads.com/@slowcafe/replies')).toBeNull();
+    expect(parseThreadsProfileUrl('https://www.instagram.com/slowcafe')).toBeNull();
+  });
+  it('貼文 id 每個雷達各一筆，帳號的「.」換成「-」換得回來', () => {
+    const id = profilePostId('Lu.Guo_Cafe', 'taipai');
+    expect(id).toBe('prof-lu-guo_cafe.taipai');
+    expect(REPORT_POST_ID_RE.test(id)).toBe(true);
+    expect(profileUsernameOf(id)).toBe('lu.guo_cafe');
+    expect(profilePostId('slowcafe', 'food')).toBe('prof-slowcafe.food');
+  });
+  it('存成回報的內容：開頭標明是個人頁，接名稱和簡介', () => {
+    expect(profilePostText({ username: 'slowcafe', name: '慢工咖啡', bio: '台派咖啡｜師大路 100 號' })).toBe(
+      '【Threads 個人頁】@slowcafe（回報的人貼的是這個帳號的個人頁，沒有貼文）\n名稱：慢工咖啡\n簡介：台派咖啡｜師大路 100 號',
+    );
+    expect(profilePostText({ username: 'slowcafe', name: null, bio: null })).toContain('名稱：slowcafe\n簡介：（沒有簡介）');
+  });
+});
+
+describe('讀帳號頁分得出帳號不見了', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('404 是不見了，讀不到、看不懂是暫時失敗', async () => {
+    const page = '<meta property="og:title" content="慢工咖啡 (@slowcafe) • Threads, Say more"><meta property="og:description" content="1,234 Followers • 台派咖啡">';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(page, { status: 200 })));
+    expect(await fetchProfilePage('slowcafe')).toEqual({ status: 'ok', profile: { username: 'slowcafe', name: '慢工咖啡', bio: '台派咖啡' } });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
+    expect(await fetchProfilePage('slowcafe')).toEqual({ status: 'gone' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })));
+    expect(await fetchProfilePage('slowcafe')).toEqual({ status: 'error' });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>請登入</html>', { status: 200 })));
+    expect(await fetchProfilePage('slowcafe')).toEqual({ status: 'error' });
+  });
+});
+
+describe('美食品味的個人頁判斷是不是吃的店家', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('只收一家，不是店家的不收', () => {
+    const e = (name: string) => ({ name, type: 'dessert', hours: '週二至週日 12:00–19:00', place_text: '師大路 100 號', place_query: '台北市大安區師大路 100 號', confidence: 0.9 });
+    const r = normalizeFoodShop({ is_event: true, reason: null, tags: ['甜點'], events: [e('甜甜圈小店'), e('別家')] });
+    expect(r?.events).toHaveLength(1);
+    expect(r?.events[0]).toMatchObject({ kind: 'store', title: '甜甜圈小店', extra: { type: 'dessert', hours: '週二至週日 12:00–19:00' } });
+    expect(normalizeFoodShop({ is_event: false, reason: '是美食部落客', tags: [], events: [e('x')] })).toMatchObject({ is_event: false, reason: '是美食部落客', events: [] });
+  });
+  it('用美食店家的判讀說明，排成店家（不去讀別的帳號）', async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('photon')) return Response.json({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [121.5288, 25.0251] }, properties: { type: 'house', street: '師大路', housenumber: '100', city: '臺北市', district: '大安區' } }] });
+      return Response.json({ elements: [] });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const run = vi.fn(async () => ({ response: { is_event: true, reason: null, tags: ['甜點'], events: [{ name: '甜甜圈小店', type: 'dessert', hours: '週二至週日 12:00-19:00', place_text: '師大路 100 號', place_query: '台北市大安區師大路 100 號', confidence: 0.9 }] } }));
+    const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+    const env = { DB: { prepare: () => stmt, batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const text = profilePostText({ username: 'donutshop', name: '甜甜圈小店', bio: '手作甜甜圈｜週二至週日 12:00-19:00｜師大路 100 號' });
+    const post = { id: 'prof-donutshop.food', module: 'food', text, posted_at: 1_800_000_000, source: 'profile', username: 'donutshop', supplement: null } as never;
+    const r = await planPost(env, post, 1_800_000_100);
+    expect(r.early).toBeNull();
+    expect(r.items[0].plan).toMatchObject({ kind: 'store', title: '甜甜圈小店' });
+    expect(JSON.parse(r.items[0].plan!.extra!)).toMatchObject({ type: 'dessert' });
+    const system = (run.mock.calls[0] as unknown as [string, { messages: Array<{ role: string; content: string }> }])[1].messages.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toContain('美食品味');
+    expect(system).toContain('truck（餐車）');
+    expect(fetch.mock.calls.some(([u]) => String(u).includes('threads.com'))).toBe(false);
+  }, 60_000);
+  it('補充資料照店家的欄位讀（美食品味的個人頁也是）', () => {
+    const items = parseEditItems([{ title: '甜甜圈小店', place: '師大路 100 號', hours: '12:00-19:00', storeType: 'dessert' }], 'food', true);
+    expect(items[0]).toMatchObject({ title: '甜甜圈小店', storeType: 'dessert', hours: '12:00-19:00', endAt: null });
+    expect(() => parseEditItems([{ title: '甜甜圈小店', place: '師大路 100 號' }], 'food')).toThrow(/請填哪天幾點開始/);
+  });
+});

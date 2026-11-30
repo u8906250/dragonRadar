@@ -7,7 +7,7 @@
  */
 import type { Env } from './env';
 import { DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
-import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, getEvent, getPost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -17,6 +17,7 @@ import { fetchPeatix, parsePeatixUrl, peatixPermalink, type PeatixLink } from '.
 import { fetchLuma, lumaPermalink, parseLumaUrl, type LumaLink } from './sources/luma';
 import { distKm } from './push';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix, withLocationTag, type EmbedResult } from './sources/link';
+import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
 import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLink } from './sources/youtube';
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
@@ -426,7 +427,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 21：台派雷達記下判成台派的依據（台派用詞），算不算台派照管理者在管理頁決定的（2026-11-21）
 // 22：台派雷達看不出是台派的，AI 抓可能是台派的說法給管理者判斷；店家自己帳號的表態貼文（回家投票、放小卡）也算介紹這家店（2026-11-22）
 // 26：寫了縣市卻查到別縣市同名的路（「台北市 仁愛路大道」對到桃園大溪）不收、括號裡的地標也拿來查：還沒確認的回報再貼一次重新定位（2026-11-24）
-export const PLAN_VERSION = 40;
+// 41：台派雷達、書店雷達、美食品味收 Threads 個人頁，判讀說明多一條「【Threads 個人頁】」；美食品味的個人頁判斷是不是吃的店家（2026-11-30）
+export const PLAN_VERSION = 41;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -705,11 +707,11 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   assertReportsOpen(env, module);
   // 台派雷達、書店雷達收的是店家，不收活動頁
   if (isStoreModule(module) && (parseAccupassUrl(input) || parseOpentixUrl(input) || parsePeatixUrl(input) || parseLumaUrl(input))) {
-    throw new ReportError(400, module === 'books' ? '書店雷達收的是書店，請貼介紹書店的 Threads 貼文連結（書店的活動請到活動雷達回報）' : '台派雷達收的是店家，請貼介紹台派店家的 Threads 貼文連結');
+    throw new ReportError(400, module === 'books' ? '書店雷達收的是書店，請貼介紹書店的 Threads 貼文或書店個人頁的連結（書店的活動請到活動雷達回報）' : '台派雷達收的是店家，請貼介紹台派店家的 Threads 貼文或店家個人頁的連結');
   }
   // YouTube 社群貼文（v1.806）：台派、書店雷達先不收（店家那套要讀 Threads 帳號的簡介）
   const yt = parseYoutubePostUrl(input);
-  if (yt && isStoreModule(module)) throw new ReportError(400, `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文的連結`);
+  if (yt && isStoreModule(module)) throw new ReportError(400, `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
   if (yt) return submitYoutube(env, yt, ip, now, device, module, admin);
   // 活動頁：ACCUPASS 活動通（v1.590）、OPENTIX（v1.591）、Peatix（v1.735）、Luma（v1.736）
   const acc = parseAccupassUrl(input);
@@ -720,6 +722,9 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   if (ptx) return submitEventPage(env, { site: 'peatix', link: ptx }, ip, now, device, module, admin);
   const lum = parseLumaUrl(input);
   if (lum) return submitEventPage(env, { site: 'luma', link: lum }, ip, now, device, module, admin);
+  // Threads 個人頁（2026-11-30）：台派雷達、書店雷達、美食品味收，帳號的名稱、簡介判斷店家
+  const profile = parseThreadsProfileUrl(input);
+  if (profile) return submitProfile(env, profile, ip, now, device, module, admin);
   const link = await resolveThreadsLink(input);
   if (!link) throw new ReportError(400, '找不到 Threads 貼文或活動頁的連結，請貼上 Threads 貼文（https://www.threads.com/@帳號/post/...）、YouTube 社群貼文（https://www.youtube.com/post/...）、活動通（https://www.accupass.com/event/...）、OPENTIX（https://www.opentix.life/event/...）、Peatix（https://peatix.com/event/...）或 Luma（https://luma.com/...）的網址');
   const postId = await linkPostId(env, link.code, module);
@@ -778,11 +783,50 @@ async function submitYoutube(env: Env, yt: YoutubeLink, ip: string, now: number,
   return judgeReported(env, { id: postId, username: fetched.username, text: fetched.text, permalink: youtubePermalink(yt.id), postedAt, source: 'youtube', t0 }, earlier.existing, ip, device, module, now);
 }
 
-/** 讀到的 Threads、YouTube 貼文：存起來、AI 判讀，回傳預覽（等回報的人確認才放上雷達） */
+/** 收 Threads 個人頁的雷達（判斷店家） */
+export const PROFILE_MODULES: readonly ModuleId[] = ['taipai', 'books', 'food'];
+/** 個人頁回報的貼文 id：prof-帳號.雷達（帳號的「.」換成「-」，帳號不會有「-」；每個雷達各記一筆） */
+export const profilePostId = (username: string, module: ModuleId): string => `prof-${username.toLowerCase().replace(/\./g, '-')}.${module}`;
+/** 個人頁回報的帳號 */
+export const profileUsernameOf = (postId: string): string => postId.replace(/^prof-/, '').replace(/\.[a-z]+$/, '').replace(/-/g, '.');
+/** 個人頁存成回報的內容（判讀說明認「【Threads 個人頁】」開頭；卡片顯示第一行以後） */
+export function profilePostText(p: ThreadsProfile): string {
+  return [`【Threads 個人頁】@${p.username}（回報的人貼的是這個帳號的個人頁，沒有貼文）`, `名稱：${p.name ?? p.username}`, `簡介：${p.bio ?? '（沒有簡介）'}`].join('\n');
+}
+
+/**
+ * 回報 Threads 個人頁（2026-11-30 使用者問直接貼個人頁能不能判斷台派店家，說好、美食品味也開放）：
+ * 沒登入讀得到的只有帳號名稱和簡介（讀不到個人頁的貼文），照店家的判讀說明判斷；同一個帳號在同一個雷達只算一家店。
+ * 台派雷達簡介看不出台派的，照舊可以送給管理者判斷；帳號不見了（重讀時 404）自動下架
+ */
+async function submitProfile(env: Env, username: string, ip: string, now: number, device: string | null, module: ModuleId, admin = false): Promise<SubmitResult> {
+  if (!PROFILE_MODULES.includes(module)) throw new ReportError(400, 'Threads 個人頁只有台派雷達、書店雷達、美食品味收（判斷店家）；這個雷達請貼貼文的連結');
+  const postId = profilePostId(username, module);
+  await waitForJudging(env, postId);
+  const earlier = await earlierReport(env, postId, module, now);
+  if (earlier.result) return earlier.result;
+  await checkSubmitLimits(env, ip, now, device, admin);
+  const t0 = Date.now();
+  const r = await fetchProfilePage(username);
+  if (r.status === 'gone') throw new ReportError(404, '找不到這個 Threads 帳號，可能改名、刪除了，或是私人帳號');
+  if (r.status === 'error') throw new ReportError(502, '暫時讀不到這個帳號，請稍後再試');
+  if (!r.profile.name && !r.profile.bio) throw new ReportError(422, '這個帳號沒有名稱和簡介，雷達判斷不了是哪家店；請貼介紹這家店的貼文連結');
+  return judgeReported(
+    env,
+    { id: postId, username: r.profile.username, text: profilePostText(r.profile), permalink: `https://www.threads.com/@${r.profile.username}`, postedAt: now, source: 'profile', t0 },
+    earlier.existing,
+    ip,
+    device,
+    module,
+    now,
+  );
+}
+
+/** 讀到的 Threads、YouTube 貼文、Threads 個人頁：存起來、AI 判讀，回傳預覽（等回報的人確認才放上雷達） */
 async function judgeReported(
   env: Env,
   /** t0：開始讀貼文的時間（毫秒），記判讀花了多久 */
-  p: { id: string; username: string | null; text: string; permalink: string; postedAt: number; source: 'link' | 'youtube'; t0: number },
+  p: { id: string; username: string | null; text: string; permalink: string; postedAt: number; source: 'link' | 'youtube' | 'profile'; t0: number },
   existing: PostRow | null,
   ip: string,
   device: string | null,
@@ -997,9 +1041,9 @@ async function submitEventPage(env: Env, p: PageLink, ip: string, now: number, d
 
 /**
  * 使用者回報的貼文 id（確認、修改、補充、刪除我的回報都認這個）：Threads（link-）、沒有連結的（note-）、活動頁（acc-、otx-、ptx-、lum-）、
- * YouTube 社群貼文（yt-，v1.806 漏加，確認時都說代碼不對）、美食品味手動新增的店家（shop-，shops.ts），後面可能接 .雷達
+ * YouTube 社群貼文（yt-，v1.806 漏加，確認時都說代碼不對）、美食品味手動新增的店家（shop-，shops.ts）、Threads 個人頁（prof-），後面可能接 .雷達
  */
-export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|yt|shop)-[\w-]+(?:\.[a-z]+)?$/;
+export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|yt|shop|prof)-[\w-]+(?:\.[a-z]+)?$/;
 
 async function checkConfirm(env: Env, body: { postId?: unknown; token?: unknown }): Promise<PostRow> {
   const postId = typeof body.postId === 'string' ? body.postId : '';
@@ -1100,11 +1144,10 @@ const MAX_EDIT_ITEMS = 20;
 export const MAX_EDIT_SPAN_SEC = 3 * 86400;
 
 /** 表單送來的每一場：標題、地點、開始時間一定要有；結束可以不填；有標地圖位置才帶座標 */
-export function parseEditItems(raw: unknown, module: ModuleId = 'current'): ManualActivity[] {
+export function parseEditItems(raw: unknown, module: ModuleId = 'current', store = isStoreModule(module)): ManualActivity[] {
   // 狗狗陪伴、找工作：時間是工作期間的第一天、最後一天，最多連續 7 天（跟判讀一樣只收單次的）
   const days = module === 'dog' || module === 'work';
-  // 台派雷達、書店雷達：一家店一筆，填名稱、地點、營業時間、類型，沒有時間
-  const store = isStoreModule(module);
+  // 台派雷達、書店雷達（還有貼個人頁的）：一家店一筆，填名稱、地點、營業時間、類型，沒有時間
   if (!Array.isArray(raw) || raw.length === 0) throw new ReportError(400, store ? '至少要填一家店' : '至少要填一場活動');
   if (raw.length > MAX_EDIT_ITEMS) throw new ReportError(400, `一則最多 ${MAX_EDIT_ITEMS} 場`);
   const text = (v: unknown, max: number): string => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : '');
@@ -1185,7 +1228,7 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   const post = await checkConfirm(env, body);
   assertEditable(post, '修改');
   const module = moduleOf(post.module);
-  const parsed = parseEditItems(body.items, module);
+  const parsed = parseEditItems(body.items, module, isStorePost(post));
   // 新版網頁填的是活動當地的時間：國外的換成當地時間的時間點（舊版網頁一律是台北時間）
   const acts = body.localTimes === true ? await atLocalTimes(env, parsed) : parsed;
   const times = await countSince(env, "SELECT COUNT(*) AS n FROM submissions WHERE post_id = ? AND result = '\"supplement\"'", [post.id]);
@@ -1200,7 +1243,7 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   // 洋流以外的雷達：照判讀出來的那一筆的種類、欄位、排法（v1.715）
   const items = module === 'current' ? await planManual(env, keepLocated(acts, stored?.items ?? []), now, post.text, routeTitle, tags) : await planEdited(env, post, acts, stored?.items ?? [], now);
   const tzs = items.map((it) => it.plan?.tz ?? it.fail?.tz ?? null);
-  const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : isStoreModule(module) ? '家' : '場';
+  const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : isStorePost(post) ? '家' : '場';
   const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, module === 'dog' || module === 'work') ?? post.supplement ?? null;
   // 台派雷達：AI 沒判讀出台派店家的（看不出是台派、不是店家），自己填的也要管理者判斷才放上雷達
   const unsure = module === 'taipai' && (!stored || stored.early !== null);
@@ -1433,7 +1476,7 @@ export async function myReports(env: Env, device: string): Promise<MyReport[]> {
     `SELECT p.id, p.permalink, p.username, p.text, p.confirm_state, p.link_role, p.module, m.reported_at
        FROM (SELECT post_id, MAX(created_at) AS reported_at FROM submissions WHERE device = ? GROUP BY post_id) m
        CROSS JOIN posts p ON p.id = m.post_id
-      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop') AND p.confirm_state = 'confirmed'
+      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop', 'profile') AND p.confirm_state = 'confirmed'
         AND (p.link_role = 'related' OR EXISTS (SELECT 1 FROM events e WHERE e.post_id = p.id))
       ORDER BY m.reported_at DESC LIMIT 30`,
   )
@@ -1472,7 +1515,7 @@ export async function withdrawReport(env: Env, postId: string, device: string, n
   const owned = await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>();
   if (!owned) throw new ReportError(403, '只能刪除自己回報的貼文，而且要用回報時的同一個瀏覽器（30 天內）');
   const post = await getPost(env, postId);
-  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
+  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop', 'profile'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
   if (post.confirm_state === 'withdrawn') return { ok: true, removed: 0 };
   const removed = (await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE post_id = ? AND status IN ('upcoming', 'active')").bind(postId).first<{ n: number }>())?.n ?? 0;
   const { results: prev } = await env.DB.prepare("SELECT id FROM posts WHERE linked_to = ? AND link_role = 'previous' ORDER BY posted_at DESC").bind(postId).all<{ id: string }>();
@@ -1551,8 +1594,8 @@ const PEATIX_DELAY_MS = 1100;
 export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksResult> {
   const rows = await env.DB.prepare(
     `SELECT DISTINCT p.id, p.text FROM posts p JOIN events e ON e.post_id = p.id
-     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma') AND e.status IN ('upcoming', 'active')
-       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) THEN ? ELSE ? END)
+     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'profile') AND e.status IN ('upcoming', 'active')
+       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) OR p.source = 'profile' THEN ? ELSE ? END)
      ORDER BY p.checked_at ASC LIMIT ?`,
   )
     .bind(now - RECHECK_STORE_SEC, now - RECHECK_LINK_SEC, RECHECK_LINK_BATCH)
@@ -1575,6 +1618,16 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
         peatixAt = Date.now();
       }
       await recheckEventPage(env, pg, row, now, out, endAll);
+      continue;
+    }
+    // Threads 個人頁（prof-）：帳號不見了（404）就下架；簡介改了不重新判讀（回報的人、管理者改過的資料留著）
+    if (row.id.startsWith('prof-')) {
+      const pr = await fetchProfilePage(profileUsernameOf(row.id));
+      await env.DB.prepare('UPDATE posts SET checked_at = ? WHERE id = ?').bind(now, row.id).run();
+      if (pr.status === 'gone') {
+        await endAll(row.id, 'deleted');
+        out.deleted++;
+      }
       continue;
     }
     // YouTube 社群貼文（yt-）跟 Threads 貼文一樣：刪文下架、改成結束了就結束、改了內容重新判讀

@@ -5,8 +5,9 @@
  * - meetup 揪團（網友）：揪人一起吃飯；當成刊登，寫了約的時間就到那個時段結束
  * 店名、吃什麼、價位、營業時間、缺幾人、怎麼報名放在 extra。店家自己的優惠、限量、新開幕廣告不收。
  */
-import { withCustomTypes } from './customTypes';
+import { customTypeOptions, withCustomTypes } from './customTypes';
 import { aiTags, conf, normalizeWeekdays, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { storeEvents } from './taipai';
 
 const MAX_FOOD = 6;
 
@@ -145,3 +146,76 @@ export const FOOD_SHOP_TYPES: Record<string, string> = {
 };
 /** 美食品味的店家類型加上管理者新增的（排在「其他」前面） */
 export const foodShopTypes = (): Record<string, string> => withCustomTypes(FOOD_SHOP_TYPES, 'food');
+
+/**
+ * 美食品味收 Threads 個人頁（2026-11-30 使用者說個人頁台派雷達開放、美食品味也開放）：帳號的名稱、簡介判斷是不是吃的、喝的店家，
+ * 是的話跟手動新增的店家一樣放上雷達（kind store、FOOD_SHOP_TYPES），一直顯示、照營業時間標營業中
+ */
+const foodShopPrompt = (): string => `你是「美食品味」雷達的資料抽取器。你會收到一個 Threads 帳號的個人頁：開頭是「【Threads 個人頁】」，後面是帳號的名稱和簡介（沒有貼文）。判斷這個帳號是不是賣吃的、喝的實體店家或餐車，是的話抽出這家店的資料。
+
+只輸出 JSON：
+{
+  "is_event": 是不是吃的、喝的實體店家或餐車（布林值）,
+  "reason": is_event 為 false 時，用一句話（20 字以內）說明，例如「不是吃的店家」「沒有實體店面」「是個人帳號」；否則 null,
+  "tags": 關鍵字 3～6 個，每個 2～4 字、不含 #，只寫簡介提到的，讓人搜尋得到，例如「甜點」「早午餐」「素食」「寵物友善」；不要寫地名、店名、時間,
+  "events": [ 這家店一筆（最多 1 筆） ]
+}
+
+events 每筆的欄位：
+- name: 店名，照名稱或簡介寫的（不要加地點、不要加 emoji）
+- type: 店家類型，只能選一個：restaurant（餐廳、合菜、套餐、火鍋、燒肉）、snack（小吃、便當、麵食、滷味、炸物）、coffee（咖啡廳）、dessert（甜點、蛋糕、冰品、豆花、麵包）、brunch（早午餐、早餐店）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、truck（餐車）${customTypeOptions('food')}、other（其他）
+- hours: 營業時間，照簡介寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」；沒寫則 null，不要自己猜
+- place_text: 簡介寫的地址、地點；沒寫則 null
+- place_query: 給地圖搜尋用：有門牌就用門牌；簡介寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」）；都沒寫就只填店名，不要自己猜縣市
+- confidence: 0 到 1 的信心分數
+
+規則：
+- 網拍、宅配、外送、團購、只接預約沒有店面的私廚、食譜、美食部落客、網紅、個人帳號不收：is_event 為 false，events 為空陣列。
+- 簡介沒寫地址、只有店名的也可以列，confidence 低一點。
+- 不要編造簡介裡沒有的店名、地點、營業時間。`;
+
+const foodShopSchema = (): Record<string, unknown> => ({
+  type: 'object',
+  properties: {
+    is_event: { type: 'boolean' },
+    reason: { type: ['string', 'null'] },
+    tags: TAGS_SCHEMA,
+    events: {
+      type: 'array',
+      maxItems: 1,
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          type: { type: 'string', enum: Object.keys(foodShopTypes()) },
+          hours: { type: ['string', 'null'] },
+          place_text: { type: ['string', 'null'] },
+          place_query: { type: ['string', 'null'] },
+          confidence: { type: 'number' },
+        },
+        required: ['name', 'type', 'hours', 'place_text', 'place_query', 'confidence'],
+      },
+    },
+  },
+  required: ['is_event', 'reason', 'tags', 'events'],
+});
+
+export function normalizeFoodShop(raw: unknown): Extraction | null {
+  const obj = parseLoose(raw);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const o = obj as Record<string, unknown>;
+  const isEvent = o.is_event === true || o.is_event === 'true';
+  const events = storeEvents(o.events, foodShopTypes(), '美食店家', () => null).slice(0, 1);
+  return { is_event: isEvent, reason: isEvent ? null : (str(o.reason)?.slice(0, 60) ?? null), events: isEvent ? events : [], tags: aiTags(o, isEvent) };
+}
+
+/** 美食品味的個人頁判讀（判讀時才組說明、schema：管理者新增的類型隨時會變） */
+export const FOOD_SHOP_SPEC: ExtractSpec = {
+  get system() {
+    return foodShopPrompt();
+  },
+  get schema() {
+    return foodShopSchema();
+  },
+  normalize: normalizeFoodShop,
+};

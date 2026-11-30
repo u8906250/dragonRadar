@@ -5723,7 +5723,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
       ${sessionsHtml(it, now)}
       ${tagsOf(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(tagsOf(ev), true)}</p>` : ''}
-      ${ev.post.source === 'shop' ? '' : `<blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.text)}</blockquote>`}
+      ${ev.post.source === 'shop' ? '' : `<blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.source === 'profile' ? ev.post.text.split('\n').slice(1).join('\n') : ev.post.text)}</blockquote>`}
       ${ev.post.supplement ? `<p class="muted supplement-line">回報的人補充：${esc(ev.post.supplement)}</p>` : ''}
       <p class="muted source-line">來源：${esc(sourceLabel(ev))}</p>
       ${ev.post.source === 'note' ? '<p class="muted sheet-note small preview-warn">⚠️ 沒有原貼文，是回報的人提供的，沒有查證過；出發前可以再確認一下；不對的話按「回報問題」。</p>' : ''}
@@ -8383,9 +8383,10 @@ function applyModule(): void {
   brandIcon.innerHTML = mod.icon ?? mod.emoji;
   searchInput.placeholder = mod.searchPlaceholder;
   reportIntro.textContent = mod.current ? CURRENT_REPORT_INTRO : mod.reportIntro;
-  // 活動通、OPENTIX、Peatix、Luma 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads
+  // 活動通、OPENTIX、Peatix、Luma 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads；
+  // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30）
   $('#report-title').textContent = mod.current ? '回報活動' : '回報貼文';
-  const posts = mod.storeTypes ? 'Threads 貼文的連結' : 'Threads 或 YouTube 社群貼文的連結';
+  const posts = mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.shopTypes ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix 或 Luma 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix 或 Luma 活動頁的連結' : posts);
   if (!mod.current) bottleBtn.hidden = true;
@@ -8704,6 +8705,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'site') return `${ev.post.username ?? '主辦單位'}（主辦單位公告）`;
   // 市民之夜的店家觀看點（2026-11-29 放到台派雷達）
   if (ev.post.source === 'night') return '選前之夜直播派對地圖（2026/11/27 市民之夜的店家觀看點）';
+  // 貼 Threads 個人頁回報的店家（2026-11-30）
+  if (ev.post.source === 'profile') return `Threads 個人頁${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
   // 美食品味手動新增的店家（2026-11-30）
   if (ev.post.source === 'shop') return `網友手動新增${shopSite(ev) ? `・附 ${shopSite(ev)} 連結` : ''}（未查證）`;
   if (ev.post.source === 'news') return `新聞・${ev.post.username ?? ''}`;
@@ -9483,7 +9486,13 @@ const useEditForm = (edit: EditItem[] | undefined): boolean => mod.current || (e
 /** 狗狗陪伴、找工作：補充資料的時間是工作期間（只有日期） */
 const editDays = (): boolean => mod.id === 'dog' || mod.id === 'work';
 /** 補充資料的「一場」：洋流是活動，其他雷達叫「一筆」 */
-const editUnit = (): string => (mod.current ? '場' : mod.storeTypes ? '家' : '筆');
+/**
+ * 補充資料的表單是不是店家（台派、書店雷達；美食品味貼個人頁判讀出來的店家也是，2026-11-30）：
+ * 照判讀出來的那幾筆有沒有店家類型（editFormHtml 畫表單時記下）
+ */
+let editShop = false;
+const editTypes = (): Array<{ key: string; label: string }> | undefined => mod.storeTypes ?? (editShop ? mod.shopTypes : undefined);
+const editUnit = (): string => (mod.current ? '場' : editTypes() ? '家' : '筆');
 const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', party: '' };
 
 /**
@@ -9499,8 +9508,9 @@ function editCardHtml(it: EditItem | null): string {
   const overnight = !!(it?.startAt && it.endAt && it.endAt - it.startAt < 86400 && endWall && start && endWall.time <= start.time);
   const endDate = endWall && start && endWall.date !== start.date && !overnight ? endWall.date : '';
   // 台派雷達、書店雷達的店家：類型、營業時間，沒有日期時間
-  const when = mod.storeTypes
-    ? `<label>類型<select name="storeType">${mod.storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
+  const storeTypes = editTypes();
+  const when = storeTypes
+    ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
       <label>營業時間<input name="hours" maxlength="100" value="${esc(it?.hours ?? '')}" placeholder="例如：週二至週日 11:00–20:00，週一公休"></label>
       <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
     : editDays()
@@ -9519,7 +9529,7 @@ function editCardHtml(it: EditItem | null): string {
       <legend><span class="edit-no"></span><button type="button" class="chip" data-act="drop">不要這${editUnit()}</button></legend>
       <div class="edit-what">
         ${mod.current ? `<label>主題<input name="topic" maxlength="6" value="${esc(it?.topic ?? '')}" placeholder="例如：遊行"></label>` : ''}
-        <label>${mod.current ? '活動內容' : mod.storeTypes ? '店名' : '內容'}<input name="title" maxlength="${mod.storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${EDIT_TITLE_EG[mod.id]}"></label>
+        <label>${mod.current ? '活動內容' : storeTypes ? '店名' : '內容'}<input name="title" maxlength="${storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${EDIT_TITLE_EG[mod.id]}"></label>
       </div>
       ${when}
       <label>地點<input name="place" maxlength="200" value="${esc(it?.place ?? '')}" placeholder="店名或地址，例如：厝邊咖啡 台北市萬華區○○路○號"></label>
@@ -9619,8 +9629,9 @@ function wireEditTags(card: HTMLElement, tags: string[]): void {
 }
 
 function editFormHtml(items: EditItem[], hidden: boolean): string {
+  editShop = items.some((it) => it.storeType !== undefined);
   const list = items.length > 0 ? items.slice(0, MAX_EDIT_ITEMS) : [null];
-  const what = mod.current ? '每一場的主題、活動內容、時間' : mod.storeTypes ? '每一家的店名、類型、營業時間' : `每一筆的內容、${editDays() ? '工作日期' : '時間'}`;
+  const what = mod.current ? '每一場的主題、活動內容、時間' : editTypes() ? '每一家的店名、類型、營業時間' : `每一筆的內容、${editDays() ? '工作日期' : '時間'}`;
   return `<form class="preview-more edit-form"${hidden ? ' hidden' : ''} novalidate>
       <p class="muted sheet-note">直接改${what}、地點、關鍵字；位置不對可以按「在雷達上標位置」，在雷達上拖標記或點一下。${mod.current ? '' : '其他資料照原本判讀的。'}</p>
       <div class="edit-items">${list.map((it) => editCardHtml(it)).join('')}</div>
@@ -9745,7 +9756,7 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     const topic = mod.current ? val('topic') || null : null;
     const place = val('place');
     // 台派雷達、書店雷達的店家沒有時間
-    const store = !!mod.storeTypes;
+    const store = !!editTypes();
     if (!title) return `${at}請填${mod.current ? '活動內容' : store ? '店名' : '內容'}`;
     const days = editDays();
     if (!store && (!val('date') || (!days && !val('start')))) return days ? `${at}請填第一天` : `${at}請填哪天幾點開始`;

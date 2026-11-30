@@ -71,7 +71,7 @@ export function withCustomTypes(base: Record<string, string>, scope: TypeScope):
 }
 
 /** 判讀說明裡列新增的店家類型（接在內建的後面、「其他」前面）：「、u_ab12c（寵物用品）」 */
-export const customTypeOptions = (scope: 'taipai' | 'books'): string => customTypes(scope).map((t) => `、${t.key}（${t.label}）`).join('');
+export const customTypeOptions = (scope: 'taipai' | 'books' | 'food'): string => customTypes(scope).map((t) => `、${t.key}（${t.label}）`).join('');
 
 /** 判讀規則的版本要跟著變的部分：新增的類型（沒有是空字串） */
 export const customTypesSig = (): string => cache.map((t) => `${t.scope}:${t.key}:${t.label}`).join('|');

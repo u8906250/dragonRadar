@@ -4,7 +4,7 @@ import { adoptedTags } from './learnedTags';
 import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
-import { FOOD_SPEC } from './food';
+import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
 import { JOB_SPEC, jobRisks, WORK_SPEC } from './jobs';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { taipaiWordLists } from './taipaiWords';
@@ -189,7 +189,7 @@ export interface NewPost {
   posted_at: number;
   keyword: string | null;
   /** night：市民之夜直播派對的店家觀看點（2026-11-29 放到台派雷達，night.ts importNightShops） */
-  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop';
+  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop' | 'profile';
   /** 哪個模組，沒給就是洋流 */
   module?: ModuleId;
 }
@@ -805,14 +805,22 @@ export function moduleSpec(module: ModuleId): ExtractSpec {
   return module === 'dog' ? JOB_SPEC : module === 'work' ? WORK_SPEC : module === 'badminton' ? SESSION_SPEC : module === 'food' ? FOOD_SPEC : module === 'taipai' ? TAIPAI_SPEC : module === 'books' ? BOOKS_SPEC : ACTIVITY_SPEC;
 }
 
+/**
+ * 這則回報收的是店家：台派雷達、書店雷達的貼文，和貼 Threads 個人頁的（2026-11-30 起台派、書店、美食品味收；
+ * 美食品味的個人頁跟手動新增的店家一樣是店家，出攤、推薦、揪團的貼文照舊）
+ */
+export const isStorePost = (post: { module?: string | null; source: string }): boolean => isStoreModule(moduleOf(post.module)) || post.source === 'profile';
+
 async function planPostWith(env: Env, post: PostRow, now: number, profileHint: string | null): Promise<PlanResult> {
   const base = post.supplement ? `${post.text}\n\n【回報的人補充】${post.supplement}` : post.text;
   const text = profileHint ? `${base}\n\n【帳號簡介】${profileHint}` : base;
   const module = moduleOf(post.module);
+  // 美食品味貼的是個人頁：判斷是不是吃的店家（FOOD_SHOP_SPEC），不是出攤、推薦、揪團
+  const foodShop = module === 'food' && post.source === 'profile';
   // 使用者貼連結回報的，主要模型說不是活動時再問備用模型（只多等一下，量不大）
   // 洋流改版後只判斷活動（不再分發放、固定據點）；台派雷達照管理者決定的台派用詞
-  const spec = module === 'taipai' ? taipaiSpec(await taipaiWordLists(env)) : moduleSpec(module);
-  const { extraction, raw, garbled } = await extractFromPost(env, text, post.posted_at, now, { secondOpinion: post.source === 'link' || post.source === 'youtube', spec });
+  const spec = module === 'taipai' ? taipaiSpec(await taipaiWordLists(env)) : foodShop ? FOOD_SHOP_SPEC : moduleSpec(module);
+  const { extraction, raw, garbled } = await extractFromPost(env, text, post.posted_at, now, { secondOpinion: post.source === 'link' || post.source === 'youtube' || post.source === 'profile', spec });
   await env.DB.prepare('UPDATE posts SET processed_at = ?, extraction = ? WHERE id = ?').bind(now, raw, post.id).run();
 
   if (garbled) return { items: [], early: 'garbled' };
@@ -824,8 +832,8 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
   const tags = postTags(extraction.tags, base, [...MODULE_TAGS[module], ...(await adoptedTags(env, module))]);
   if (tags.length > 0) for (const e of extraction.events) e.extra = { ...(e.extra ?? {}), tags };
   if (module === 'dog' || module === 'work') return { items: await planJobs(env, post, extraction.events, now, JOB_DAYS[module]), early: null };
-  // 台派雷達、書店雷達的店家不是單次的：放上雷達後一直顯示。沒給帳號簡介時，判讀說「從簡介讀的」不算
-  if (isStoreModule(module)) {
+  // 台派雷達、書店雷達的店家（美食品味的個人頁也是）不是單次的：放上雷達後一直顯示。沒給帳號簡介時，判讀說「從簡介讀的」不算
+  if (isStoreModule(module) || foodShop) {
     if (!profileHint) for (const e of extraction.events) delete e.extra?.from_profile;
     const items = await planStores(env, extraction.events, now, 0);
     // 是店家但看不出是台派：店家資料照樣排好、定位，回報的人可以送給管理者判斷
@@ -1149,7 +1157,8 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
   const items: PlanItem[] = [];
   for (const [group, a] of acts.entries()) {
     const p = a.ref !== null && a.ref !== undefined ? (before[a.ref]?.plan ?? null) : null;
-    const base = module === 'current' ? null : EDIT_BASE[module];
+    // 個人頁的回報都是店家（美食品味的也是）
+    const base = module === 'current' ? null : post.source === 'profile' ? EDIT_BASE.taipai : EDIT_BASE[module];
     const kind = p?.kind ?? base?.kind ?? 'activity';
     // 約的時段、防詐提醒重新算
     const { play_at: _at, play_end: _end, risks: _risks, ...extra } = parseExtra(p?.extra) ?? base?.extra ?? {};

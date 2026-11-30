@@ -35,19 +35,38 @@ export function parseProfileHtml(html: string, username: string): ThreadsProfile
   return { username, name, bio: bio && bio.length > 300 ? `${bio.slice(0, 300)}…` : bio };
 }
 
-export async function fetchThreadsProfile(username: string, timeoutMs = 8000): Promise<ThreadsProfile | null> {
-  if (!/^[A-Za-z0-9_.]{1,30}$/.test(username)) return null;
+/**
+ * 貼上的 Threads 個人頁連結（threads.com/@帳號，後面沒有 /post/ 這些）：帳號（小寫）；不是個人頁是 null。
+ * 2026-11-30 使用者問直接貼個人頁能不能判斷台派店家：台派雷達、書店雷達、美食品味收（reports.ts submitProfile）
+ */
+export function parseThreadsProfileUrl(input: string): string | null {
+  const m = /https?:\/\/(?:www\.)?threads\.(?:com|net)\/@([A-Za-z0-9_.]{1,30})\/?(?:\?[^\s#]*)?(?:#\S*)?(?=\s|$)/i.exec(input.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+export type ProfileFetch = { status: 'ok'; profile: ThreadsProfile } | { status: 'gone' } | { status: 'error' };
+
+/** 讀帳號頁：找不到帳號（404）是 gone，讀不到、看不懂是 error（不當成帳號不見了） */
+export async function fetchProfilePage(username: string, timeoutMs = 8000): Promise<ProfileFetch> {
+  if (!/^[A-Za-z0-9_.]{1,30}$/.test(username)) return { status: 'gone' };
   try {
     const res = await fetch(`https://www.threads.com/@${username}`, {
       headers: { 'user-agent': 'Mozilla/5.0 (compatible; CurrentRadar/1.0; +https://current-radar.pages.dev)', 'accept-language': 'zh-TW,zh;q=0.9' },
       redirect: 'follow',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return null;
-    return parseProfileHtml(await res.text(), username);
+    if (res.status === 404) return { status: 'gone' };
+    if (!res.ok) return { status: 'error' };
+    const profile = parseProfileHtml(await res.text(), username);
+    return profile ? { status: 'ok', profile } : { status: 'error' };
   } catch {
-    return null;
+    return { status: 'error' };
   }
+}
+
+export async function fetchThreadsProfile(username: string, timeoutMs = 8000): Promise<ThreadsProfile | null> {
+  const r = await fetchProfilePage(username, timeoutMs);
+  return r.status === 'ok' ? r.profile : null;
 }
 
 /** 貼文是店家自己發的（「本店」「歡迎來店」「我們有就可以領」「直接跟我們說要哪一款」）：發文帳號就是店家 */
