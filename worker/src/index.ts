@@ -16,7 +16,7 @@ import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfe
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
-import { adminLocate, applyFeedback, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from './feedback';
+import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
@@ -31,8 +31,9 @@ import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { listUnmapped, setCountryDismissed } from './countries';
-import { isStoreType } from './taipai';
-import { BOOK_TYPES } from './books';
+import { isStoreType, STORE_TYPES } from './taipai';
+import { BOOK_TYPES, bookTypes } from './books';
+import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, type TypeScope } from './customTypes';
 import { CALLBACK_PATH, DELETE_PATH, DELETION_STATUS_PATH, UNINSTALL_PATH, deletionStatus, handleCallback, handleDelete, handleUninstall, startAuth } from './oauth';
 import { etagMatches, jsonResponse, nowSec, parseIsoToUnix } from './util';
 
@@ -107,6 +108,8 @@ function finishEvenIfGone<T>(ctx: ExecutionContext, work: Promise<T>): Promise<T
 }
 
 async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  // 管理者新增的類型（判讀、回報檢查、網頁的類型都要用）
+  await loadCustomTypes(env);
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const now = nowSec();
@@ -114,7 +117,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'GET' && (path === '/' || path === '/api/health')) {
     const client = await makeClient(env);
     const open = reportModules(env.REPORTS_ENABLED);
-    return jsonResponse({ ok: true, mode: client.mode, time: now, version: env.APP_VERSION ?? 'dev', reports: open.length > 0, reportModules: open });
+    // types：管理者新增的類型（網頁的圖示、顏色、類型按鈕要用）
+    const types = customTypes().map(({ key, label, scope, icon, color }) => ({ key, label, scope, icon, color }));
+    return jsonResponse({ ok: true, mode: client.mode, time: now, version: env.APP_VERSION ?? 'dev', reports: open.length > 0, reportModules: open, types });
   }
 
   // 回報功能全部鎖住（REPORTS_ENABLED = "false"）：貼連結回報、確認、補充、說判讀錯、回報已發完、意見回饋都不收。
@@ -710,11 +715,25 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   const storeTypeMatch = /^\/api\/admin\/events\/(\d+)\/store-type$/.exec(path);
   if (req.method === 'POST' && storeTypeMatch) {
     const type = (await readJson<{ type?: unknown }>(req)).type;
-    if (typeof type !== 'string' || !(isStoreType(type) || Object.prototype.hasOwnProperty.call(BOOK_TYPES, type))) throw new HttpError(400, 'type 要是店家類型的 key');
+    if (typeof type !== 'string' || !(isStoreType(type) || Object.prototype.hasOwnProperty.call(bookTypes(), type))) throw new HttpError(400, 'type 要是店家類型的 key');
     return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now) });
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
+  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books, label, icon }
+  if (req.method === 'POST' && path === '/api/admin/types') {
+    const body = await readJson<{ scope?: unknown }>(req);
+    const scope = body.scope as TypeScope;
+    const builtin = scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : STORE_TYPES);
+    const type = await addCustomType(env, body, builtin, now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    });
+    return jsonResponse({ type });
+  }
+  // 刪掉新增的類型：店家改回「其他」
+  const typeMatch = /^\/api\/admin\/types\/(u_[0-9a-z]+)$/.exec(path);
+  if (req.method === 'DELETE' && typeMatch) return jsonResponse(await deleteCustomType(env, typeMatch[1], now));
+
   const storeHoursMatch = /^\/api\/admin\/events\/(\d+)\/store-hours$/.exec(path);
   if (req.method === 'POST' && storeHoursMatch) {
     const body = await readJson<{ hours?: unknown; from?: unknown }>(req);
@@ -1042,6 +1061,7 @@ async function refreshTokenJob(env: Env): Promise<void> {
 }
 
 async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<void> {
+  await loadCustomTypes(env);
   if (cron === REFRESH_CRON) {
     await refreshTokenJob(env);
     return;

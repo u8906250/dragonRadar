@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Env } from './env';
+import { customTypes } from './customTypes';
 import { isAdminOnly } from './geocode';
 import { formatTaipei, parseIsoToUnix } from './util';
 
@@ -204,7 +205,13 @@ const ACTIVITY_SCHEMA = {
   required: ['is_event', 'reason', 'tags', 'events'],
 };
 
-const ACTIVITY_PROMPT = `你是「洋流雷達」的活動判讀器。你會收到一則台灣 Threads 貼文，請判斷它是否在宣告「民眾可以到場參加的實體活動」，照貼文內容判斷每一場是什麼主題，並抽出每一場的活動內容、地點、開始時間、結束時間。
+/** 管理者新增的活動類型（customTypes.ts）：是這幾種的就照抄名稱，網頁才分得到那一類 */
+const customTopicNote = (): string => {
+  const labels = customTypes('activity').map((t) => `「${t.label}」`);
+  return labels.length ? `。管理者新增的類型：${labels.join('')}，這一場是這幾種活動的話 topic 照抄那個名稱` : '';
+};
+
+const activityPrompt = (): string => `你是「洋流雷達」的活動判讀器。你會收到一則台灣 Threads 貼文，請判斷它是否在宣告「民眾可以到場參加的實體活動」，照貼文內容判斷每一場是什麼主題，並抽出每一場的活動內容、地點、開始時間、結束時間。
 
 活動：在特定時間地點舉行、民眾可以到場參加的，什麼主題都可以，不限政治、競選，例如遊行、講座、座談、讀書會、市集、展覽、表演、音樂會、運動、淨灘、志工、見面會、市政開講、車掃、掃街、造勢晚會、快閃、工作坊、發放小物。店家或個人開放大家去索取、領取東西也算（例如「只限今日小物補貨，現在到 19:00 歡迎索取」）。
 
@@ -218,7 +225,7 @@ const ACTIVITY_PROMPT = `你是「洋流雷達」的活動判讀器。你會收�
 }
 
 events 每筆的欄位：
-- topic: 這一場的主題，照貼文的內容判斷是什麼活動，2～4 字，例如「遊行」「講座」「座談」「讀書會」「市集」「展覽」「表演」「音樂會」「運動」「淨灘」「志工」「見面會」「開講」「車掃」「掃街」「造勢」「快閃」「工作坊」「發放」。照這一場主要做的事判斷：貼文提到某樣東西（例如飄帶、貼紙）不代表是發放，免費送東西給到場的人才是「發放」；同一則不同場的主題可以不一樣。看不出來則 null，不要只寫「活動」
+- topic: 這一場的主題，照貼文的內容判斷是什麼活動，2～4 字，例如「遊行」「講座」「座談」「讀書會」「市集」「展覽」「表演」「音樂會」「運動」「淨灘」「志工」「見面會」「開講」「車掃」「掃街」「造勢」「快閃」「工作坊」「發放」。照這一場主要做的事判斷：貼文提到某樣東西（例如飄帶、貼紙）不代表是發放，免費送東西給到場的人才是「發放」；同一則不同場的主題可以不一樣。看不出來則 null，不要只寫「活動」${customTopicNote()}
 - title: 活動內容，16 字以內的短標題，要寫出在哪裡做什麼，例如「保安宮市政開講」「景華公園表演同樂會」「華山草地市集」「凱道同志遊行」「秀水服務處發小物」。做什麼要照貼文寫的（遊行、表演、同樂會、講座、市集、掃街、見面會、發東西…），不要自己編；服務處、競選總部要寫出是誰的（看貼文署名或內文的名字）；店家發的寫店名（貼文或【帳號簡介】的名稱，沒有就用帳號），口號（例如「定慧贏」「凍蒜」）不是地點。看不出要做什麼則 null
 - start_at: 開始時間，ISO 8601 含時區，例如 2026-10-17T15:00:00+08:00。貼文要寫出哪天、幾點開始；只寫日期沒寫幾點（例如「10/27 市集」）、沒寫幾點開始（例如只寫「14:45 前我都在」）則 null，不要填 00:00，也不要自己猜
 - end_at: 結束時間，同格式。貼文要寫出幾點結束（例如「14:00–17:00」「到下午 5 點」「17:00 結束」）；只寫開始時間、「發完為止」「數量有限」、沒寫結束則 null，不要自己推算或補上
@@ -406,7 +413,14 @@ export function normalizeActivities(raw: unknown): Extraction | null {
   };
 }
 
-export const ACTIVITY_SPEC: ExtractSpec = { system: ACTIVITY_PROMPT, schema: ACTIVITY_SCHEMA, normalize: normalizeActivities };
+/** 判讀時才組判讀說明（管理者新增的活動類型隨時會變） */
+export const ACTIVITY_SPEC: ExtractSpec = {
+  get system() {
+    return activityPrompt();
+  },
+  schema: ACTIVITY_SCHEMA,
+  normalize: normalizeActivities,
+};
 
 /** 一場活動一定要有的：活動內容、地點、開始時間（結束可以不寫） */
 export type ActivityPart = 'content' | 'place' | 'start';

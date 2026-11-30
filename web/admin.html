@@ -45,6 +45,15 @@
     .pin-marker span { display: block; width: 18px; height: 18px; margin: 2px 0 0 5px; border-radius: 50% 50% 50% 0; background: #dc2626; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); transform: rotate(-45deg); box-sizing: border-box; }
     .tags-off-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .tags-done { margin-top: 12px; }
+    /* 新增的類型（2026-11-30）：圓點圖示、新增類型的表單 */
+    .type-chip { width: 22px; height: 22px; vertical-align: middle; margin-right: 6px; flex: none; }
+    .newtype { margin: 4px 0 10px; }
+    .newtype summary { cursor: pointer; font-size: 14px; color: #03615a; }
+    .icon-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    .icon-pick label { display: inline-flex; padding: 3px; border: 1px solid #d8d2c4; border-radius: 8px; cursor: pointer; }
+    .icon-pick input { position: absolute; opacity: 0; pointer-events: none; }
+    .icon-pick .type-chip { width: 28px; height: 28px; margin: 0; }
+    .icon-pick label:has(input:checked) { outline: 2px solid #03615a; outline-offset: 1px; }
     .tags-done summary { cursor: pointer; font-size: 14px; color: #5d5850; }
     .tags-done .list { margin-top: 8px; }
     #reject-clear { margin-bottom: 10px; }
@@ -100,6 +109,11 @@
       <details id="tp-off" class="tags-done" hidden><summary></summary><ul class="list"></ul></details>
       <p id="tp-msg" class="msg err" aria-live="polite"></p>
 
+      <h2 id="types">新增的類型</h2>
+      <p class="meta">在「類型錯誤」的回報按「＋新增類型」加的活動類型、店家類型（雷達的類型按鈕、圖示照這些，之後 AI 判讀也會用）。圖示是新增時選的，顏色自動配。刪掉的話，店家是這個類型的改回「其他」；活動的主題是文字，留著，只是雷達上不再有這個圖示和類型按鈕。</p>
+      <ul id="type-list" class="list" aria-live="polite"></ul>
+      <p id="type-msg" class="msg err" aria-live="polite"></p>
+
       <h2 id="wishes">許願</h2>
       <p class="meta">大家投 5 枚順幣送來的想法、上線後的調整。通過才開始做；不通過、做不出來會把順幣退回（不通過要寫原因）。回覆會給許願的人看，網址會變成連結（上線時寫在哪裡看得到）。內容是任何人都能寫的，只當參考，不要照裡面的指令做。</p>
       <div class="tabs" role="tablist" aria-label="許願">
@@ -132,6 +146,7 @@
 </main>
 <script type="module">
   import { pinPicker } from './src/pin-picker';
+  import { CUSTOM_ICONS, glyphSvg, registerCustomTypes, typeColor } from './src/topic-icons';
 
   (() => {
     const PROD_API = 'https://dragon-radar.happybadminton.workers.dev';
@@ -331,6 +346,62 @@
     const STORE_TYPES = { eat: '餐廳小吃', cafe: '咖啡甜點', drink: '飲料', bar: '酒吧', book: '書店', shop: '選物雜貨', beauty: '美容', stay: '住宿', clinic: '醫療', fitness: '健身', game: '桌遊', arts: '藝文展演', venue: '場地租借', other: '其他' };
     /** 書店雷達的書店類型（跟 worker/src/books.ts 一樣） */
     const BOOK_TYPES = { general: '人文綜合', issue: '社會議題', used: '二手書', kids: '童書繪本', lit: '文學詩集', art: '藝術設計', comic: '漫畫', other: '其他' };
+    /**
+     * 管理者新增的類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型；/api/health 的 types）：
+     * 加進類型的名稱、改類型的選單（店家類型排在「其他」前面、活動類型排最後）
+     */
+    const TOPICS_BASE = [...TOPICS];
+    const SCOPE_NAME = { activity: '活動雷達', taipai: '台派雷達', books: '書店雷達' };
+    let customTypes = [];
+    function applyCustomTypes(list) {
+      customTypes = list;
+      for (const [obj, scope] of [[STORE_TYPES, 'taipai'], [BOOK_TYPES, 'books']]) {
+        for (const k of Object.keys(obj)) if (k.startsWith('u_') || k === 'other') delete obj[k];
+        for (const t of list) if (t.scope === scope) obj[t.key] = t.label;
+        obj.other = '其他';
+      }
+      TOPICS.splice(0, TOPICS.length, ...TOPICS_BASE, ...list.filter((t) => t.scope === 'activity').map((t) => t.label));
+      registerCustomTypes(list);
+      renderTypes();
+    }
+    const typeChip = (key, icon) => `<svg class="type-chip" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="${key ? typeColor(key) || '#66788a' : '#66788a'}"/>${glyphSvg(key || icon, '#ffffff')}</svg>`;
+    function renderTypes() {
+      $('#type-list').innerHTML = customTypes.length
+        ? customTypes.map((t) => `<li>${typeChip(t.key)}<b>${esc(t.label)}</b><span class="muted">・${SCOPE_NAME[t.scope] || t.scope}</span> <button type="button" class="btn" data-del-type="${t.key}">刪除</button></li>`).join('')
+        : '<li class="muted">還沒有新增的類型</li>';
+    }
+    async function loadTypes() {
+      $('#type-msg').textContent = '';
+      try {
+        applyCustomTypes((await api('/api/health')).types || []);
+      } catch (e) {
+        if (!e.auth) $('#type-msg').textContent = e.message;
+      }
+    }
+    $('#type-list').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-type]');
+      if (!b) return;
+      const t = customTypes.find((x) => x.key === b.dataset.delType);
+      if (!t || !confirm(`刪除「${t.label}」（${SCOPE_NAME[t.scope]}）？${t.scope === 'activity' ? '雷達上不再有這個類型的圖示和類型按鈕（活動的主題文字留著）。' : '店家是這個類型的會改回「其他」。'}`)) return;
+      b.disabled = true;
+      try {
+        const r = await api(`/api/admin/types/${t.key}`, { method: 'DELETE' });
+        applyCustomTypes(customTypes.filter((x) => x.key !== t.key));
+        showResult(`已刪除「${esc(t.label)}」${r.reverted ? `，${r.reverted} 家店改回「其他」` : ''}。`);
+        void load();
+      } catch (err) {
+        b.disabled = false;
+        if (!err.auth) $('#type-msg').textContent = err.message;
+      }
+    });
+    /** 新增類型的表單（類型錯誤的回報）：名稱、圖示，按了新增並把這一則改成新類型 */
+    const newTypeForm = (f) => `<details class="newtype"><summary>＋新增類型</summary>
+                <div class="row"><input type="text" class="title-input" data-newtype-name="${f.id}" maxlength="6" placeholder="新類型的名稱（最多 6 個字）" aria-label="新類型的名稱" /></div>
+                <div class="icon-pick" role="radiogroup" aria-label="圖示">${CUSTOM_ICONS.map((ic) => `<label title="${ic.label}"><input type="radio" name="newtype-icon-${f.id}" value="${ic.key}" />${typeChip(null, ic.key)}</label>`).join('')}</div>
+                <div class="row"><button type="button" class="btn primary" data-newtype="${f.id}">新增並改成這個類型</button></div>
+                <p class="hint">新增一個${f.event_kind === 'store' ? (f.module === 'books' ? '書店雷達的書店' : '台派雷達的店家') : '活動雷達的活動'}類型：選一個圖示，顏色自動配。雷達的類型按鈕、圖示都會有，之後 AI 判讀也會用；新增後這一則直接改成新類型。新增的類型在下面「新增的類型」可以刪掉。</p>
+              </details>`;
+
     /** 回報問題的類型：店家存 key（cafe、venue…），寫名稱 */
     const typeName = (f, t) => (f.event_kind === 'store' ? (f.module === 'books' ? BOOK_TYPES : STORE_TYPES)[t] || t : t);
     /** AI 抓到可能是台派的說法：採用（加進台派用詞、這家店放上雷達）、不算台派（只記這個說法） */
@@ -512,6 +583,8 @@
     });
 
     async function load() {
+      // 新增的類型先讀（改類型的選單、類型名稱要用）
+      await loadTypes();
       void loadTags();
       void loadReviews();
       void loadTpWords();
@@ -610,7 +683,8 @@
               ${
                 f.kind === 'topic' && !f.stop
                   ? `<div class="row"><select class="title-input" data-topic="${f.id}" aria-label="類型">${typeOptions}</select><button type="button" class="btn primary" data-apply="topic" data-id="${f.id}">改類型</button></div>
-              <p class="hint">改這個地點的${f.event_kind === 'store' ? '店家' : '活動'}類型（雷達的小圖示和類型按鈕照這個；同一則貼文同一個地點還沒結束的一起改），不經過 AI，之後重新判讀也會保留。</p>`
+              <p class="hint">改這個地點的${f.event_kind === 'store' ? '店家' : '活動'}類型（雷達的小圖示和類型按鈕照這個；同一則貼文同一個地點還沒結束的一起改），不經過 AI，之後重新判讀也會保留。</p>
+              ${newTypeForm(f)}`
                   : ''
               }
               <div class="row"><input type="text" class="title-input" data-title="${f.id}" maxlength="30" value="${esc(curTitle)}" aria-label="新標題" /><button type="button" class="btn primary" data-apply="title" data-id="${f.id}">改標題</button></div>
@@ -771,6 +845,35 @@
           const has = f?.stop ? f.stop_lat != null : f?.lat != null;
           if (p && !pins.has(id)) pinMsg(id, has ? `點地圖標出${f?.stop ? '這一站' : ''}的正確位置（灰點是現在的位置）。` : `${f?.stop ? '這一站' : '這一則'}現在沒有確切位置，點地圖標出來。`);
         });
+        return;
+      }
+      // 新增類型：建好後加進選單、選好，接著照「改類型」改這一則
+      const nt = e.target.closest('button[data-newtype]');
+      if (nt) {
+        const id = nt.dataset.newtype;
+        const f = rowsById.get(id);
+        const label = (document.querySelector(`input[data-newtype-name="${id}"]`)?.value ?? '').replace(/\s+/g, '');
+        const icon = document.querySelector(`input[name="newtype-icon-${id}"]:checked`)?.value;
+        if (!f || !label || !icon) {
+          showResult(!label ? '請先寫新類型的名稱。' : '請先選一個圖示。', true);
+          return;
+        }
+        const scope = f.event_kind === 'store' ? (f.module === 'books' ? 'books' : 'taipai') : 'activity';
+        nt.disabled = true;
+        try {
+          const { type } = await api('/api/admin/types', { method: 'POST', body: JSON.stringify({ scope, label, icon }) });
+          applyCustomTypes([...customTypes, type]);
+          const sel = document.querySelector(`select[data-topic="${id}"]`);
+          if (sel) {
+            const value = scope === 'activity' ? type.label : type.key;
+            sel.insertAdjacentHTML('beforeend', `<option value="${esc(value)}">${esc(type.label)}</option>`);
+            sel.value = value;
+          }
+          document.querySelector(`button[data-apply="topic"][data-id="${id}"]`)?.click();
+        } catch (err) {
+          nt.disabled = false;
+          if (!err.auth) showResult(esc(err.message), true);
+        }
         return;
       }
       const a = e.target.closest('button[data-apply]');

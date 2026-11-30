@@ -224,6 +224,14 @@
           <fieldset id="feedback-topics" class="feedback-kinds feedback-topics" hidden>
             <legend>正確的類型是？</legend>
             <div id="feedback-topic-list" class="feedback-topic-list"></div>
+            <!-- 管理者：新增類型（2026-11-30 使用者說的）：名稱＋圖示（顏色自動配），新增完選好它 -->
+            <details id="feedback-newtype" class="feedback-newtype" hidden>
+              <summary>＋新增類型</summary>
+              <input id="feedback-newtype-name" type="text" maxlength="6" placeholder="新類型的名稱（最多 6 個字）" aria-label="新類型的名稱" />
+              <div id="feedback-newtype-icons" class="feedback-newtype-icons" role="radiogroup" aria-label="圖示"></div>
+              <p class="muted small">選一個圖示，顏色自動配。新增後類型按鈕、雷達的圖示都有，之後 AI 判讀也會用。</p>
+              <button type="button" id="feedback-newtype-add" class="btn">新增</button>
+            </details>
             <p id="feedback-topic-why" class="muted small" hidden></p>
           </fieldset>
           <!-- 地點錯誤：在雷達上標正確的位置（選填，管理者確認後才改；v1.834 小地圖拿掉） -->

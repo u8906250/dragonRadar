@@ -75,6 +75,79 @@ const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
 export const isStoreType = (v: unknown): v is string => typeof v === 'string' && STORE_KEYS.has(v);
 
 /**
+ * 管理者新增的類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型；伺服器 worker/src/customTypes.ts，
+ * /api/health 的 types）：活動類型、台派店家類型、書店類型。圖示從 CUSTOM_ICONS 選、顏色伺服器自動配
+ */
+export interface CustomType {
+  key: string;
+  label: string;
+  scope: 'activity' | 'taipai' | 'books';
+  icon: string;
+  color: string;
+}
+/** 新增類型時可以選的圖示（跟伺服器的 CUSTOM_ICONS 一樣） */
+export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
+  { key: 'star', label: '星星' },
+  { key: 'paw', label: '腳印' },
+  { key: 'leaf', label: '葉子' },
+  { key: 'flower', label: '花' },
+  { key: 'sun', label: '太陽' },
+  { key: 'moon', label: '月亮' },
+  { key: 'camera', label: '相機' },
+  { key: 'house', label: '房子' },
+  { key: 'ball', label: '球' },
+  { key: 'bell', label: '鈴鐺' },
+  { key: 'tag', label: '標籤' },
+  { key: 'bike', label: '腳踏車' },
+];
+const customs = new Map<string, CustomType>();
+/** 新增的類型（照新增的順序） */
+export const customTypeList = (): CustomType[] => [...customs.values()];
+const drop = (list: Array<{ key: string }>, key: string): void => {
+  const i = list.findIndex((t) => t.key === key);
+  if (i >= 0) list.splice(i, 1);
+};
+/** 插在「其他」前面 */
+const beforeOther = (list: Array<{ key: string; label: string }>, t: { key: string; label: string }): void => {
+  const i = list.findIndex((x) => x.key === 'other');
+  list.splice(i < 0 ? list.length : i, 0, t);
+};
+/**
+ * 換成這份新增的類型：加進類型清單（店家類型排在「其他」前面，活動類型排最後）、刪掉的拿掉；
+ * 名稱、圖示、顏色換了也照新的。回傳有沒有變（有變要重畫類型按鈕、雷達）
+ */
+export function registerCustomTypes(list: CustomType[]): boolean {
+  const next = new Map(list.map((t) => [t.key, t]));
+  let changed = false;
+  for (const [key, t] of customs) {
+    const n = next.get(key);
+    if (n && n.label === t.label && n.icon === t.icon && n.color === t.color && n.scope === t.scope) continue;
+    for (const l of [STORE_TYPES, BOOK_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
+    STORE_KEYS.delete(key);
+    customs.delete(key);
+    changed = true;
+  }
+  for (const t of list) {
+    if (customs.has(t.key)) continue;
+    const item = { key: t.key, label: t.label };
+    if (t.scope === 'activity') TOPIC_TYPES.push(item);
+    else {
+      beforeOther(t.scope === 'books' ? BOOK_TYPES : STORE_TYPES, item);
+      ALL_STORE_TYPES.push(item);
+      STORE_KEYS.add(t.key);
+    }
+    customs.set(t.key, t);
+    changed = true;
+  }
+  return changed;
+}
+/** 活動的主題是新增的活動類型：名稱一樣的先算，再來是主題裡有那個名稱的（內建的分完才看） */
+const customTopic = (topic: string, exact: boolean): string | null => {
+  for (const t of customs.values()) if (t.scope === 'activity' && (exact ? topic === t.label : topic.includes(t.label))) return t.key;
+  return null;
+};
+
+/**
  * 店家類型的顏色（v1.776 使用者說台派店家的圖希望多一點顏色）：雷達、地圖的圓點和類型按鈕都用這個，
  * 類型按鈕就是圖例；拉遠縮成小圓點、看不到小圖示時也分得出類型。上面畫白色小圖示，顏色不要太淡
  */
@@ -102,7 +175,7 @@ const STORE_COLORS: Record<string, string> = {
   comic: '#d93a48',
 };
 /** 店家類型的顏色；不是店家類型的（活動主題）是 null */
-export const storeColor = (key: string | null | undefined): string | null => (key && STORE_KEYS.has(key) ? (STORE_COLORS[key] ?? null) : null);
+export const storeColor = (key: string | null | undefined): string | null => (key && STORE_KEYS.has(key) ? (STORE_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
 
 /**
  * 活動類型的顏色（v1.849 使用者說活動這邊也用不同的顏色標示類型）：跟店家一樣，雷達的圓點、類型按鈕（圖例）都用這個，
@@ -122,7 +195,7 @@ const TOPIC_COLORS: Record<string, string> = {
   contest: '#b54bc4',
 };
 /** 類型的顏色：店家類型、活動類型；都不是（羽球、沒分類）是 null，照主題的顏色 */
-export const typeColor = (key: string | null | undefined): string | null => storeColor(key) ?? (key ? (TOPIC_COLORS[key] ?? null) : null);
+export const typeColor = (key: string | null | undefined): string | null => storeColor(key) ?? (key ? (TOPIC_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
 
 /**
  * 店家的圖示拉遠時跟著縮小（v1.776 使用者說台派店家的圖縮小後要跟著縮小）：雷達範圍 8 km 以內照原本的大小，
@@ -143,7 +216,7 @@ const DIRECT_GLYPHS = new Set(['shuttle', 'court']);
 export function topicGlyph(topic: string | null | undefined): string | null {
   if (!topic) return null;
   if (STORE_KEYS.has(topic) || DIRECT_GLYPHS.has(topic)) return topic;
-  return TOPIC_GROUPS.find((g) => g.words.test(topic))?.key ?? null;
+  return customTopic(topic, true) ?? TOPIC_GROUPS.find((g) => g.words.test(topic))?.key ?? customTopic(topic, false);
 }
 /** 小圖示（viewBox -12 -12 24 24，圓點半徑約 10；c 是圖示的顏色，可以是 currentColor） */
 export function glyphSvg(key: string, c: string): string {
@@ -216,8 +289,42 @@ export function glyphSvg(key: string, c: string): string {
       return `<rect x="-7.5" y="-5.5" width="15" height="11" rx="0.8" fill="${c}"/><path d="M0 -5.5 V5.5" stroke="#00000077" stroke-width="1.6"/><path d="M-2.6 -5.5 V5.5 M2.6 -5.5 V5.5 M-7.5 0 H-2.6 M2.6 0 H7.5 M-7.5 -4 H7.5 M-7.5 4 H7.5" stroke="#00000055" stroke-width="0.8" fill="none"/>`;
     case 'other': // 小店面（遮雨棚加門）
       return `<path d="M-7 -2 L-5.5 -6.5 H5.5 L7 -2 Z" fill="${c}"/><rect x="-5.5" y="-1" width="11" height="7.5" fill="${c}"/><rect x="-1.6" y="1.8" width="3.2" height="4.7" fill="#00000055"/>`;
-    default:
-      return '';
+    // 新增類型可以選的圖示（CUSTOM_ICONS）
+    case 'star':
+      return `<path d="M0 -7 L1.94 -2.07 L7.23 -1.75 L3.14 1.62 L4.47 6.75 L0 3.9 L-4.47 6.75 L-3.14 1.62 L-7.23 -1.75 L-1.94 -2.07 Z" fill="${c}"/>`;
+    case 'paw': // 腳印
+      return `<ellipse cx="0" cy="3.2" rx="3.9" ry="3.2" fill="${c}"/><circle cx="-5.2" cy="-1.2" r="1.7" fill="${c}"/><circle cx="-2.1" cy="-4.9" r="1.8" fill="${c}"/><circle cx="2.1" cy="-4.9" r="1.8" fill="${c}"/><circle cx="5.2" cy="-1.2" r="1.7" fill="${c}"/>`;
+    case 'leaf':
+      return `<path d="M-6.5 6.5 C-6.5 -2 -1.5 -7 7 -7 C7 1.5 2 6.5 -6.5 6.5 Z" fill="${c}"/><path d="M-6.5 6.5 L3.5 -3.5" stroke="#00000055" stroke-width="1.2" stroke-linecap="round"/>`;
+    case 'flower':
+      return `${[0, 72, 144, 216, 288].map((a) => `<circle cx="${(3.7 * Math.sin((a * Math.PI) / 180)).toFixed(2)}" cy="${(-3.7 * Math.cos((a * Math.PI) / 180)).toFixed(2)}" r="3" fill="${c}"/>`).join('')}<circle r="2" fill="#00000055"/>`;
+    case 'sun':
+      return `<circle r="3.8" fill="${c}"/>${[0, 45, 90, 135, 180, 225, 270, 315]
+        .map((a) => {
+          const s0 = Math.sin((a * Math.PI) / 180);
+          const c0 = Math.cos((a * Math.PI) / 180);
+          return `<path d="M${(5.4 * s0).toFixed(2)} ${(-5.4 * c0).toFixed(2)} L${(7.6 * s0).toFixed(2)} ${(-7.6 * c0).toFixed(2)}" ${s} stroke-width="1.6"/>`;
+        })
+        .join('')}`;
+    case 'moon': // 彎月
+      return `<path d="M-0.79 -6.96 A7 7 0 1 0 6.68 2.11 A5.9 5.9 0 0 1 -0.79 -6.96 Z" fill="${c}"/>`;
+    case 'camera':
+      return `<rect x="-7" y="-3.6" width="14" height="10" rx="1.6" fill="${c}"/><rect x="-3" y="-6" width="6" height="3" rx="0.8" fill="${c}"/><circle cx="0" cy="1.4" r="3.1" fill="#00000055"/><circle cx="0" cy="1.4" r="1.5" fill="${c}"/>`;
+    case 'house':
+      return `<path d="M-7.5 -0.5 L0 -7 L7.5 -0.5" ${s} stroke-width="1.9"/><path d="M-5.4 -1.6 L0 -6.2 L5.4 -1.6 V6.5 H-5.4 Z" fill="${c}"/><rect x="-1.5" y="1.8" width="3" height="4.7" fill="#00000055"/>`;
+    case 'ball':
+      return `<circle r="6.9" fill="${c}"/><path d="M-6.9 0 H6.9 M0 -6.9 C-3.6 -3 -3.6 3 0 6.9 M0 -6.9 C3.6 -3 3.6 3 0 6.9" stroke="#00000055" stroke-width="1.1" fill="none"/>`;
+    case 'bell':
+      return `<path d="M0 -7 C-4 -7 -5.2 -3.8 -5.2 -0.8 V2.4 L-6.8 4.6 H6.8 L5.2 2.4 V-0.8 C5.2 -3.8 4 -7 0 -7 Z" fill="${c}"/><circle cx="0" cy="6.2" r="1.6" fill="${c}"/>`;
+    case 'tag':
+      return `<path d="M-7 -1 V-6 a1 1 0 0 1 1 -1 H-1 L7 1 L1 7 Z" fill="${c}"/><circle cx="-4" cy="-4" r="1.3" fill="#00000066"/>`;
+    case 'bike':
+      return `<circle cx="-4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><circle cx="4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><path d="M-4.6 3 L-1.6 -2.6 H3.2 L4.6 3 M-1.6 -2.6 L0.4 3 L3.2 -2.6 M-2.8 -4.6 H-0.4 M2.6 -2.6 L2 -5 H4.2" ${s} stroke-width="1.4"/>`;
+    default: {
+      // 新增的類型：畫選的圖示
+      const t = customs.get(key);
+      return t ? glyphSvg(t.icon, c) : '';
+    }
   }
 }
 

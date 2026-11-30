@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, fixStoreHours, fixStoreType, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -17,7 +17,7 @@ import { checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, ope
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
-import { ALL_STORE_TYPES, topicChipSvg, topicGlyph, TOPIC_TYPES } from './topic-icons';
+import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, registerCustomTypes, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
 import type { BottleOut, BottleProof, EventKind, EventOut, Item, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
 const DEFAULT_ORIGIN: Origin = { lat: 25.0478, lng: 121.517, source: 'default' }; // 台北車站
@@ -5881,17 +5881,14 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   // 類型錯誤：活動雷達的活動（車掃不算）選活動類型，台派、書店雷達的店家選這個雷達的店家類型（送 key）；
   // 選項跟搜尋框下面的類型按鈕一樣，現在的類型不能選
   const store = ev.kind === 'store' && !!mod.storeTypes;
-  const types = store ? mod.storeTypes! : mod.current && ev.kind === 'activity' && !route ? TOPIC_TYPES : null;
+  const types = store || (mod.current && ev.kind === 'activity' && !route);
   $('#feedback-topic-kind').hidden = !types;
-  const curType = !types ? null : store ? (storeOf(ev).type ?? 'other') : typeOf(ev);
-  $('#feedback-topic-list').innerHTML = types
-    ? types
-        .map(
-          (t) =>
-            `<label${t.key === curType ? ' class="now"' : ''}><input type="radio" name="topic" value="${store ? t.key : t.label}" data-label="${t.label}"${t.key === curType ? ' disabled' : ''} />${topicChipSvg(t.key)}${t.label}${t.key === curType ? '<small>現在</small>' : ''}</label>`,
-        )
-        .join('')
-    : '';
+  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
+  renderFeedbackTypes();
+  // 管理者可以新增類型（2026-11-30 使用者說的）
+  const newType = $<HTMLDetailsElement>('#feedback-newtype');
+  newType.hidden = !types || !lsGet(LS_ADMIN_TOKEN);
+  newType.open = false;
   $('#feedback-topics').hidden = true;
   // 店家：時間錯誤是營業時間、不是活動是不是台派店家（書店雷達：不是獨立書店）或歇業了
   for (const el of document.querySelectorAll<HTMLElement>('#feedback-form .fb-label')) {
@@ -8736,6 +8733,58 @@ function topicFor(ev: EventOut): string | null {
 function typeOf(ev: EventOut): string | null {
   return topicGlyph(topicFor(ev));
 }
+/** 回報問題「類型錯誤」：店家選這個雷達的店家類型（送 key），活動選活動類型（送名稱）；cur 是現在的類型 */
+let feedbackTypeCtx: { store: boolean; scope: CustomType['scope']; cur: string | null } | null = null;
+/** 類型錯誤的選項（跟搜尋框下面的類型按鈕一樣，現在的類型不能選）；pick 是要先選好的（剛新增的類型） */
+function renderFeedbackTypes(pick?: string): void {
+  const c = feedbackTypeCtx;
+  const types = !c ? [] : c.store ? (mod.storeTypes ?? []) : TOPIC_TYPES;
+  $('#feedback-topic-list').innerHTML = types
+    .map(
+      (t) =>
+        `<label${t.key === c!.cur ? ' class="now"' : ''}><input type="radio" name="topic" value="${esc(c!.store ? t.key : t.label)}" data-label="${esc(t.label)}"${t.key === c!.cur ? ' disabled' : t.key === pick ? ' checked' : ''} />${topicChipSvg(t.key)}${esc(t.label)}${t.key === c!.cur ? '<small>現在</small>' : ''}</label>`,
+    )
+    .join('');
+}
+/** 新增類型的圖示選項（白色圖示畫在灰色圓點上，新增後才配顏色） */
+function renderNewTypeIcons(): void {
+  $('#feedback-newtype-icons').innerHTML = CUSTOM_ICONS.map(
+    (ic) =>
+      `<label title="${ic.label}"><input type="radio" name="newtype-icon" value="${ic.key}" /><svg class="type-ic" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="#66788a"/>${glyphSvg(ic.key, '#ffffff')}</svg><span class="sr-only">${ic.label}</span></label>`,
+  ).join('');
+}
+/** 管理者新增類型：加進類型清單（類型按鈕、圖示、顏色），回報表單選好它 */
+async function addFeedbackType(): Promise<void> {
+  const c = feedbackTypeCtx;
+  const token = lsGet(LS_ADMIN_TOKEN);
+  if (!c || !token) return;
+  const nameEl = $<HTMLInputElement>('#feedback-newtype-name');
+  const label = nameEl.value.replace(/\s+/g, '');
+  const icon = document.querySelector<HTMLInputElement>('input[name="newtype-icon"]:checked')?.value;
+  if (!label) {
+    showBanner(bannerEl, '請寫新類型的名稱', 3000);
+    nameEl.focus();
+    return;
+  }
+  if (!icon) {
+    showBanner(bannerEl, '請選一個圖示', 3000);
+    return;
+  }
+  const btn = $<HTMLButtonElement>('#feedback-newtype-add');
+  btn.disabled = true;
+  const r = await createCustomType({ scope: c.scope, label, icon }, token);
+  btn.disabled = false;
+  if (!r.ok) {
+    showBanner(bannerEl, r.message, 5000);
+    return;
+  }
+  registerCustomTypes([...customTypeList(), r.data.type]);
+  renderFeedbackTypes(r.data.type.key);
+  nameEl.value = '';
+  for (const el of document.querySelectorAll<HTMLInputElement>('input[name="newtype-icon"]')) el.checked = false;
+  $<HTMLDetailsElement>('#feedback-newtype').open = false;
+  showBanner(bannerEl, `新增了「${r.data.type.label}」，已經選好，按「${feedbackSubmit.textContent}」${c.store ? '改成這個類型' : '送出'}`, 5000);
+}
 function typeLabel(key: string): string {
   return [...TOPIC_TYPES, ...ALL_STORE_TYPES].find((t) => t.key === key)?.label ?? key;
 }
@@ -10647,6 +10696,14 @@ function wireControls(): void {
     if (feedbackEv) startEvMove(feedbackEv);
   });
   $('#feedback-mark').addEventListener('click', () => startFeedbackMark());
+  renderNewTypeIcons();
+  $('#feedback-newtype-add').addEventListener('click', () => void addFeedbackType());
+  // 名稱按 Enter 是新增，不是送出回報
+  $('#feedback-newtype-name').addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key !== 'Enter' || (e as KeyboardEvent).isComposing) return;
+    e.preventDefault();
+    void addFeedbackType();
+  });
   $('#feedback-unpin').addEventListener('click', () => {
     feedbackPin = null;
     feedbackFound = '';
@@ -10904,6 +10961,8 @@ async function boot(): Promise<void> {
   try {
     const h = await fetchHealth();
     showVersion(h.version ?? null);
+    // 管理者新增的類型：類型按鈕、圖示、顏色（refresh 之前，第一次畫就有）
+    registerCustomTypes(h.types ?? []);
     reportsAll = h.reports !== false;
     reportModules = h.reportModules ?? null;
     applyReportsOpen();

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { ALL_STORE_TYPES, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, topicChipSvg, TOPIC_TYPES, typeColor } from '../src/topic-icons';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ALL_STORE_TYPES, CUSTOM_ICONS, glyphSvg, registerCustomTypes, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
 
 describe('店家圖示（v1.776）', () => {
   it('gives every store type a colour and activities none', () => {
@@ -28,5 +28,35 @@ describe('店家圖示（v1.776）', () => {
     expect(storeIconScale(20)).toBeGreaterThan(STORE_GLYPH_MIN_SCALE);
     expect(storeIconScale(5000)).toBe(0.5);
     expect(storeIconScale(Infinity)).toBe(0.5);
+  });
+});
+
+describe('管理者新增的類型（2026-11-30）', () => {
+  const pet = { key: 'u_pet01', label: '寵物', scope: 'taipai' as const, icon: 'paw', color: '#4f46e5' };
+  const hike = { key: 'u_hik01', label: '健行', scope: 'activity' as const, icon: 'leaf', color: '#0f766e' };
+  afterEach(() => registerCustomTypes([]));
+  it('adds store and activity types with their icon and color', () => {
+    expect(registerCustomTypes([pet, hike])).toBe(true);
+    expect(registerCustomTypes([pet, hike])).toBe(false);
+    expect(STORE_TYPES.map((t) => t.key).slice(-2)).toEqual(['u_pet01', 'other']);
+    expect(TOPIC_TYPES.at(-1)).toEqual({ key: 'u_hik01', label: '健行' });
+    expect(topicGlyph('u_pet01')).toBe('u_pet01');
+    expect(typeColor('u_pet01')).toBe('#4f46e5');
+    expect(glyphSvg('u_pet01', '#fff')).toBe(glyphSvg('paw', '#fff'));
+    // 活動的主題：名稱一樣的、主題裡有那個名稱的（內建的分不出來才看）
+    expect(topicGlyph('健行')).toBe('u_hik01');
+    expect(topicGlyph('親子健行')).toBe('u_hik01');
+    expect(topicGlyph('市集')).toBe('market');
+    expect(typeColor('u_hik01')).toBe('#0f766e');
+  });
+  it('removes deleted types', () => {
+    registerCustomTypes([pet, hike]);
+    expect(registerCustomTypes([hike])).toBe(true);
+    expect(STORE_TYPES.some((t) => t.key === 'u_pet01')).toBe(false);
+    expect(topicGlyph('u_pet01')).toBeNull();
+    expect(STORE_TYPES.at(-1)!.key).toBe('other');
+  });
+  it('draws every icon you can pick', () => {
+    for (const ic of CUSTOM_ICONS) expect(glyphSvg(ic.key, '#fff')).not.toBe('');
   });
 });

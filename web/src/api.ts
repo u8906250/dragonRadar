@@ -1,4 +1,5 @@
 import type { LatLng } from './geo';
+import type { CustomType } from './topic-icons';
 import type { BottleOut, BottleProof, EditInput, EventOut, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
 
 /** 正式環境的 Worker 網址；本機開發打 localhost，VITE_API_BASE 可覆寫（空字串視為未設定，CI 沒設變數時會傳空字串） */
@@ -35,10 +36,12 @@ export async function fetchRoutes(): Promise<RouteOut[]> {
   }
 }
 
-export async function fetchHealth(): Promise<{ ok: boolean; mode: 'live' | 'mock' | 'unconfigured'; version?: string; reports?: boolean; reportModules?: string[] }> {
+/** types：管理者新增的類型（topic-icons.ts registerCustomTypes） */
+type Health = { ok: boolean; mode: 'live' | 'mock' | 'unconfigured'; version?: string; reports?: boolean; reportModules?: string[]; types?: CustomType[] };
+export async function fetchHealth(): Promise<Health> {
   const r = await fetch(`${API_BASE}/api/health`);
   if (!r.ok) throw new Error(`API ${r.status}`);
-  return (await r.json()) as { ok: boolean; mode: 'live' | 'mock' | 'unconfigured'; version?: string; reports?: boolean; reportModules?: string[] };
+  return (await r.json()) as Health;
 }
 
 /** 判讀中的提示：現在用哪個模型（「Claude Haiku 4.5」）、預估幾秒（v1.831） */
@@ -290,6 +293,10 @@ export const moveEvent = (id: number, at: LatLng, adminToken?: string): Promise<
   directFix(`/api/events/${id}/move`, { lat: at.lat, lng: at.lng }, adminToken);
 
 /** 店家類型錯誤直接改（type 是店家類型 key）：自己回報的那家，或管理者（帶管理 token） */
+/** 管理者新增類型（2026-11-30）：{ scope, label, icon }，回傳新增的類型（顏色伺服器配） */
+export const createCustomType = (body: { scope: CustomType['scope']; label: string; icon: string }, adminToken: string): Promise<Result<{ type: CustomType }>> =>
+  directFix('/api/admin/types', body, adminToken);
+
 /** 店家營業時間錯誤直接改（Google 地圖複製的格式也可以）：自己回報的那家，或管理者（帶管理 token） */
 export const fixStoreHours = (id: number, hours: string, adminToken?: string): Promise<Result<{ ok: true; changed: number; hours: string }>> =>
   directFix(`/api/events/${id}/store-hours`, { hours }, adminToken);

@@ -3,7 +3,7 @@ import { editItemsOf, editSummary, parseEditItems, reportModules } from '../src/
 import { BOOK_TYPES, BOOKS_SPEC, normalizeBooks } from '../src/books';
 import { moduleSpec, planEdited, type PlanItem } from '../src/events';
 import { isStoreModule } from '../src/modules';
-import { isStoreTypeOf, STORE_TYPE_NAMES } from '../src/stores';
+import { isStoreTypeOf, storeTypeName } from '../src/stores';
 import { STORE_TYPES } from '../src/taipai';
 
 /** 假的 D1：什麼都查不到 */
@@ -42,8 +42,8 @@ describe('normalizeBooks', () => {
     expect(normalizeBooks({ is_event: true, reason: null, tags: [], events: [{ name: 'x', type: 'cafe', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'other' });
     // 類型的 key 不重複（「其他」共用），分享連結、補充說明照 key 查名稱
     expect(Object.keys(BOOK_TYPES).filter((k) => k !== 'other' && k in STORE_TYPES)).toEqual([]);
-    expect(STORE_TYPE_NAMES.issue).toBe('社會議題');
-    expect(STORE_TYPE_NAMES.cafe).toBe('咖啡甜點');
+    expect(storeTypeName('issue')).toBe('社會議題');
+    expect(storeTypeName('cafe')).toBe('咖啡甜點');
     expect(isStoreTypeOf('books', 'used')).toBe(true);
     expect(isStoreTypeOf('books', 'cafe')).toBe(false);
     expect(isStoreTypeOf('taipai', 'used')).toBe(false);

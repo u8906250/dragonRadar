@@ -6,6 +6,7 @@
  * 回報的人可以送給管理者判斷（NOT_TAIPAI），通過才放上雷達。
  */
 import { aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { customTypeOptions, withCustomTypes } from './customTypes';
 import { joinDayLines, parseHours } from './hours';
 import { cleanTaipaiWord, SEED_TAIPAI_WORDS, type TaipaiWordLists } from './taipaiWords';
 
@@ -39,7 +40,9 @@ export const STORE_TYPES: Record<string, string> = {
   venue: '場地租借',
   other: '其他',
 };
-export const isStoreType = (v: unknown): v is string => typeof v === 'string' && Object.prototype.hasOwnProperty.call(STORE_TYPES, v);
+/** 店家類型加上管理者新增的（customTypes.ts，排在「其他」前面） */
+export const storeTypes = (): Record<string, string> => withCustomTypes(STORE_TYPES, 'taipai');
+export const isStoreType = (v: unknown): v is string => typeof v === 'string' && Object.prototype.hasOwnProperty.call(storeTypes(), v);
 
 const quoted = (words: string[]): string => words.map((w) => `「${w}」`).join('');
 
@@ -73,7 +76,7 @@ export function taipaiPrompt(words: TaipaiWordLists): string {
 
 events 每筆的欄位：
 - name: 店名，照貼文寫的（不要加地點）
-- type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店）、cafe（咖啡廳、甜點、豆花、冰品、麵包、早午餐）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）、other（其他）
+- type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店）、cafe（咖啡廳、甜點、豆花、冰品、麵包、早午餐）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）${customTypeOptions('taipai')}、other（其他）
 - hours: 營業時間，照貼文（或店家帳號的簡介）寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」「平日 09:30–20:30，假日 10:00–18:00」；沒寫則 null，不要自己猜
 - place_text: 貼文原文中的店址、地點
 - place_query: 給地圖搜尋用：有門牌就用門牌；貼文寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」），不要只填路名；只寫店名就只填店名，不要自己猜縣市；沒寫則 null
@@ -93,7 +96,7 @@ events 每筆的欄位：
   不是這家店自己的帳號（例如推薦的網友自己的帳號）：簡介寫台派也不算這家店是台派，簡介的地址、營業時間也不要用。`;
 }
 
-const TAIPAI_SCHEMA = {
+const taipaiSchema = (): Record<string, unknown> => ({
   type: 'object',
   properties: {
     is_event: { type: 'boolean' },
@@ -109,7 +112,7 @@ const TAIPAI_SCHEMA = {
         type: 'object',
         properties: {
           name: { type: 'string' },
-          type: { type: 'string', enum: Object.keys(STORE_TYPES) },
+          type: { type: 'string', enum: Object.keys(storeTypes()) },
           hours: { type: ['string', 'null'] },
           from_profile: { type: 'array', items: { type: 'string', enum: ['taipai', 'name', 'hours', 'place'] } },
           place_text: { type: ['string', 'null'] },
@@ -121,7 +124,7 @@ const TAIPAI_SCHEMA = {
     },
   },
   required: ['is_event', 'taipai', 'reason', 'taipai_by', 'taipai_hints', 'tags', 'events'],
-};
+});
 
 /** 營業時間最多幾個字 */
 export const HOURS_MAX = 100;
@@ -131,7 +134,7 @@ export const cleanHours = (v: unknown): string | null => {
 };
 
 /** 一家店存在 events.extra 的欄位：類型（types 是這個雷達的店家類型）、營業時間（原文和讀出來的每週時段） */
-export function storeExtra(type: unknown, hours: string | null, types: Record<string, string> = STORE_TYPES): Record<string, unknown> {
+export function storeExtra(type: unknown, hours: string | null, types: Record<string, string> = storeTypes()): Record<string, unknown> {
   // Google 地圖複製的「星期一 休息 星期二 …」先整理成「週一公休，…」（v1.880），卡片上好讀
   const h = hours ? joinDayLines(hours) : hours;
   return { type: typeof type === 'string' && Object.prototype.hasOwnProperty.call(types, type) ? type : 'other', hours: h, open: parseHours(h) };
@@ -198,7 +201,7 @@ export function normalizeTaipai(raw: unknown, rejected: string[] = []): Extracti
   // 沒說是台派（漏了這一欄也算）、依據是管理者決定不算的：等管理者判斷
   const taipai = (o.taipai === true || o.taipai === 'true') && !refused;
   // 看不出是台派：「台派是從簡介讀的」不成立
-  const events = storeEvents(o.events, STORE_TYPES, '台派店家', (e) => (taipai ? e.from_profile : Array.isArray(e.from_profile) ? e.from_profile.filter((f) => f !== 'taipai') : null));
+  const events = storeEvents(o.events, storeTypes(), '台派店家', (e) => (taipai ? e.from_profile : Array.isArray(e.from_profile) ? e.from_profile.filter((f) => f !== 'taipai') : null));
   const sure = isEvent && taipai;
   // 看不出是台派：AI 抓的可能是台派的說法，管理者判斷時看（管理者決定不算的不列）
   const hints = isEvent && !taipai ? taipaiHints(o.taipai_hints, rejected) : [];
@@ -214,6 +217,6 @@ export function normalizeTaipai(raw: unknown, rejected: string[] = []): Extracti
 }
 
 /** 台派雷達的判讀：照管理者決定的台派用詞 */
-export const taipaiSpec = (words: TaipaiWordLists): ExtractSpec => ({ system: taipaiPrompt(words), schema: TAIPAI_SCHEMA, normalize: (raw) => normalizeTaipai(raw, words.rejected) });
+export const taipaiSpec = (words: TaipaiWordLists): ExtractSpec => ({ system: taipaiPrompt(words), schema: taipaiSchema(), normalize: (raw) => normalizeTaipai(raw, words.rejected) });
 /** 台派雷達的判讀（原本的例子；實際判讀照資料庫裡的台派用詞） */
 export const TAIPAI_SPEC: ExtractSpec = taipaiSpec(SEED_TAIPAI_WORDS);

@@ -2602,6 +2602,18 @@ body.letters-open { overflow: hidden; }
 .feedback-topics .type-ic { width: 18px; height: 18px; flex: none; }
 .feedback-topics label.now { opacity: 0.55; cursor: default; }
 .feedback-topics label small { font-size: 11px; color: var(--muted); }
+/* 管理者新增類型（2026-11-30）：名稱、圖示、新增 */
+.feedback-newtype[hidden] { display: none; }
+.feedback-newtype { margin-top: 8px; }
+.feedback-newtype summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 4px 0; }
+.feedback-newtype input[type="text"] { width: 100%; box-sizing: border-box; margin: 6px 0; }
+.feedback-newtype-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.feedback-topics .feedback-newtype-icons label { padding: 4px; min-height: 0; }
+.feedback-newtype-icons input { position: absolute; opacity: 0; pointer-events: none; }
+.feedback-newtype-icons .type-ic { width: 26px; height: 26px; }
+.feedback-newtype-icons label:has(input:checked) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.feedback-newtype-icons label:has(input:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.feedback-newtype .btn { margin-top: 6px; }
 .feedback-form textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--card); resize: none; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 10px 12px; }
 .admin-link { display: block; color: var(--muted); margin-top: -4px; }
 .admin-link[hidden] { display: none; }

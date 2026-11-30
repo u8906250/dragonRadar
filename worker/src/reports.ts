@@ -21,7 +21,8 @@ import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLi
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
-import { isStoreTypeOf, STORE_TYPE_NAMES } from './stores';
+import { customTypesSig } from './customTypes';
+import { isStoreTypeOf, storeTypeName } from './stores';
 import { pushAdmins } from './push';
 import { learnTags, manualTags } from './learnedTags';
 import { adoptTaipaiWord, cleanTaipaiWord, recordTaipaiWord, taipaiWordStatuses, type TaipaiWordStatus } from './taipaiWords';
@@ -434,7 +435,7 @@ interface StoredPlan {
   /** 不是活動時 AI 說的理由 */
   note?: string | null;
   /** 用哪一版規則判讀的（PLAN_VERSION），舊資料沒有 */
-  v?: number;
+  v?: number | string;
   /** 判讀出來的關鍵字（回報的人直接修改過才記）：放上雷達時跟最後的比，多出來的是手動加的（learnedTags.ts 記成候選） */
   judgedTags?: string[];
   /** 台派雷達：判成台派的依據，放上雷達後記下來（taipaiWords.ts，管理者決定算不算台派） */
@@ -444,7 +445,12 @@ interface StoredPlan {
 }
 
 /** 存進 posts.confirm_plan：記下判讀規則的版本 */
-const storePlan = (plan: StoredPlan): string => JSON.stringify({ ...plan, v: PLAN_VERSION });
+/** 判讀規則的版本：管理者新增了類型，判讀說明跟著變，版本也跟著變（之前判讀、還沒確認的再貼會重新判讀） */
+const planVersion = (): number | string => {
+  const sig = customTypesSig();
+  return sig ? `${PLAN_VERSION}.${sig}` : PLAN_VERSION;
+};
+const storePlan = (plan: StoredPlan): string => JSON.stringify({ ...plan, v: planVersion() });
 
 /** 確認用的代碼：拿得到預覽的人才能確認（貼文 id 加鹽雜湊，不用另外存） */
 const confirmToken = async (env: Env, postId: string): Promise<string> => sha1Hex(`confirm|${postId}|${await hashSalt(env)}`, 20);
@@ -659,7 +665,7 @@ async function earlierReport(env: Env, postId: string, module: ModuleId, now: nu
   if (moved) await env.DB.prepare('UPDATE posts SET module = ? WHERE id = ?').bind(module, postId).run();
   const stored = waiting && !moved ? readPlan(existing) : null;
   // 存的判讀結果是舊版規則的、或當時判讀失敗：重新判讀
-  if (existing && waiting && stored && stored.early !== 'extraction_failed' && stored.v === PLAN_VERSION) return { existing, result: await previewResult(env, existing, stored, true, now) };
+  if (existing && waiting && stored && stored.early !== 'extraction_failed' && stored.v === planVersion()) return { existing, result: await previewResult(env, existing, stored, true, now) };
   if (existing && !waiting) {
     const last = await env.DB.prepare("SELECT result FROM submissions WHERE post_id = ? AND result IS NOT NULL AND result != '\"supplement\"' ORDER BY id DESC LIMIT 1")
       .bind(postId)
@@ -1155,7 +1161,7 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
     const store = a.storeType !== undefined;
     if (!b || b.title !== a.title) changes.push(store ? `店名「${a.title}」` : `內容「${a.title}」`);
     if (store) {
-      if (!b || (b.storeType ?? 'other') !== a.storeType) changes.push(`類型「${STORE_TYPE_NAMES[a.storeType ?? 'other'] ?? '其他'}」`);
+      if (!b || (b.storeType ?? 'other') !== a.storeType) changes.push(`類型「${storeTypeName(a.storeType ?? 'other') ?? '其他'}」`);
       if (!b || (b.hours ?? null) !== (a.hours ?? null)) changes.push(a.hours ? `營業時間「${a.hours}」` : '營業時間（拿掉）');
     } else if (!b || b.dateOnly || b.startAt !== a.startAt || b.endAt !== a.endAt) {
       const tz = tzs[i] ?? null;

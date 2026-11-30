@@ -7,7 +7,8 @@ import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE
 import { formatHours, parseHours } from './hours';
 import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
-import { isStoreTypeOf, STORE_TYPE_NAMES, storeTypesOf } from './stores';
+import { customTypes, loadCustomTypes } from './customTypes';
+import { isStoreTypeOf, storeTypeName, storeTypesOf } from './stores';
 
 export const FEEDBACK_KINDS = {
   location: '地點錯誤',
@@ -25,7 +26,15 @@ export type FeedbackKind = keyof typeof FEEDBACK_KINDS;
 
 /** 「類型錯誤」可以選的類型：跟網頁 topic-icons.ts 的 TOPIC_TYPES（類型按鈕、地圖小圖示）一樣 */
 export const FEEDBACK_TOPICS = ['發放', '造勢', '講座', '表演', '市集', '工作坊', '遊行', '展覽', '志工', '聯誼', '比賽'] as const;
-const isTopic = (v: unknown): v is string => typeof v === 'string' && (FEEDBACK_TOPICS as readonly string[]).includes(v);
+/** 活動類型：內建的加上管理者新增的（customTypes.ts） */
+export const feedbackTopics = (): string[] => [...FEEDBACK_TOPICS, ...customTypes('activity').map((t) => t.label)];
+const isTopic = (v: unknown): v is string => typeof v === 'string' && feedbackTopics().includes(v);
+/** 類型對不上時重讀一次管理者新增的類型（別的 isolate 剛新增的，這裡 30 秒內還沒讀到）再看 */
+async function freshType(env: Env, ok: () => boolean): Promise<boolean> {
+  if (ok()) return true;
+  await loadCustomTypes(env, true);
+  return ok();
+}
 
 const NOTE_MAX = 200;
 /** 每小時最多回報幾次：有裝置代碼的照裝置算，IP 寬一點（同一個網路很多人） */
@@ -113,7 +122,7 @@ export async function submitFeedback(
   const topic = b.kind === 'topic' ? (b.topic as string) : null;
   if (topic !== null) {
     if (ev.kind !== 'activity' && ev.kind !== 'store') throw new PushError(400, '這一則沒有類型');
-    if (ev.kind === 'store' ? !isStoreTypeOf(moduleOf(ev.module), topic) : !isTopic(topic)) throw new PushError(400, '請選正確的類型');
+    if (!(await freshType(env, () => (ev.kind === 'store' ? isStoreTypeOf(moduleOf(ev.module), topic) : isTopic(topic))))) throw new PushError(400, '請選正確的類型');
   }
   const stopTitle = typeof b.stop === 'string' ? [...b.stop.trim()].slice(0, 120).join('') : '';
   const stopAt = Number.isSafeInteger(b.stopAt) ? (b.stopAt as number) : null;
@@ -219,14 +228,14 @@ export async function setStoreTypeDirect(env: Env, eventId: number, body: unknow
     .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string; module: string | null }>();
   if (!ev) throw new PushError(404, '找不到這家店，可能已經下架了');
   if (ev.kind !== 'store') throw new PushError(400, '只有店家可以直接改類型，活動請用「回報問題」送給管理者');
-  if (!isStoreTypeOf(moduleOf(ev.module), type)) throw new PushError(400, '請選正確的類型');
+  if (!(await freshType(env, () => isStoreTypeOf(moduleOf(ev.module), type)))) throw new PushError(400, '請選正確的類型');
   if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
   if (!admin) {
     if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改類型；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_TYPE_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
   }
-  const changed = await setStoreType(env, ev.id, type, now);
+  const changed = await setStoreType(env, ev.id, type as string, now);
   if (!admin && changed > 0) {
     await env.DB.prepare(
       `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at, topic)
@@ -297,7 +306,7 @@ export interface FeedbackRow {
 export function feedbackMessage(row: Pick<FeedbackRow, 'kind' | 'title' | 'note' | 'pin_lat' | 'topic'>, open: number): PushMessage {
   const pinned = row.pin_lat !== null && row.pin_lat !== undefined;
   // 店家的類型存 key（cafe、venue…），寫名稱
-  const topic = row.topic ? `應該是「${STORE_TYPE_NAMES[row.topic] ?? row.topic}」` : '';
+  const topic = row.topic ? `應該是「${storeTypeName(row.topic) ?? row.topic}」` : '';
   return {
     title: `新回報：${FEEDBACK_KINDS[row.kind]}${open > 1 ? `（未處理 ${open} 則）` : ''}`,
     body: `${row.title}｜${[topic, row.note ?? (pinned || topic ? '' : '沒寫說明'), pinned ? '在地圖上標了位置' : ''].filter(Boolean).join('，')}`,
@@ -525,12 +534,11 @@ export async function applyFeedback(
     if (target === null) throw new PushError(400, '這則已經不在雷達上了');
     const ev = await env.DB.prepare('SELECT e.kind, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?').bind(target).first<{ kind: string; module: string | null }>();
     if (ev?.kind === 'store') {
-      const types = storeTypesOf(moduleOf(ev.module));
-      if (!isStoreTypeOf(moduleOf(ev.module), topic)) throw new PushError(400, `類型要是 ${Object.values(types).join('、')} 其中一個`);
-      changed = await setStoreType(env, target, topic, now);
+      if (!(await freshType(env, () => isStoreTypeOf(moduleOf(ev.module), topic)))) throw new PushError(400, `類型要是 ${Object.values(storeTypesOf(moduleOf(ev.module))).join('、')} 其中一個`);
+      changed = await setStoreType(env, target, topic as string, now);
     } else {
-      if (!isTopic(topic)) throw new PushError(400, `類型要是 ${FEEDBACK_TOPICS.join('、')} 其中一個`);
-      changed = await setTopic(env, target, topic, now);
+      if (!(await freshType(env, () => isTopic(topic)))) throw new PushError(400, `類型要是 ${feedbackTopics().join('、')} 其中一個`);
+      changed = await setTopic(env, target, topic as string, now);
     }
   } else if (b.action === 'store_hours') {
     // 店家的營業時間錯誤（v1.880）：管理者改成回報的人寫的（Google 地圖複製的格式也看得懂），讀不懂的不收
