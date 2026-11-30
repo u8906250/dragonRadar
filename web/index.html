@@ -238,6 +238,8 @@
             <label><input type="radio" name="kind" value="time" /> <span class="fb-label" data-store="營業時間錯誤">時間錯誤</span></label>
             <label><input type="radio" name="kind" value="content" /> <span class="fb-label" data-store="店名錯誤">標題或內容錯誤</span></label>
             <label id="feedback-topic-kind" hidden><input type="radio" name="kind" value="topic" /> 類型錯誤</label>
+            <!-- 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤；台派、書店、美食品味的店家） -->
+            <label id="feedback-tags-kind" hidden><input type="radio" name="kind" value="tags" /> 關鍵字（標籤）</label>
             <label><input type="radio" name="kind" value="not_event" /> <span class="fb-label" data-store="不是台派店家、已經歇業" data-books="不是獨立書店、已經歇業" data-food="不是吃的、已經歇業">不是發放或活動</span></label>
             <label><input type="radio" name="kind" value="duplicate" /> 重複</label>
             <label id="feedback-remove-stop" hidden><input type="radio" name="kind" value="remove_stop" /> 刪除這一站（沒有這一站、取消了）</label>
@@ -256,6 +258,17 @@
               <button type="button" id="feedback-newtype-add" class="btn">新增</button>
             </details>
             <p id="feedback-topic-why" class="muted small" hidden></p>
+          </fieldset>
+          <!-- 關鍵字：改好整組（按 × 拿掉、點建議的或自己打加上，最多 8 個）；回報的人、管理者直接改，其他人送給管理者 -->
+          <fieldset id="feedback-tags" class="feedback-tags" hidden>
+            <legend>這家店的關鍵字</legend>
+            <div class="edit-tags">
+              <span class="edit-tags-label">按 × 拿掉，點下面的加上，也可以自己打<small>（最多 8 個，讓人搜尋得到）</small></span>
+              <div class="edit-tag-list"></div>
+              <input name="tag" type="text" maxlength="12" autocomplete="off" enterkeyhint="done" placeholder="自己加，打完按 Enter，例如：黑膠" aria-label="自己加關鍵字" />
+              <div class="edit-tag-common"></div>
+            </div>
+            <p id="feedback-tags-why" class="muted small"></p>
           </fieldset>
           <!-- 地點錯誤：在雷達上標正確的位置（選填，管理者確認後才改；v1.834 小地圖拿掉） -->
           <div id="feedback-pin" class="feedback-pin" hidden>

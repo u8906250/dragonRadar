@@ -178,8 +178,8 @@
     const pins = new Map();
     const pinMsgs = new Map();
     const drafts = new Map();
-    const DRAFT_FIELDS = '#list [data-place], #list [data-title], #list [data-note], #list [data-start], #list [data-end]';
-    const draftKey = (el) => ['place', 'title', 'note', 'start', 'end'].filter((k) => el.dataset[k] !== undefined).map((k) => `${k}:${el.dataset[k]}`)[0];
+    const DRAFT_FIELDS = '#list [data-place], #list [data-title], #list [data-note], #list [data-start], #list [data-end], #list [data-tags]';
+    const draftKey = (el) => ['place', 'title', 'note', 'start', 'end', 'tags'].filter((k) => el.dataset[k] !== undefined).map((k) => `${k}:${el.dataset[k]}`)[0];
     const TAIPEI = { lat: 25.0478, lng: 121.517 };
     /** 回報的人標的位置已經放上地圖的（只放一次，之後管理者拖過、查過的不蓋掉） */
     const seeded = new Set();
@@ -643,6 +643,9 @@
               ? `<div class="muted">回報的人在地圖上標了位置：<a href="https://www.google.com/maps/search/?api=1&query=${f.pin_lat},${f.pin_lng}" target="_blank" rel="noopener">${Number(f.pin_lat).toFixed(5)}, ${Number(f.pin_lng).toFixed(5)}</a></div>`
               : '';
           const topicLine = f.topic ? `<div class="muted">回報的人選的類型：<strong>${esc(typeName(f, f.topic))}</strong>（現在：${esc(f.event_topic ? typeName(f, f.event_topic) : '沒有類型')}）</div>` : '';
+          // 店家的關鍵字（2026-11-30）：回報的人改好的整組、現在的
+          const hashTags = (tags) => (tags && tags.length ? tags.map((t) => `#${t}`).join(' ') : '（沒有）');
+          const tagsLine = f.tags ? `<div class="muted">回報的人改成的關鍵字：<strong>${esc(hashTags(f.tags))}</strong>（現在：${esc(hashTags(f.event_tags))}）</div>` : '';
           // 改類型的選單：店家照那個雷達的店家類型（送 key），活動照活動類型
           const typeOptions = f.event_kind === 'store'
             ? Object.entries(storeTypesOf(f.module)).map(([k, v]) => `<option value="${k}"${k === f.topic ? ' selected' : ''}>${v}</option>`).join('')
@@ -687,6 +690,12 @@
               <p class="hint">直接改這一則的開始、結束（台灣時間），不經過 AI；結束空白是沒寫結束（雷達上排 2 小時）。之後重新判讀也會保留（補充改了時間、AI 讀出別的開始時間就照新的）。</p>`
               }
               ${
+                f.kind === 'tags' && f.event_kind === 'store'
+                  ? `<div class="row"><input type="text" class="title-input" data-tags="${f.id}" maxlength="120" value="${esc((f.tags || []).join(' '))}" placeholder="咖啡 甜點 寵物友善" aria-label="關鍵字" /><button type="button" class="btn primary" data-apply="store_tags" data-id="${f.id}">改關鍵字</button></div>
+              <p class="hint">這家店的關鍵字整組換成上面的（空白隔開，最多 8 個，每個 2～10 個字；全部清空是都拿掉）。上面先帶回報的人改好的，可以改過再按。同一則貼文同一個地點還沒下架的一起改，之後重新判讀也會保留；新加的會列進「手動加的關鍵字」候選。</p>`
+                  : ''
+              }
+              ${
                 f.kind === 'topic' && !f.stop
                   ? `<div class="row"><select class="title-input" data-topic="${f.id}" aria-label="類型">${typeOptions}</select><button type="button" class="btn primary" data-apply="topic" data-id="${f.id}">改類型</button></div>
               <p class="hint">改這個地點的${f.event_kind === 'store' ? '店家' : '活動'}類型（雷達的小圖示和類型按鈕照這個；同一則貼文同一個地點還沒結束的一起改），不經過 AI，之後重新判讀也會保留。</p>
@@ -713,6 +722,7 @@
             ${stopLine}
             ${pinLine}
             ${topicLine}
+            ${tagsLine}
             <div class="muted">地點：${esc(f.stop ? f.place_text || '' : f.event_place || f.place_text || '')}${!f.stop && f.approx_area ? `（約略位置：${esc(f.approx_area)}）` : ''}</div>
             <div class="muted">事件：#${f.event_id}・${esc(evState)}${f.start_at ? `・${when(f.start_at)} 開始` : ''}${f.username ? `・@${esc(f.username)}` : ''}</div>
             ${f.supplement ? `<div class="muted">補充：${esc(f.supplement)}</div>` : ''}
@@ -928,6 +938,9 @@
           if (action === 'event_time') body.end = unixOf(document.querySelector(`input[data-end="${id}"]`)?.value);
         } else if (action === 'topic') {
           body.topic = document.querySelector(`select[data-topic="${id}"]`)?.value ?? '';
+        } else if (action === 'store_tags') {
+          body.tags = (document.querySelector(`input[data-tags="${id}"]`)?.value ?? '').split(/[\s,，、#]+/).filter(Boolean);
+          if (!body.tags.length && !confirm('關鍵字全部拿掉？')) return;
         } else if (action === 'remove_stop') {
           if (!confirm('確定刪除這一站？車掃的時間表、路線、雷達上的點都會拿掉這一站。')) return;
         } else {
@@ -935,7 +948,7 @@
           if (!confirm(body.scope === 'post' ? '確定把這則貼文的發放、活動都從雷達下架？' : '確定把這一則從雷達下架？')) return;
         }
         for (const x of a.closest('.apply').querySelectorAll('button, textarea, input')) x.disabled = true;
-        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' || action === 'store_hours' ? '修改中…' : action === 'remove_stop' ? '刪除中…' : '下架中…';
+        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' || action === 'store_hours' || action === 'store_tags' ? '修改中…' : action === 'remove_stop' ? '刪除中…' : '下架中…';
         try {
           const r = await api(`/api/admin/feedback/${id}/apply`, { method: 'POST', body: JSON.stringify(body) });
           forget(id);
@@ -956,6 +969,8 @@
                   ? `已修改時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'store_hours'
                   ? `已改營業時間（${r.changed ?? 0} 筆）：${esc(r.hours ?? '')}，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
+                  : action === 'store_tags'
+                  ? `已改關鍵字（${r.changed ?? 0} 筆）：${esc((r.tags || []).map((t) => `#${t}`).join(' ') || '全部拿掉')}，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'stop_time'
                   ? `已修改這一站的時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'remove_stop'

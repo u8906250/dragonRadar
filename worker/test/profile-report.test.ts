@@ -75,6 +75,21 @@ describe('美食品味的個人頁判斷是不是吃的店家', () => {
     expect(system).toContain('truck（餐車）');
     expect(fetch.mock.calls.some(([u]) => String(u).includes('threads.com'))).toBe(false);
   }, 60_000);
+  it('重新判讀店家時，回報的人改過的關鍵字、類型、位置照樣用（manual_fixes）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ type: 'FeatureCollection', features: [] })));
+    const run = vi.fn(async () => ({ response: { is_event: true, reason: null, tags: ['甜點'], events: [{ name: '甜甜圈小店', type: 'dessert', hours: null, place_text: '師大路 100 號', place_query: '台北市大安區師大路 100 號', confidence: 0.9 }] } }));
+    const fixes = [
+      { kind: 'tags', place_key: '師大路100號', at_key: 0, lat: null, lng: null, place_text: null, start_at: null, end_at: null, topic: null, tags: '["甜點","寵物友善"]' },
+      { kind: 'topic', place_key: '師大路100號', at_key: 0, lat: null, lng: null, place_text: null, start_at: null, end_at: null, topic: 'coffee', tags: null },
+      { kind: 'place', place_key: '師大路100號', at_key: 0, lat: 25.0251, lng: 121.5288, place_text: null, start_at: null, end_at: null, topic: null, tags: null },
+    ];
+    const stmt = (q: string): Record<string, unknown> => ({ bind: () => stmt(q), first: async () => null, all: async () => ({ results: /FROM manual_fixes/.test(q) ? fixes : [] }), run: async () => ({ meta: { changes: 0 } }) });
+    const env = { DB: { prepare: (q: string) => stmt(q), batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const post = { id: 'prof-donutshop.food', module: 'food', text: profilePostText({ username: 'donutshop', name: '甜甜圈小店', bio: '手作甜甜圈｜師大路 100 號' }), posted_at: 1_800_000_000, source: 'profile', username: 'donutshop', supplement: null } as never;
+    const r = await planPost(env, post, 1_800_000_100);
+    expect(r.items[0].plan).toMatchObject({ kind: 'store', lat: 25.0251, lng: 121.5288 });
+    expect(JSON.parse(r.items[0].plan!.extra!)).toMatchObject({ type: 'coffee', tags: ['甜點', '寵物友善'] });
+  }, 60_000);
   it('補充資料照店家的欄位讀（美食品味的個人頁也是）', () => {
     const items = parseEditItems([{ title: '甜甜圈小店', place: '師大路 100 號', hours: '12:00-19:00', storeType: 'dessert' }], 'food', true);
     expect(items[0]).toMatchObject({ title: '甜甜圈小店', storeType: 'dessert', hours: '12:00-19:00', endAt: null });

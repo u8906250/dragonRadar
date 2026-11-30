@@ -327,6 +327,10 @@ export const takeDownEvent = (id: number, adminToken: string): Promise<Result<{ 
 export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
   directFix(`/api/events/${id}/store-type`, { type }, adminToken);
 
+/** 店家的關鍵字直接改（改好的整組，2026-11-30）：自己回報的那家，或管理者（帶管理 token） */
+export const fixStoreTags = (id: number, tags: string[], adminToken?: string): Promise<Result<{ ok: true; changed: number; tags: string[] }>> =>
+  directFix(`/api/events/${id}/store-tags`, { tags }, adminToken);
+
 /** 附近漂流中的瓶子；失敗回傳空陣列 */
 export async function fetchBottles(origin: LatLng, radiusKm: number): Promise<BottleOut[]> {
   const r = await deviceJson<{ bottles?: BottleOut[] }>(`/api/bottles?lat=${origin.lat.toFixed(5)}&lng=${origin.lng.toFixed(5)}&radius_km=${radiusKm}`);
@@ -384,8 +388,8 @@ export const deleteBottle = (id: number): Promise<Result<{ ok: true }>> => devic
 /** 移出漂流瓶收藏（之後就看不到這封信了） */
 export const uncollectLetter = (id: number): Promise<Result<{ collected: boolean }>> => deviceJson<{ collected: boolean }>(`/api/bottles/${id}/uncollect`, 'POST', {});
 /** 回報問題（地點錯誤、時間錯誤…），只有管理者看得到；車掃可以指定哪一站（那一站的標題、預計經過時間） */
-export type FeedbackKind = 'location' | 'time' | 'content' | 'topic' | 'not_event' | 'duplicate' | 'remove_stop' | 'other';
-/** pin：地點錯誤時在小地圖上標的正確位置；topic：類型錯誤時選的正確類型（「講座」） */
+export type FeedbackKind = 'location' | 'time' | 'content' | 'topic' | 'tags' | 'not_event' | 'duplicate' | 'remove_stop' | 'other';
+/** pin：地點錯誤時在小地圖上標的正確位置；topic：類型錯誤時選的正確類型（「講座」）；tags：店家改好的整組關鍵字 */
 export const sendFeedback = (
   eventId: number,
   kind: FeedbackKind,
@@ -393,6 +397,7 @@ export const sendFeedback = (
   stop?: { title: string; at: number | null },
   pin?: { lat: number; lng: number } | null,
   topic?: string | null,
+  tags?: string[],
 ): Promise<Result<{ ok: true; duplicate: boolean }>> =>
   deviceJson<{ ok: true; duplicate: boolean }>(`/api/events/${eventId}/feedback`, 'POST', {
     kind,
@@ -400,6 +405,7 @@ export const sendFeedback = (
     ...(stop ? { stop: stop.title, stopAt: stop.at } : {}),
     ...(pin ? { lat: pin.lat, lng: pin.lng } : {}),
     ...(topic ? { topic } : {}),
+    ...(tags ? { tags } : {}),
   });
 /** 回報地點錯誤的「查地點」：查到的標在表單的小地圖上 */
 export const locateFeedbackPlace = (eventId: number, place: string): Promise<Result<{ found: boolean; lat: number | null; lng: number | null; name: string | null; approxArea: string | null }>> =>

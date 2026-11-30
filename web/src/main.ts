@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -601,6 +601,8 @@ const shopAdd = $<HTMLDetailsElement>('#shop-add');
 const shopForm = $<HTMLFormElement>('#shop-form');
 /** 手動新增店家的關鍵字欄（跟補充資料的關鍵字欄同一套：editTags、wireEditTags） */
 const shopTagBox = $('#shop-tags');
+/** 回報問題的關鍵字（2026-11-30）：跟補充資料一樣的關鍵字欄 */
+const feedbackTagBox = $('#feedback-tags');
 const reportInput = $<HTMLInputElement>('#report-input');
 const reportSubmit = $<HTMLButtonElement>('#report-submit');
 const reportPaste = $<HTMLButtonElement>('#report-paste');
@@ -5921,6 +5923,14 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   newType.hidden = !types || !lsGet(LS_ADMIN_TOKEN);
   newType.open = false;
   $('#feedback-topics').hidden = true;
+  // 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤）：先帶現在的，改好整組送出；美食品味的建議分組列出
+  $('#feedback-tags-kind').hidden = ev.kind !== 'store';
+  $('#feedback-tags').hidden = true;
+  const tagCommon = feedbackTagBox.querySelector<HTMLElement>('.edit-tag-common');
+  tagCommon?.toggleAttribute('data-groups', !!mod.shopTagGroups);
+  tagCommon?.classList.toggle('shop-tag-groups', !!mod.shopTagGroups);
+  editTags.set(feedbackTagBox, ev.kind === 'store' ? tagsOf(ev).slice(0, MAX_EDIT_TAGS) : []);
+  renderEditTags(feedbackTagBox);
   // 店家：時間錯誤是營業時間、不是活動是不是台派店家（書店雷達：不是獨立書店）或歇業了
   for (const el of document.querySelectorAll<HTMLElement>('#feedback-form .fb-label')) {
     el.dataset.base ??= el.textContent ?? '';
@@ -6130,13 +6140,23 @@ function syncFeedbackPin(): void {
   const hoursWhy = $('#feedback-hours-why');
   hoursWhy.hidden = !directHours;
   if (directHours) hoursWhy.textContent = myReportIds.has(feedbackEv!.post.id) ? '這家店是你回報的，在下面寫新的營業時間，按「改營業時間」直接改，不用等管理者確認。卡片上會整理成「週三至週五 16:00–23:00，週一公休」這樣。' : '你是管理者，在下面寫新的營業時間，按「改營業時間」直接改（卡片上會整理成好讀的說明）。';
+  // 店家的關鍵字：自己回報的那家、管理者按「改關鍵字」直接改（補充說明收起來），其他人送給管理者
+  const tagsKind = kind === 'tags' && feedbackEv?.kind === 'store';
+  const directTags = tagsKind && canMoveDirect(feedbackEv!);
+  $('#feedback-tags-why').textContent = !tagsKind
+    ? ''
+    : directTags
+      ? myReportIds.has(feedbackEv!.post.id)
+        ? '這家店是你回報的，改好按「改關鍵字」直接改，不用等管理者確認。'
+        : '你是管理者，改好按「改關鍵字」直接改。'
+      : '改好按「送出」，管理者確認後就會改。';
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
   feedbackNote.maxLength = kind === 'time' ? 500 : 200;
   feedbackNote.placeholder = directHours ? '新的營業時間，例如：週二至週日 11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）' : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
-  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? '改營業時間' : fix === 'title' ? `改${store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
-  feedbackNote.hidden = direct || directType || !!fix;
+  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? '改營業時間' : directTags ? '改關鍵字' : fix === 'title' ? `改${store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
+  feedbackNote.hidden = direct || directType || directTags || !!fix;
   feedbackSubmit.hidden = direct;
-  $('#feedback-foot').hidden = direct || directType || directHours || !!fix;
+  $('#feedback-foot').hidden = direct || directType || directHours || directTags || !!fix;
   const box = $('#feedback-pin');
   box.hidden = kind !== 'location' || !feedbackEv || direct;
   if (box.hidden || !feedbackEv) return;
@@ -6180,6 +6200,41 @@ async function submitFeedback(): Promise<void> {
   const topic = kind === 'topic' ? (feedbackForm.elements.namedItem('topic') as RadioNodeList | null)?.value || '' : '';
   if (kind === 'topic' && !topic) {
     showBanner(bannerEl, '請選正確的類型', 3000);
+    return;
+  }
+  // 店家的關鍵字：改好的整組（打了還沒按 Enter 的也算），沒改不送
+  let tags: string[] | undefined;
+  if (kind === 'tags') {
+    const tagInput = feedbackTagBox.querySelector<HTMLInputElement>('[name="tag"]');
+    if (tagInput?.value.trim()) {
+      const bad = tagInput.value.split(/[\s,，、#]+/).filter((t) => t && !addEditTag(feedbackTagBox, t));
+      tagInput.value = bad.join(' ');
+      if (bad.length > 0) {
+        showBanner(bannerEl, BAD_TAG, 2500);
+        tagInput.focus();
+        return;
+      }
+    }
+    tags = editTags.get(feedbackTagBox) ?? [];
+    const before = feedbackEv ? tagsOf(feedbackEv) : [];
+    if (tags.length === before.length && tags.every((t) => before.includes(t))) {
+      showBanner(bannerEl, '關鍵字沒有改：按 × 拿掉，點建議的或自己打加上', 3500);
+      return;
+    }
+  }
+  // 自己回報的那家、管理者：直接改
+  if (tags && feedbackEv?.kind === 'store' && canMoveDirect(feedbackEv)) {
+    feedbackSubmit.disabled = true;
+    const r = await fixStoreTags(feedbackEventId, tags, lsGet(LS_ADMIN_TOKEN) ?? undefined);
+    feedbackSubmit.disabled = false;
+    if (!r.ok) {
+      showBanner(bannerEl, r.message, 4000);
+      return;
+    }
+    feedbackSheet.hidden = true;
+    feedbackEventId = null;
+    showBanner(bannerEl, r.data.changed === 0 ? '這家店已經不在雷達上了' : r.data.tags.length ? `關鍵字改成 ${r.data.tags.map((t) => `#${t}`).join(' ')}` : '關鍵字都拿掉了', 4000);
+    await refresh();
     return;
   }
   // 店家營業時間錯誤，自己回報的那家、管理者：說明欄寫的就是新的營業時間，直接改
@@ -6270,7 +6325,7 @@ async function submitFeedback(): Promise<void> {
     return;
   }
   feedbackSubmit.disabled = true;
-  const r = await sendFeedback(feedbackEventId, kind, note, stop ? { title: stop.title, at: stop.at } : undefined, pin, topic || null);
+  const r = await sendFeedback(feedbackEventId, kind, note, stop ? { title: stop.title, at: stop.at } : undefined, pin, topic || null, tags);
   feedbackSubmit.disabled = false;
   if (!r.ok) {
     showBanner(bannerEl, r.message, 4000);
@@ -8831,7 +8886,8 @@ function tagsOf(ev: { extra?: Record<string, unknown> | null; post?: { text: str
   if (had) return had;
   const ok = (t: unknown): t is string => typeof t === 'string' && /^[\p{L}\p{N}]{2,10}$/u.test(t);
   let tags = Array.isArray(ev.extra?.tags) ? (ev.extra.tags as unknown[]).filter(ok) : [];
-  if (tags.length === 0 && ev.post) {
+  // 沒記過關鍵字的舊資料才從內文找；記過的照記的（回報的人、管理者全部拿掉的是空的）
+  if (!Array.isArray(ev.extra?.tags) && ev.post) {
     const text = `${ev.post.text}\n${ev.post.supplement ?? ''}`;
     const body = text.replace(/\s+/g, '').replace(/漂帶/g, '飄帶');
     // 常見詞是洋流的；其他雷達的舊資料只照 hashtag
@@ -9592,7 +9648,7 @@ function renderEditTags(card: HTMLElement): void {
   } else if (common) {
     // 常見的（美食品味用手動新增店家的建議）加上目前活動裡兩場以上用到的，用得多的在前面
     const used = [...tagUse].filter(([t, n]) => n >= 2 && cleanEditTag(t) === t).map(([t]) => t);
-    const offer = [...new Set([...(mod.shopTagGroups?.flatMap((g) => g.tags) ?? COMMON_TAGS), ...used])].sort(byTagUse);
+    const offer = [...new Set([...(mod.shopTagGroups?.flatMap((g) => g.tags) ?? mod.tagSuggest ?? COMMON_TAGS), ...used])].sort(byTagUse);
     common.innerHTML = offer.filter((t) => !tags.includes(t)).map(chip).join('');
     common.hidden = full;
   }
@@ -10933,7 +10989,11 @@ function wireControls(): void {
   feedbackForm.addEventListener('change', (e) => {
     const t = e.target as HTMLElement;
     if (t.matches('input[name="kind"], #feedback-stop')) void syncFeedbackPin();
-    if (t.matches('input[name="kind"]')) $('#feedback-topics').hidden = (feedbackForm.elements.namedItem('kind') as RadioNodeList).value !== 'topic';
+    if (t.matches('input[name="kind"]')) {
+      const kind = (feedbackForm.elements.namedItem('kind') as RadioNodeList).value;
+      $('#feedback-topics').hidden = kind !== 'topic';
+      $('#feedback-tags').hidden = kind !== 'tags';
+    }
   });
   $('#feedback-move-btn').addEventListener('click', () => {
     if (feedbackEv) startEvMove(feedbackEv);
@@ -11115,6 +11175,7 @@ function wireControls(): void {
     void submitShop();
   });
   wireEditTags(shopTagBox, []);
+  wireEditTags(feedbackTagBox, []);
   bottleBtn.addEventListener('click', () => openBottleSheet(bottleSheet.hidden));
   wireTapOutside();
   wireSheetDrag();

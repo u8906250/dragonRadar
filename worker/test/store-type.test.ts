@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { feedbackMessage, SELF_HOURS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
-import { setStoreHours } from '../src/events';
+import { applyFeedback, feedbackMessage, SELF_HOURS_NOTE, SELF_TAGS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
+import { applyManualFixes, setStoreHours, type ManualFix } from '../src/events';
 import { PushError } from '../src/push';
 
 /** 假的 D1：照 SQL 回答；記下跑過的寫入（batch 的也記） */
-function envWith(o: { status?: string; kind?: string; module?: string; owner?: string | null; fixes?: number }): { env: never; writes: Array<{ q: string; b: unknown[] }> } {
+function envWith(o: { status?: string; kind?: string; module?: string; owner?: string | null; fixes?: number; tags?: string[] }): { env: never; writes: Array<{ q: string; b: unknown[] }> } {
   const writes: Array<{ q: string; b: unknown[] }> = [];
-  const ev = o.status === undefined ? null : { id: 7, post_id: 'link-abc.taipai', kind: o.kind ?? 'store', title: '角公園咖啡', place_text: '台北市大安區', status: o.status, module: o.module ?? 'taipai' };
+  const extra = JSON.stringify({ type: 'cafe', ...(o.tags ? { tags: o.tags } : {}) });
+  const ev = o.status === undefined ? null : { id: 7, post_id: 'link-abc.taipai', kind: o.kind ?? 'store', title: '角公園咖啡', place_text: '台北市大安區', status: o.status, module: o.module ?? 'taipai', extra };
   const stmt = (q: string, b: unknown[] = []): { q: string; b: unknown[]; bind: (...x: unknown[]) => unknown; first: () => Promise<unknown>; all: () => Promise<unknown>; run: () => Promise<unknown> } => ({
     q,
     b,
@@ -19,7 +20,7 @@ function envWith(o: { status?: string; kind?: string; module?: string; owner?: s
       if (/FROM event_feedback WHERE event_id/.test(q)) return null;
       if (/INSERT INTO event_feedback/.test(q)) {
         writes.push({ q, b });
-        return { id: 1, kind: b[4], title: b[2], note: b[5], topic: b[13] };
+        return { id: 1, kind: b[4], title: b[2], note: b[5], topic: b[13], tags: b[14] };
       }
       return null;
     },
@@ -134,5 +135,79 @@ describe('店家營業時間直接改（回報的人和管理者）', () => {
     expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { hours: '' }, false, 'dev1', 'ip', 1000))).toBe(400);
     expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1', kind: 'activity' }).env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000))).toBe(400);
     expect(await status(setStoreHoursDirect(envWith({ status: 'active', owner: 'dev1', fixes: 20 }).env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000))).toBe(429);
+  });
+});
+
+describe('店家的關鍵字（2026-11-30 回報問題可以加標籤）', () => {
+  it('回報的人直接改整組：加的、拿掉的都算，記給管理者看，新加的記成候選', async () => {
+    const { env, writes } = envWith({ status: 'active', owner: 'dev1', tags: ['咖啡', '甜點'] });
+    expect(await setStoreTagsDirect(env, 7, { tags: ['#咖啡', '黑膠', '寵物友善!'] }, false, 'dev1', 'ip', 1000)).toEqual({ ok: true, changed: 2, tags: ['咖啡', '黑膠', '寵物友善'] });
+    const upd = writes.find((w) => /UPDATE events SET extra = json_set/.test(w.q) && w.q.includes("'$.tags'"));
+    expect(upd?.b[0]).toBe('["咖啡","黑膠","寵物友善"]');
+    expect(writes.some((w) => /INSERT INTO manual_fixes/.test(w.q) && w.q.includes("'tags'") && w.b.includes('["咖啡","黑膠","寵物友善"]'))).toBe(true);
+    const audit = writes.find((w) => /INSERT INTO event_feedback/.test(w.q));
+    expect(audit?.b).toContain(`${SELF_TAGS_NOTE}：#咖啡 #黑膠 #寵物友善`);
+    // 寵物友善是台派雷達寫死的常見詞，不用當候選
+    const learned = writes.filter((w) => /INSERT INTO learned_tags/.test(w.q)).map((w) => w.b[1]);
+    expect(learned).toEqual(['黑膠']);
+  });
+  it('全部拿掉也可以；管理者改任何一家都不記', async () => {
+    const { env, writes } = envWith({ status: 'active', owner: null, tags: ['咖啡'] });
+    expect(await setStoreTagsDirect(env, 7, { tags: [] }, true, null, 'ip', 1000)).toMatchObject({ changed: 2, tags: [] });
+    expect(writes.find((w) => /UPDATE events SET extra/.test(w.q))?.b[0]).toBe('[]');
+    expect(writes.some((w) => /INSERT INTO event_feedback/.test(w.q))).toBe(false);
+  });
+  it('其他人、活動、下架的、沒給關鍵字、改太多次都不行', async () => {
+    expect(await status(setStoreTagsDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { tags: ['咖啡'] }, false, 'dev2', 'ip', 1000))).toBe(403);
+    expect(await status(setStoreTagsDirect(envWith({ status: 'active', owner: 'dev1', kind: 'activity', module: 'current' }).env, 7, { tags: ['咖啡'] }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreTagsDirect(envWith({ status: 'ended', owner: 'dev1' }).env, 7, { tags: ['咖啡'] }, false, 'dev1', 'ip', 1000))).toBe(409);
+    expect(await status(setStoreTagsDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { tags: '咖啡' }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreTagsDirect(envWith({ status: 'active', owner: 'dev1', fixes: 20 }).env, 7, { tags: ['咖啡'] }, false, 'dev1', 'ip', 1000))).toBe(429);
+  });
+  it('其他人送給管理者：存改好的整組，沒改、不是店家不收，通知寫改成什麼', async () => {
+    const { created } = await submitFeedback(envWith({ status: 'active', tags: ['咖啡'] }).env, 7, { kind: 'tags', tags: ['咖啡', '#黑膠'] }, 'dev2', 'ip', 1000);
+    expect(created?.tags).toBe('["咖啡","黑膠"]');
+    expect(feedbackMessage({ kind: 'tags', title: '角公園咖啡', note: null, topic: null, tags: '["咖啡","黑膠"]' }, 1)).toMatchObject({ title: '新回報：關鍵字', body: '角公園咖啡｜關鍵字改成 #咖啡 #黑膠' });
+    expect(await status(submitFeedback(envWith({ status: 'active', tags: ['咖啡', '黑膠'] }).env, 7, { kind: 'tags', tags: ['黑膠', '咖啡'] }, 'dev2', 'ip', 1000))).toBe(400);
+    expect(await status(submitFeedback(envWith({ status: 'active', kind: 'activity', module: 'current' }).env, 7, { kind: 'tags', tags: ['咖啡'] }, 'dev2', 'ip', 1000))).toBe(400);
+    expect(await status(submitFeedback(envWith({ status: 'active' }).env, 7, { kind: 'tags' }, 'dev2', 'ip', 1000))).toBe(400);
+  });
+  it('管理頁採用：沒改就用回報的人給的，整組換掉', async () => {
+    const writes: Array<{ q: string; b: unknown[] }> = [];
+    const stmt = (q: string, b: unknown[] = []): Record<string, unknown> => ({
+      bind: (...x: unknown[]) => stmt(q, x),
+      async first() {
+        if (/FROM event_feedback WHERE id/.test(q)) return { id: 3, event_id: 7, post_id: 'link-abc.taipai', place_text: '台北市大安區', kind: 'tags', note: null, stop: null, stop_at: null, topic: null, tags: '["咖啡","黑膠"]' };
+        if (/SELECT id FROM events WHERE \(id = \?/.test(q)) return { id: 7 };
+        if (/SELECT e\.kind, e\.extra, p\.module/.test(q)) return { kind: 'store', extra: '{"tags":["咖啡"]}', module: 'taipai' };
+        if (/SELECT post_id, place_text, kind FROM events WHERE id/.test(q)) return { post_id: 'link-abc.taipai', place_text: '台北市大安區', kind: 'store' };
+        return null;
+      },
+      async all() {
+        return { results: [] };
+      },
+      async run() {
+        writes.push({ q, b });
+        return { meta: { changes: 1 } };
+      },
+    });
+    const batch = async (list: Array<{ q: string; b: unknown[] }>): Promise<unknown[]> => list.map(() => ({ meta: { changes: 1 } }));
+    const env = { DB: { prepare: (q: string) => stmt(q), batch } } as never;
+    expect(await applyFeedback(env, 3, { action: 'store_tags' }, 1000)).toMatchObject({ action: 'store_tags', changed: 1, tags: ['咖啡', '黑膠'] });
+    expect(await applyFeedback(env, 3, { action: 'store_tags', tags: ['甜點'] }, 1000)).toMatchObject({ tags: ['甜點'] });
+    expect(writes.some((w) => /UPDATE event_feedback SET status = 'resolved'/.test(w.q))).toBe(true);
+  });
+  it('重新判讀時同一個地點照樣用改過的關鍵字（全部拿掉的也是）', () => {
+    const fix = (tags: string[]): ManualFix => ({ kind: 'tags', placeKey: '台北市大安區復興南路一段1號', atKey: 0, lat: null, lng: null, placeText: null, startAt: null, endAt: null, tags });
+    const ex = () => ({ kind: 'store', title: '角公園咖啡', place_text: '台北市大安區 復興南路一段 1 號', place_query: null, start_at: null, end_at: null, extra: { type: 'cafe', tags: ['咖啡'] } }) as never as Parameters<typeof applyManualFixes>[0];
+    const a = ex();
+    applyManualFixes(a, [fix(['咖啡', '黑膠'])]);
+    expect(a.extra).toEqual({ type: 'cafe', tags: ['咖啡', '黑膠'] });
+    const b = ex();
+    applyManualFixes(b, [fix([])]);
+    expect(b.extra?.tags).toEqual([]);
+    const c = ex();
+    applyManualFixes(c, [{ ...fix(['黑膠']), placeKey: '別的地方' }]);
+    expect(c.extra?.tags).toEqual(['咖啡']);
   });
 });

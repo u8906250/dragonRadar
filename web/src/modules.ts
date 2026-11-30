@@ -32,6 +32,8 @@ export interface ModuleDef {
   shopTypes?: Array<{ key: string; label: string }>;
   /** 手動新增店家的關鍵字建議（2026-11-30 使用者說 hashtag 手動加入，例如甜點、輕食、早午餐，其他我想的），分組列出 */
   shopTagGroups?: Array<{ title: string; tags: string[] }>;
+  /** 店家的關鍵字建議（補充資料、回報問題的關鍵字；跟 worker extract.ts MODULE_TAGS 一樣）；沒有的用洋流的常見詞 */
+  tagSuggest?: string[];
   emptyText: string;
   searchPlaceholder: string;
   /** 回報面板的說明 */
@@ -88,6 +90,7 @@ MODULES.push({
   current: false,
   unit: '家',
   storeTypes: STORE_TYPES,
+  tagSuggest: ['咖啡', '甜點', '早午餐', '素食', '書店', '酒吧', '選物', '寵物友善', '市民之夜'],
   emptyText: '附近還沒有台派店家',
   searchPlaceholder: '搜尋店名、地點、咖啡、週一…',
   reportIntro: '看到介紹台派店家的 Threads 貼文（店家自己表態，或網友推薦、整理的台派店家）？貼上連結，雷達會讀出每一家店的名稱、地點、營業時間和類型，標到雷達上。',
@@ -174,6 +177,7 @@ MODULES.push({
   current: false,
   unit: '家',
   storeTypes: BOOK_TYPES,
+  tagSuggest: ['二手書', '繪本', '女性主義', '性別', '同志', '詩集', '漫畫', '咖啡', '講座', '寵物友善'],
   emptyText: '附近還沒有書店',
   searchPlaceholder: '搜尋店名、地點、繪本、週一…',
   reportIntro: '看到介紹獨立書店、二手書店的 Threads 貼文（書店自己介紹，或網友推薦、整理的書店）？貼上連結，雷達會讀出每一家書店的名稱、地點、營業時間和類型，標到雷達上。',

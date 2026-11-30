@@ -3,7 +3,9 @@
  * 回報的內容只有管理者看得到；存裝置代碼與 IP 的加鹽雜湊（限制次數、同一個人同一則同一種問題只算一次），30 天後刪除。
  */
 import type { Env } from './env';
-import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreHours, setStoreType, setTopic, takeDown } from './events';
+import { ADDRESS_BUDGET_MS, findRouteStop, getPost, locateTypedPlace, MAX_FUTURE_SEC, OPEN_END_SEC, PLACE_MAX, removeRouteStop, reprocessPost, ROUTE_KEEP_SEC, setEventPlace, setEventTime, setManualTitle, setRouteStopPlace, setRouteStopTime, setStoreHours, setStoreTags, setStoreType, setTopic, tagsOf, takeDown } from './events';
+import { cleanTags } from './extract';
+import { learnTags, manualTags } from './learnedTags';
 import { formatHours, HOURS_TEXT_MAX, parseHours, stripInvisible } from './hours';
 import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
@@ -20,6 +22,8 @@ export const FEEDBACK_KINDS = {
   duplicate: '重複',
   /** 車掃的一站沒有了、取消了（回報時要選哪一站） */
   remove_stop: '刪除這一站',
+  /** 店家的關鍵字（台派、書店、美食品味；回報時給改好的整組關鍵字 tags） */
+  tags: '關鍵字',
   other: '其他',
 } as const;
 export type FeedbackKind = keyof typeof FEEDBACK_KINDS;
@@ -110,16 +114,23 @@ export async function submitFeedback(
   ip: string,
   now: number,
 ): Promise<{ result: FeedbackResult; created: FeedbackRow | null }> {
-  const b = (body ?? {}) as { kind?: unknown; note?: unknown; stop?: unknown; stopAt?: unknown; lat?: unknown; lng?: unknown; topic?: unknown };
+  const b = (body ?? {}) as { kind?: unknown; note?: unknown; stop?: unknown; stopAt?: unknown; lat?: unknown; lng?: unknown; topic?: unknown; tags?: unknown };
   if (!isKind(b.kind)) throw new PushError(400, '請選擇問題類型');
+  if (b.kind === 'tags' && !Array.isArray(b.tags)) throw new PushError(400, '請給改好的關鍵字');
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
   const note = cleanNote(b.note, b.kind === 'time' ? HOURS_TEXT_MAX : NOTE_MAX);
   if (b.kind === 'other' && !note) throw new PushError(400, '選「其他」請寫一下是什麼問題');
   if (b.kind === 'topic' && typeof b.topic !== 'string') throw new PushError(400, '請選正確的類型');
-  const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
+  const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.extra, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
     .bind(eventId)
-    .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; module: string | null }>();
+    .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; extra?: string | null; module: string | null }>();
   if (!ev) throw new PushError(404, '找不到這個發放或活動，可能已經下架了');
+  // 關鍵字：店家才有（台派、書店、美食品味），給的是改好的整組（可以加也可以拿掉）
+  const tags = b.kind === 'tags' ? cleanTags(b.tags as unknown[]) : null;
+  if (tags !== null) {
+    if (ev.kind !== 'store') throw new PushError(400, '只有店家可以回報關鍵字');
+    if (sameTags(tags, tagsOf(ev.extra))) throw new PushError(400, '關鍵字沒有改');
+  }
   const topic = b.kind === 'topic' ? (b.topic as string) : null;
   if (topic !== null) {
     if (ev.kind !== 'activity' && ev.kind !== 'store') throw new PushError(400, '這一則沒有類型');
@@ -157,10 +168,10 @@ export async function submitFeedback(
   if (dup) return { result: { ok: true, duplicate: true }, created: null };
 
   const row = await env.DB.prepare(
-    `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, stop, stop_at, pin_lat, pin_lng, topic)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?) RETURNING id, event_id, post_id, title, place_text, kind, note, status, created_at, resolved_at, stop, stop_at, pin_lat, pin_lng, topic`,
+    `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, stop, stop_at, pin_lat, pin_lng, topic, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?) RETURNING id, event_id, post_id, title, place_text, kind, note, status, created_at, resolved_at, stop, stop_at, pin_lat, pin_lng, topic, tags`,
   )
-    .bind(targetId, ev.post_id, stop?.title ?? ev.title, stop ? (stop.place ?? stop.name) : ev.place_text, b.kind, note, device, ip, now, stop?.title ?? null, stop?.at ?? null, pin?.lat ?? null, pin?.lng ?? null, topic)
+    .bind(targetId, ev.post_id, stop?.title ?? ev.title, stop ? (stop.place ?? stop.name) : ev.place_text, b.kind, note, device, ip, now, stop?.title ?? null, stop?.at ?? null, pin?.lat ?? null, pin?.lng ?? null, topic, tags ? JSON.stringify(tags) : null)
     .first<FeedbackRow>();
   return { result: { ok: true, duplicate: false }, created: row };
 }
@@ -173,13 +184,20 @@ export const SELF_MOVE_NOTE = '回報的人直接在雷達上移了位置';
 export const SELF_TYPE_NOTE = '回報的人直接改了類型';
 /** 回報的人自己改的營業時間記一筆已處理的時間錯誤，後面接改成的營業時間 */
 export const SELF_HOURS_NOTE = '回報的人直接改了營業時間';
+/** 回報的人自己改的關鍵字記一筆已處理的關鍵字回報，後面接改成的關鍵字 */
+export const SELF_TAGS_NOTE = '回報的人直接改了關鍵字';
+
+/** 兩組關鍵字一樣（不管順序） */
+const sameTags = (a: string[], b: string[]): boolean => a.length === b.length && a.every((t) => b.includes(t));
+/** 關鍵字寫成「#咖啡 #甜點」；全部拿掉寫「（全部拿掉）」 */
+export const tagsText = (tags: string[]): string => (tags.length ? tags.map((t) => `#${t}`).join(' ') : '（全部拿掉）');
 
 /** 這則貼文是這個裝置（或帳號）回報的（回報紀錄 30 天內） */
 async function reportedBy(env: Env, postId: string, device: string): Promise<boolean> {
   return !!(await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>());
 }
 
-/** 這個裝置一小時內自己改了幾次（note 開頭是 SELF_MOVE_NOTE、SELF_TYPE_NOTE 或 SELF_HOURS_NOTE） */
+/** 這個裝置一小時內自己改了幾次（note 開頭是 SELF_MOVE_NOTE、SELF_TYPE_NOTE、SELF_HOURS_NOTE 或 SELF_TAGS_NOTE） */
 async function selfFixes(env: Env, device: string, note: string, now: number): Promise<number> {
   return (await env.DB.prepare("SELECT COUNT(*) AS n FROM event_feedback WHERE device = ? AND note LIKE ? || '%' AND created_at > ?").bind(device, note, now - 3600).first<{ n: number }>())?.n ?? 0;
 }
@@ -282,6 +300,46 @@ export async function setStoreHoursDirect(env: Env, eventId: number, body: unkno
   return { ok: true, changed, hours: saved };
 }
 
+/**
+ * 店家的關鍵字直接改（2026-11-30 使用者說台派雷達回報問題可以增加標籤，選「回報的人、管理者直接改」「加和拿掉都可以」、
+ * 台派、書店、美食品味的店家）：{ tags } 是改好的整組（最多 8 個，跟補充資料一樣清過），同一則同一個地點還沒下架的一起改、重新判讀照樣用；
+ * 新加的記成手動加的關鍵字候選（管理頁採用才會自動標到別的貼文）。回報的人改的管理頁記一筆已處理的關鍵字回報。其他人照舊用「回報問題」送給管理者
+ */
+export async function setStoreTagsDirect(env: Env, eventId: number, body: unknown, admin: boolean, device: string | null, ip: string, now: number): Promise<{ ok: true; changed: number; tags: string[] }> {
+  const raw = ((body ?? {}) as { tags?: unknown }).tags;
+  if (!Array.isArray(raw)) throw new PushError(400, '請給改好的關鍵字');
+  const tags = cleanTags(raw);
+  const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.status, e.extra, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
+    .bind(eventId)
+    .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string; extra: string | null; module: string | null }>();
+  if (!ev) throw new PushError(404, '找不到這家店，可能已經下架了');
+  if (ev.kind !== 'store') throw new PushError(400, '只有店家可以直接改關鍵字');
+  if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
+  if (!admin) {
+    if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改關鍵字；請用「回報問題」送給管理者');
+    if ((await selfFixes(env, device, SELF_TAGS_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
+  }
+  const before = tagsOf(ev.extra);
+  const changed = await setStoreTags(env, ev.id, tags, now);
+  if (changed > 0) await learnNewTags(env, ev.module, tags, before, ev.post_id, now);
+  if (!admin && changed > 0) {
+    await env.DB.prepare(
+      `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at, tags)
+       VALUES (?, ?, ?, ?, 'tags', ?, ?, ?, 'resolved', ?, ?, ?)`,
+    )
+      .bind(ev.id, ev.post_id, ev.title, ev.place_text, cleanNote(`${SELF_TAGS_NOTE}：${tagsText(tags)}`), device, ip, now, now, JSON.stringify(tags))
+      .run();
+  }
+  return { ok: true, changed, tags };
+}
+
+/** 新加的關鍵字記成手動加的候選（跟補充資料加的一樣，管理頁採用才會自動標到別的貼文）；記不了不影響改關鍵字 */
+async function learnNewTags(env: Env, module: string | null, tags: string[], before: string[], postId: string, now: number): Promise<void> {
+  const added = manualTags(moduleOf(module), tags, before);
+  if (added.length > 0) await learnTags(env, moduleOf(module), added, postId, now).catch((e) => console.warn('learn tags failed', e));
+}
+
 export interface FeedbackRow {
   id: number;
   event_id: number;
@@ -301,13 +359,24 @@ export interface FeedbackRow {
   pin_lng?: number | null;
   /** 類型錯誤時選的正確類型 */
   topic?: string | null;
+  /** 關鍵字：回報的人改好的整組（JSON 陣列） */
+  tags?: string | null;
 }
 
+/** event_feedback.tags（JSON 陣列）；壞掉的當成空的 */
+const parseTags = (s: string | null | undefined): unknown => {
+  try {
+    return s ? JSON.parse(s) : [];
+  } catch {
+    return [];
+  }
+};
+
 /** 推給管理者的通知：同一個 tag，新的取代舊的，但會再響一次 */
-export function feedbackMessage(row: Pick<FeedbackRow, 'kind' | 'title' | 'note' | 'pin_lat' | 'topic'>, open: number): PushMessage {
+export function feedbackMessage(row: Pick<FeedbackRow, 'kind' | 'title' | 'note' | 'pin_lat' | 'topic' | 'tags'>, open: number): PushMessage {
   const pinned = row.pin_lat !== null && row.pin_lat !== undefined;
-  // 店家的類型存 key（cafe、venue…），寫名稱
-  const topic = row.topic ? `應該是「${storeTypeName(row.topic) ?? row.topic}」` : '';
+  // 店家的類型存 key（cafe、venue…），寫名稱；關鍵字寫改成的整組
+  const topic = row.topic ? `應該是「${storeTypeName(row.topic) ?? row.topic}」` : row.tags ? `關鍵字改成 ${tagsText(tagsOf({ tags: parseTags(row.tags) }))}` : '';
   return {
     title: `新回報：${FEEDBACK_KINDS[row.kind]}${open > 1 ? `（未處理 ${open} 則）` : ''}`,
     body: `${row.title}｜${[topic, row.note ?? (pinned || topic ? '' : '沒寫說明'), pinned ? '在地圖上標了位置' : ''].filter(Boolean).join('，')}`,
@@ -338,8 +407,8 @@ export async function notifyAdmins(env: Env, row: FeedbackRow, now: number): Pro
 export async function listFeedback(env: Env, status: string | null): Promise<unknown[]> {
   const st = status === 'resolved' ? 'resolved' : 'open';
   const { results } = await env.DB.prepare(
-    `SELECT f.id, f.event_id, f.post_id, f.title, f.place_text, f.kind, f.note, f.status, f.created_at, f.resolved_at, f.stop, f.stop_at, f.pin_lat, f.pin_lng, f.topic,
-            e.kind AS event_kind, CASE WHEN json_valid(e.extra) THEN json_extract(e.extra, CASE e.kind WHEN 'store' THEN '$.type' ELSE '$.topic' END) END AS event_topic,
+    `SELECT f.id, f.event_id, f.post_id, f.title, f.place_text, f.kind, f.note, f.status, f.created_at, f.resolved_at, f.stop, f.stop_at, f.pin_lat, f.pin_lng, f.topic, f.tags,
+            e.extra AS event_extra, e.kind AS event_kind, CASE WHEN json_valid(e.extra) THEN json_extract(e.extra, CASE e.kind WHEN 'store' THEN '$.type' ELSE '$.topic' END) END AS event_topic,
             e.status AS event_status, e.start_at, e.end_at, e.end_open, e.lat, e.lng, e.approx_area, e.title AS event_title, e.place_text AS event_place,
             p.permalink, p.username, p.supplement, p.source, p.module,
             -- 重新判讀後原本那一則會換成新的：同一則貼文現在雷達上的第一則
@@ -351,7 +420,7 @@ export async function listFeedback(env: Env, status: string | null): Promise<unk
       ORDER BY f.created_at DESC LIMIT 200`,
   )
     .bind(st)
-    .all<Record<string, unknown> & { kind: string; post_id: string | null; stop: string | null; stop_at: number | null }>();
+    .all<Record<string, unknown> & { kind: string; post_id: string | null; stop: string | null; stop_at: number | null; tags: string | null; event_extra: string | null }>();
   // 車掃指定了哪一站：附上那一站現在在路線上的位置（回報可能掛在別站的點上，事件的座標不一定是這一站），管理頁的小地圖從這裡開始
   const stops = new Map<string, { lat: number | null; lng: number | null } | null>();
   for (const r of results) {
@@ -363,8 +432,12 @@ export async function listFeedback(env: Env, status: string | null): Promise<unk
     const st = r.stop && r.post_id ? stops.get(`${r.post_id}|${r.stop}|${r.stop_at ?? ''}`) : null;
     // 店家的營業時間錯誤：回報的人寫的讀得懂的話，先整理成好讀的說明（管理頁「改營業時間」先帶這個，不帶原文）
     const open = r.kind === 'time' && r.event_kind === 'store' && r.note ? parseHours(String(r.note)) : null;
+    const { event_extra: extra, ...rest } = r;
     return {
-      ...r,
+      ...rest,
+      // 關鍵字：回報的人改好的整組、這家店現在的（管理頁對照）
+      tags: r.tags !== null ? tagsOf({ tags: parseTags(r.tags) }) : null,
+      ...(r.event_kind === 'store' ? { event_tags: tagsOf(extra) } : {}),
       kind_label: FEEDBACK_KINDS[r.kind as FeedbackKind] ?? r.kind,
       ...(r.stop ? { stop_lat: st?.lat ?? null, stop_lng: st?.lng ?? null } : {}),
       ...(open ? { hours_text: formatHours(open) } : {}),
@@ -458,6 +531,7 @@ async function currentEvents(env: Env, postId: string): Promise<unknown[]> {
  * - { action: 'event_time', start, end? }：不是車掃的，改回報那一則的開始、結束時間（unix 秒，沒有 end 是沒寫結束）
  * - { action: 'stop_time', start }：車掃指定的那一站改預計經過時間，時間表照時間重新排
  * - { action: 'topic', topic? }：不是車掃的，改回報那一則的活動類型、店家類型（店家是 key；同一則貼文同一個地點還沒結束的一起改；沒給 topic 用回報的人選的）
+ * - { action: 'store_tags', tags? }：店家的關鍵字整組換掉（沒給 tags 用回報的人改好的）
  * 手動改的地點、時間、類型記在 manual_fixes，之後重新判讀照樣用。套用完標成已處理，回傳現在雷達上這則貼文的事件
  */
 export async function applyFeedback(
@@ -466,11 +540,11 @@ export async function applyFeedback(
   body: unknown,
   now: number,
 ): Promise<{ ok: true; action: string; removed?: number; removedStops?: number; changed?: number; lostPlaces?: string[]; events: unknown[] }> {
-  const fb = await env.DB.prepare('SELECT id, event_id, post_id, place_text, kind, note, stop, stop_at, topic FROM event_feedback WHERE id = ?')
+  const fb = await env.DB.prepare('SELECT id, event_id, post_id, place_text, kind, note, stop, stop_at, topic, tags FROM event_feedback WHERE id = ?')
     .bind(id)
-    .first<{ id: number; event_id: number; post_id: string | null; place_text: string | null; kind: FeedbackKind; note: string | null; stop: string | null; stop_at: number | null; topic: string | null }>();
+    .first<{ id: number; event_id: number; post_id: string | null; place_text: string | null; kind: FeedbackKind; note: string | null; stop: string | null; stop_at: number | null; topic: string | null; tags?: string | null }>();
   if (!fb) throw new PushError(404, '找不到這筆回報');
-  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown; hours?: unknown };
+  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown; hours?: unknown; tags?: unknown };
   const postId = fb.post_id;
   if (!postId) throw new PushError(400, '這筆回報沒有對應的貼文');
   let removed: number | undefined;
@@ -478,6 +552,8 @@ export async function applyFeedback(
   let changed: number | undefined;
   /** 店家營業時間改成的說明（管理頁顯示） */
   let savedHours: string | undefined;
+  /** 店家關鍵字改成的（管理頁顯示） */
+  let savedTags: string[] | undefined;
   let lostPlaces: string[] | undefined;
   // 回報的那一則現在的事件；被重新判讀換掉時，用同一則貼文同一個地點的（沒有才用第一則）
   const liveId = async (): Promise<number | null> =>
@@ -553,6 +629,16 @@ export async function applyFeedback(
     changed = r.changed;
     savedHours = r.hours;
     if (changed === 0) throw new PushError(400, '這一則不是店家');
+  } else if (b.action === 'store_tags') {
+    // 店家的關鍵字（2026-11-30）：管理者改成回報的人給的（管理頁可以改過再按），整組換掉
+    const tags = cleanTags(Array.isArray(b.tags) ? b.tags : (tagsOf({ tags: parseTags(fb.tags) }) as unknown[]));
+    const target = await liveId();
+    if (target === null) throw new PushError(400, '這則已經不在雷達上了');
+    const ev = await env.DB.prepare('SELECT e.kind, e.extra, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?').bind(target).first<{ kind: string; extra: string | null; module: string | null }>();
+    if (ev?.kind !== 'store') throw new PushError(400, '這一則不是店家');
+    changed = await setStoreTags(env, target, tags, now);
+    if (changed > 0) await learnNewTags(env, ev.module, tags, tagsOf(ev.extra), postId, now);
+    savedTags = tags;
   } else if (b.action === 'stop_time') {
     if (!fb.stop) throw new PushError(400, '這筆回報沒有指定哪一站');
     const t = newTimes(b.start, null, now, ROUTE_KEEP_SEC);
@@ -565,7 +651,7 @@ export async function applyFeedback(
     removed = r.events;
     removedStops = r.stops;
   } else {
-    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time'、'topic' 或 'store_hours'");
+    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time'、'topic'、'store_hours' 或 'store_tags'");
   }
   await env.DB.prepare("UPDATE event_feedback SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(now, id).run();
   return {
@@ -575,6 +661,7 @@ export async function applyFeedback(
     ...(removedStops !== undefined ? { removedStops } : {}),
     ...(changed !== undefined ? { changed } : {}),
     ...(savedHours !== undefined ? { hours: savedHours } : {}),
+    ...(savedTags !== undefined ? { tags: savedTags } : {}),
     ...(lostPlaces?.length ? { lostPlaces } : {}),
     events: await currentEvents(env, postId),
   };
