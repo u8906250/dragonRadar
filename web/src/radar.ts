@@ -716,6 +716,21 @@ function shortLabel(s: string): string {
 }
 /** 名稱寫在光點的哪一邊 */
 type LabelAt = 'above' | 'below' | 'right' | 'left';
+/** 建好的光點記著的：樣子、大小、名稱和小字（變了才改那一個，換邊只改位置，不重做） */
+interface BlipMeta {
+  look: string;
+  big: number;
+  body: SVGGElement | null;
+  halo: SVGCircleElement | null;
+  haloR: number;
+  badgeEl: SVGTextElement | null;
+  badgeText: string;
+  labelEl: SVGTextElement | null;
+  labelKey: string;
+  labelText: string;
+  titleEl: SVGTitleElement | null;
+  tip: string;
+}
 /** 光點的樣子（Radar.blipLook） */
 interface BlipLook {
   glyph: string | null;
@@ -818,6 +833,133 @@ function polar(deg: number, r: number): { x: number; y: number } {
  * 顏色全部走 CSS 變數，掃描樣式與光點形狀由主題決定。
  * heading 不為 0 時以手機朝向為上，羅盤字會跟著移動，文字維持正立。
  */
+/** 合群、排名稱用的一個光點：位置（SVG 單位，全螢幕是照縮放分段算的相對位置）、是不是貼在外圈的小點 */
+interface LayoutEntry {
+  it: RadarItem;
+  x: number;
+  y: number;
+  out: boolean;
+}
+/** 合群、名稱排好的結果：每一群（代表在第一個）、代表的名稱寫在哪（box 是離光點的方框 [左, 上, 右, 下]）、還有多久的小字 */
+interface BlipLayout {
+  groups: number[][];
+  labels: Map<number, { text: string; at: LabelAt; anchor: 'start' | 'middle' | 'end'; box: [number, number, number, number] }>;
+  badges: Map<number, [number, number, number, number]>;
+}
+/** 方框（SVG 單位） */
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+/** 方框照格子放（排名稱時只跟附近的比，幾百家店不用兩兩比） */
+class BoxGrid<T extends Box> {
+  private cells = new Map<number, T[]>();
+  constructor(private size: number) {}
+  private span(b: Box): [number, number, number, number] {
+    return [Math.floor(b.left / this.size), Math.floor(b.top / this.size), Math.floor(b.right / this.size), Math.floor(b.bottom / this.size)];
+  }
+  add(b: T): void {
+    const [x0, y0, x1, y1] = this.span(b);
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++) {
+        const k = x * 65536 + y;
+        const list = this.cells.get(k);
+        if (list) list.push(b);
+        else this.cells.set(k, [b]);
+      }
+  }
+  /** 有沒有跟 b 重疊、而且 ok 的 */
+  hits(b: Box, ok: (q: T) => boolean = () => true): boolean {
+    const [x0, y0, x1, y1] = this.span(b);
+    for (let x = x0; x <= x1; x++)
+      for (let y = y0; y <= y1; y++)
+        for (const q of this.cells.get(x * 65536 + y) ?? []) if (q.left < b.right && b.left < q.right && q.top < b.bottom && b.top < q.bottom && ok(q)) return true;
+    return false;
+  }
+}
+
+/** 全螢幕的名稱照縮放分段：每 2 倍分幾段，同一段裡名稱、合群都一樣（v1.928） */
+const LABEL_LEVELS = 4;
+
+/**
+ * 合群、排名稱（v1.928 使用者說回到看過的畫面名稱少了，選了「名稱只看畫面本身」）：只看光點彼此的位置，順序固定
+ * （選到的 → 進行中、營業中 → 快開始 → 稍後 → 休息中，一樣的照編號），不看離正中間多近、也不看之前寫在哪，所以同樣的位置一定排出一樣的結果。
+ * 疊在一起（GROUP_PX 內）合成一群，代表是順序最前面的那個，名稱加「+N」，點下去再選。
+ * 選到的先寫（上方，擠不下下方），再來還有多久開始的小字佔位置，其他照順序試上方、右邊、左邊、下方（有小字的不放下方），
+ * 碰到已經寫的字、別群的光點就不寫。screen：照螢幕位置排的時候（一般雷達）名稱不超出畫面、上方下方照左右位置對齊
+ */
+function layoutBlips(entries: LayoutEntry[], bs: number, screen: [number, number, number, number] | null): BlipLayout {
+  const rank = (it: RadarItem): number => (it.selected ? -1 : LABEL_PHASE_ORDER[it.phase]);
+  const sorted = [...entries].sort((a, b) => rank(a.it) - rank(b.it) || a.it.id - b.it.id);
+  const gs: LayoutEntry[][] = [];
+  // 合群：跟最早成群、代表在 GROUP_PX 內的那一群（代表照格子找附近的）
+  const gr = GROUP_PX * bs;
+  const leads = new Map<number, number[]>();
+  const cellOf = (x: number, y: number): [number, number] => [Math.floor(x / gr), Math.floor(y / gr)];
+  for (const e of sorted) {
+    const [cx, cy] = cellOf(e.x, e.y);
+    let best = -1;
+    for (let x = cx - 1; x <= cx + 1; x++)
+      for (let y = cy - 1; y <= cy + 1; y++)
+        for (const i of leads.get(x * 65536 + y) ?? []) if ((best < 0 || i < best) && Math.hypot(gs[i][0].x - e.x, gs[i][0].y - e.y) < gr) best = i;
+    if (best >= 0) gs[best].push(e);
+    else {
+      const k = cx * 65536 + cy;
+      const list = leads.get(k);
+      if (list) list.push(gs.length);
+      else leads.set(k, [gs.length]);
+      gs.push([e]);
+    }
+  }
+  const groupOf = new Map<number, number>();
+  gs.forEach((g, i) => g.forEach((e) => groupOf.set(e.it.id, i)));
+  const dots = new BoxGrid<Box & { g: number }>(48 * bs);
+  for (const e of entries) if (!e.out) dots.add({ g: groupOf.get(e.it.id)!, left: e.x - 11 * bs, right: e.x + 11 * bs, top: e.y - 11 * bs, bottom: e.y + 11 * bs });
+  const placed = new BoxGrid<Box>(48 * bs);
+  const labels: BlipLayout['labels'] = new Map();
+  const badges: BlipLayout['badges'] = new Map();
+  const tryLabel = (g: LayoutEntry[], tries: LabelAt[]): void => {
+    const lead = g[0];
+    // 沒選到、自動寫的（v1.917 全螢幕拉近時）寫短的、不蓋到別的光點
+    const auto = !lead.it.selected;
+    const name = auto ? shortLabel(lead.it.label) : lead.it.label;
+    const text = g.length > 1 ? `${name} +${g.length - 1}` : name;
+    const anchor = screen ? anchorAt(lead.x) : 'middle';
+    const gi = groupOf.get(lead.it.id);
+    const w = textEm(text) * 12 * bs;
+    const h = LINE_PX * bs;
+    for (const at of tries) {
+      const left = at === 'right' ? lead.x + 13 * bs : at === 'left' ? lead.x - 13 * bs - w : anchor === 'end' ? lead.x + 6 * bs - w : anchor === 'start' ? lead.x - 6 * bs : lead.x - w / 2;
+      const top = at === 'below' ? lead.y + 8 * bs : at === 'above' ? lead.y - 9 * bs - h : lead.y - h / 2;
+      const box = { left, right: left + w, top, bottom: top + h };
+      if (screen && (box.top < screen[1] || box.bottom > screen[3])) continue;
+      if (screen && auto && (box.left < screen[0] || box.right > screen[2])) continue;
+      if (placed.hits(box)) continue;
+      if (auto && dots.hits(box, (d) => d.g !== gi)) continue;
+      placed.add(box);
+      labels.set(lead.it.id, { text, at, anchor, box: [box.left - lead.x, box.top - lead.y, box.right - lead.x, box.bottom - lead.y] });
+      return;
+    }
+  };
+  const labeled = gs.filter((g) => g[0].it.showLabel);
+  for (const g of labeled) if (g[0].it.selected) tryLabel(g, ['above', 'below']);
+  for (const g of gs) {
+    const lead = g[0];
+    if (!lead.it.badge || labels.get(lead.it.id)?.at === 'below') continue;
+    const w = textEm(lead.it.badge) * 10 * bs;
+    placed.add({ left: lead.x - w / 2, right: lead.x + w / 2, top: lead.y + 10 * bs, bottom: lead.y + 21 * bs });
+    badges.set(lead.it.id, [-w / 2, 10 * bs, w / 2, 21 * bs]);
+  }
+  for (const g of labeled) {
+    const lead = g[0];
+    if (lead.it.selected || lead.out) continue;
+    tryLabel(g, lead.it.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
+  }
+  return { groups: gs.map((g) => g.map((e) => e.it.id)), labels, badges };
+}
+
 /**
  * 光點裡的小圖示先畫成圖片（v1.922 使用者說開始畫圖示之後就不順、原本只有圓點的時候很順，選了「圖示改成預先畫好的小圖片」）：
  * 每一種圖示、顏色畫一次 PNG，幾百家店共用；拖曳、縮放時瀏覽器只要貼圖片，不用每一格重畫每個圖示的線條。還沒畫好的先照舊用線條畫，畫好再重畫一次
@@ -4223,6 +4365,48 @@ export class Radar {
     });
   }
 
+  /**
+   * 全螢幕的合群、名稱（v1.928）：照縮放分段（每 2 倍 LABEL_LEVELS 段），用這一段最拉遠時全部光點彼此的相對位置排
+   * （實際比較鬆，排得下的不會疊），跟拖到哪無關；光點、階段、名稱、相對位置一樣就用記住的結果
+   */
+  private levelLayout(all: RadarItem[], bs: number): BlipLayout {
+    const lv = Math.ceil(Math.log2(this.scaleKm) * LABEL_LEVELS - 1e-6);
+    const f = this.scaleKm / 2 ** (lv / LABEL_LEVELS);
+    const entries: LayoutEntry[] = all.map((it) => {
+      const p = polar(it.bearing - this.heading, this.ratio(it.distanceKm) * (R - 8));
+      return { it, x: (p.x - C) * f, y: (p.y - C) * f, out: !!it.outside };
+    });
+    // 記住結果用的鑰匙：分段、大小，每個光點的編號、階段、選到、名稱、小字、相對位置（照編號排，雜湊成兩個數字，不每一格組一大串字）
+    const byId = [...entries].sort((a, b) => a.it.id - b.it.id);
+    const ref = byId[0];
+    let h1 = 0x811c9dc5 ^ lv;
+    let h2 = Math.round(bs * 1000);
+    const mix = (v: number): void => {
+      h1 = Math.imul(h1 ^ v, 16777619);
+      h2 = Math.imul(h2 ^ v, 2246822519) + 1;
+    };
+    const mixText = (t: string | undefined): void => {
+      if (!t) return mix(0);
+      for (let i = 0; i < t.length; i++) mix(t.charCodeAt(i));
+      mix(t.length);
+    };
+    for (const e of byId) {
+      mix(e.it.id);
+      mix(LABEL_PHASE_ORDER[e.it.phase] * 8 + (e.it.selected ? 4 : 0) + (e.it.showLabel ? 2 : 0) + (e.out ? 1 : 0));
+      mixText(e.it.label);
+      mixText(e.it.badge);
+      mix(Math.round(e.x - ref.x));
+      mix(Math.round(e.y - ref.y));
+    }
+    const key = `${lv}|${entries.length}|${h1 >>> 0}|${h2 >>> 0}`;
+    const hit = this.layoutCache.get(key);
+    if (hit) return hit;
+    const lay = layoutBlips(entries, bs, null);
+    this.layoutCache.set(key, lay);
+    if (this.layoutCache.size > 8) this.layoutCache.delete(this.layoutCache.keys().next().value!);
+    return lay;
+  }
+
   /** 建一個光點（樣子的部分：點選範圍、選到的亮環、底圈、圓點和小圖示），位置、名稱、小字另外放；大小之後 sizeBlip 跟著範圍改 */
   private buildBlip(it: RadarItem, out: boolean, v: BlipLook): SVGGElement {
     const { glyph, tint, shrink, img } = v;
@@ -4265,7 +4449,7 @@ export class Radar {
       body.dataset.blur = blur;
     }
     node.appendChild(body);
-    this.blipMeta.set(node, { look: v.look, extra: '', big: 1, body, halo: node.querySelector<SVGCircleElement>('.halo'), haloR: glyph ? 12.5 : 9 });
+    this.blipMeta.set(node, { look: v.look, big: 1, body, halo: node.querySelector<SVGCircleElement>('.halo'), haloR: glyph ? 12.5 : 9, badgeEl: null, badgeText: '', labelEl: null, labelKey: '', labelText: '', titleEl: null, tip: '' });
     this.sizeBlip(node, v.big);
     return node;
   }
@@ -4365,12 +4549,9 @@ export class Radar {
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
   /** 每個光點建的時候的樣子（一樣就沿用）、名稱和小字（變了才換） */
-  private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string; big: number; body: SVGGElement | null; halo: SVGCircleElement | null; haloR: number }>();
-  /**
-   * 寫過名稱的光點寫在哪一邊、怎麼對齊（v1.924 使用者說移動、放大縮小不要變動文字位置，畫面不要一直變動）：重建時照原本的寫，
-   * 擠不下就先不寫、不換邊，空出來再照原本的寫回來；沒寫過的才找位置。不在畫面上的忘掉
-   */
-  private labelMemo = new Map<number, { at: LabelAt; anchor: 'start' | 'middle' | 'end' }>();
+  private blipMeta = new WeakMap<SVGGElement, BlipMeta>();
+  /** 全螢幕合群、名稱排好的結果（照縮放分段、光點彼此的位置記，拖曳時不用重排；最多記幾段） */
+  private layoutCache = new Map<string, BlipLayout>();
   /** 上一格的比例、最後一次變的時間、停了重建的計時器 */
   private blipLastK = 0;
   private blipZoomAt = 0;
@@ -4408,7 +4589,7 @@ export class Radar {
       Math.hypot(dx, dy) < Math.min(PAN_REBUILD * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy), FLAT_PAN_KM * k);
     const sliding = [this.blipLayer, this.fxLayer, this.bottleLayer, this.landmarkLayer];
     // 縮放中（zoomMove）：光點沿用（v1.921 起不再每一格重建），合群、名稱每一格照現在的位置排（v1.926 使用者說名稱也在縮放的時候就排出來；
-    // 名稱照 labelMemo 原本那一邊，不會跳），新進畫面的馬上畫（v1.925）；掃描線的閃光、進行中的擴散圈、光點的前後順序停了 BLIP_SETTLE_MS 才重做
+    // 名稱照縮放分段排、跨段才換，v1.928），新進畫面的馬上畫（v1.925）；掃描線的閃光、進行中的擴散圈、光點的前後順序停了 BLIP_SETTLE_MS 才重做
     const nowMs = performance.now();
     if (k !== this.blipLastK) {
       if (this.blipLastK !== 0) {
@@ -4485,89 +4666,32 @@ export class Radar {
       pos.set(it.id, { ...polar(angle, r), out: (beyond && !this.fill) || !!it.outside, angle, r });
     }
     const items = all.filter((it) => pos.has(it.id));
-    // 疊在一起（12 px 內）的光點合成一群：選取的、要顯示標籤的優先當代表，標籤加「+N」，
-    // 點下去先列出同一群讓人選，不然被蓋住的點不到
-    const groups: RadarItem[][] = [];
     // 光點、名稱照固定的螢幕大小畫（BLIP_PX）：合成一群的距離、名稱的位置都照這個倍數
     const bs = this.blipScale();
-    for (const it of items) {
-      const p = pos.get(it.id)!;
-      const g = groups.find((gr) => {
-        const q = pos.get(gr[0].id)!;
-        return Math.hypot(q.x - p.x, q.y - p.y) < GROUP_PX * bs;
-      });
-      if (g) g.push(it);
-      else groups.push([it]);
+    // 合群、名稱（layoutBlips）：全螢幕照縮放分段、用全部光點彼此的相對位置排（levelLayout，記住結果），拖曳時完全不變、
+    // 回到同一個畫面一定一樣，縮放只有跨段時才換；一般雷達（外面的貼在邊上）照螢幕位置每次排
+    const lay = this.fill && !this.inSpace && !this.earthHidden ? this.levelLayout(all, bs) : layoutBlips(items.map((it) => ({ it, ...pos.get(it.id)! })), bs, viewRect());
+    const shownById = new Map(items.map((it) => [it.id, it]));
+    const groups: RadarItem[][] = [];
+    for (const ids of lay.groups) {
+      const g = ids.map((id) => shownById.get(id)).filter((it): it is RadarItem => !!it);
+      if (g.length > 0) groups.push(g);
     }
-    // 一群的代表：選到的，再來寫過名稱的（名稱才不會因為合群換成別家），再來要寫名稱的
-    const leaderOf = (g: RadarItem[]): RadarItem =>
-      g.find((it) => it.selected) ?? g.find((it) => it.showLabel && this.labelMemo.has(it.id)) ?? g.find((it) => it.showLabel) ?? g[0];
-    // 標籤避讓：選取的優先，其次進行中（營業中）、離正中間近的，和已放的標籤重疊就不畫。
-    // 同一群只標代表的名稱加「+N」，點下去再選
-    const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-    // 標籤不超出畫面（鋪滿時是長方形）
-    const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
+    // 一群的代表：排好的第一個（代表在畫面外的話是畫面裡的第一個，名稱不寫）
+    const leaderOf = (g: RadarItem[]): RadarItem => g[0];
+    // 名稱、小字畫在畫面上的方框（地名避開這些）
     const labelLines = new Map<number, { text: string; at: LabelAt; anchor: 'start' | 'middle' | 'end' }>();
-    // 自動寫的名稱也不蓋到別的光點（同一群的不算）
-    const groupOf = new Map<number, number>();
-    groups.forEach((g, i) => g.forEach((it) => groupOf.set(it.id, i)));
-    const dots = [...pos].filter(([, p]) => !p.out).map(([id, p]) => ({ g: groupOf.get(id)!, l: p.x - 11 * bs, r: p.x + 11 * bs, t: p.y - 11 * bs, b: p.y + 11 * bs }));
-    /** 放一群的名稱：照順序試幾個位置，都擠不下就不寫；fixed 是寫過的對齊（上方、下方用） */
-    const tryLabel = (g: RadarItem[], tries: LabelAt[], fixed?: 'start' | 'middle' | 'end'): void => {
-      const lead = leaderOf(g);
-      // 沒選到、自動寫的（v1.917 全螢幕拉近時）寫短的，整個要在畫面裡、不蓋到別的光點
-      const auto = !lead.selected;
-      const name = auto ? shortLabel(lead.label) : lead.label;
-      const text = g.length > 1 ? `${name} +${g.length - 1}` : name;
-      const p = pos.get(lead.id)!;
-      const anchor = fixed ?? anchorAt(p.x);
-      const gi = groupOf.get(lead.id);
-      const w = textEm(text) * 12 * bs;
-      const h = LINE_PX * bs;
-      for (const at of tries) {
-        const left = at === 'right' ? p.x + 13 * bs : at === 'left' ? p.x - 13 * bs - w : anchor === 'end' ? p.x + 6 * bs - w : anchor === 'start' ? p.x - 6 * bs : p.x - w / 2;
-        const top = at === 'below' ? p.y + 8 * bs : at === 'above' ? p.y - 9 * bs - h : p.y - h / 2;
-        const box = { left, right: left + w, top, bottom: top + h };
-        if (box.top < labelTop || box.bottom > labelBottom) continue;
-        if (auto && (box.left < labelLeft || box.right > labelRight)) continue;
-        if (placed.some((q) => q.left < box.right && box.left < q.right && q.top < box.bottom && box.top < q.bottom)) continue;
-        if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
-        placed.push(box);
-        labelLines.set(lead.id, { text, at, anchor });
-        return;
-      }
-    };
-    const labeled = groups.filter((g) => g.some((it) => it.showLabel));
-    // 選取的：先放上方，擠不下改放下方（放下方時不寫還有多久開始）
-    for (const g of labeled) if (g.some((it) => it.selected)) tryLabel(g, ['above', 'below']);
-    // 光點下方還有多久開始的小字（「5小時」）先佔位置，其他名稱不蓋到它
-    for (const g of groups) {
-      const lead = leaderOf(g);
-      if (!lead.badge || labelLines.get(lead.id)?.at === 'below') continue;
-      const p = pos.get(lead.id)!;
-      const w = textEm(lead.badge) * 10 * bs;
-      placed.push({ left: p.x - w / 2, right: p.x + w / 2, top: p.y + 10 * bs, bottom: p.y + 21 * bs });
+    const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    for (const [id, l] of lay.labels) {
+      const p = pos.get(id);
+      if (!p) continue;
+      labelLines.set(id, l);
+      placed.push({ left: p.x + l.box[0], top: p.y + l.box[1], right: p.x + l.box[2], bottom: p.y + l.box[3] });
     }
-    // 其他的（全螢幕拉近時每個都寫）：寫過的先（照原本那一邊、原本的對齊，擠不下就先不寫、不換邊），
-    // 再來沒寫過的：進行中、營業中的先，再來快開始、稍後的，休息中的最後；一樣的話離正中間近的先，照上方、右邊、左邊、下方找空位（有還有多久開始的不放下方）。
-    // 範圍外畫小的不寫
-    const rest = labeled
-      .filter((g) => !g.some((it) => it.selected) && !pos.get(leaderOf(g).id)!.out)
-      .map((g) => ({ g, lead: leaderOf(g) }))
-      .sort(
-        (a, b) =>
-          Number(!this.labelMemo.has(a.lead.id)) - Number(!this.labelMemo.has(b.lead.id)) ||
-          LABEL_PHASE_ORDER[a.lead.phase] - LABEL_PHASE_ORDER[b.lead.phase] ||
-          a.lead.distanceKm - b.lead.distanceKm,
-      );
-    for (const { g, lead } of rest) {
-      const memo = this.labelMemo.get(lead.id);
-      if (memo && !(memo.at === 'below' && lead.badge)) tryLabel(g, [memo.at], memo.anchor);
-      else tryLabel(g, lead.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
+    for (const [id, b] of lay.badges) {
+      const p = pos.get(id);
+      if (p) placed.push({ left: p.x + b[0], top: p.y + b[1], right: p.x + b[2], bottom: p.y + b[3] });
     }
-    // 記住這次寫在哪（擠不下沒寫的照舊記著原本的）；不在畫面上的忘掉
-    for (const id of [...this.labelMemo.keys()]) if (!pos.has(id)) this.labelMemo.delete(id);
-    for (const [id, l] of labelLines) this.labelMemo.set(id, { at: l.at, anchor: l.anchor });
     this.drawPlaceLabels([...pos.values()], placed);
     this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed };
     // 光點沿用上次建的（v1.922 使用者選「停下來沿用原本的圖示」：以前每次重建把幾百個光點全部丟掉重做，放開手指後頓一下）：
@@ -4604,25 +4728,44 @@ export class Radar {
         // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
         const anchor = lbl ? (lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : lbl.anchor) : 'middle';
         const tip = g.length > 1 ? g.map((x) => x.label).join('、') : it.label;
-        const extra = [badge, lbl ? `${lbl.at}|${anchor}|${lbl.text}` : '', tip].join('\u0001');
-        if (meta.extra !== extra) {
-          meta.extra = extra;
-          node.querySelectorAll(':scope > .badge, :scope > .label, :scope > title').forEach((e) => e.remove());
-          if (badge) {
-            const b = el('text', { class: 'badge', 'text-anchor': 'middle', y: 19 });
-            b.textContent = badge;
-            node.appendChild(b);
+        // 小字、名稱、滑鼠移過去的說明：變了才改那一個；名稱換邊只改位置、對齊，不重做（v1.928：縮放跨段時名稱會換邊）
+        if (meta.badgeText !== badge) {
+          meta.badgeText = badge;
+          if (!badge) {
+            meta.badgeEl?.remove();
+            meta.badgeEl = null;
+          } else {
+            meta.badgeEl ??= node.appendChild(el('text', { class: 'badge', 'text-anchor': 'middle', y: 19 }) as SVGTextElement);
+            meta.badgeEl.textContent = badge;
           }
-          if (lbl) {
+        }
+        if (!lbl) {
+          if (meta.labelEl) {
+            meta.labelEl.remove();
+            meta.labelEl = null;
+            meta.labelKey = '';
+            meta.labelText = '';
+          }
+        } else {
+          // 一行，直接寫在 <text>（不另外包 tspan，名稱一多元素少一半）
+          meta.labelEl ??= node.appendChild(el('text', { class: 'label' }) as SVGTextElement);
+          const key = `${lbl.at}|${anchor}`;
+          if (meta.labelKey !== key) {
+            meta.labelKey = key;
             const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
-            // 一行，直接寫在 <text>（不另外包 tspan，名稱一多元素少一半）
-            const label = el('text', { class: 'label', 'text-anchor': anchor, x, y: lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4 });
-            label.textContent = lbl.text;
-            node.appendChild(label);
+            meta.labelEl.setAttribute('text-anchor', anchor);
+            meta.labelEl.setAttribute('x', String(x));
+            meta.labelEl.setAttribute('y', String(lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4));
           }
-          const title = el('title');
-          title.textContent = tip;
-          node.appendChild(title);
+          if (meta.labelText !== lbl.text) {
+            meta.labelText = lbl.text;
+            meta.labelEl.textContent = lbl.text;
+          }
+        }
+        if (meta.tip !== tip) {
+          meta.tip = tip;
+          meta.titleEl ??= node.appendChild(el('title') as SVGTitleElement);
+          meta.titleEl.textContent = tip;
         }
         order.push(node);
         this.blipNodes.set(it.id, node);
