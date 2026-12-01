@@ -4361,19 +4361,11 @@ export class Radar {
     /** 建的時候每個光點的位置（id → 位置）：平移多少照現在的位置算 */
     at: Map<number, { x: number; y: number }>;
     placed: Array<{ left: number; right: number; top: number; bottom: number }>;
-    /** placed 每個方框是哪一個光點的（縮放中名稱、小字的方框跟著那個光點移）、是名稱還是小字、那個字（建好光點後才填） */
-    owner: number[];
-    kind: Array<'label' | 'badge'>;
-    els?: Array<SVGElement | null>;
-    /** 光點是第幾群的（縮放中名稱不避開同一群的光點） */
-    group: Map<number, number>;
   } | null = null;
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
   /** 每個光點建的時候的樣子（一樣就沿用）、名稱和小字（變了才換） */
   private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string; big: number; body: SVGGElement | null; halo: SVGCircleElement | null; haloR: number }>();
-  /** 縮放中暫時藏起來的名稱、小字（停了重建時放回來） */
-  private zoomHidden = new Set<SVGElement>();
   /**
    * 寫過名稱的光點寫在哪一邊、怎麼對齊（v1.924 使用者說移動、放大縮小不要變動文字位置，畫面不要一直變動）：重建時照原本的寫，
    * 擠不下就先不寫、不換邊，空出來再照原本的寫回來；沒寫過的才找位置。不在畫面上的忘掉
@@ -4415,8 +4407,8 @@ export class Radar {
       built.heading === this.heading &&
       Math.hypot(dx, dy) < Math.min(PAN_REBUILD * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy), FLAT_PAN_KM * k);
     const sliding = [this.blipLayer, this.fxLayer, this.bottleLayer, this.landmarkLayer];
-    // 縮放中（v1.921 使用者說縮放還是有點頓：以前每一格把幾百家店的光點全部重建，佔了縮放六、七成的時間）：光點不重建，
-    // 照現在的位置移過去（大小不變），停了 BLIP_SETTLE_MS 才整個重建（重新合群、排名稱、閃光）；縮放中新進畫面的等停了才出現
+    // 縮放中（zoomMove）：光點沿用（v1.921 起不再每一格重建），合群、名稱每一格照現在的位置排（v1.926 使用者說名稱也在縮放的時候就排出來；
+    // 名稱照 labelMemo 原本那一邊，不會跳），新進畫面的馬上畫（v1.925）；掃描線的閃光、進行中的擴散圈、光點的前後順序停了 BLIP_SETTLE_MS 才重做
     const nowMs = performance.now();
     if (k !== this.blipLastK) {
       if (this.blipLastK !== 0) {
@@ -4429,7 +4421,7 @@ export class Radar {
       }
       this.blipLastK = k;
     }
-    const zoomMove = !slide && !!built && built.k !== k && nowMs - this.blipZoomAt < BLIP_SETTLE_MS && this.blipNodes.size > 0 && !this.inSpace && !this.earthHidden;
+    const zoomMove = !slide && nowMs - this.blipZoomAt < BLIP_SETTLE_MS && !this.inSpace && !this.earthHidden;
     if (slide && built && shift) {
       this.drawStreets();
       this.drawPark();
@@ -4454,7 +4446,8 @@ export class Radar {
     this.flashSquare.style.transform = '';
     this.blipPan = { dx: 0, dy: 0 };
     // 拖曳中重建：畫面外多畫一圈（滑進來用）
-    const margin = this.fill && moving ? PAN_MARGIN * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy) : 0;
+    // 縮放中畫面外多畫一點點（進來時不會突然冒出來）
+    const margin = !this.fill ? 0 : moving ? PAN_MARGIN * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy) : zoomMove ? 0.1 * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy) : 0;
     this.flashDirty = true;
     // 特效層、閃光層跟著主圖層整個重建（光點、瓶子、地標各自建它們的那一組）
     this.fxLayer.replaceChildren();
@@ -4477,75 +4470,6 @@ export class Radar {
     this.drawPreviews();
     this.drawYou();
     this.drawFound();
-    if (zoomMove && built) {
-      const bs = this.blipScale();
-      const byId = new Map(this.items.map((it) => [it.id, it]));
-      const at = new Map<number, { x: number; y: number }>();
-      const shrinkNow = storeIconScale(this.scaleKm);
-      for (const [id, node] of this.blipNodes) {
-        const it = byId.get(id);
-        if (!it) {
-          node.setAttribute('display', 'none');
-          continue;
-        }
-        const angle = it.bearing - this.heading;
-        const ratio = this.ratio(it.distanceKm);
-        const p = polar(angle, this.fill ? ratio * (R - 8) : Math.min(ratio * (R - 8), this.edgeR(angle)));
-        node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
-        // 店家拉遠跟著縮小：縮放中就慢慢變，不等停了才一次縮（跟 blipLook 的大小一樣算）
-        if (it.store && storeColor(topicGlyph(it.topic))) this.sizeBlip(node, (it.phase === 'active' ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrinkNow);
-        at.set(id, p);
-      }
-      // 縮放中新進到畫面（和外面一點點）的店家、活動也馬上畫出來（v1.925 使用者說放大縮小的時候就把店家畫出來、不要放開才畫）；
-      // 名稱、合群等停了再排
-      const edge = 0.1 * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy);
-      for (const it of this.items) {
-        if (this.blipNodes.has(it.id)) continue;
-        const angle = it.bearing - this.heading;
-        const lim = this.edgeR(angle);
-        const r0 = this.ratio(it.distanceKm) * (R - 8);
-        if (this.fill && r0 > lim + edge) continue;
-        const out = (r0 > lim && !this.fill) || !!it.outside;
-        const p = polar(angle, this.fill ? r0 : Math.min(r0, lim));
-        const node = this.buildBlip(it, out, this.blipLook(it, out));
-        node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
-        node.dataset.id = String(it.id);
-        node.dataset.group = String(it.id);
-        this.blipLayer.appendChild(node);
-        this.blipNodes.set(it.id, node);
-        at.set(it.id, p);
-      }
-      // 名稱、還有多久的小字跟著光點移（v1.923 使用者說放大縮小把標題也留著；v1.921 是縮放中整個藏起來）：照排的順序，
-      // 碰到前面留著的字、別的光點就先藏起來（拉遠時會擠在一起），停了重建時重新排；選到的一定留著。地名照舊避開留著的字
-      const dots = [...at].map(([id, p]) => ({ g: built.group.get(id), left: p.x - 11 * bs, right: p.x + 11 * bs, top: p.y - 11 * bs, bottom: p.y + 11 * bs }));
-      const hits = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }): boolean =>
-        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      const kept: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-      built.placed.forEach((b, i) => {
-        const o = built.owner[i];
-        const was = built.at.get(o);
-        const p = at.get(o);
-        const text = built.els?.[i];
-        if (!was || !p || !text) return;
-        const box = { left: b.left + p.x - was.x, right: b.right + p.x - was.x, top: b.top + p.y - was.y, bottom: b.bottom + p.y - was.y };
-        const g = built.group.get(o);
-        const hide = !byId.get(o)?.selected && (kept.some((q) => hits(q, box)) || dots.some((d) => d.g !== g && hits(d, box)));
-        if (hide) {
-          if (!this.zoomHidden.has(text)) {
-            text.setAttribute('display', 'none');
-            this.zoomHidden.add(text);
-          }
-          return;
-        }
-        if (this.zoomHidden.delete(text)) text.removeAttribute('display');
-        kept.push(box);
-      });
-      this.drawPlaceLabels([...at.values()], kept);
-      return;
-    }
-    // 縮放中藏起來的字放回來（光點會沿用）
-    for (const t of this.zoomHidden) t.removeAttribute('display');
-    this.zoomHidden.clear();
     const pos = new Map<number, { x: number; y: number; out: boolean; angle: number; r: number }>();
     // 太空：地球另一面的不畫；地球太小時都擠在一起，不畫
     const all = this.earthHidden ? [] : this.inSpace ? this.items.filter((it) => it.distanceKm <= HORIZON_KM) : this.items;
@@ -4581,8 +4505,6 @@ export class Radar {
     // 標籤避讓：選取的優先，其次進行中（營業中）、離正中間近的，和已放的標籤重疊就不畫。
     // 同一群只標代表的名稱加「+N」，點下去再選
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-    const placedBy: number[] = [];
-    const placedKind: Array<'label' | 'badge'> = [];
     // 標籤不超出畫面（鋪滿時是長方形）
     const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
     const labelLines = new Map<number, { text: string; at: LabelAt; anchor: 'start' | 'middle' | 'end' }>();
@@ -4611,8 +4533,6 @@ export class Radar {
         if (placed.some((q) => q.left < box.right && box.left < q.right && q.top < box.bottom && box.top < q.bottom)) continue;
         if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
         placed.push(box);
-        placedBy.push(lead.id);
-        placedKind.push('label');
         labelLines.set(lead.id, { text, at, anchor });
         return;
       }
@@ -4627,8 +4547,6 @@ export class Radar {
       const p = pos.get(lead.id)!;
       const w = textEm(lead.badge) * 10 * bs;
       placed.push({ left: p.x - w / 2, right: p.x + w / 2, top: p.y + 10 * bs, bottom: p.y + 21 * bs });
-      placedBy.push(lead.id);
-      placedKind.push('badge');
     }
     // 其他的（全螢幕拉近時每個都寫）：寫過的先（照原本那一邊、原本的對齊，擠不下就先不寫、不換邊），
     // 再來沒寫過的：進行中、營業中的先，再來快開始、稍後的，休息中的最後；一樣的話離正中間近的先，照上方、右邊、左邊、下方找空位（有還有多久開始的不放下方）。
@@ -4651,7 +4569,7 @@ export class Radar {
     for (const id of [...this.labelMemo.keys()]) if (!pos.has(id)) this.labelMemo.delete(id);
     for (const [id, l] of labelLines) this.labelMemo.set(id, { at: l.at, anchor: l.anchor });
     this.drawPlaceLabels([...pos.values()], placed);
-    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy, kind: placedKind, group: groupOf };
+    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed };
     // 光點沿用上次建的（v1.922 使用者選「停下來沿用原本的圖示」：以前每次重建把幾百個光點全部丟掉重做，放開手指後頓一下）：
     // 樣子（種類、階段、圖示、顏色、大小、選到…）一樣就只改位置、名稱、小字，不一樣才重做；順序有變才重排
     const prevNodes = this.blipNodes;
@@ -4676,7 +4594,7 @@ export class Radar {
         node.dataset.group = ids;
         this.addFlash(node, p.angle, p.r, (p.out ? 5 : 7) * bs * big);
         // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組；店家營業中不擴散（v1.871，幾百家店一起一直播動畫會卡）
-        if (it.phase === 'active' && !it.store) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
+        if (it.phase === 'active' && !it.store && !zoomMove) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
         const lbl = it === lead ? labelLines.get(it.id) : undefined;
         // 還有多久開始：寫在光點正下方，不跟著變淡；名稱寫在下方時不寫，免得疊在一起
         const badge = it === lead && it.badge && lbl?.at !== 'below' ? it.badge : '';
@@ -4707,9 +4625,22 @@ export class Radar {
         this.blipNodes.set(it.id, node);
       }
     }
-    // 縮放中要跟著移的字（名稱、小字）先找好
-    this.blipBuilt.els = placedBy.map((o, i) => this.blipNodes.get(o)?.querySelector<SVGElement>(placedKind[i] === 'label' ? ':scope > .label' : ':scope > .badge') ?? null);
+    if (zoomMove) {
+      // 縮放中不重排（幾百個光點搬來搬去瀏覽器要重算）：新的加在最上面，畫面外的先藏起來，停了再整理
+      for (const node of order) {
+        if (!node.isConnected) this.blipLayer.appendChild(node);
+        else if (node.hasAttribute('display')) node.removeAttribute('display');
+      }
+      // 畫面外的留著（藏起來），回到畫面時沿用
+      for (const [id, node] of prevNodes) {
+        if (this.blipNodes.has(id)) continue;
+        if (!node.hasAttribute('display')) node.setAttribute('display', 'none');
+        this.blipNodes.set(id, node);
+      }
+      return;
+    }
     // 順序有變（或有新的、拿掉的）才重排；一樣就不動，瀏覽器不用重算
+    for (const node of order) if (node.hasAttribute('display')) node.removeAttribute('display');
     const kids = this.blipLayer.children;
     let same = kids.length === order.length;
     for (let i = 0; same && i < order.length; i++) same = kids[i] === order[i];
