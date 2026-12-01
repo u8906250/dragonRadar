@@ -1458,8 +1458,6 @@ path.map-seam-walkers { --p: 15px; }
 .radar .blip .flag { font-size: 18px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .radar .blip.out .flag { font-size: 13px; }
 .radar .blip .badge { fill: var(--label); font-size: 10px; font-weight: 800; paint-order: stroke; stroke: var(--label-halo); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
-/* 縮放中光點只移位置（v1.921）：名稱、還有多久的小字先藏起來，停了重新排（選到的照寫） */
-.radar .zooming .blip:not(.selected) .label, .radar .zooming .blip:not(.selected) .badge { display: none; }
 /* 名稱點了跟點光點一樣（v1.917 全螢幕拉近時每個都寫名稱） */
 .radar .blip .label { fill: var(--label); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--label-halo); stroke-width: 3px; stroke-linejoin: round; cursor: pointer; }
 /* 活動：換顏色，進行中時一樣閃爍 */

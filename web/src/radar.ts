@@ -4277,13 +4277,19 @@ export class Radar {
     /** 建的時候每個光點的位置（id → 位置）：平移多少照現在的位置算 */
     at: Map<number, { x: number; y: number }>;
     placed: Array<{ left: number; right: number; top: number; bottom: number }>;
-    /** placed 每個方框是哪一個光點的（縮放中名稱、小字的方框跟著那個光點移） */
+    /** placed 每個方框是哪一個光點的（縮放中名稱、小字的方框跟著那個光點移）、是名稱還是小字、那個字（建好光點後才填） */
     owner: number[];
+    kind: Array<'label' | 'badge'>;
+    els?: Array<SVGElement | null>;
+    /** 光點是第幾群的（縮放中名稱不避開同一群的光點） */
+    group: Map<number, number>;
   } | null = null;
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
   /** 每個光點建的時候的樣子（一樣就沿用）、名稱和小字（變了才換） */
   private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string }>();
+  /** 縮放中暫時藏起來的名稱、小字（停了重建時放回來） */
+  private zoomHidden = new Set<SVGElement>();
   /** 上一格的比例、最後一次變的時間、停了重建的計時器 */
   private blipLastK = 0;
   private blipZoomAt = 0;
@@ -4383,8 +4389,6 @@ export class Radar {
     this.drawYou();
     this.drawFound();
     if (zoomMove && built) {
-      // 名稱、還有多久的小字縮放中先藏起來（選到的照寫），不然拉遠時擠成一團；停了重建時重新排
-      this.blipLayer.classList.add('zooming');
       const bs = this.blipScale();
       const byId = new Map(this.items.map((it) => [it.id, it]));
       const at = new Map<number, { x: number; y: number }>();
@@ -4400,18 +4404,37 @@ export class Radar {
         node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
         at.set(id, p);
       }
-      // 地名照舊避開光點、名稱：名稱、還有多久的小字的方框跟著那個光點移
-      const moved = built.placed.map((b, i) => {
-        const was = built.at.get(built.owner[i]);
-        const p = at.get(built.owner[i]);
-        const ddx = was && p ? p.x - was.x : 0;
-        const ddy = was && p ? p.y - was.y : 0;
-        return { left: b.left + ddx, right: b.right + ddx, top: b.top + ddy, bottom: b.bottom + ddy };
+      // 名稱、還有多久的小字跟著光點移（v1.923 使用者說放大縮小把標題也留著；v1.921 是縮放中整個藏起來）：照排的順序，
+      // 碰到前面留著的字、別的光點就先藏起來（拉遠時會擠在一起），停了重建時重新排；選到的一定留著。地名照舊避開留著的字
+      const dots = [...at].map(([id, p]) => ({ g: built.group.get(id), left: p.x - 11 * bs, right: p.x + 11 * bs, top: p.y - 11 * bs, bottom: p.y + 11 * bs }));
+      const hits = (a: { left: number; right: number; top: number; bottom: number }, b: { left: number; right: number; top: number; bottom: number }): boolean =>
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const kept: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+      built.placed.forEach((b, i) => {
+        const o = built.owner[i];
+        const was = built.at.get(o);
+        const p = at.get(o);
+        const text = built.els?.[i];
+        if (!was || !p || !text) return;
+        const box = { left: b.left + p.x - was.x, right: b.right + p.x - was.x, top: b.top + p.y - was.y, bottom: b.bottom + p.y - was.y };
+        const g = built.group.get(o);
+        const hide = !byId.get(o)?.selected && (kept.some((q) => hits(q, box)) || dots.some((d) => d.g !== g && hits(d, box)));
+        if (hide) {
+          if (!this.zoomHidden.has(text)) {
+            text.setAttribute('display', 'none');
+            this.zoomHidden.add(text);
+          }
+          return;
+        }
+        if (this.zoomHidden.delete(text)) text.removeAttribute('display');
+        kept.push(box);
       });
-      this.drawPlaceLabels([...at.values()], moved);
+      this.drawPlaceLabels([...at.values()], kept);
       return;
     }
-    this.blipLayer.classList.remove('zooming');
+    // 縮放中藏起來的字放回來（光點會沿用）
+    for (const t of this.zoomHidden) t.removeAttribute('display');
+    this.zoomHidden.clear();
     const pos = new Map<number, { x: number; y: number; out: boolean; angle: number; r: number }>();
     // 太空：地球另一面的不畫；地球太小時都擠在一起，不畫
     const all = this.earthHidden ? [] : this.inSpace ? this.items.filter((it) => it.distanceKm <= HORIZON_KM) : this.items;
@@ -4446,6 +4469,7 @@ export class Radar {
     // 同一群只標代表的名稱加「+N」，點下去再選
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     const placedBy: number[] = [];
+    const placedKind: Array<'label' | 'badge'> = [];
     // 標籤不超出畫面（鋪滿時是長方形）
     const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
     const labelLines = new Map<number, { text: string; at: LabelAt }>();
@@ -4475,6 +4499,7 @@ export class Radar {
         if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
         placed.push(box);
         placedBy.push(lead.id);
+        placedKind.push('label');
         labelLines.set(lead.id, { text, at });
         return;
       }
@@ -4490,6 +4515,7 @@ export class Radar {
       const w = textEm(lead.badge) * 10 * bs;
       placed.push({ left: p.x - w / 2, right: p.x + w / 2, top: p.y + 10 * bs, bottom: p.y + 21 * bs });
       placedBy.push(lead.id);
+      placedKind.push('badge');
     }
     // 其他的（全螢幕拉近時每個都寫）：進行中、營業中的先，再來快開始、稍後的，休息中的最後；一樣的話離正中間近的先。
     // 範圍外畫小的不寫；上方、右邊、左邊、下方（有還有多久開始的不放下方）
@@ -4499,7 +4525,7 @@ export class Radar {
       .sort((a, b) => LABEL_PHASE_ORDER[a.lead.phase] - LABEL_PHASE_ORDER[b.lead.phase] || a.lead.distanceKm - b.lead.distanceKm);
     for (const { g, lead } of rest) tryLabel(g, lead.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
     this.drawPlaceLabels([...pos.values()], placed);
-    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy };
+    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy, kind: placedKind, group: groupOf };
     /** 建一個光點（樣子的部分：點選範圍、選到的亮環、底圈、圓點和小圖示），位置、名稱、小字另外放 */
     const build = (it: RadarItem, out: boolean, glyph: string | null, tint: string | null, big: number, shrink: number, img: string | null): SVGGElement => {
       const node = el('g', {
@@ -4611,6 +4637,8 @@ export class Radar {
         this.blipNodes.set(it.id, node);
       }
     }
+    // 縮放中要跟著移的字（名稱、小字）先找好
+    this.blipBuilt.els = placedBy.map((o, i) => this.blipNodes.get(o)?.querySelector<SVGElement>(placedKind[i] === 'label' ? ':scope > .label' : ':scope > .badge') ?? null);
     // 順序有變（或有新的、拿掉的）才重排；一樣就不動，瀏覽器不用重算
     const kids = this.blipLayer.children;
     let same = kids.length === order.length;
