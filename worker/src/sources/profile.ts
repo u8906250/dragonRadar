@@ -27,8 +27,10 @@ export function parseProfileHtml(html: string, username: string): ThreadsProfile
   const bio =
     desc
       ?.replace(/^\s*[\d.,]+\s*[KMkm萬]?\s*(?:Followers?|位粉絲|粉絲)\s*•\s*(?:[\d.,]+\s*[KMkm萬]?\s*(?:Threads?|則串文|串文)\s*[•.。]?\s*)?/, '')
-      .replace(/\s*See the latest conversations with @[A-Za-z0-9_.]+\.?\s*$/, '')
+      .replace(/\s*See the latest conversations with @[A-Za-z0-9_.]+\.?(?:\.\.|…)?\s*$/, '')
       .replace(/\s*[。.]?\s*查看 @[A-Za-z0-9_.]+ .*?最新對話。?\s*$/, '')
+      // 簡介太長時 Threads 截掉後面：「…。查看 @帳號...」
+      .replace(/\s*[。.]?\s*查看 @[A-Za-z0-9_.]+\s*(?:\.\.\.|…)\s*$/, '')
       .trim() || null;
   // 沒有簡介、名稱又跟帳號一樣：沒有線索
   if (!name && (!bio || /^[\d.,]+\s*[KMkm萬]?\s*(?:Followers?|粉絲)/.test(bio))) return { username, name: null, bio: null };
@@ -61,6 +63,23 @@ export async function fetchProfilePage(username: string, timeoutMs = 8000): Prom
     return profile ? { status: 'ok', profile } : { status: 'error' };
   } catch {
     return { status: 'error' };
+  }
+}
+
+/** 管理者檢查用：帳號頁原本的 og:title、<title>、og:description（名稱讀不到時看格式） */
+export async function fetchProfileMeta(username: string, timeoutMs = 8000): Promise<{ status: number; ogTitle: string | null; title: string | null; ogDescription: string | null } | null> {
+  if (!/^[A-Za-z0-9_.]{1,30}$/.test(username)) return null;
+  try {
+    const res = await fetch(`https://www.threads.com/@${username}`, {
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; CurrentRadar/1.0; +https://current-radar.pages.dev)', 'accept-language': 'zh-TW,zh;q=0.9' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const html = await res.text();
+    const title = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1] ?? null;
+    return { status: res.status, ogTitle: meta(html, 'og:title'), title: title ? decodeEntities(title) : null, ogDescription: meta(html, 'og:description') };
+  } catch {
+    return null;
   }
 }
 

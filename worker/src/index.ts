@@ -1,6 +1,6 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
-import { fetchThreadsProfile } from './sources/profile';
+import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
 import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
@@ -556,10 +556,11 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'POST' && path === '/api/admin/stores/import') {
     return jsonResponse(await importListStores(await readJson<unknown>(req), listImportDeps(env, now)));
   }
-  // 讀 Threads 帳號的公開名稱、簡介（確認伺服器抓得到）
+  // 讀 Threads 帳號的公開名稱、簡介（確認伺服器抓得到）；raw: true 另外回帳號頁原本的標題（名稱讀不到時看格式）
   if (req.method === 'POST' && path === '/api/admin/profile') {
-    const body = await readJson<{ username?: string }>(req);
-    return jsonResponse({ profile: body.username ? await fetchThreadsProfile(body.username) : null });
+    const body = await readJson<{ username?: string; raw?: boolean }>(req);
+    if (!body.username) return jsonResponse({ profile: null });
+    return jsonResponse(body.raw ? { profile: await fetchThreadsProfile(body.username), raw: await fetchProfileMeta(body.username) } : { profile: await fetchThreadsProfile(body.username) });
   }
 
   // 問題回報：?status=open（預設）| resolved

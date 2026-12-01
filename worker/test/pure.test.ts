@@ -1065,6 +1065,9 @@ describe('threads profile hints', () => {
     expect(parseProfileHtml(zh, 'kylekuo1979')).toEqual({ username: 'kylekuo1979', name: null, bio: null });
     const zh2 = '<meta property="og:description" content="5,300 位粉絲 &#x2022; 861 則串文 &#x2022; LuguoCafe in Taiwan. #爐鍋咖啡好喝 #luguocafe.com 。查看 @luguocafe 參與的最新對話。" />';
     expect(parseProfileHtml(zh2, 'luguocafe')?.bio).toBe('LuguoCafe in Taiwan. #爐鍋咖啡好喝 #luguocafe.com');
+    // 簡介太長，Threads 截掉後面（2026-12-01 yoricha_official）
+    const cut = '<meta property="og:description" content="1,234 位粉絲 &#x2022; 56 則串文 &#x2022; 一間有溫度的飲料店\n⏰營業時間：全年無休上午8:00-晚上10:00 。查看 @yoricha_official..." />';
+    expect(parseProfileHtml(cut, 'yoricha_official')?.bio).toBe('一間有溫度的飲料店\n⏰營業時間：全年無休上午8:00-晚上10:00');
   });
   it('picks the shop accounts to look up', () => {
     expect(profileCandidates('準備了50個 由挺台店家@luguocafe "爐鍋咖啡@ 小藝埕" 代為發放', 'kylekuo1979')).toEqual(['luguocafe']);
