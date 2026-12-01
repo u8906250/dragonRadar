@@ -8,6 +8,7 @@ import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, laun
 import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
+import { slotsOn, storeWindow } from './open-days';
 import { getModule, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { wireFind, type FoundPlace } from './find';
@@ -403,7 +404,7 @@ interface StoreExtra {
   /** 貼文沒寫、從店家帳號的簡介讀的是哪幾項（taipai、hours、place），和是哪些帳號（「@slowcafe」） */
   from_profile?: string[];
   profile_from?: string;
-  /** 每週的營業時段 [星期幾 1–7, 開始分鐘, 結束分鐘]（伺服器的 hours.ts 讀的，開到半夜以後超過 1440）；讀不出來是 null */
+  /** 營業時段 [哪一天, 開始分鐘, 結束分鐘]（伺服器的 hours.ts 讀的，開到半夜以後超過 1440；哪一天是每週星期幾 1–7 或每個月的，見 open-days.ts）；讀不出來是 null */
   open?: Array<[number, number, number]> | null;
   /** 營業時間是管理者從別的地方補的（例如 OpenStreetMap，市民之夜的店家）：卡片上寫來源 */
   hours_from?: string | null;
@@ -416,27 +417,8 @@ function storeSlots(ev: { kind: string; extra?: Record<string, unknown> | null }
   const o = storeOf(ev).open;
   return Array.isArray(o) && o.length > 0 ? o : null;
 }
-/** 台灣時間那一天的 0 點（unix）、星期幾（1 = 週一 … 7 = 週日） */
+/** 台灣時間那一天的 0 點（unix） */
 const tpeDayStart = (t: number): number => Math.floor((t + 8 * 3600) / 86400) * 86400 - 8 * 3600;
-const tpeWeekday = (t: number): number => ((new Date((t + 8 * 3600) * 1000).getUTCDay() + 6) % 7) + 1;
-/** 店家現在開著的那一段（接著開的下一段併進來，24 小時營業的連成一段），沒開就是下一段；一週內都沒開是 null */
-function storeWindow(slots: Array<[number, number, number]>, now: number): { start: number; end: number } | null {
-  const wins: Array<{ start: number; end: number }> = [];
-  const today = tpeDayStart(now);
-  for (let off = -1; off <= 8; off++) {
-    const day = today + off * 86400;
-    const wd = tpeWeekday(day + 3600);
-    for (const [d, from, to] of slots) if (d === wd) wins.push({ start: day + from * 60, end: day + to * 60 });
-  }
-  wins.sort((a, b) => a.start - b.start);
-  const merged: Array<{ start: number; end: number }> = [];
-  for (const w of wins) {
-    const last = merged[merged.length - 1];
-    if (last && w.start <= last.end) last.end = Math.max(last.end, w.end);
-    else merged.push({ ...w });
-  }
-  return merged.find((w) => w.end > now) ?? null;
-}
 /** 店家照營業時段換成這一段的開始、結束（雷達、清單照這個算營業中、快開門、休息中）；同一段沿用同一個物件，搜尋、日期的快取才用得到 */
 const storeTimed = new WeakMap<EventOut, EventOut>();
 function storeNow(ev: EventOut, now: number): EventOut {
@@ -3675,7 +3657,7 @@ function itemDays(it: Item): Set<number> {
     days = new Set<number>();
     const slots = storeSlots(it.ev);
     const today = taipeiDay(nowSec());
-    for (let d = today; d < today + 14; d++) if (!slots || slots.some(([wd]) => wd === ((weekdayOf(d) + 6) % 7) + 1)) days.add(d);
+    for (let d = today; d < today + 14; d++) if (!slots || slotsOn(slots, d).length > 0) days.add(d);
     daysOf.set(it.ev, days);
   }
   if (!days) {

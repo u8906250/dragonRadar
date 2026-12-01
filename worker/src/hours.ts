@@ -2,10 +2,20 @@
  * 店家的營業時間（台派雷達）：把「週二至週日 11:00–20:00，週一公休」這種文字讀成每週的時段，
  * 雷達才知道現在有沒有開。判讀出來的、回報的人在表單上改的都用這個讀；讀不懂就只顯示原文（不猜有沒有開）。
  *
- * 時段是 [星期幾, 開始分鐘, 結束分鐘]：星期 1 = 週一 … 7 = 週日，分鐘從那天 0 點算（台灣時間），
- * 開到半夜以後的結束超過 1440（「18:00–02:00」是 [d, 1080, 1560]）
+ * 時段是 [哪一天, 開始分鐘, 結束分鐘]：星期 1 = 週一 … 7 = 週日，分鐘從那天 0 點算（台灣時間），
+ * 開到半夜以後的結束超過 1440（「18:00–02:00」是 [d, 1080, 1560]）。
+ * 每個月的（v1.901 使用者說要看得懂「每個月10號20號30號 12:00～18:00」「每月第一個週六」）：101～131 是每月幾號（100 + 號），
+ * 200 + 第幾個 × 10 + 星期幾是每月第幾個星期幾（第 1～5 個，第 6 個代表最後一個）；開始、結束都是 0 是那一天公休
+ * （「每月最後一個週一公休」蓋掉每週的時段）
  */
 export type OpenSlot = [day: number, from: number, to: number];
+/** 每月幾號、每月第幾個星期幾的代碼 */
+const dateCode = (date: number): number => 100 + date;
+const nthCode = (nth: number, weekday: number): number => 200 + nth * 10 + weekday;
+const LAST_NTH = 6;
+/** 時段的第一格是不是看得懂的哪一天 */
+export const isDayCode = (c: number): boolean =>
+  Number.isInteger(c) && ((c >= 1 && c <= 7) || (c >= 101 && c <= 131) || (c >= 211 && c <= 267 && c % 10 >= 1 && c % 10 <= 7));
 
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 7];
 const DAY_CHAR: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
@@ -43,10 +53,40 @@ const namedDays = (w: string): number[] => (w === '平日' ? [1, 2, 3, 4, 5] : /
 
 const WEEKDAY_SPEC = '週[一二三四五六日天](?:\\s*(?:-|至|到|、|,|，|/|及|和|與)?\\s*週?[一二三四五六日天])*';
 const NAMED_SPEC = '每天|每日|天天|全年無休|平日|假日|週末|例假日';
+// 每個月的（v1.901）：「每個月10號20號30號」「每月10、20、30日」「每月1-5號」；最後一個要寫「號」或「日」（不然「每月10號 12-18點」的 12 會被當成日期）
+const MONTHLY = '每(?:個)?月(?:的)?\\s*';
+const DATE_ITEM = '\\d{1,2}(?:\\s*(?:-|至|到)\\s*\\d{1,2})?';
+const LIST_SEP = '[、,，和及與跟/]';
+const DATES_SPEC = `(?:${DATE_ITEM}\\s*(?:[號日]\\s*(?:${LIST_SEP}\\s*)?|${LIST_SEP}\\s*))*${DATE_ITEM}\\s*[號日]`;
+// 「每月第一個週六」「每月第二、四個週日」「每月第1週的週三」「每月最後一個週一」
+const NTH = '[一二三四五1-5]';
+const NTH_SPEC = `(?:第\\s*${NTH}(?:\\s*${LIST_SEP}\\s*(?:第\\s*)?${NTH})*\\s*(?:個|週)?|最後\\s*一?\\s*個?)\\s*(?:的)?\\s*${WEEKDAY_SPEC}`;
+const NTH_NUM: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5 };
+
+/** 「每個月10號20號30號」「每月第一、三個週六」「每月最後一個週一」：展開成每月的代碼 */
+function monthDaysOf(spec: string): number[] {
+  const rest = spec.replace(/^每(?:個)?月(?:的)?\s*/, '');
+  const out = new Set<number>();
+  const wd = /週/.exec(rest);
+  if (wd) {
+    const weekdays = daysOf(rest.slice(wd.index));
+    const head = rest.slice(0, wd.index);
+    const nths = /^最後/.test(head) ? [LAST_NTH] : [...head.matchAll(/[一二三四五1-5]/g)].map((m) => NTH_NUM[m[0]] ?? Number(m[0]));
+    for (const n of nths) for (const w of weekdays) out.add(nthCode(n, w));
+  } else {
+    for (const m of rest.matchAll(/(\d{1,2})(?:\s*(?:-|至|到)\s*(\d{1,2}))?/g)) {
+      const a = Number(m[1]);
+      const b = m[2] ? Number(m[2]) : a;
+      for (let d = a; d <= b && b - a < 31; d++) if (d >= 1 && d <= 31) out.add(dateCode(d));
+    }
+  }
+  return [...out].sort((x, y) => x - y);
+}
 const AMPM = '(?:上午|早上|中午|下午|晚上|凌晨|午夜|AM|am|PM|pm)?';
 const TIME = `${AMPM}\\s*\\d{1,2}(?:\\s*[:.]\\s*\\d{2}|\\d{2})?\\s*(?:點|時)?\\s*半?`;
 const TOKEN = new RegExp(
   [
+    `(?<month>${MONTHLY}(?:${DATES_SPEC}|${NTH_SPEC}))`,
     `(?<days>${WEEKDAY_SPEC}|${NAMED_SPEC})`,
     `(?<h24>24\\s*(?:小時|hr|HR|h|H))`,
     // 電話號碼（02-2345-6789）不算
@@ -174,17 +214,53 @@ const rangeText = (a: number, b: number): string => `${hhmm(a)}–${b === 1440 ?
  * 「週二至週日 11:00–20:00，週一公休」「每天 24 小時營業」，開到半夜以後寫「18:00–02:00」
  */
 export function formatHours(open: OpenSlot[]): string {
-  const byDay = new Map<number, string | null>();
-  for (let d = 1; d <= 7; d++) {
-    const slots = open.filter((s) => s[0] === d).sort((a, b) => a[1] - b[1]);
-    byDay.set(
-      d,
-      slots.length === 0
-        ? null
-        : [...new Set(slots.map(([, a, b]) => (a === 0 && b === 1440 ? '24 小時營業' : rangeText(a, b))))].join('、'),
-    );
+  const slotsText = (slots: OpenSlot[]): string | null =>
+    slots.length === 0
+      ? null
+      : [...new Set([...slots].sort((a, b) => a[1] - b[1]).map(([, a, b]) => (a === 0 && b === 1440 ? '24 小時營業' : rangeText(a, b))))].join('、');
+  const out: string[] = [];
+  // 有每個月的時段（v1.901）：每週沒開的那幾天不寫「公休」（那幾天每個月的還是可能開）；只有每個月的不寫每週
+  const monthlyOpen = open.some((s) => s[0] > 7 && s[2] > s[1]);
+  if (open.some((s) => s[0] <= 7)) {
+    const byDay = new Map<number, string | null>();
+    for (let d = 1; d <= 7; d++) {
+      const v = slotsText(open.filter((s) => s[0] === d));
+      if (v !== null || !monthlyOpen) byDay.set(d, v);
+    }
+    out.push(groupDays(byDay));
   }
-  return groupDays(byDay);
+  // 每個月的：時段一樣的幾天放一起，公休的寫在最後
+  const byValue = new Map<string | null, number[]>();
+  for (const c of [...new Set(open.filter((s) => s[0] > 7).map((s) => s[0]))].sort((a, b) => a - b)) {
+    const v = slotsText(open.filter((s) => s[0] === c && s[2] > s[1]));
+    byValue.set(v, [...(byValue.get(v) ?? []), c]);
+  }
+  for (const [v, codes] of byValue) if (v) out.push(`${monthDaysText(codes)} ${v}`);
+  const closedCodes = byValue.get(null);
+  if (closedCodes) out.push(`${monthDaysText(closedCodes)}公休`);
+  return out.join('，');
+}
+
+const NTH_NAME = ['', '一', '二', '三', '四', '五'];
+/** 每個月的那幾天寫成「每月 10、20、30 號」「每月 1–5 號」「每月第一、三個週六」「每月最後一個週一」，好幾種用「、」連起來 */
+function monthDaysText(codes: number[]): string {
+  const parts: string[] = [];
+  const runs: number[][] = [];
+  for (const d of codes.filter((c) => c < 200).map((c) => c - 100)) {
+    const r = runs.at(-1);
+    if (r && r.at(-1) === d - 1) r.push(d);
+    else runs.push([d]);
+  }
+  if (runs.length > 0) parts.push(`每月 ${runs.map((r) => (r.length >= 3 ? `${r[0]}–${r.at(-1)}` : r.join('、'))).join('、')} 號`);
+  // 同一個星期幾的放一起：「每月第一、三個週六」；最後一個另外寫
+  const byWeekday = new Map<number, number[]>();
+  for (const c of codes.filter((c) => c > 200)) byWeekday.set(c % 10, [...(byWeekday.get(c % 10) ?? []), Math.floor((c - 200) / 10)]);
+  for (const [w, nths] of byWeekday) {
+    const regular = nths.filter((n) => n !== LAST_NTH);
+    if (regular.length > 0) parts.push(`每月第${regular.map((n) => NTH_NAME[n]).join('、')}個週${DAY_NAME[w]}`);
+    if (nths.includes(LAST_NTH)) parts.push(`每月最後一個週${DAY_NAME[w]}`);
+  }
+  return parts.join('、');
 }
 
 /**
@@ -200,12 +276,23 @@ export function parseHours(raw: string | null | undefined): OpenSlot[] | null {
     const g = m.groups ?? {};
     const at = m.index ?? 0;
     const end = at + m[0].length;
-    if (g.days) toks.push({ at, end, kind: 'days', days: g.days.startsWith('週') ? daysOf(g.days) : namedDays(g.days) });
+    if (g.month) {
+      const days = monthDaysOf(g.month);
+      if (days.length > 0) toks.push({ at, end, kind: 'days', days });
+    } else if (g.days) toks.push({ at, end, kind: 'days', days: g.days.startsWith('週') ? daysOf(g.days) : namedDays(g.days) });
     else if (g.h24) toks.push({ at, end, kind: 'range', range: [0, 1440] });
     else if (g.range) {
       const r = rangeOf(g.range);
       if (r) toks.push({ at, end, kind: 'range', range: r });
     } else if (g.closed) toks.push({ at, end, kind: 'closed', word: g.closed });
+  }
+  // 用「、」「和」連在一起的幾種天合成一個（「每月 1 號、每月第一個週六」「平日、週六」）
+  for (let i = toks.length - 1; i > 0; i--) {
+    const a = toks[i - 1];
+    const b = toks[i];
+    if (a.kind === 'days' && b.kind === 'days' && /^\s*[、,，和及與跟/]\s*$/.test(text.slice(a.end, b.at))) {
+      toks.splice(i - 1, 2, { at: a.at, end: b.end, kind: 'days', days: [...new Set([...a.days, ...b.days])].sort((x, y) => x - y) });
+    }
   }
   const own = new Map<number, Array<[number, number]>>();
   const generic: Array<[number, number]> = [];
@@ -235,7 +322,7 @@ export function parseHours(raw: string | null | undefined): OpenSlot[] | null {
       if (days && prev?.kind === 'days' && /^[\s:]*$/.test(between(prev, t))) {
         for (const d of days) closed.add(d);
         days = null;
-      } else if (/日$/.test(t.word) || /^\s*:?\s*(?:為|是)?\s*每?週/.test(text.slice(t.end))) closedNext = true;
+      } else if (/日$/.test(t.word) || /^\s*:?\s*(?:為|是)?\s*每?(?:週|(?:個)?月)/.test(text.slice(t.end))) closedNext = true;
       // 「午休 14:00-17:00」寫在前面的優先，其次「12:00-13:00 休息」寫在後面的
       else if (breakWord && next?.kind === 'range' && /^[\s:]*$/.test(between(t, next))) breakNext = true;
       else if (breakWord && prev?.kind === 'range' && last && /^[\s,，、]*$/.test(between(prev, t))) {
@@ -259,14 +346,24 @@ export function parseHours(raw: string | null | undefined): OpenSlot[] | null {
     else generic.push(t.range);
     last = { days, range: t.range };
   }
+  // 每個月的（v1.901）：寫了「每月」卻讀不出哪幾天（「每月不定期」「每月最後一天」）不猜，不然會當成每天都開
+  const monthly = [...new Set(toks.flatMap((t) => (t.kind === 'days' ? t.days.filter((d) => d > 7) : [])))].filter((d) => !closed.has(d));
+  if (/每(?:個)?月/.test(text) && !toks.some((t) => t.kind === 'days' && t.days.some((d) => d > 7))) return null;
+  // 只寫了每個月哪幾天、沒寫星期幾，每個月的那幾天也沒有自己的時段：沒指定哪幾天的時段是那幾天的
+  // （「12:00-18:00 每月10、20、30號」），不是每天；「11:00-20:00，每月第一個週六 10:00-12:00」的 11:00-20:00 還是每天
+  const weeklyOpen = toks.some((t) => t.kind === 'days' && t.days.some((d) => d <= 7 && !closed.has(d)));
+  const onlyMonthly = monthly.length > 0 && !weeklyOpen && monthly.every((d) => !own.has(d));
   const out: OpenSlot[] = [];
-  for (const d of ALL_DAYS) {
+  for (const d of [...(onlyMonthly ? [] : ALL_DAYS), ...monthly]) {
     if (closed.has(d)) continue;
-    let ranges = own.get(d) ?? generic;
+    let ranges = own.get(d) ?? (d <= 7 || onlyMonthly ? generic : []);
     for (const b of breaks) if (!b.days || b.days.includes(d)) ranges = subtract(ranges, b.range);
     for (const [from, to] of ranges) out.push([d, from, to]);
   }
-  return out.length > 0 ? out : null;
+  if (out.length === 0) return null;
+  // 每個月公休的那幾天（「每月最後一個週一公休」）：記成 [代碼, 0, 0]，雷達那天不算開
+  for (const d of [...closed].filter((c) => c > 7).sort((a, b) => a - b)) out.push([d, 0, 0]);
+  return out;
 }
 
 /** 存起來的時段（events.extra.open）讀回來：壞掉的那一筆不要 */
@@ -274,7 +371,12 @@ export function cleanSlots(v: unknown): OpenSlot[] | null {
   if (!Array.isArray(v)) return null;
   const out = v.filter(
     (s): s is OpenSlot =>
-      Array.isArray(s) && s.length === 3 && Number.isInteger(s[0]) && s[0] >= 1 && s[0] <= 7 && Number.isInteger(s[1]) && Number.isInteger(s[2]) && s[1] >= 0 && s[1] < 1440 && s[2] > s[1] && s[2] - s[1] <= 1440,
+      Array.isArray(s) &&
+      s.length === 3 &&
+      isDayCode(s[0]) &&
+      Number.isInteger(s[1]) &&
+      Number.isInteger(s[2]) &&
+      ((s[0] > 7 && s[1] === 0 && s[2] === 0) || (s[1] >= 0 && s[1] < 1440 && s[2] > s[1] && s[2] - s[1] <= 1440)),
   );
   return out.length > 0 ? out.slice(0, 40) : null;
 }

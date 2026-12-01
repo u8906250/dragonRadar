@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSlots, formatHours, joinDayLines, parseHours } from '../src/hours';
+import { cleanSlots, formatHours, joinDayLines, parseHours, type OpenSlot } from '../src/hours';
 
 /** 每天的時段寫成「1:11:00-20:00」好比對 */
 const fmt = (s: ReturnType<typeof parseHours>): string[] =>
@@ -152,3 +152,52 @@ describe('Google 地圖中文版開到半夜寫「午夜12:00」（2026-11-30）
     expect(parseHours('週五 晚上10點到凌晨12點')).toEqual([[5, 1320, 1440]]);
   });
 });
+
+describe('每個月幾號、第幾個星期幾（v1.901）', () => {
+  it('每個月10號20號30號（使用者貼的）', () => {
+    const want = [[110, 720, 1080], [120, 720, 1080], [130, 720, 1080]];
+    expect(parseHours('每個月10號20號30號\n12:00～18:00')).toEqual(want);
+    expect(parseHours('每月10、20、30日 12:00-18:00')).toEqual(want);
+    // 時段寫在前面也一樣，不是每天
+    expect(parseHours('12:00-18:00 每月10、20、30號')).toEqual(want);
+    expect(formatHours(want as OpenSlot[])).toBe('每月 10、20、30 號 12:00–18:00');
+    expect(parseHours('每月1-5號 10:00-17:00')?.map((s) => s[0])).toEqual([101, 102, 103, 104, 105]);
+    expect(formatHours(parseHours('每月1-5號 10:00-17:00')!)).toBe('每月 1–5 號 10:00–17:00');
+    // 「12-18點」不是日期
+    expect(parseHours('每月10號 12-18點')).toEqual([[110, 720, 1080]]);
+  });
+  it('每月第幾個星期幾、最後一個', () => {
+    expect(parseHours('每月第一個週六 10:00-18:00')).toEqual([[216, 600, 1080]]);
+    expect(parseHours('每月第二、四個週日 13:00-17:00')).toEqual([[227, 780, 1020], [247, 780, 1020]]);
+    expect(parseHours('每月第1週的週三 下午2點-5點')).toEqual([[213, 840, 1020]]);
+    expect(formatHours(parseHours('每月第二、四個週日 13:00-17:00')!)).toBe('每月第二、四個週日 13:00–17:00');
+  });
+  it('每月公休的那幾天蓋掉每週的', () => {
+    const o = parseHours('每天 11:00-20:00，每月最後一個週一公休')!;
+    expect(o.at(-1)).toEqual([261, 0, 0]);
+    expect(o).toHaveLength(8);
+    expect(formatHours(o)).toBe('每天 11:00–20:00，每月最後一個週一公休');
+    expect(parseHours('11:00-20:00 公休日：每月第一個週一')?.at(-1)).toEqual([211, 0, 0]);
+    expect(formatHours(parseHours('週二至週日 11:00–20:00，週一公休，每月最後一個週二店休')!)).toBe('週二至週日 11:00–20:00，週一公休，每月最後一個週二公休');
+  });
+  it('每週、每個月一起寫', () => {
+    expect(parseHours('週六 10:00-18:00，每月 1 號 12:00-18:00')).toEqual([[6, 600, 1080], [101, 720, 1080]]);
+    expect(formatHours(parseHours('週六 10:00-18:00，每月 1 號 12:00-18:00')!)).toBe('週六 10:00–18:00，每月 1 號 12:00–18:00');
+    // 沒寫哪幾天的時段還是每天
+    expect(parseHours('11:00-20:00，每月第一個週六 10:00-12:00')).toHaveLength(8);
+    expect(parseHours('每月 1 號、每月第一個週六 12:00-18:00')).toEqual([[101, 720, 1080], [216, 720, 1080]]);
+  });
+  it('寫了每月卻讀不出哪幾天的不猜', () => {
+    expect(parseHours('每月不定期營業 12:00-18:00')).toBeNull();
+    expect(parseHours('每月最後一天 12:00-18:00')).toBeNull();
+  });
+  it('整理好的說明再讀一次一樣', () => {
+    for (const s of ['每月 10、20、30 號 12:00–18:00', '每月第一、三個週六 10:00–18:00', '每天 11:00–20:00，每月最後一個週一公休', '週六 10:00–18:00，每月 1 號、每月第一個週日 12:00–18:00']) {
+      expect(formatHours(parseHours(s)!)).toBe(s);
+    }
+  });
+  it('存起來的每個月時段', () => {
+    expect(cleanSlots([[110, 720, 1080], [261, 0, 0], [1, 0, 0], [132, 0, 60], [271, 0, 60], [216, 600, 1080]])).toEqual([[110, 720, 1080], [261, 0, 0], [216, 600, 1080]]);
+  });
+});
+

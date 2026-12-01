@@ -429,7 +429,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 22：台派雷達看不出是台派的，AI 抓可能是台派的說法給管理者判斷；店家自己帳號的表態貼文（回家投票、放小卡）也算介紹這家店（2026-11-22）
 // 26：寫了縣市卻查到別縣市同名的路（「台北市 仁愛路大道」對到桃園大溪）不收、括號裡的地標也拿來查：還沒確認的回報再貼一次重新定位（2026-11-24）
 // 41：台派雷達、書店雷達、美食品味收 Threads 個人頁，判讀說明多一條「【Threads 個人頁】」；美食品味的個人頁判斷是不是吃的店家（2026-11-30）
-export const PLAN_VERSION = 41;
+// 42：店家的營業時間看得懂每個月幾號、每月第幾個星期幾（「每個月10號20號30號」以前讀成每天）：還沒確認的回報再貼一次重新讀（2026-12-01）
+export const PLAN_VERSION = 42;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
