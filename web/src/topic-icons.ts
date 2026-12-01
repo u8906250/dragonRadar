@@ -115,6 +115,20 @@ export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
   { key: 'bell', label: '鈴鐺' },
   { key: 'tag', label: '標籤' },
   { key: 'bike', label: '腳踏車' },
+  // 2026-12-01 使用者說再新增幾個圖示，例如麵包
+  { key: 'bread', label: '麵包' },
+  { key: 'dessert', label: '蛋糕' },
+  { key: 'icecream', label: '冰淇淋' },
+  { key: 'plant', label: '盆栽' },
+  { key: 'shirt', label: '衣服' },
+  { key: 'sofa', label: '沙發' },
+  { key: 'briefcase', label: '公事包' },
+  { key: 'cap', label: '學士帽' },
+  { key: 'stage', label: '舞台' },
+  { key: 'crystal', label: '水晶球' },
+  { key: 'people', label: '兩個人' },
+  { key: 'music', label: '音符' },
+  { key: 'social', label: '愛心' },
 ];
 const customs = new Map<string, CustomType>();
 /** 新增的類型（照新增的順序） */
@@ -354,6 +368,27 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-7 -1 V-6 a1 1 0 0 1 1 -1 H-1 L7 1 L1 7 Z" fill="${c}"/><circle cx="-4" cy="-4" r="1.3" fill="#00000066"/>`;
     case 'bike':
       return `<circle cx="-4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><circle cx="4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><path d="M-4.6 3 L-1.6 -2.6 H3.2 L4.6 3 M-1.6 -2.6 L0.4 3 L3.2 -2.6 M-2.8 -4.6 H-0.4 M2.6 -2.6 L2 -5 H4.2" ${s} stroke-width="1.4"/>`;
+    // 2026-12-01 新增的（蛋糕、音符、愛心用上面內建的）
+    case 'bread': // 一條麵包，上面三道割紋
+      return `<path d="M-7.5 3.4 C-7.5 -3.4 -3.6 -6 0 -6 C3.6 -6 7.5 -3.4 7.5 3.4 Q7.5 5.6 5.4 5.6 H-5.4 Q-7.5 5.6 -7.5 3.4 Z" fill="${c}"/><path d="M-4.6 0.4 L-2.6 -3 M-1 1 L1 -2.6 M2.6 1.4 L4.4 -1.6" stroke="#00000055" stroke-width="1.3" stroke-linecap="round"/>`;
+    case 'icecream': // 甜筒：一球冰淇淋（下緣滴下來的波浪）、餅乾筒
+      return `<path d="M-4.6 -1.6 A4.6 4.6 0 0 1 4.6 -1.6 Q3.5 -0.2 2.3 -1.2 Q1.2 0 0 -1.2 Q-1.2 0 -2.3 -1.2 Q-3.5 -0.2 -4.6 -1.6 Z" fill="${c}"/><path d="M-3.8 0.6 L0 7.6 L3.8 0.6 Z" fill="${c}"/><path d="M-2.6 2 L2.9 1.5 M-1.6 4 L2 3.6" stroke="#00000055" stroke-width="1"/>`;
+    case 'plant': // 盆栽：兩片葉子、花盆
+      return `<path d="M-0.4 0 C-5.6 0 -7 -3.6 -6.6 -5.6 C-2.8 -5.8 -0.6 -3.6 -0.4 0 Z" fill="${c}"/><path d="M0.4 0 C0.4 -4.6 3 -7.4 6.8 -7.2 C7 -3.2 4.6 0 0.4 0 Z" fill="${c}"/><path d="M-5.4 1.2 H5.4 V3 H-5.4 Z M-4.4 3.6 H4.4 L3.4 7.4 H-3.4 Z" fill="${c}"/>`;
+    case 'shirt': // T 恤
+      return `<path d="M-2.6 -6.6 C-1.8 -4.9 1.8 -4.9 2.6 -6.6 L7.4 -3.8 L5.6 -0.2 L4 -1 V6.8 H-4 V-1 L-5.6 -0.2 L-7.4 -3.8 Z" fill="${c}"/>`;
+    case 'sofa': // 沙發：椅背、坐墊、兩邊扶手
+      return `<rect x="-5.2" y="-5.6" width="10.4" height="5" rx="1.4" fill="${c}"/><rect x="-4.6" y="0.2" width="9.2" height="3.8" rx="0.8" fill="${c}"/><rect x="-8" y="-2.2" width="2.6" height="7.2" rx="1.2" fill="${c}"/><rect x="5.4" y="-2.2" width="2.6" height="7.2" rx="1.2" fill="${c}"/><path d="M-6.7 5 V7.2 M6.7 5 V7.2" ${s} stroke-width="1.4"/>`;
+    case 'briefcase': // 公事包
+      return `<path d="M-2.6 -3.4 V-5.4 a1 1 0 0 1 1 -1 H1.6 a1 1 0 0 1 1 1 V-3.4" ${s} stroke-width="1.5"/><rect x="-7.2" y="-3.4" width="14.4" height="10" rx="1.6" fill="${c}"/><path d="M-7.2 0.8 H7.2" stroke="#00000055" stroke-width="1.1"/><rect x="-1.3" y="-0.3" width="2.6" height="2.2" rx="0.5" fill="#00000066"/>`;
+    case 'cap': // 學士帽
+      return `<path d="M0 -6.4 L8 -2.6 L0 1.2 L-8 -2.6 Z" fill="${c}"/><path d="M-4.6 0 L0 2.1 L4.6 0 V3.8 C4.6 5.8 -4.6 5.8 -4.6 3.8 Z" fill="${c}"/><path d="M6.2 -1.8 V3.4" ${s} stroke-width="1.1"/><rect x="5.3" y="3.2" width="1.8" height="2.6" rx="0.6" fill="${c}"/>`;
+    case 'stage': // 舞台：上面的布簾、兩邊拉開的布幕、地板
+      return `<rect x="-7.5" y="-7" width="15" height="2.6" rx="0.6" fill="${c}"/><path d="M-7.5 -3.8 H-2.6 C-2.6 0 -4.2 2.6 -4.2 5 H-7.5 Z M7.5 -3.8 H2.6 C2.6 0 4.2 2.6 4.2 5 H7.5 Z" fill="${c}"/><rect x="-7.5" y="5.6" width="15" height="1.8" rx="0.5" fill="${c}"/><path d="M0 -2.6 L0.7 -0.9 L2.4 -0.7 L1.1 0.5 L1.5 2.2 L0 1.3 L-1.5 2.2 L-1.1 0.5 L-2.4 -0.7 L-0.7 -0.9 Z" fill="${c}"/>`;
+    case 'crystal': // 水晶球（占卜）：球、底座、裡面一顆閃光
+      return `<circle cx="0" cy="-1.6" r="5.5" fill="${c}"/><path d="M-5 7.4 L-3.6 4.8 H3.6 L5 7.4 Z" fill="${c}"/><path d="M-1.8 -5.6 L-1.2 -4 L0.4 -3.4 L-1.2 -2.8 L-1.8 -1.2 L-2.4 -2.8 L-4 -3.4 L-2.4 -4 Z" fill="#00000055"/>`;
+    case 'people': // 兩個人
+      return `<circle cx="-3.8" cy="-3.6" r="2.5" fill="${c}"/><circle cx="3.8" cy="-3.6" r="2.5" fill="${c}"/><path d="M-7.3 6.4 V4 C-7.3 1.6 -5.8 0 -3.8 0 C-1.8 0 -0.4 1.6 -0.4 4 V6.4 Z M0.4 6.4 V4 C0.4 1.6 1.8 0 3.8 0 C5.8 0 7.3 1.6 7.3 4 V6.4 Z" fill="${c}"/>`;
     default: {
       // 新增的類型：畫選的圖示
       const t = customs.get(key);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { bookTypes, BOOKS_SPEC } from '../src/books';
-import { addCustomType, CUSTOM_PALETTE, customTypes, deleteCustomType, loadCustomTypes, renameCustomType, setCustomTypes, type CustomType } from '../src/customTypes';
+import { addCustomType, CUSTOM_PALETTE, customTypes, deleteCustomType, loadCustomTypes, updateCustomType, setCustomTypes, type CustomType } from '../src/customTypes';
 import { ACTIVITY_SPEC } from '../src/extract';
 import { feedbackTopics } from '../src/feedback';
 import { storeTypeName, storeTypesOf } from '../src/stores';
@@ -108,7 +108,7 @@ describe('新增的類型改名（2026-12-01）', () => {
   };
   it('renames a store type: same key, icon and color, stores keep the type', async () => {
     const { env, stored, writes } = withBatch();
-    const t = await renameCustomType(env, 'u_s0b8r', { label: '工作 空間' }, ['餐廳小吃', '其他'], 2000);
+    const t = await updateCustomType(env, 'u_s0b8r', { label: '工作 空間' }, ['餐廳小吃', '其他'], 2000);
     expect(t).toEqual({ ...base[0], label: '工作空間' });
     expect(stored().map((x) => x.label)).toEqual(['工作空間', '健行', '占星占卜']);
     expect(writes.some((x) => /UPDATE events/.test(x.q))).toBe(false);
@@ -122,13 +122,24 @@ describe('新增的類型改名（2026-12-01）', () => {
       const st = prepare(q) as { bind: (...b: unknown[]) => unknown };
       return { ...st, bind: (...b: unknown[]) => (prepared.push({ q, b }), st.bind(...b)) };
     };
-    await renameCustomType(env, 'u_hik01', { label: '登山' }, [], 2000);
+    await updateCustomType(env, 'u_hik01', { label: '登山' }, [], 2000);
     expect(prepared.find((x) => /UPDATE events/.test(x.q))?.b).toEqual(['登山', 2000, '健行']);
     expect(prepared.find((x) => /UPDATE manual_fixes/.test(x.q))?.b).toEqual(['登山', '健行']);
   });
+  it('changes the icon (keeps the name, key and color)', async () => {
+    const { env, stored } = withBatch();
+    const t = await updateCustomType(env, 'u_s0b8r', { icon: 'people' }, [], 2000);
+    expect(t).toEqual({ ...base[0], icon: 'people' });
+    expect(stored()[0].icon).toBe('people');
+    const bad = (body: unknown) => updateCustomType(env, 'u_s0b8r', body, [], 2000).then(() => 'ok', (e: Error) => e.message);
+    expect(await bad({ icon: 'rocket' })).toMatch(/圖示/);
+    expect(await bad({})).toMatch(/名稱或圖示/);
+    expect(await bad({ label: '共融空間', icon: 'bread' })).toBe('ok');
+    expect(stored()[0]).toMatchObject({ label: '共融空間', icon: 'bread' });
+  });
   it('checks the name like adding one', async () => {
     const { env } = withBatch();
-    const bad = (key: string, label: string, builtin: string[] = []) => renameCustomType(env, key, { label }, builtin, 2000).then(() => 'ok', (e: Error) => e.message);
+    const bad = (key: string, label: string, builtin: string[] = []) => updateCustomType(env, key, { label }, builtin, 2000).then(() => 'ok', (e: Error) => e.message);
     expect(await bad('u_s0b8r', '占星占卜')).toMatch(/已經有/);
     expect(await bad('u_s0b8r', '咖啡甜點', ['咖啡甜點'])).toMatch(/已經有/);
     expect(await bad('u_s0b8r', '')).toMatch(/1～6/);

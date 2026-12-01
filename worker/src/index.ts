@@ -38,7 +38,7 @@ import { FOOD_SHOP_TYPES } from './food';
 import { addFoodShop } from './shops';
 import { HOURS_TEXT_MAX } from './hours';
 import { storeTypeName } from './stores';
-import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, renameCustomType, type TypeScope } from './customTypes';
+import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, updateCustomType, type TypeScope } from './customTypes';
 import { CALLBACK_PATH, DELETE_PATH, DELETION_STATUS_PATH, UNINSTALL_PATH, deletionStatus, handleCallback, handleDelete, handleUninstall, startAuth } from './oauth';
 import { etagMatches, jsonResponse, nowSec, parseIsoToUnix } from './util';
 
@@ -772,13 +772,13 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     });
     return jsonResponse({ type });
   }
-  // 改新增的類型的名稱（2026-12-01）：POST { label }；刪掉新增的類型：店家改回「其他」
+  // 改新增的類型的名稱、圖示（2026-12-01）：POST { label?, icon? }；刪掉新增的類型：店家改回「其他」
   const typeMatch = /^\/api\/admin\/types\/(u_[0-9a-z]+)$/.exec(path);
   if (req.method === 'POST' && typeMatch) {
-    const body = await readJson<{ label?: unknown }>(req);
+    const body = await readJson<{ label?: unknown; icon?: unknown }>(req);
     const scope = (await loadCustomTypes(env, true)).find((t) => t.key === typeMatch[1])?.scope;
     if (!scope) throw new HttpError(404, '沒有這個類型');
-    const type = await renameCustomType(env, typeMatch[1], body, builtinTypes(scope), now).catch((e: Error) => {
+    const type = await updateCustomType(env, typeMatch[1], body, builtinTypes(scope), now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     });
     return jsonResponse({ type });

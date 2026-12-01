@@ -21,7 +21,11 @@ export interface CustomType {
 }
 
 /** 可以選的圖示（網頁 topic-icons.ts 的 glyphSvg 畫） */
-export const CUSTOM_ICONS = ['star', 'paw', 'leaf', 'flower', 'sun', 'moon', 'camera', 'house', 'ball', 'bell', 'tag', 'bike'] as const;
+export const CUSTOM_ICONS = [
+  'star', 'paw', 'leaf', 'flower', 'sun', 'moon', 'camera', 'house', 'ball', 'bell', 'tag', 'bike',
+  // 2026-12-01 使用者說再新增幾個圖示，例如麵包（蛋糕 dessert、音符 music、愛心 social 用內建的圖）
+  'bread', 'dessert', 'icecream', 'plant', 'shirt', 'sofa', 'briefcase', 'cap', 'stage', 'crystal', 'people', 'music', 'social',
+] as const;
 /** 新類型的顏色：跟內建類型的顏色分得開，上面畫白色小圖示所以不能太淡；同一個雷達照順序用還沒用過的 */
 export const CUSTOM_PALETTE = ['#4f46e5', '#0f766e', '#c2410c', '#be185d', '#65a30d', '#0369a1', '#a16207', '#7e22ce', '#047857', '#9f1239', '#4d7c0f', '#1e40af'];
 /** 名稱最多幾個字（活動的主題最多 6 個字，extract.ts cleanTopic） */
@@ -114,32 +118,41 @@ export async function addCustomType(env: Env, body: unknown, builtin: readonly s
 }
 
 /**
- * 改新增的類型的名稱（2026-12-01 使用者說「工作室」改「工作空間」）：{ label }，規則跟新增一樣。代碼、圖示、顏色不變，
- * 店家照舊是這個類型（存的是代碼）；活動的主題存的是名稱，這個主題的活動、手動改過的主題一起改成新名稱
+ * 改新增的類型的名稱（2026-12-01 使用者說「工作室」改「工作空間」）或圖示（同一天新增了麵包這些圖示，舊的類型也能換）：
+ * { label?, icon? }，規則跟新增一樣。代碼、顏色不變，店家照舊是這個類型（存的是代碼）；
+ * 活動的主題存的是名稱，改名時這個主題的活動、手動改過的主題一起改成新名稱
  */
-export async function renameCustomType(env: Env, key: string, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
+export async function updateCustomType(env: Env, key: string, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
   const list = await loadCustomTypes(env, true);
   const t = list.find((x) => x.key === key);
   if (!t) throw new TypeError('沒有這個類型');
-  const raw = (body ?? {}) as { label?: unknown };
-  const label = typeof raw.label === 'string' ? raw.label.replace(/\s+/g, '').trim() : '';
-  if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);
-  if (label === t.label) return t;
-  if (t.scope === 'activity' && /活動$/.test(label)) throw new TypeError('活動類型的名稱不要用「活動」結尾');
-  if (builtin.includes(label) || list.some((x) => x.scope === t.scope && x.key !== key && x.label === label)) throw new TypeError(`已經有「${label}」這個類型了`);
-  if (t.scope === 'activity') {
+  const raw = (body ?? {}) as { label?: unknown; icon?: unknown };
+  if (raw.label === undefined && raw.icon === undefined) throw new TypeError('要給新的名稱或圖示');
+  let label = t.label;
+  if (raw.label !== undefined) {
+    label = typeof raw.label === 'string' ? raw.label.replace(/\s+/g, '').trim() : '';
+    if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);
+    if (label !== t.label) {
+      if (t.scope === 'activity' && /活動$/.test(label)) throw new TypeError('活動類型的名稱不要用「活動」結尾');
+      if (builtin.includes(label) || list.some((x) => x.scope === t.scope && x.key !== key && x.label === label)) throw new TypeError(`已經有「${label}」這個類型了`);
+    }
+  }
+  if (raw.icon !== undefined && !(CUSTOM_ICONS as readonly string[]).includes(raw.icon as string)) throw new TypeError('請選一個圖示');
+  const icon = raw.icon === undefined ? t.icon : (raw.icon as string);
+  if (label === t.label && icon === t.icon) return t;
+  if (t.scope === 'activity' && label !== t.label) {
     await env.DB.batch([
       env.DB.prepare("UPDATE events SET extra = json_set(extra, '$.topic', ?), updated_at = ? WHERE json_valid(extra) AND json_extract(extra, '$.topic') = ?").bind(label, now, t.label),
       env.DB.prepare("UPDATE manual_fixes SET topic = ? WHERE kind = 'topic' AND topic = ?").bind(label, t.label),
     ]);
   }
-  const renamed = { ...t, label };
+  const updated = { ...t, label, icon };
   await save(
     env,
-    list.map((x) => (x.key === key ? renamed : x)),
+    list.map((x) => (x.key === key ? updated : x)),
     now,
   );
-  return renamed;
+  return updated;
 }
 
 /**

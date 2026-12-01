@@ -54,6 +54,7 @@
     .icon-pick input { position: absolute; opacity: 0; pointer-events: none; }
     .icon-pick .type-chip { width: 28px; height: 28px; margin: 0; }
     .icon-pick label:has(input:checked) { outline: 2px solid #03615a; outline-offset: 1px; }
+    .icon-pick[hidden] { display: none; }
     .tags-done summary { cursor: pointer; font-size: 14px; color: #5d5850; }
     .tags-done .list { margin-top: 8px; }
     #reject-clear { margin-bottom: 10px; }
@@ -110,7 +111,7 @@
       <p id="tp-msg" class="msg err" aria-live="polite"></p>
 
       <h2 id="types">新增的類型</h2>
-      <p class="meta">在「類型錯誤」的回報按「＋新增類型」加的活動類型、店家類型（雷達的類型按鈕、圖示照這些，之後 AI 判讀也會用）。圖示是新增時選的，顏色自動配。按「改名」可以改名稱：店家照舊是這個類型，活動的主題一起改成新名稱。</p>
+      <p class="meta">在「類型錯誤」的回報按「＋新增類型」加的活動類型、店家類型（雷達的類型按鈕、圖示照這些，之後 AI 判讀也會用）。圖示是新增時選的，顏色自動配。按「改名」可以改名稱：店家照舊是這個類型，活動的主題一起改成新名稱；按「改圖示」再選一個圖示。</p>
       <ul id="type-list" class="list" aria-live="polite"></ul>
       <p id="type-msg" class="msg err" aria-live="polite"></p>
 
@@ -371,10 +372,16 @@
       renderTypes();
     }
     const typeChip = (key, icon) => `<svg class="type-chip" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="${key ? typeColor(key) || '#66788a' : '#66788a'}"/>${glyphSvg(key || icon, '#ffffff')}</svg>`;
-    /** 新增的類型：管理者自己加的，不放刪除按鈕（2026-12-01 使用者說的），可以改名 */
+    /** 新增的類型：管理者自己加的，不放刪除按鈕（2026-12-01 使用者說的），可以改名、改圖示 */
     function renderTypes() {
       $('#type-list').innerHTML = customTypes.length
-        ? customTypes.map((t) => `<li>${typeChip(t.key)}<b>${esc(t.label)}</b><span class="muted">・${SCOPE_NAME[t.scope] || t.scope}</span> <button type="button" class="btn" data-rename-type="${t.key}">改名</button></li>`).join('')
+        ? customTypes
+            .map(
+              (t) =>
+                `<li>${typeChip(t.key)}<b>${esc(t.label)}</b><span class="muted">・${SCOPE_NAME[t.scope] || t.scope}</span> <button type="button" class="btn" data-rename-type="${t.key}">改名</button> <button type="button" class="btn" data-icon-type="${t.key}" aria-expanded="false">改圖示</button>
+                <div class="icon-pick" role="radiogroup" aria-label="「${esc(t.label)}」的圖示" data-icons-of="${t.key}" hidden>${CUSTOM_ICONS.map((ic) => `<label title="${ic.label}"><input type="radio" name="type-icon-${t.key}" value="${ic.key}"${ic.key === t.icon ? ' checked' : ''} />${typeChip(null, ic.key)}</label>`).join('')}</div></li>`,
+            )
+            .join('')
         : '<li class="muted">還沒有新增的類型</li>';
     }
     async function loadTypes() {
@@ -401,6 +408,30 @@
         void load();
       } catch (err) {
         b.disabled = false;
+        if (!err.auth) $('#type-msg').textContent = err.message;
+      }
+    });
+    // 改圖示（2026-12-01 新增了麵包這些圖示，舊的類型也能換）：按「改圖示」展開圖示，選了直接改
+    $('#type-list').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-icon-type]');
+      if (!b) return;
+      const pick = $(`[data-icons-of="${b.dataset.iconType}"]`);
+      pick.hidden = !pick.hidden;
+      b.setAttribute('aria-expanded', String(!pick.hidden));
+    });
+    $('#type-list').addEventListener('change', async (e) => {
+      const pick = e.target.closest('[data-icons-of]');
+      const t = pick && customTypes.find((x) => x.key === pick.dataset.iconsOf);
+      if (!t || e.target.value === t.icon) return;
+      $('#type-msg').textContent = '';
+      pick.querySelectorAll('input').forEach((i) => (i.disabled = true));
+      try {
+        const r = await api(`/api/admin/types/${t.key}`, { method: 'POST', body: JSON.stringify({ icon: e.target.value }) });
+        applyCustomTypes(customTypes.map((x) => (x.key === t.key ? r.type : x)));
+        showResult(`「${esc(t.label)}」的圖示換好了。`);
+        void load();
+      } catch (err) {
+        pick.querySelectorAll('input').forEach((i) => (i.disabled = false));
         if (!err.auth) $('#type-msg').textContent = err.message;
       }
     });
