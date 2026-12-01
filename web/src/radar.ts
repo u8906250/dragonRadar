@@ -716,6 +716,15 @@ function shortLabel(s: string): string {
 }
 /** 名稱寫在光點的哪一邊 */
 type LabelAt = 'above' | 'below' | 'right' | 'left';
+/** 光點的樣子（Radar.blipLook） */
+interface BlipLook {
+  glyph: string | null;
+  tint: string | null;
+  shrink: number;
+  big: number;
+  img: string | null;
+  look: string;
+}
 
 /** 距離換成半徑比例（0 = 圓心，1 = 外圈，超出範圍會大於 1），全部照比例 */
 /** 雷達在螢幕上的位置（getScreenCTM）最多記住多久（Radar.screenCTM） */
@@ -4214,6 +4223,81 @@ export class Radar {
     });
   }
 
+  /** 建一個光點（樣子的部分：點選範圍、選到的亮環、底圈、圓點和小圖示），位置、名稱、小字另外放；大小之後 sizeBlip 跟著範圍改 */
+  private buildBlip(it: RadarItem, out: boolean, v: BlipLook): SVGGElement {
+    const { glyph, tint, shrink, img } = v;
+    const node = el('g', {
+      class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
+      tabindex: 0,
+      role: 'button',
+    });
+    node.appendChild(el('circle', { class: 'hit', r: 22 }));
+    // 選到的那一則：外面一圈亮環（慢慢一明一暗），一眼看得出是哪一個
+    if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
+    const body = el('g', { class: 'body' });
+    // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
+    if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: glyph ? 12.5 : 9 }));
+    if (it.flag) {
+      const f = el('text', { class: 'flag' });
+      f.textContent = it.flag;
+      body.appendChild(f);
+    } else if (glyph) {
+      const dot = el('circle', { class: 'dot topic', r: 10 });
+      // 稍後開始的：模糊只加在圓點上，小圖示照樣清楚、看得出類型（v1.673 使用者說模糊但要看得出類型）
+      const blur = it.fade !== undefined && !it.selected ? `filter:blur(${((1 - it.fade) * 1.5).toFixed(2)}px)` : '';
+      if (tint || blur) dot.setAttribute('style', [tint ? `fill:${tint}` : '', blur].filter(Boolean).join(';'));
+      body.appendChild(dot);
+      if (shrink >= STORE_GLYPH_MIN_SCALE) {
+        // 畫好的圖片（v1.922）；還沒畫好照舊用線條
+        if (img) body.appendChild(el('image', { class: 'glyph', href: img, x: -10, y: -10, width: 20, height: 20 }));
+        else {
+          const ink = el('g', { class: 'glyph', transform: 'scale(0.9)' });
+          ink.innerHTML = glyphSvg(glyph, 'currentColor');
+          body.appendChild(ink);
+        }
+      }
+    } else this.appendMark(body, out, it.spot, it.office);
+    // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）
+    if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.6 + 0.4 * it.fade).toFixed(2)}`);
+    else if (it.fade !== undefined && !it.selected) {
+      const blur = ((1 - it.fade) * 1.5).toFixed(2);
+      body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
+      body.dataset.blur = blur;
+    }
+    node.appendChild(body);
+    this.blipMeta.set(node, { look: v.look, extra: '', big: 1, body, halo: node.querySelector<SVGCircleElement>('.halo'), haloR: glyph ? 12.5 : 9 });
+    this.sizeBlip(node, v.big);
+    return node;
+  }
+
+  /** 光點的樣子：小圖示、顏色、大小，和認得出一不一樣的字串（大小不算，sizeBlip 另外改） */
+  private blipLook(it: RadarItem, out: boolean): BlipLook {
+    // 分得出主題的活動畫大一點的圓點、裡面畫小圖示（v1.672 使用者說全螢幕也顯示地圖的新圖示，v1.674 說雷達裡面也一樣）；範圍外的小點、據點照舊。
+    // 約略位置也畫（v1.795 使用者說宜蘭的 M.Y.J.S 圖示沒畫出來），淡一點、虛線框
+    const glyph = !out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
+    // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
+    // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
+    const tint = typeColor(glyph);
+    const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
+    // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
+    const big = (it.phase === 'active' && !out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
+    // 小圖示的顏色（跟 CSS 的 .glyph 一樣：快開始的據點深色，其他白色）
+    const ink = it.phase === 'soon' && it.kind !== 'activity' ? '#4a3a00' : '#ffffff';
+    const img = glyph && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(glyph, ink, () => this.draw()) : null;
+    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, out, it.selected, it.flag ?? '', glyph ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+    return { glyph, tint, shrink, big, img, look };
+  }
+
+  /** 光點的大小（進行中大一點、店家拉遠跟著縮小）：變了才改，縮放中也跟著範圍慢慢變（v1.925） */
+  private sizeBlip(node: SVGGElement, big: number): void {
+    const m = this.blipMeta.get(node);
+    if (!m || Math.abs(m.big - big) < 0.004) return;
+    m.big = big;
+    if (big === 1) m.body?.removeAttribute('transform');
+    else m.body?.setAttribute('transform', `scale(${big.toFixed(3)})`);
+    m.halo?.setAttribute('r', (m.haloR * big).toFixed(2));
+  }
+
   private appendMark(g: SVGGElement, out: boolean, spot = false, office = false): void {
     const r = out ? 4 : 6;
     if (spot && office) {
@@ -4287,7 +4371,7 @@ export class Radar {
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
   /** 每個光點建的時候的樣子（一樣就沿用）、名稱和小字（變了才換） */
-  private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string }>();
+  private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string; big: number; body: SVGGElement | null; halo: SVGCircleElement | null; haloR: number }>();
   /** 縮放中暫時藏起來的名稱、小字（停了重建時放回來） */
   private zoomHidden = new Set<SVGElement>();
   /**
@@ -4397,6 +4481,7 @@ export class Radar {
       const bs = this.blipScale();
       const byId = new Map(this.items.map((it) => [it.id, it]));
       const at = new Map<number, { x: number; y: number }>();
+      const shrinkNow = storeIconScale(this.scaleKm);
       for (const [id, node] of this.blipNodes) {
         const it = byId.get(id);
         if (!it) {
@@ -4407,7 +4492,28 @@ export class Radar {
         const ratio = this.ratio(it.distanceKm);
         const p = polar(angle, this.fill ? ratio * (R - 8) : Math.min(ratio * (R - 8), this.edgeR(angle)));
         node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
+        // 店家拉遠跟著縮小：縮放中就慢慢變，不等停了才一次縮（跟 blipLook 的大小一樣算）
+        if (it.store && storeColor(topicGlyph(it.topic))) this.sizeBlip(node, (it.phase === 'active' ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrinkNow);
         at.set(id, p);
+      }
+      // 縮放中新進到畫面（和外面一點點）的店家、活動也馬上畫出來（v1.925 使用者說放大縮小的時候就把店家畫出來、不要放開才畫）；
+      // 名稱、合群等停了再排
+      const edge = 0.1 * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy);
+      for (const it of this.items) {
+        if (this.blipNodes.has(it.id)) continue;
+        const angle = it.bearing - this.heading;
+        const lim = this.edgeR(angle);
+        const r0 = this.ratio(it.distanceKm) * (R - 8);
+        if (this.fill && r0 > lim + edge) continue;
+        const out = (r0 > lim && !this.fill) || !!it.outside;
+        const p = polar(angle, this.fill ? r0 : Math.min(r0, lim));
+        const node = this.buildBlip(it, out, this.blipLook(it, out));
+        node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
+        node.dataset.id = String(it.id);
+        node.dataset.group = String(it.id);
+        this.blipLayer.appendChild(node);
+        this.blipNodes.set(it.id, node);
+        at.set(it.id, p);
       }
       // 名稱、還有多久的小字跟著光點移（v1.923 使用者說放大縮小把標題也留著；v1.921 是縮放中整個藏起來）：照排的順序，
       // 碰到前面留著的字、別的光點就先藏起來（拉遠時會擠在一起），停了重建時重新排；選到的一定留著。地名照舊避開留著的字
@@ -4546,51 +4652,6 @@ export class Radar {
     for (const [id, l] of labelLines) this.labelMemo.set(id, { at: l.at, anchor: l.anchor });
     this.drawPlaceLabels([...pos.values()], placed);
     this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy, kind: placedKind, group: groupOf };
-    /** 建一個光點（樣子的部分：點選範圍、選到的亮環、底圈、圓點和小圖示），位置、名稱、小字另外放 */
-    const build = (it: RadarItem, out: boolean, glyph: string | null, tint: string | null, big: number, shrink: number, img: string | null): SVGGElement => {
-      const node = el('g', {
-        class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
-        tabindex: 0,
-        role: 'button',
-      });
-      node.appendChild(el('circle', { class: 'hit', r: 22 }));
-      // 選到的那一則：外面一圈亮環（慢慢一明一暗），一眼看得出是哪一個
-      if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
-      const body = el('g', { class: 'body' });
-      // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
-      if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: (glyph ? 12.5 : 9) * big }));
-      if (it.flag) {
-        const f = el('text', { class: 'flag' });
-        f.textContent = it.flag;
-        body.appendChild(f);
-      } else if (glyph) {
-        const dot = el('circle', { class: 'dot topic', r: 10 });
-        // 稍後開始的：模糊只加在圓點上，小圖示照樣清楚、看得出類型（v1.673 使用者說模糊但要看得出類型）
-        const blur = it.fade !== undefined && !it.selected ? `filter:blur(${((1 - it.fade) * 1.5).toFixed(2)}px)` : '';
-        if (tint || blur) dot.setAttribute('style', [tint ? `fill:${tint}` : '', blur].filter(Boolean).join(';'));
-        body.appendChild(dot);
-        if (shrink >= STORE_GLYPH_MIN_SCALE) {
-          // 畫好的圖片（v1.922）；還沒畫好照舊用線條
-          if (img) body.appendChild(el('image', { class: 'glyph', href: img, x: -10, y: -10, width: 20, height: 20 }));
-          else {
-            const ink = el('g', { class: 'glyph', transform: 'scale(0.9)' });
-            ink.innerHTML = glyphSvg(glyph, 'currentColor');
-            body.appendChild(ink);
-          }
-        }
-      } else this.appendMark(body, out, it.spot, it.office);
-      // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）
-      if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.6 + 0.4 * it.fade).toFixed(2)}`);
-      else if (it.fade !== undefined && !it.selected) {
-        const blur = ((1 - it.fade) * 1.5).toFixed(2);
-        body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
-        body.dataset.blur = blur;
-      }
-      // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
-      if (big !== 1) body.setAttribute('transform', `scale(${big.toFixed(3)})`);
-      node.appendChild(body);
-      return node;
-    };
     // 光點沿用上次建的（v1.922 使用者選「停下來沿用原本的圖示」：以前每次重建把幾百個光點全部丟掉重做，放開手指後頓一下）：
     // 樣子（種類、階段、圖示、顏色、大小、選到…）一樣就只改位置、名稱、小字，不一樣才重做；順序有變才重排
     const prevNodes = this.blipNodes;
@@ -4602,25 +4663,14 @@ export class Radar {
       // 代表最後畫，疊在最上面
       for (const it of [...g.filter((x) => x !== lead), lead]) {
         const p = pos.get(it.id)!;
-        // 分得出主題的活動畫大一點的圓點、裡面畫小圖示（v1.672 使用者說全螢幕也顯示地圖的新圖示，v1.674 說雷達裡面也一樣）；範圍外的小點、據點照舊。
-        // 約略位置也畫（v1.795 使用者說宜蘭的 M.Y.J.S 圖示沒畫出來），淡一點、虛線框
-        const glyph = !p.out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
-        // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
-        // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
-        const tint = typeColor(glyph);
-        const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
-        const big = (it.phase === 'active' && !p.out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
-        // 小圖示的顏色（跟 CSS 的 .glyph 一樣：快開始的據點深色，其他白色）
-        const ink = it.phase === 'soon' && it.kind !== 'activity' ? '#4a3a00' : '#ffffff';
-        const img = glyph && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(glyph, ink, () => this.draw()) : null;
-        const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, p.out, it.selected, it.flag ?? '', glyph ?? '', tint ?? '', big.toFixed(3), shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+        const v = this.blipLook(it, p.out);
+        const big = v.big;
         let node = prevNodes.get(it.id);
         let meta = node ? this.blipMeta.get(node) : undefined;
-        if (!node || !meta || meta.look !== look) {
-          node = build(it, p.out, glyph, tint, big, shrink, img);
-          meta = { look, extra: '' };
-          this.blipMeta.set(node, meta);
-        }
+        if (!node || !meta || meta.look !== v.look) {
+          node = this.buildBlip(it, p.out, v);
+          meta = this.blipMeta.get(node)!;
+        } else this.sizeBlip(node, big);
         node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
         node.dataset.id = String(lead.id);
         node.dataset.group = ids;
