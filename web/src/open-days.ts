@@ -8,9 +8,10 @@ export type OpenSlot = [day: number, from: number, to: number];
 
 /** day 是台灣時間的第幾天（從 1970-01-01 算）：那一天符不符合這個代碼 */
 export function onDay(code: number, day: number): boolean {
-  const t = new Date(day * 86400_000);
-  const weekday = ((t.getUTCDay() + 6) % 7) + 1;
+  // 1970-01-01 是星期四；每週的不用建日期（雷達每一格每家店都要算，v1.918 效能）
+  const weekday = ((((day + 3) % 7) + 7) % 7) + 1;
   if (code <= 7) return code === weekday;
+  const t = new Date(day * 86400_000);
   const date = t.getUTCDate();
   if (code <= 131) return code - 100 === date;
   if (code % 10 !== weekday) return false;
@@ -28,12 +29,24 @@ export function slotsOn(slots: OpenSlot[], day: number): OpenSlot[] {
   return slots.filter(([c, a, b]) => b > a && onDay(c, day));
 }
 
+/** 上次算的那一段（照時段陣列記）：同一天、時間沒倒退、還沒過那一段的結束就一樣，不用重算 */
+const windowCache = new WeakMap<OpenSlot[], { day: number; at: number; win: { start: number; end: number } | null }>();
+
 /**
  * 店家現在開著的那一段（接著開的下一段併進來，24 小時營業的連成一段），沒開就是下一段；都沒開是 null。
- * 只有每週的看一週；有每個月的看兩個月（「每月 31 號」可能隔兩個月才有）
+ * 只有每週的看一週；有每個月的看兩個月（「每月 31 號」可能隔兩個月才有）。
+ * 雷達縮放、拖曳每一格每家店都要問一次（v1.918 效能：幾百家店每格重算佔了縮放時一成多的時間），同一天沒過那一段就用記住的
  */
 export function storeWindow(slots: OpenSlot[], now: number): { start: number; end: number } | null {
   const today = Math.floor((now + 8 * 3600) / 86400);
+  const c = windowCache.get(slots);
+  if (c && c.day === today && now >= c.at && (!c.win || now < c.win.end)) return c.win;
+  const win = computeWindow(slots, now, today);
+  windowCache.set(slots, { day: today, at: now, win });
+  return win;
+}
+
+function computeWindow(slots: OpenSlot[], now: number, today: number): { start: number; end: number } | null {
   const ahead = slots.some(([c]) => c > 7) ? 62 : 8;
   const wins: Array<{ start: number; end: number }> = [];
   for (let day = today - 1; day <= today + ahead; day++) {

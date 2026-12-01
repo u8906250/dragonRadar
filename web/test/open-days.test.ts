@@ -31,3 +31,27 @@ describe('營業時段是哪幾天（v1.901 每個月的）', () => {
     expect(storeWindow([[131, 720, 1080]], at('2027-01-31', '19:00'))?.start).toBe(at('2027-03-31', '12:00'));
   });
 });
+
+describe('雷達每一格都問的營業時段（v1.918 效能）', () => {
+  it('每週的星期幾不建日期也算得一樣', () => {
+    for (let day = dayOf('1999-12-25'); day < dayOf('2027-03-10'); day += 13) {
+      const weekday = ((new Date(day * 86400_000).getUTCDay() + 6) % 7) + 1;
+      for (let code = 1; code <= 7; code++) expect(onDay(code, day)).toBe(code === weekday);
+    }
+  });
+  it('記住的那一段跟每次重算一樣（往前走、跨過開門關門、隔天、時間倒退）', () => {
+    const slots: OpenSlot[] = [
+      [2, 660, 1200],
+      [3, 660, 1200],
+      [5, 1080, 1560],
+      [6, 0, 1440],
+      [7, 0, 1440],
+      [110, 720, 1080],
+    ];
+    const fresh = (now: number) => storeWindow(slots.map((s) => [...s] as OpenSlot), now);
+    const times: number[] = [];
+    for (let t = at('2026-12-01', '00:00'); t < at('2026-12-15', '00:00'); t += 37 * 60) times.push(t);
+    times.push(at('2026-12-03', '12:00'), at('2026-12-01', '10:59'), at('2026-12-12', '23:59'));
+    for (const t of times) expect(storeWindow(slots, t)).toEqual(fresh(t));
+  });
+});

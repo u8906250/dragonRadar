@@ -4323,7 +4323,7 @@ export class Radar {
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     // 標籤不超出畫面（鋪滿時是長方形）
     const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
-    const labelLines = new Map<number, { lines: string[]; at: LabelAt }>();
+    const labelLines = new Map<number, { text: string; at: LabelAt }>();
     // 自動寫的名稱也不蓋到別的光點（同一群的不算）
     const groupOf = new Map<number, number>();
     groups.forEach((g, i) => g.forEach((it) => groupOf.set(it.id, i)));
@@ -4334,12 +4334,12 @@ export class Radar {
       // 沒選到、自動寫的（v1.917 全螢幕拉近時）寫短的，整個要在畫面裡、不蓋到別的光點
       const auto = !lead.selected;
       const name = auto ? shortLabel(lead.label) : lead.label;
-      const lines = [g.length > 1 ? `${name} +${g.length - 1}` : name];
+      const text = g.length > 1 ? `${name} +${g.length - 1}` : name;
       const p = pos.get(lead.id)!;
       const anchor = anchorAt(p.x);
       const gi = groupOf.get(lead.id);
-      const w = Math.max(...lines.map(textEm)) * 12 * bs;
-      const h = lines.length * LINE_PX * bs;
+      const w = textEm(text) * 12 * bs;
+      const h = LINE_PX * bs;
       for (const at of tries) {
         const left = at === 'right' ? p.x + 13 * bs : at === 'left' ? p.x - 13 * bs - w : anchor === 'end' ? p.x + 6 * bs - w : anchor === 'start' ? p.x - 6 * bs : p.x - w / 2;
         const top = at === 'below' ? p.y + 8 * bs : at === 'above' ? p.y - 9 * bs - h : p.y - h / 2;
@@ -4349,7 +4349,7 @@ export class Radar {
         if (placed.some((q) => q.left < box.right && box.left < q.right && q.top < box.bottom && box.top < q.bottom)) continue;
         if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
         placed.push(box);
-        labelLines.set(lead.id, { lines, at });
+        labelLines.set(lead.id, { text, at });
         return;
       }
     };
@@ -4445,14 +4445,9 @@ export class Radar {
           // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
           const anchor = lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : anchorAt(p.x);
           const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
-          const n = lbl.lines.length;
-          const label = el('text', { class: 'label', 'text-anchor': anchor });
-          lbl.lines.forEach((line, i) => {
-            const y = lbl.at === 'below' ? 22 + i * LINE_PX : lbl.at === 'above' ? -13 - (n - 1 - i) * LINE_PX : 4 + (i - (n - 1) / 2) * LINE_PX;
-            const span = el('tspan', { x, y });
-            span.textContent = line;
-            label.appendChild(span);
-          });
+          // 一行，直接寫在 <text>（不另外包 tspan，名稱一多元素少一半）
+          const label = el('text', { class: 'label', 'text-anchor': anchor, x, y: lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4 });
+          label.textContent = lbl.text;
           node.appendChild(label);
         }
         const title = el('title');
