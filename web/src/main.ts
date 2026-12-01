@@ -4087,13 +4087,36 @@ function setSearch(q: string): void {
   render();
 }
 
+/**
+ * 每 5 秒的檢查（TICK_MS）：會隨時間變的東西都一樣就不重畫（v1.920 使用者選「有變才重畫」：以前每 5 秒把雷達的點、清單的卡片整個重做，
+ * 慢的手機每 5 秒頓 0.1～0.3 秒，其實 5 秒內通常什麼都沒變）。會變的：每一則的階段（進行中、營業中、稍後…）、在不在時間範圍、
+ * 雷達上「2小時」的小字、清單的「幾分鐘後」（照分鐘）。洋流總部、市民之夜的特效、車掃路線照時間動，畫著的時候照舊每 5 秒重畫
+ */
+let tickOnly = false;
+let lastTimeSig = '';
+function tick(): void {
+  tickOnly = true;
+  try {
+    render();
+  } finally {
+    tickOnly = false;
+  }
+}
+function timeSig(now: number, items: Item[], drawn: Item[]): string {
+  if (hqVoyageAt !== null || nightAt !== null || drawn.some((it) => routeOf(it.ev))) return `live|${now}`;
+  const parts = [String(Math.floor(now / 60))];
+  for (const it of items) parts.push(`${it.ev.id}:${it.phase}`);
+  parts.push('|');
+  for (const it of drawn) parts.push(`${it.ev.id}${isUpcoming(it) && it.ev.kind !== 'store' ? startsInShort(reportedStop(it.ev)?.at ?? it.ev.startAt, now) : ''}`);
+  return parts.join(',');
+}
+
 function render(): void {
   const now = nowSec();
   const fetched = computeItems(now);
   // 拖曳雷達中（放開後還在滑也算）：清單、搜尋關鍵字、詳細資料、地圖頁的標記先不更新，停了再一起更新（panRadar → setOrigin → render）。
   // v1.716 使用者說滑動不順：這些每一格都整個重建，瀏覽器跟著重新排版，佔了拖曳時間的一大半
   const dragging = panFrom !== null;
-  if (!dragging) renderSearchTags(fetched);
   // 搜尋時雷達、地圖、清單、各類的數量都只算符合的
   const searched = searchTerms.length > 0 ? fetched.filter(matchesSearch) : fetched;
   // 選了星期幾、日期：只留那幾天有的（雷達、地圖、清單都是）
@@ -4114,6 +4137,11 @@ function render(): void {
   // 洋流總部的特效播放中（到按「關閉洋流號」為止），附近的活動光點、車掃路線先藏起來，畫面只留特效（使用者說的）；清單照樣列
   const onMap = hqVoyageAt !== null ? [] : timed;
   const drawn = onMap.filter((it) => !beforeDeparture(it, now, focused));
+  // 每 5 秒的檢查：跟上次畫的時候比，會隨時間變的都一樣就不用重畫
+  const sig = timeSig(now, items, drawn);
+  if (tickOnly && sig === lastTimeSig) return;
+  lastTimeSig = sig;
+  if (!dragging) renderSearchTags(fetched);
   updateOutline();
   updateElection();
   updateStreets();
@@ -11852,7 +11880,7 @@ async function boot(): Promise<void> {
     lsSet(LS_PUSH_HINT, '1');
     showBanner(bannerEl, '新功能：網頁關掉也能收到附近 1 公里的發放、活動通知。按「通知」關掉再打開一次就能啟用', 10_000);
   }
-  window.setInterval(render, TICK_MS);
+  window.setInterval(tick, TICK_MS);
 }
 
 void boot();
