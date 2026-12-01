@@ -1,5 +1,5 @@
 import type { Env } from './env';
-import { fetchThreadsProfile, profileCandidates, profileHintText, type ThreadsProfile } from './sources/profile';
+import { fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
 import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
@@ -724,6 +724,8 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
 /** 對單一貼文跑 LLM 抽取、定位，列出每個地點或時段要建的事件（還沒寫進雷達）；early 是整則貼文就不行的原因 */
 export async function planPost(env: Env, post: PostRow, now = nowSec()): Promise<PlanResult> {
   const first = await planPostWith(env, post, now, null);
+  // 貼的是個人頁：店名判成帳號（@ 後面的英文）、帳號有取像店名的名稱時，改用名稱
+  if (post.source === 'profile' && post.username) return { ...first, items: first.items.map((it) => useProfileName(it, [profileOfPostText(post.username!, post.text)])) };
   // 使用者貼連結回報的、找不到地點：看發文的店家帳號、標記的店家帳號的名稱和簡介，再判讀一次。
   // 店家貼文只寫「在櫃檯出示船員證」、沒寫地址時，模型常直接說不是活動，這種也試
   const noPlace = first.early ? first.early === 'not_event' || first.early === 'no_events' : lacksPlace(first.items);
@@ -744,7 +746,7 @@ export async function planPost(env: Env, post: PostRow, now = nowSec()): Promise
   const second = await planPostWith(env, post, now, hint);
   if (!(store ? storePlanBetter(first, second) : profilePlanBetter(first.items, second.items))) return first;
   const from = profiles.filter((p) => p.name || p.bio).map((p) => `@${p.username}`).join('、');
-  if (store) return { ...second, items: second.items.map((it) => fromProfile(it, from)) };
+  if (store) return { ...second, items: second.items.map((it) => useProfileName(fromProfile(it, from), profiles)) };
   return { ...second, items: second.items.map((it) => (it.plan && it.plan.lat !== null ? { ...it, profileHint: from } : it)) };
 }
 
@@ -753,6 +755,16 @@ const storeHours = (extra: string | null | undefined): boolean => {
   const h = parseExtra(extra)?.hours;
   return typeof h === 'string' && h.trim() !== '';
 };
+
+/**
+ * 店家的店名判成帳號（@ 後面的英文，例如「chillman.coffee」）、那個帳號有取像店名的名稱時，改用名稱
+ * （2026-12-01 使用者說帳號的標題可以用就不要用帳號名稱；判讀說明也這樣寫了，這裡是判讀還是用了帳號時補的）
+ */
+function useProfileName(it: PlanItem, profiles: ThreadsProfile[]): PlanItem {
+  if (!it.plan || it.plan.kind !== 'store') return it;
+  const name = nameInsteadOfHandle(it.plan.title, profiles);
+  return name ? { ...it, plan: { ...it.plan, title: name } } : it;
+}
 
 /** 台派雷達：判讀說有資料是從帳號簡介讀的那一家，記下是哪些帳號（預覽請回報的人確認、詳細資料寫明） */
 function fromProfile(it: PlanItem, from: string): PlanItem {

@@ -94,6 +94,40 @@ export function profileCandidates(text: string, author: string | null, max = 2, 
   return out.slice(0, max);
 }
 
+/** 名稱看起來是店名的字（帳號是店名時才換成名稱；名稱只是人名、口號的不換） */
+const STORE_NAME_RE = /店|館|坊|屋|社|室|舍|所|廳|堂|行|號|咖啡|珈琲|茶|酒|餐|食|飯|麵|包|烘焙|甜點|蛋糕|冰|書|花|居|小舖|小鋪|工作|cafe|coffee|bakery|bar|bistro|kitchen|studio|shop|store|house|books?|brew|tea|deli|food|eat/i;
+/** 顯示名稱整理成店名：去掉表情符號、「｜」後面的介紹，最多 40 字 */
+export function storeNameOf(name: string): string | null {
+  const s = name
+    .split(/\s*[｜|]\s*/)[0]
+    .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return s ? [...s].slice(0, 40).join('') : null;
+}
+const foldHandle = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+/**
+ * 店名是帳號（@ 後面的英文，例如「chillman.coffee」）、那個帳號有取名稱、名稱看起來是店名（有店、咖啡這些字，或跟帳號的英文一樣）時，
+ * 回傳要改用的名稱；不用改是 null（2026-12-01 使用者說帳號的標題可以用就不要用帳號名稱）
+ */
+export function nameInsteadOfHandle(title: string, profiles: ThreadsProfile[]): string | null {
+  // 店名整個就是帳號（只有英文、數字、「.」「_」）才換
+  const raw = title.trim().replace(/^@/, '');
+  if (!/^[A-Za-z0-9._]+$/.test(raw)) return null;
+  const t = foldHandle(raw);
+  const p = profiles.find((x) => foldHandle(x.username) === t);
+  const name = p?.name ? storeNameOf(p.name) : null;
+  if (!name || name === raw) return null;
+  const n = foldHandle(name);
+  const sameLetters = n.length >= 4 && (t.includes(n) || n.includes(t));
+  return STORE_NAME_RE.test(name) || sameLetters ? name : null;
+}
+/** 個人頁回報的內容（reports.ts profilePostText）讀回帳號的名稱 */
+export function profileOfPostText(username: string, text: string): ThreadsProfile {
+  const name = /^名稱：(.+)$/m.exec(text)?.[1]?.trim() ?? null;
+  return { username, name: name && name.toLowerCase() !== username.toLowerCase() ? name : null, bio: null };
+}
+
 /** 給判讀用的提示文字 */
 export function profileHintText(profiles: ThreadsProfile[]): string | null {
   const lines = profiles.filter((p) => p.name || p.bio).map((p) => `@${p.username}：${p.name ? `名稱「${p.name}」` : ''}${p.name && p.bio ? '；' : ''}${p.bio ? `簡介「${p.bio.replace(/\s+/g, ' ')}」` : ''}`);
