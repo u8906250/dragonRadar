@@ -85,7 +85,7 @@ describe('美食品味手動新增店家的欄位', () => {
   });
   it('貼文內容寫填了什麼', () => {
     expect(shopPostText({ type: 'restaurant', name: '國王的大肉排', place: '復興南路一段 1 號', hours: null, link: 'https://www.instagram.com/kingsteak/', tags: ['牛排', '聚餐'] })).toBe(
-      '國王的大肉排（餐廳）\n地點：復興南路一段 1 號\n營業時間：沒寫\n關鍵字：#牛排 #聚餐\n連結：https://www.instagram.com/kingsteak/\n（網友在美食品味手動新增）',
+      '國王的大肉排（餐廳）\n地點：復興南路一段 1 號\n營業時間：沒寫\n關鍵字：#牛排 #聚餐\n連結：https://www.instagram.com/kingsteak/\n（網友在美食雷達手動新增）',
     );
   });
   it('「我的回報」、刪除認得手動新增的貼文 id', () => {

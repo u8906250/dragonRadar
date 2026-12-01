@@ -4329,7 +4329,7 @@ function render(): void {
     const msg = `${titleOf(it.ev)}｜${it.ev.placeText}｜${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}`;
     const head =
       it.ev.kind === 'food'
-        ? ({ vendor: '附近的攤位出攤了', recommend: '附近有網友推薦的店', meetup: '附近有人揪吃飯' }[foodRole(it.ev) ?? 'recommend'] ?? '美食品味')
+        ? ({ vendor: '附近的攤位出攤了', recommend: '附近有網友推薦的店', meetup: '附近有人揪吃飯' }[foodRole(it.ev) ?? 'recommend'] ?? '美食雷達')
         : it.ev.kind === 'session'
         ? isSeek(it.ev)
           ? '附近有人找臨打'

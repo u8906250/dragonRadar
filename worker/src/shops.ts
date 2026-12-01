@@ -112,7 +112,7 @@ export async function readShopInput(env: Env, body: unknown): Promise<ShopInput>
 /** 貼文內容（卡片不顯示，管理頁、搜尋看得到）：填了什麼 */
 export function shopPostText(s: ShopInput): string {
   const label = foodShopTypes()[s.type] ?? '其他';
-  return [`${s.name}（${label}）`, `地點：${s.place}`, `營業時間：${s.hours ?? '沒寫'}`, ...(s.tags.length ? [`關鍵字：${s.tags.map((t) => `#${t}`).join(' ')}`] : []), ...(s.link ? [`連結：${s.link}`] : []), '（網友在美食品味手動新增）'].join('\n');
+  return [`${s.name}（${label}）`, `地點：${s.place}`, `營業時間：${s.hours ?? '沒寫'}`, ...(s.tags.length ? [`關鍵字：${s.tags.map((t) => `#${t}`).join(' ')}`] : []), ...(s.link ? [`連結：${s.link}`] : []), '（網友在美食雷達手動新增）'].join('\n');
 }
 
 const randomId = (): string => {

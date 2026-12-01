@@ -21,7 +21,7 @@ interface ShareInfo {
 }
 
 const PROD_API = 'https://dragon-radar.happybadminton.workers.dev';
-const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食品味', work: '找工作', taipai: '台派雷達', books: '書店雷達' };
+const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達' };
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 

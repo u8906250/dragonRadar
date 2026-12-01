@@ -204,7 +204,7 @@
     }
 
     /** 手動加的關鍵字：候選（採用、不要）、採用的（拿掉）、不要的（收在下面，可以改回採用） */
-    const MODULE_NAMES = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食品味', work: '找工作', taipai: '台派雷達', books: '書店雷達' };
+    const MODULE_NAMES = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達' };
     /** 回報「類型錯誤」可以改成的類型（跟網頁的類型按鈕、worker 的 FEEDBACK_TOPICS 一樣） */
     const TOPICS = ['發放', '造勢', '講座', '表演', '市集', '工作坊', '遊行', '展覽', '志工', '聯誼', '比賽'];
     const TAG_STATUS = { pending: '候選', adopted: '採用中', rejected: '不要' };
@@ -358,7 +358,7 @@
      * 加進類型的名稱、改類型的選單（店家類型排在「其他」前面、活動類型排最後）
      */
     const TOPICS_BASE = [...TOPICS];
-    const SCOPE_NAME = { activity: '活動雷達', taipai: '台派雷達', books: '書店雷達', food: '美食品味' };
+    const SCOPE_NAME = { activity: '活動雷達', taipai: '台派雷達', books: '書店雷達', food: '美食雷達' };
     let customTypes = [];
     function applyCustomTypes(list) {
       customTypes = list;
@@ -440,7 +440,7 @@
                 <div class="row"><input type="text" class="title-input" data-newtype-name="${f.id}" maxlength="6" placeholder="新類型的名稱（最多 6 個字）" aria-label="新類型的名稱" /></div>
                 <div class="icon-pick" role="radiogroup" aria-label="圖示">${CUSTOM_ICONS.map((ic) => `<label title="${ic.label}"><input type="radio" name="newtype-icon-${f.id}" value="${ic.key}" />${typeChip(null, ic.key)}</label>`).join('')}</div>
                 <div class="row"><button type="button" class="btn primary" data-newtype="${f.id}">新增並改成這個類型</button></div>
-                <p class="hint">新增一個${{ books: '書店雷達的書店', food: '美食品味的店家', taipai: '台派雷達的店家', activity: '活動雷達的活動' }[scopeOf(f)]}類型：選一個圖示，顏色自動配。雷達的類型按鈕、圖示都會有${scopeOf(f) === 'food' ? '，手動新增店家也選得到' : '，之後 AI 判讀也會用'}；新增後這一則直接改成新類型。</p>
+                <p class="hint">新增一個${{ books: '書店雷達的書店', food: '美食雷達的店家', taipai: '台派雷達的店家', activity: '活動雷達的活動' }[scopeOf(f)]}類型：選一個圖示，顏色自動配。雷達的類型按鈕、圖示都會有${scopeOf(f) === 'food' ? '，手動新增店家也選得到' : '，之後 AI 判讀也會用'}；新增後這一則直接改成新類型。</p>
               </details>`;
 
     /** 回報問題的類型：店家存 key（cafe、venue…），寫名稱 */

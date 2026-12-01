@@ -805,7 +805,7 @@ export function profilePostText(p: ThreadsProfile): string {
  * 台派雷達簡介看不出台派的，照舊可以送給管理者判斷；帳號不見了（重讀時 404）自動下架
  */
 async function submitProfile(env: Env, username: string, ip: string, now: number, device: string | null, module: ModuleId, admin = false): Promise<SubmitResult> {
-  if (!PROFILE_MODULES.includes(module)) throw new ReportError(400, 'Threads 個人頁只有台派雷達、書店雷達、美食品味收（判斷店家）；這個雷達請貼貼文的連結');
+  if (!PROFILE_MODULES.includes(module)) throw new ReportError(400, 'Threads 個人頁只有台派雷達、書店雷達、美食雷達收（判斷店家）；這個雷達請貼貼文的連結');
   const postId = profilePostId(username, module);
   await waitForJudging(env, postId);
   const earlier = await earlierReport(env, postId, module, now);

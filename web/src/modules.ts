@@ -194,13 +194,14 @@ MODULES.push({
 
 MODULES.push({
   id: 'food',
-  name: '美食品味',
-  short: '美食品味',
+  // v1.929 使用者說「美食品味」改成「美食雷達」（只改網頁顯示，判讀說明照舊）
+  name: '美食雷達',
+  short: '美食雷達',
   tagline: '附近的餐車、市集攤位，網友推薦的店，揪團吃飯',
   emoji: '🍜',
   current: false,
   unit: '個',
-  emptyText: '附近還沒有美食品味的資料',
+  emptyText: '附近還沒有美食雷達的資料',
   searchPlaceholder: '搜尋店名、吃什麼、地點、週六…',
   reportIntro: '看到餐車、市集攤位出攤，網友推薦的店，或揪團吃飯的 Threads 貼文？貼上連結，雷達會判讀地點、時間、吃什麼、價位，標到雷達上。',
   reportTips: [
@@ -224,8 +225,9 @@ MODULES.push({
 
 MODULES.push({
   id: 'work',
-  name: '找工作',
-  short: '找工作',
+  // v1.929 使用者說「找工作」改成「工作雷達」（只改網頁顯示，判讀說明照舊）
+  name: '工作雷達',
+  short: '工作雷達',
   tagline: '附近的短期、兼職、工讀，和想找這類工作的人（請注意安全）',
   emoji: '🐝',
   current: false,

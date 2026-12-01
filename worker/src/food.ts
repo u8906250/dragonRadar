@@ -100,7 +100,7 @@ export function normalizeFood(raw: unknown): Extraction | null {
     const vendor = role === 'vendor';
     return {
       kind: 'food',
-      title: str(e.title) ?? str(e.shop) ?? '美食品味',
+      title: str(e.title) ?? str(e.shop) ?? '美食雷達',
       item: str(e.food),
       // 推薦沒有時間；出攤、揪團才有
       start_at: role === 'recommend' ? null : str(e.start_at),
