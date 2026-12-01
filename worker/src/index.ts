@@ -15,6 +15,7 @@ import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, logi
 import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
+import { importListStores, listImportDeps } from './storeList';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -550,6 +551,10 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   }
   if (req.method === 'POST' && path === '/api/admin/night-venues/import') {
     return jsonResponse(await importNightShops(env, await readJson<unknown>(req), now, nightImportDeps(env, now)));
+  }
+  // 台派店家名單放到台派雷達（2026-12-01，地址是網路查的；{ stores: [{ key, name, handle, address, type, hours, hoursFrom }], dry }，storeList.ts）
+  if (req.method === 'POST' && path === '/api/admin/stores/import') {
+    return jsonResponse(await importListStores(await readJson<unknown>(req), listImportDeps(env, now)));
   }
   // 讀 Threads 帳號的公開名稱、簡介（確認伺服器抓得到）
   if (req.method === 'POST' && path === '/api/admin/profile') {

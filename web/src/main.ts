@@ -8936,6 +8936,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'site') return `${ev.post.username ?? '主辦單位'}（主辦單位公告）`;
   // 市民之夜的店家觀看點（2026-11-29 放到台派雷達）
   if (ev.post.source === 'night') return '選前之夜直播派對地圖（2026/11/27 市民之夜的店家觀看點）';
+  // 台派店家名單（2026-12-01 管理者整理，地址是網路查的；原文連到 Threads 個人頁）
+  if (ev.post.source === 'list') return `台派店家名單${ev.post.username ? `・@${ev.post.username}` : ''}（管理者整理，地址網路查的）`;
   // 貼 Threads 個人頁回報的店家（2026-11-30）
   if (ev.post.source === 'profile') return `Threads 個人頁${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
   // 美食品味手動新增的店家（2026-11-30）
