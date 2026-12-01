@@ -347,5 +347,23 @@
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
+    <script>
+      // 主程式載不起來（v1.919：剛部署完那一刻打開，手機可能把首頁當成主程式快取一年，之後一直白畫面、無痕才開得了）：
+      // 網頁載完還沒跑起來，就把程式、樣式不用快取重抓一次再重新整理；同一個分頁只試一次，免得一直重來
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          if (window.__drBooted) return;
+          try {
+            if (sessionStorage.getItem('dr.bootRetry')) return;
+            sessionStorage.setItem('dr.bootRetry', '1');
+          } catch (e) {
+            return;
+          }
+          var els = document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"], link[rel="stylesheet"][href^="/assets/"]');
+          var urls = Array.prototype.map.call(els, function (el) { return el.src || el.href; });
+          Promise.all(urls.map(function (u) { return fetch(u, { cache: 'reload' }).catch(function () {}); })).then(function () { location.reload(); });
+        }, 3000);
+      });
+    </script>
   </body>
 </html>
