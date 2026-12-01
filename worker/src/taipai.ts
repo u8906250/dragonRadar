@@ -21,8 +21,9 @@ export const NOT_TAIPAI = 'not_taipai';
 
 /** 店家類型（雷達、地圖的小圖示和類型按鈕照這個分；跟網頁的 topic-icons.ts STORE_TYPES 一樣） */
 export const STORE_TYPES: Record<string, string> = {
-  eat: '餐廳小吃',
-  cafe: '咖啡甜點',
+  // 2026-12-01 使用者說「餐廳小吃」改「餐廳」、「咖啡甜點」改「咖啡」：代碼照舊，小吃、甜點店照舊判成這兩類
+  eat: '餐廳',
+  cafe: '咖啡',
   drink: '飲料',
   bar: '酒吧',
   book: '書店',

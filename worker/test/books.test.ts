@@ -43,7 +43,7 @@ describe('normalizeBooks', () => {
     // 類型的 key 不重複（「其他」共用），分享連結、補充說明照 key 查名稱
     expect(Object.keys(BOOK_TYPES).filter((k) => k !== 'other' && k in STORE_TYPES)).toEqual([]);
     expect(storeTypeName('issue')).toBe('社會議題');
-    expect(storeTypeName('cafe')).toBe('咖啡甜點');
+    expect(storeTypeName('cafe')).toBe('咖啡');
     expect(isStoreTypeOf('books', 'used')).toBe(true);
     expect(isStoreTypeOf('books', 'cafe')).toBe(false);
     expect(isStoreTypeOf('taipai', 'used')).toBe(false);

@@ -38,8 +38,9 @@ export const TOPIC_TYPES: Array<{ key: string; label: string }> = [
  * 店家的 topic 直接是 key（topicFor），不用照字分
  */
 export const STORE_TYPES: Array<{ key: string; label: string }> = [
-  { key: 'eat', label: '餐廳小吃' },
-  { key: 'cafe', label: '咖啡甜點' },
+  // 2026-12-01 使用者說「餐廳小吃」改「餐廳」、「咖啡甜點」改「咖啡」（代碼照舊）
+  { key: 'eat', label: '餐廳' },
+  { key: 'cafe', label: '咖啡' },
   { key: 'drink', label: '飲料' },
   { key: 'bar', label: '酒吧' },
   { key: 'book', label: '書店' },

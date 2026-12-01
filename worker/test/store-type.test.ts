@@ -63,7 +63,7 @@ describe('店家類型錯誤直接改', () => {
     // 書店雷達不能選台派雷達的類型
     expect(await status(setStoreTypeDirect(envWith({ status: 'active', owner: 'dev1', module: 'books' }).env, 7, { type: 'venue' }, false, 'dev1', 'ip', 1000))).toBe(400);
     expect(await status(setStoreTypeDirect(envWith({ status: 'active', owner: 'dev1', module: 'books' }).env, 7, { type: 'used' }, false, 'dev1', 'ip', 1000))).toBe(200);
-    expect(await status(setStoreTypeDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { type: '咖啡甜點' }, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(setStoreTypeDirect(envWith({ status: 'active', owner: 'dev1' }).env, 7, { type: '咖啡' }, false, 'dev1', 'ip', 1000))).toBe(400);
     expect(await status(setStoreTypeDirect(envWith({ status: 'ended', owner: 'dev1' }).env, 7, { type: 'venue' }, false, 'dev1', 'ip', 1000))).toBe(409);
     expect(await status(setStoreTypeDirect(envWith({}).env, 7, { type: 'venue' }, true, null, 'ip', 1000))).toBe(404);
     expect(await status(setStoreTypeDirect(envWith({ status: 'active', owner: 'dev1', fixes: 20 }).env, 7, { type: 'venue' }, false, 'dev1', 'ip', 1000))).toBe(429);

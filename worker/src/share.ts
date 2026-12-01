@@ -67,7 +67,7 @@ const extraOf = (extra: string | null): Record<string, unknown> => {
     return {};
   }
 };
-/** 店家類型的名稱（「咖啡甜點」） */
+/** 店家類型的名稱（「咖啡」） */
 const storeTypeOf = (extra: string | null): string => {
   const t = extraOf(extra).type;
   return (typeof t === 'string' && storeTypeName(t)) || '其他';
