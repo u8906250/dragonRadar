@@ -49,7 +49,7 @@ export const STORE_TYPES: Array<{ key: string; label: string }> = [
   { key: 'stay', label: '住宿' },
   { key: 'clinic', label: '醫療' },
   // v1.797 使用者說波力路器械皮拉提斯新增健身類型
-  { key: 'fitness', label: '健身' },
+  { key: 'fitness', label: '瑜伽健身' }, // v1.902 使用者說改名「瑜伽健身」
   // v1.795 使用者說樂樂桌遊休閒館新增桌遊類型
   { key: 'game', label: '桌遊' },
   // 2026-11-29 使用者說可以新增類型：藝廊、劇場、戲院

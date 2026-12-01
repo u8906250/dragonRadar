@@ -32,7 +32,7 @@ export const STORE_TYPES: Record<string, string> = {
   stay: '住宿',
   clinic: '醫療',
   // v1.797 使用者說新增健身（波力路器械皮拉提斯）
-  fitness: '健身',
+  fitness: '瑜伽健身', // v1.902 使用者說改名
   game: '桌遊',
   // 2026-11-29 使用者說可以新增類型：藝廊、劇場、戲院這些藝文空間（市民之夜的店家有展覽間、戲院）
   arts: '藝文展演',
