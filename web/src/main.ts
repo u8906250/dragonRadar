@@ -4114,9 +4114,9 @@ function timeSig(now: number, items: Item[], drawn: Item[]): string {
 function render(): void {
   const now = nowSec();
   const fetched = computeItems(now);
-  // 拖曳雷達中（放開後還在滑也算）：清單、搜尋關鍵字、詳細資料、地圖頁的標記先不更新，停了再一起更新（panRadar → setOrigin → render）。
+  // 拖曳雷達中（放開後還在滑也算）、縮放中（v1.921）：清單、搜尋關鍵字、詳細資料、地圖頁的標記先不更新，停了再一起更新（panRadar → setOrigin → render）。
   // v1.716 使用者說滑動不順：這些每一格都整個重建，瀏覽器跟著重新排版，佔了拖曳時間的一大半
-  const dragging = panFrom !== null;
+  const dragging = panFrom !== null || zoomingNow;
   // 搜尋時雷達、地圖、清單、各類的數量都只算符合的
   const searched = searchTerms.length > 0 ? fetched.filter(matchesSearch) : fetched;
   // 選了星期幾、日期：只留那幾天有的（雷達、地圖、清單都是）
@@ -8714,9 +8714,28 @@ function landFlight(): void {
   zoomRadar(1, true);
 }
 
+/**
+ * 雙指、滾輪縮放中（v1.921 使用者選「縮放中清單先不更新」）：清單、搜尋關鍵字、詳細資料跟拖曳一樣先不更新，縮放停了再一起更新；
+ * 一直沒收到停了（done）的話，最後一次縮放後 ZOOM_IDLE_MS 也當作停了
+ */
+let zoomingNow = false;
+let zoomIdle = 0;
+const ZOOM_IDLE_MS = 800;
+
 /** 雙指縮放、滾輪：連續調整範圍；放開時接近某個按鈕的範圍（差 6% 以內）就對齊那個按鈕 */
 /** gesture：雙指、滾輪（太空裡幅度加大）；從地圖切回來是直接換成地圖的比例，不加大 */
 function zoomRadar(factor: number, done: boolean, gesture = false): void {
+  window.clearTimeout(zoomIdle);
+  if (done) zoomingNow = false;
+  else if (gesture) {
+    zoomingNow = true;
+    zoomIdle = window.setTimeout(() => {
+      zoomIdle = 0;
+      if (!zoomingNow) return;
+      zoomingNow = false;
+      render();
+    }, ZOOM_IDLE_MS);
+  }
   // 自己縮放：「定位」飛到一半，位置直接到、範圍停在這裡；洋流總部的特效播放中就不再跟著船
   if (gesture && flight) landFlight();
   if (gesture && hqVoyageAt !== null) hqUserMoved = true;

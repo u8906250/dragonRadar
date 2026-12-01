@@ -217,6 +217,8 @@ const PLACE_LABEL_GAP = [2.5, 1.2];
 const PLACE_LABEL_KEEP = 10;
 /** 道路圖磚：縮放停了多久才照新的比例重畫；一格最多重畫幾張（新進畫面的不算） */
 const TILE_SETTLE_MS = 250;
+/** 縮放停了多久才把光點整個重建（重新合群、排名稱、閃光；v1.921 縮放中光點只移位置） */
+const BLIP_SETTLE_MS = 250;
 /** 縮放中整層放大縮小的道路格子，比畫的時候的比例大小超過幾倍就照現在的比例重畫（太小了線太密、太大了線太粗糙） */
 const CELL_ZOOM_MAX = 2;
 /** 圖磚的索引：每張分成幾乘幾的小方格 */
@@ -4209,7 +4211,15 @@ export class Radar {
     /** 建的時候每個光點的位置（id → 位置）：平移多少照現在的位置算 */
     at: Map<number, { x: number; y: number }>;
     placed: Array<{ left: number; right: number; top: number; bottom: number }>;
+    /** placed 每個方框是哪一個光點的（縮放中名稱、小字的方框跟著那個光點移） */
+    owner: number[];
   } | null = null;
+  /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
+  private blipNodes = new Map<number, SVGGElement>();
+  /** 上一格的比例、最後一次變的時間、停了重建的計時器 */
+  private blipLastK = 0;
+  private blipZoomAt = 0;
+  private blipSettle = 0;
 
   /**
    * 拖曳中光點那幾層要平移多少：照現在的光點位置（main.ts 照你的位置算好、跟道路同一格更新）比建的時候，
@@ -4242,6 +4252,21 @@ export class Radar {
       built.heading === this.heading &&
       Math.hypot(dx, dy) < Math.min(PAN_REBUILD * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy), FLAT_PAN_KM * k);
     const sliding = [this.blipLayer, this.fxLayer, this.bottleLayer, this.landmarkLayer];
+    // 縮放中（v1.921 使用者說縮放還是有點頓：以前每一格把幾百家店的光點全部重建，佔了縮放六、七成的時間）：光點不重建，
+    // 照現在的位置移過去（大小不變），停了 BLIP_SETTLE_MS 才整個重建（重新合群、排名稱、閃光）；縮放中新進畫面的等停了才出現
+    const nowMs = performance.now();
+    if (k !== this.blipLastK) {
+      if (this.blipLastK !== 0) {
+        this.blipZoomAt = nowMs;
+        window.clearTimeout(this.blipSettle);
+        this.blipSettle = window.setTimeout(() => {
+          this.blipSettle = 0;
+          this.draw();
+        }, BLIP_SETTLE_MS + 20);
+      }
+      this.blipLastK = k;
+    }
+    const zoomMove = !slide && !!built && built.k !== k && nowMs - this.blipZoomAt < BLIP_SETTLE_MS && this.blipNodes.size > 0 && !this.inSpace && !this.earthHidden;
     if (slide && built && shift) {
       this.drawStreets();
       this.drawPark();
@@ -4287,7 +4312,38 @@ export class Radar {
     this.drawPreviews();
     this.drawYou();
     this.drawFound();
+    if (zoomMove && built) {
+      // 名稱、還有多久的小字縮放中先藏起來（選到的照寫），不然拉遠時擠成一團；停了重建時重新排
+      this.blipLayer.classList.add('zooming');
+      const bs = this.blipScale();
+      const byId = new Map(this.items.map((it) => [it.id, it]));
+      const at = new Map<number, { x: number; y: number }>();
+      for (const [id, node] of this.blipNodes) {
+        const it = byId.get(id);
+        if (!it) {
+          node.setAttribute('display', 'none');
+          continue;
+        }
+        const angle = it.bearing - this.heading;
+        const ratio = this.ratio(it.distanceKm);
+        const p = polar(angle, this.fill ? ratio * (R - 8) : Math.min(ratio * (R - 8), this.edgeR(angle)));
+        node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
+        at.set(id, p);
+      }
+      // 地名照舊避開光點、名稱：名稱、還有多久的小字的方框跟著那個光點移
+      const moved = built.placed.map((b, i) => {
+        const was = built.at.get(built.owner[i]);
+        const p = at.get(built.owner[i]);
+        const ddx = was && p ? p.x - was.x : 0;
+        const ddy = was && p ? p.y - was.y : 0;
+        return { left: b.left + ddx, right: b.right + ddx, top: b.top + ddy, bottom: b.bottom + ddy };
+      });
+      this.drawPlaceLabels([...at.values()], moved);
+      return;
+    }
     this.blipLayer.replaceChildren();
+    this.blipLayer.classList.remove('zooming');
+    this.blipNodes.clear();
     const pos = new Map<number, { x: number; y: number; out: boolean; angle: number; r: number }>();
     // 太空：地球另一面的不畫；地球太小時都擠在一起，不畫
     const all = this.earthHidden ? [] : this.inSpace ? this.items.filter((it) => it.distanceKm <= HORIZON_KM) : this.items;
@@ -4321,6 +4377,7 @@ export class Radar {
     // 標籤避讓：選取的優先，其次進行中（營業中）、離正中間近的，和已放的標籤重疊就不畫。
     // 同一群只標代表的名稱加「+N」，點下去再選
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+    const placedBy: number[] = [];
     // 標籤不超出畫面（鋪滿時是長方形）
     const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
     const labelLines = new Map<number, { text: string; at: LabelAt }>();
@@ -4349,6 +4406,7 @@ export class Radar {
         if (placed.some((q) => q.left < box.right && box.left < q.right && q.top < box.bottom && box.top < q.bottom)) continue;
         if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
         placed.push(box);
+        placedBy.push(lead.id);
         labelLines.set(lead.id, { text, at });
         return;
       }
@@ -4363,6 +4421,7 @@ export class Radar {
       const p = pos.get(lead.id)!;
       const w = textEm(lead.badge) * 10 * bs;
       placed.push({ left: p.x - w / 2, right: p.x + w / 2, top: p.y + 10 * bs, bottom: p.y + 21 * bs });
+      placedBy.push(lead.id);
     }
     // 其他的（全螢幕拉近時每個都寫）：進行中、營業中的先，再來快開始、稍後的，休息中的最後；一樣的話離正中間近的先。
     // 範圍外畫小的不寫；上方、右邊、左邊、下方（有還有多久開始的不放下方）
@@ -4372,7 +4431,7 @@ export class Radar {
       .sort((a, b) => LABEL_PHASE_ORDER[a.lead.phase] - LABEL_PHASE_ORDER[b.lead.phase] || a.lead.distanceKm - b.lead.distanceKm);
     for (const { g, lead } of rest) tryLabel(g, lead.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
     this.drawPlaceLabels([...pos.values()], placed);
-    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed };
+    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy };
     for (const g of groups) {
       const lead = leaderOf(g);
       const ids = g.map((it) => it.id).join(',');
@@ -4454,6 +4513,7 @@ export class Radar {
         title.textContent = g.length > 1 ? g.map((x) => x.label).join('、') : it.label;
         node.appendChild(title);
         this.blipLayer.appendChild(node);
+        this.blipNodes.set(it.id, node);
       }
     }
   }
