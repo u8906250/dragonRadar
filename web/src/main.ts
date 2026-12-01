@@ -3654,11 +3654,11 @@ const daysOf = new WeakMap<EventOut, Set<number>>();
 function itemDays(it: Item): Set<number> {
   let days = daysOf.get(it.ev);
   if (!days && it.ev.kind === 'store') {
-    // 店家：接下來兩週有開的每一天（沒寫營業時間的當成沒有營業，哪一天都不算）
+    // 店家：接下來一個月有開的每一天（2026-12-01 使用者說日期那邊顯示一個月內有營業的，原本兩週；沒寫營業時間的當成沒有營業，哪一天都不算）
     days = new Set<number>();
     const slots = storeSlots(it.ev);
     const today = taipeiDay(nowSec());
-    for (let d = today; d < today + 14; d++) if (slots && slotsOn(slots, d).length > 0) days.add(d);
+    for (let d = today; d < today + STORE_DATE_SPAN; d++) if (slots && slotsOn(slots, d).length > 0) days.add(d);
     daysOf.set(it.ev, days);
   }
   if (!days) {
@@ -3677,6 +3677,9 @@ function itemDays(it: Item): Set<number> {
 let dayPick: { weekdays: Set<number> } | { date: number } | null = null;
 /** 選了哪幾類（搜尋框下面的類型按鈕，topic-icons.ts 的 key）：雷達、清單只留這幾類（v1.676；v1.847 使用者說可以多選，符合其中一類就留） */
 const typePicks = new Set<string>();
+/** 只看沒寫營業時間的店家（類型按鈕後面的「沒寫營業時間」，2026-12-01 使用者說要過濾沒有營業時間的；跟類型一起用是兩個都要符合） */
+let noHoursPick = false;
+const noHours = (it: Item): boolean => it.ev.kind === 'store' && !storeSlots(it.ev);
 /** 選了的類型寫成「市集、講座」 */
 const typePickText = (): string => [...typePicks].map(typeLabel).join('、');
 /** 最近一次畫面上抓到的全部（日期選單的月曆標哪幾天有東西） */
@@ -3757,7 +3760,8 @@ function render(): void {
   // 只有日期不同的好幾場合成一張卡片（篩選完再合，符合的那一場當代表）
   const merged = mergeSessions(dayed, fetched);
   // 選了類型：只留這一類
-  const all = typePicks.size > 0 ? merged.filter((it) => typePicks.has(typeOf(it.ev) ?? '')) : merged;
+  const typed = typePicks.size > 0 ? merged.filter((it) => typePicks.has(typeOf(it.ev) ?? '')) : merged;
+  const all = noHoursPick ? typed.filter(noHours) : typed;
   dayFetched = fetched;
   // 發放、活動、據點的開關是洋流的，其他模組不篩
   const byCategory = mod.current ? all.filter((it) => shown[categoryOf(it)]) : all;
@@ -4107,7 +4111,7 @@ function renderList(items: Item[], now: number): void {
   const outText = outRange.length > 0 ? `・範圍外 ${outRange.length} 個` : '';
   const spotText = spotsIn.length > 0 ? `・據點 ${spotsIn.length} 個` : '';
   const laterText = laterRows.length > 0 ? `・${timeSetting === 'now' ? '還沒開始' : laterLabel().replace('才開始', '')} ${laterRows.length} 個` : '';
-  const searching = (searchTerms.length > 0 ? `搜尋「${searchInput.value.trim()}」・` : '') + (typePicks.size > 0 ? `${typePickText()}・` : '') + (dayPick ? `${dayPickLabel()}・` : '');
+  const searching = (searchTerms.length > 0 ? `搜尋「${searchInput.value.trim()}」・` : '') + (typePicks.size > 0 ? `${typePickText()}・` : '') + (noHoursPick ? '沒寫營業時間・' : '') + (dayPick ? `${dayPickLabel()}・` : '');
   countLabel.textContent = none
     ? '還沒追蹤關鍵字'
     : searching && rows.length === 0
@@ -4122,6 +4126,8 @@ function renderList(items: Item[], now: number): void {
       ? `目前的發放、活動裡沒有符合「${searchInput.value.trim()}」的。可以換個字，或按 ✕ 清除搜尋。`
       : typePicks.size > 0
         ? `目前沒有「${typePickText()}」的發放、活動。再按一次選了的類型清除。`
+      : noHoursPick
+        ? '目前沒有沒寫營業時間的店家。再按一次「沒寫營業時間」清除。'
       : dayPick
         ? `${dayPickLabel()}沒有發放、活動。可以換一天，或按「日期」清除。`
       : none
@@ -5911,6 +5917,7 @@ function renderDetail(items: Item[], now: number): void {
         <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
         <button type="button" class="btn" data-act="center">定位</button>
         ${sourceLinkHref(ev) ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
+        ${ev.kind === 'store' && sourceLinkHref(ev) !== storeMapsHref(ev) ? `<a class="btn" href="${esc(storeMapsHref(ev))}" target="_blank" rel="noopener">在 Google 地圖查看</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         <button type="button" class="btn" data-act="feedback">回報問題</button>
@@ -8398,6 +8405,9 @@ function setTime(setting: TimeSetting): void {
 
 /** 日期選單：最多看 MAX_AHEAD_DAYS 天（資料只到這麼久，v1.851 21 → 60 天） */
 const DATE_SPAN = MAX_AHEAD_DAYS;
+/** 只有店家的雷達（台派、書店）日期選單看一個月：店家照營業時間算到一個月後（itemDays） */
+const STORE_DATE_SPAN = 31;
+const dateSpan = (): number => (mod.storeTypes ? STORE_DATE_SPAN : DATE_SPAN);
 
 /** 選了星期幾、日期：按鈕寫選了什麼、亮起來；時間範圍改成「全部」（不然選明天卻只看 3 小時內的會什麼都沒有） */
 function setDayPick(p: typeof dayPick): void {
@@ -8425,10 +8435,11 @@ function renderDatePanel(): void {
   const lead = (weekdayOf(today) + 6) % 7;
   let cells = '<span class="date-head">一</span><span class="date-head">二</span><span class="date-head">三</span><span class="date-head">四</span><span class="date-head">五</span><span class="date-head">六</span><span class="date-head">日</span>';
   cells += '<span></span>'.repeat(lead);
-  for (let d = today; d < today + DATE_SPAN; d++) {
+  const span = dateSpan();
+  for (let d = today; d < today + span; d++) {
     const date = new Date(d * 86400 * 1000);
     const md = date.getUTCDate() === 1 || d === today ? `${date.getUTCMonth() + 1}/${date.getUTCDate()}` : String(date.getUTCDate());
-    cells += `<button type="button" class="date-day${d === picked ? ' on' : ''}${busy.has(d) ? ' busy' : ''}${d === today ? ' today' : ''}" data-day="${d}" aria-pressed="${d === picked}" aria-label="${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日（${WEEKDAYS[weekdayOf(d)]}）${d === today ? '，今天' : ''}${busy.has(d) ? '，有活動' : ''}">${md}</button>`;
+    cells += `<button type="button" class="date-day${d === picked ? ' on' : ''}${busy.has(d) ? ' busy' : ''}${d === today ? ' today' : ''}" data-day="${d}" aria-pressed="${d === picked}" aria-label="${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日（${WEEKDAYS[weekdayOf(d)]}）${d === today ? '，今天' : ''}${busy.has(d) ? (mod.storeTypes ? '，有店家營業' : '，有活動') : ''}">${md}</button>`;
   }
   datePanel.querySelector('.date-cal')!.innerHTML = cells;
 }
@@ -8651,6 +8662,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   searchClear.hidden = true;
   searchTerms = [];
   typePicks.clear();
+  noHoursPick = false;
   applyModule();
   render();
   if (fetch) void refresh();
@@ -8975,8 +8987,16 @@ function shopSite(ev: EventOut): string | null {
  */
 function sourceLinkHref(ev: EventOut): string {
   // 美食品味手動新增的店家：有填連結開連結，沒填用店名＋地點查 Google 地圖
-  if (ev.post.source === 'night' || (ev.post.source === 'shop' && !ev.post.permalink)) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
+  if (ev.post.source === 'night' || (ev.post.source === 'shop' && !ev.post.permalink)) return storeMapsHref(ev);
   return ev.post.permalink ?? '';
+}
+
+/**
+ * 店家在 Google 地圖：用店名＋地址搜尋（雷達不抓 Google 的資料）。2026-12-01 使用者說台派雷達有些店沒有 Google 地圖的按鈕、建議都放上：
+ * 店家（台派、書店、美食品味）的卡片都有，原文按鈕已經是 Google 地圖的（市民之夜、沒填連結的手動新增）不重複
+ */
+function storeMapsHref(ev: EventOut): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
 }
 
 function sourceLinkText(ev: EventOut): string {
@@ -9170,7 +9190,9 @@ function renderSearchTags(items: Item[]): void {
   const has = new Set(items.map((it) => typeOf(it.ev)));
   // 店家照這個雷達的類型順序（台派雷達、書店雷達各自的）
   const types = [...TOPIC_TYPES, ...(modStoreTypes() ?? [])].filter((t) => has.has(t.key) || typePicks.has(t.key));
-  if (count.size === 0 && types.length === 0) {
+  // 有沒寫營業時間的店家才放「沒寫營業時間」（選了的照樣留著才拿得掉）
+  const hoursChip = noHoursPick || items.some(noHours);
+  if (count.size === 0 && types.length === 0 && !hoursChip) {
     box.hidden = true;
     return;
   }
@@ -9178,7 +9200,8 @@ function renderSearchTags(items: Item[]): void {
   const picked = top.concat([...count.keys()].filter((t) => tagPicked(t) && !top.includes(t)));
   const html =
     types.map((t) => `<button type="button" class="chip small type-chip${typePicks.has(t.key) ? ' on' : ''}" data-type="${t.key}" aria-pressed="${typePicks.has(t.key)}">${topicChipSvg(t.key)}${t.label}</button>`).join('') +
-    (types.length && picked.length ? '<span class="tags-sep" aria-hidden="true"></span>' : '') +
+    (hoursChip ? `<button type="button" class="chip small${noHoursPick ? ' on' : ''}" data-nohours aria-pressed="${noHoursPick}">沒寫營業時間</button>` : '') +
+    ((types.length || hoursChip) && picked.length ? '<span class="tags-sep" aria-hidden="true"></span>' : '') +
     picked.map((t) => `<button type="button" class="chip small${tagPicked(t) ? ' on' : ''}" data-tag="${esc(t)}" aria-pressed="${tagPicked(t)}">#${esc(t)}</button>`).join('');
   if (box.dataset.html !== html) {
     box.innerHTML = html;
@@ -11133,6 +11156,10 @@ function wireControls(): void {
   $('#search-tags').addEventListener('click', (e) => {
     const ty = (e.target as Element).closest<HTMLButtonElement>('[data-type]');
     if (ty) return pickType(ty.dataset.type ?? '');
+    if ((e.target as Element).closest('[data-nohours]')) {
+      noHoursPick = !noHoursPick;
+      return render();
+    }
     const b = (e.target as Element).closest<HTMLButtonElement>('[data-tag]');
     if (b) searchTag(b.dataset.tag ?? '');
   });
