@@ -2992,6 +2992,11 @@ path.map-canal-flow { --p: 14px; }
 .election-years .ey-ballot button { padding: 2px 4px; font-size: 11px; }
 .election-years .ey-body { display: flex; align-items: stretch; gap: 4px; }
 .election-years .ey-labels button.on { color: var(--text); font-weight: 700; }
+/* 藍綠（2026-12-01）：卷軸上面「藍綠」、按了換成三種看法 */
+.election-years .ey-lean button { padding: 3px 6px; }
+.election-years .ey-modes { display: flex; flex-direction: column; gap: 4px; }
+.election-years .ey-modes button { padding: 5px 8px; background: none; border: 1.5px solid #15171c; border-radius: 8px; color: var(--muted); font: inherit; font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
+.election-years .ey-modes button.on { background: #15171c; color: #fff; font-weight: 700; }
 .election-years input[type="range"] { writing-mode: vertical-lr; direction: rtl; width: 24px; height: var(--ey-h, 200px); margin: 0; accent-color: var(--text); cursor: pointer; touch-action: none; }
 .election-panel .election-info { display: flex; flex-direction: column; gap: 4px; width: max-content; max-width: min(270px, calc(100vw - 110px)); padding: 8px 11px; background: var(--card); color: var(--text); border: 1.5px solid #15171c; border-radius: 10px; box-shadow: 2px 2px 0 #15171c; font-size: 12.5px; line-height: 1.45; }
 .election-panel .election-info > b { font-size: 14px; }
@@ -3008,6 +3013,25 @@ path.map-canal-flow { --p: 14px; }
 .election-panel .el-dist { padding-top: 3px; border-top: 1px dashed var(--muted); font-size: 11.5px; color: var(--muted); }
 .election-panel .el-won { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: var(--text); color: var(--card); font-size: 10px; font-weight: 700; white-space: nowrap; }
 .election-panel .el-parties { font-size: 11.5px; }
+/* 藍綠的一里：歷年的兩黨票（綠在左、藍在右，中間 50% 一條線） */
+.election-panel .lean-hist { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.election-panel .lean-hist li { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.election-panel .lean-line small, .election-panel .el-winner small { margin-left: 5px; }
+.election-panel .lean-hist .lean-y { width: 70px; flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.election-panel .lean-bar { position: relative; display: flex; flex: 1; min-width: 60px; height: 9px; border-radius: 3px; overflow: hidden; }
+.election-panel .lean-bar i { display: block; height: 100%; }
+.election-panel .lean-bar i:last-child { flex: 1; }
+.election-panel .lean-bar::after { content: ""; position: absolute; left: 50%; top: -1px; bottom: -1px; border-left: 1.5px solid var(--card); }
+.election-panel .lean-hist .el-num { width: 44px; flex: none; }
+.lean-why { border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.lean-why th, .lean-why td { padding: 1px 6px 1px 0; text-align: right; white-space: nowrap; }
+.lean-why th:first-child { text-align: left; font-weight: 400; }
+.lean-why thead th { color: var(--muted); font-size: 11px; font-weight: 400; }
+.election-panel .lean-why { margin-top: 3px; padding-top: 3px; border-top: 1px dashed var(--muted); font-size: 11.5px; }
+.lean-note .lean-why { margin: 4px 0; font-size: 13px; }
+.lean-cities { display: flex; gap: 8px; padding: 6px 4px 2px; }
+.lean-note { display: flex; flex-direction: column; gap: 2px; padding: 12px 4px 4px; font-size: 13px; }
+.lean-note small { color: var(--muted); font-size: 12px; }
 .election-county { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 4px; background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .election-county i { width: 14px; height: 14px; }
 .election-county > span { display: flex; flex-direction: column; }
@@ -3018,4 +3042,8 @@ path.map-canal-flow { --p: 14px; }
   .election-panel .election-info { padding: 6px 9px; font-size: 12px; gap: 3px; max-width: min(240px, calc(100vw - 100px)); }
   .election-panel .election-info > b { font-size: 13px; }
   .election-panel .el-cands { gap: 1px; }
+  .election-panel .lean-hist { gap: 0; }
+  .election-panel .lean-hist li { font-size: 11px; }
+  .election-panel .lean-hist .lean-y { width: 64px; }
+  .election-panel .lean-info { max-height: min(440px, 58vh); overflow-y: auto; }
 }

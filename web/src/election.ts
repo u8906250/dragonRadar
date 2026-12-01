@@ -383,6 +383,34 @@ export function loadVillages(d: YearResult): Promise<VillageSet> | null {
   return p;
 }
 
+/**
+ * 藍綠（2026-12-01 使用者說針對台北新北特別藍或綠的里做分析，做進政黨雷達）：臺北市、新北市各里的形狀加上 lean.ts 算好的藍綠，
+ * 第一次切到「藍綠」才載入
+ */
+export interface LeanItem {
+  shape: VillageShape;
+  v: import('./lean').LeanVillage;
+}
+export interface LeanSet {
+  lean: typeof import('./lean');
+  list: LeanItem[];
+  byCode: Map<string, LeanItem>;
+  at: (lat: number, lng: number) => LeanItem | null;
+}
+let leanSet: Promise<LeanSet> | null = null;
+export function loadLean(): Promise<LeanSet> {
+  leanSet ??= Promise.all([loadVillageShapes(), import('./lean')]).then(([shapes, lean]) => {
+    const byV = new Map(lean.leanVillages().map((v) => [v.code, v]));
+    const list = shapes.flatMap((shape): LeanItem[] => {
+      const v = byV.get(shape.code);
+      return v ? [{ shape, v }] : [];
+    });
+    return { lean, list, byCode: new Map(list.map((x) => [x.shape.code, x])), at: villageAt(list) };
+  });
+  leanSet.catch(() => (leanSet = null));
+  return leanSet;
+}
+
 /** 縣市的範圍（[南, 西, 北, 東]，照這個縣市的各區；以前的縣市跟現在的不一樣，不能照代碼），清單點縣市時拉到那裡 */
 export function countyBox(c: { towns: Array<{ code: string }> }): [number, number, number, number] | null {
   const ts = c.towns.flatMap((t) => shapeOf.get(t.code) ?? []);

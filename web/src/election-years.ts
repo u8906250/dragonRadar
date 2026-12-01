@@ -60,3 +60,15 @@ export const VILLAGES_OF: Record<ElectionKind, ReadonlySet<number>> = {
   legis: new Set(LEGIS_STOPS.map((s) => s.id)),
   party: new Set(LEGIS_STOPS.map((s) => s.id)),
 };
+
+/**
+ * 藍綠（2026-12-01 使用者說針對台北新北特別藍或綠的里做分析，做進政黨雷達）：卷軸上面「藍綠」切過去，三種看法（lean.ts 算）。
+ * 放這裡是因為按鈕一開始就要畫，資料（election-lean.ts）切過去才載入
+ */
+export type LeanMode = 'deep' | 'steady' | 'shift';
+export const LEAN_MODES: ReadonlyArray<{ key: LeanMode; label: string }> = [
+  { key: 'deep', label: '深藍深綠' },
+  { key: 'steady', label: '一直深／搖擺' },
+  { key: 'shift', label: '2026 變化' },
+];
+export const isLeanMode = (v: unknown): v is LeanMode => LEAN_MODES.some((m) => m.key === v);
