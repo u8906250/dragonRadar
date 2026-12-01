@@ -1065,6 +1065,10 @@ describe('threads profile hints', () => {
     expect(parseProfileHtml(zh, 'kylekuo1979')).toEqual({ username: 'kylekuo1979', name: null, bio: null });
     const zh2 = '<meta property="og:description" content="5,300 位粉絲 &#x2022; 861 則串文 &#x2022; LuguoCafe in Taiwan. #爐鍋咖啡好喝 #luguocafe.com 。查看 @luguocafe 參與的最新對話。" />';
     expect(parseProfileHtml(zh2, 'luguocafe')?.bio).toBe('LuguoCafe in Taiwan. #爐鍋咖啡好喝 #luguocafe.com');
+    // 中文的帳號頁：全形括號（2026-12-01 yoricha_official 讀不到名稱）
+    const zhTitle = '<meta property="og:title" content="小茶圈 yoricha 金華總店（@yoricha_official） &#x2022; Threads，暢所欲言" /><meta property="og:description" content="8,021 位粉絲 &#x2022; 1,037 則串文 &#x2022; 一間有溫度的飲料店 。查看 @yoricha_official..." />';
+    expect(parseProfileHtml(zhTitle, 'yoricha_official')).toEqual({ username: 'yoricha_official', name: '小茶圈 yoricha 金華總店', bio: '一間有溫度的飲料店' });
+    expect(parseProfileHtml('<meta property="og:title" content="kylekuo1979（@kylekuo1979） &#x2022; Threads，暢所欲言" />', 'kylekuo1979')?.name).toBeNull();
     // 簡介太長，Threads 截掉後面（2026-12-01 yoricha_official）
     const cut = '<meta property="og:description" content="1,234 位粉絲 &#x2022; 56 則串文 &#x2022; 一間有溫度的飲料店\n⏰營業時間：全年無休上午8:00-晚上10:00 。查看 @yoricha_official..." />';
     expect(parseProfileHtml(cut, 'yoricha_official')?.bio).toBe('一間有溫度的飲料店\n⏰營業時間：全年無休上午8:00-晚上10:00');

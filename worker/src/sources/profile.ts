@@ -17,12 +17,13 @@ const meta = (html: string, prop: string): string | null => {
   return m ? decodeEntities(m[1]) : null;
 };
 
-/** 解析帳號頁的 og:title（「名稱 (@帳號) • Threads, Say more」）和 og:description（「追蹤數 • 貼文數 • 簡介 See the latest…」） */
+/** 解析帳號頁的 og:title（「名稱 (@帳號) • Threads, Say more」，中文是「名稱（@帳號） • Threads，暢所欲言」）和 og:description（「追蹤數 • 貼文數 • 簡介 See the latest…」） */
 export function parseProfileHtml(html: string, username: string): ThreadsProfile | null {
   const title = meta(html, 'og:title');
   const desc = meta(html, 'og:description');
   if (!title && !desc) return null;
-  const rawName = title ? /^(.*?)\s*\(@[A-Za-z0-9_.]+\)/.exec(title)?.[1]?.trim() : null;
+  // 中文的帳號頁用全形括號：「小茶圈 yoricha 金華總店（@yoricha_official） • Threads，暢所欲言」（2026-12-01 起讀不到名稱）
+  const rawName = title ? /^(.*?)\s*[(（]\s*[@＠][A-Za-z0-9_.]+\s*[)）]/.exec(title)?.[1]?.trim() : null;
   const name = rawName && rawName.toLowerCase() !== username.toLowerCase() ? rawName : null;
   const bio =
     desc

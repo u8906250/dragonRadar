@@ -432,7 +432,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 42：店家的營業時間看得懂每個月幾號、每月第幾個星期幾（「每個月10號20號30號」以前讀成每天）：還沒確認的回報再貼一次重新讀（2026-12-01）
 // 43：台派雷達的標籤只放店家的特色（判讀說明改了；台派用詞、選舉表態的字、貼文的 hashtag 不直接收）（2026-12-01）
 // 44：店名用帳號簡介、個人頁的時候先用帳號的名稱（顯示名稱），不要用 @ 後面的英文帳號（2026-12-01 使用者說的）
-export const PLAN_VERSION = 44;
+// 45：Threads 中文的帳號頁標題改用全形括號，帳號的名稱一直讀不到（店名只好用帳號）：修好了，還沒確認的回報再貼一次重新讀（2026-12-01）
+export const PLAN_VERSION = 45;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
