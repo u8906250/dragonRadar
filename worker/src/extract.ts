@@ -362,8 +362,8 @@ export const MODULE_TAGS: Record<string, string[]> = {
 /** 判讀結果裡的關鍵字（各雷達的 schema 共用） */
 export const TAGS_SCHEMA = { type: 'array', maxItems: 8, items: { type: 'string' } };
 export const aiTags = (o: Record<string, unknown>, ok: boolean): string[] | null => (ok && Array.isArray(o.tags) ? cleanTags(o.tags) : null);
-/** 一則貼文的關鍵字：常見的（內文寫到的，common 是這個雷達的常見詞）在前，再來 AI 抽的、貼文裡的 hashtag，不重複，最多 MAX_TAGS 個 */
-export function postTags(ai: unknown, text: string, common: string[] = COMMON_TAGS): string[] {
+/** 一則貼文的關鍵字：常見的（內文寫到的，common 是這個雷達的常見詞）在前，再來 AI 抽的、貼文裡的 hashtag（hashtags 為 false 不收），不重複，最多 MAX_TAGS 個 */
+export function postTags(ai: unknown, text: string, common: string[] = COMMON_TAGS, hashtags = true): string[] {
   const out: string[] = [];
   const add = (v: unknown): void => {
     const t = cleanTag(v);
@@ -373,8 +373,18 @@ export function postTags(ai: unknown, text: string, common: string[] = COMMON_TA
   for (const t of common) if (body.includes(t)) add(t);
   for (const [alias, t] of Object.entries(TAG_ALIASES)) if (common.includes(t) && body.includes(alias)) add(t);
   for (const v of Array.isArray(ai) ? ai : []) add(v);
-  for (const m of text.matchAll(/#([^\s#＃,，。、！!？?]{2,10})/gu)) add(m[1]);
+  if (hashtags) for (const m of text.matchAll(/#([^\s#＃,，。、！!？?]{2,10})/gu)) add(m[1]);
   return out;
+}
+
+/** 選舉、表態的字（台派雷達的標籤不放，AI 判讀說明也說不要寫；這裡再擋一次） */
+const ELECTION_TAG_RE = /選舉|投票|選票|拉票|罷免|應援|候選|競選|政黨|造勢|選前|台派/;
+/**
+ * 台派雷達的標籤只放店家的特色（2026-12-01 使用者說的）：台派用詞清單裡的詞（words）、判成台派的依據、選舉表態的字拿掉；
+ * 這個雷達的常見詞（common，例如「市民之夜」）照舊
+ */
+export function storeFeatureTags(tags: string[], words: string[], common: string[]): string[] {
+  return tags.filter((t) => common.includes(t) || (!ELECTION_TAG_RE.test(t) && !words.some((w) => t === w || (w.length >= 2 && t.includes(w)))));
 }
 
 /** 洋流的活動的主題，存在 events.extra（{ topic }） */

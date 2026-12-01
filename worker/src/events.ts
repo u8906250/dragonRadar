@@ -1,13 +1,13 @@
 import type { Env } from './env';
 import { fetchThreadsProfile, profileCandidates, profileHintText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
-import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
+import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
 import { JOB_SPEC, jobRisks, WORK_SPEC } from './jobs';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
-import { taipaiWordLists } from './taipaiWords';
+import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { storeTypesOf } from './stores';
@@ -829,7 +829,13 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
   if (extraction.events.length === 0) return { items: [], early: 'no_events' };
   // 關鍵字（標籤）：貼文、補充寫到的常見詞（每個雷達自己的 MODULE_TAGS，加上管理者採用的手動加的關鍵字 learnedTags.ts）、AI 抽的、hashtag，
   // 每一場都記一份（events.extra.tags）
-  const tags = postTags(extraction.tags, base, [...MODULE_TAGS[module], ...(await adoptedTags(env, module))]);
+  // 台派雷達只放店家的特色（2026-12-01 使用者說的）：貼文的 hashtag 不直接收（多半是表態的；店家特色 AI 會從裡面挑），台派用詞、判成台派的依據拿掉
+  const common = [...MODULE_TAGS[module], ...(await adoptedTags(env, module))];
+  let tags = postTags(extraction.tags, base, common, module !== 'taipai');
+  if (module === 'taipai') {
+    const words = [...(await allTaipaiWords(env)), ...(extraction.taipai_word ? [extraction.taipai_word] : []), ...(extraction.taipai_hints ?? [])];
+    tags = storeFeatureTags(tags, words, common);
+  }
   if (tags.length > 0) for (const e of extraction.events) e.extra = { ...(e.extra ?? {}), tags };
   if (module === 'dog' || module === 'work') return { items: await planJobs(env, post, extraction.events, now, JOB_DAYS[module]), early: null };
   // 台派雷達、書店雷達的店家（美食品味的個人頁也是）不是單次的：放上雷達後一直顯示。沒給帳號簡介時，判讀說「從簡介讀的」不算

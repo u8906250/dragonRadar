@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planPost, profilePlanBetter, storePlanBetter, type PlanItem } from '../src/events';
 import { profileCandidates } from '../src/sources/profile';
 import { normalizeTaipai } from '../src/taipai';
+import { MODULE_TAGS, postTags, storeFeatureTags } from '../src/extract';
 
 describe('台派雷達參考店家帳號的簡介（v1.768）', () => {
   it('checks the author and every tagged account for stores', () => {
@@ -141,5 +142,35 @@ describe('planPost reads the store account bio', () => {
     const r = await planPost(env, plainPost, 1_800_000_100);
     expect(r).toMatchObject({ early: 'not_taipai', note: '沒寫這家店是台派' });
     expect(r.items[0].plan).toMatchObject({ kind: 'store', title: '慢工咖啡', lat: 25.0251 });
+  }, 60_000);
+});
+
+describe('台派雷達的標籤只放店家的特色（2026-12-01）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('drops taipai words, election words and raw hashtags, keeps 市民之夜', async () => {
+    expect(storeFeatureTags(['咖啡', '投票', '選前之夜', '台派老闆', '民主', '市民之夜', '司康'], ['民主', '台'], MODULE_TAGS.taipai)).toEqual(['咖啡', '市民之夜', '司康']);
+    expect(postTags([], '好吃 #大罷免 #司康', [], false)).toEqual([]);
+    expect(postTags([], '好吃 #大罷免 #司康', [])).toEqual(['大罷免', '司康']);
+  });
+  it('planPost: tags of a taipai store are store features only', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes('photon')) return Response.json({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [121.5288, 25.0251] }, properties: { type: 'house', street: '師大路', housenumber: '100', city: '臺北市', district: '大安區' } }] });
+        return Response.json({ elements: [] });
+      }),
+    );
+    const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+    // 台派用詞清單裡有「顧台灣」（候選）
+    const words = { ...stmt, bind: () => words, all: async () => ({ results: [{ word: '顧台灣' }] }) };
+    const prepare = (sql: string) => (sql === 'SELECT word FROM taipai_words' ? words : stmt);
+    const run = vi.fn(async () => ({
+      response: { is_event: true, taipai: true, reason: null, taipai_by: '飄帶', taipai_hints: [], tags: ['司康', '投票', '飄帶', '顧台灣', '寵物友善'], events: [{ name: '慢工咖啡', type: 'cafe', hours: '11:00-20:00', place_text: '師大路 100 號', place_query: '台北市大安區師大路 100 號', confidence: 0.8 }] },
+    }));
+    const env = { DB: { prepare, batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const post = { id: 'link-tags', module: 'taipai', text: '慢工咖啡（師大路 100 號）店裡有飄帶，市民之夜也有參加，歡迎來吃司康 #大罷免 #回家投票 #咖啡廳', posted_at: 1_800_000_000, source: 'link', username: 'slowcafe', supplement: null } as never;
+    const r = await planPost(env, post, 1_800_000_100);
+    expect(JSON.parse(r.items[0].plan!.extra!).tags).toEqual(['咖啡', '市民之夜', '司康', '寵物友善']);
   }, 60_000);
 });

@@ -46,6 +46,17 @@ export async function taipaiWordLists(env: Env): Promise<TaipaiWordLists> {
   }
 }
 
+/** 台派用詞清單裡的全部詞（候選、採用、不算台派都算）：台派雷達的標籤不放這些（2026-12-01 使用者說標籤只放店家的特色）；查不到照原本的例子 */
+export async function allTaipaiWords(env: Env): Promise<string[]> {
+  try {
+    const r = await env.DB.prepare('SELECT word FROM taipai_words').all<{ word: string }>();
+    return r.results.map((x) => x.word);
+  } catch (e) {
+    console.warn('taipai words failed', e);
+    return SEED_TAIPAI_WORDS.adopted;
+  }
+}
+
 /** 放上雷達了：判成台派的依據記下來（新的詞是候選，已經有的多算一則；採用、不算的照舊） */
 export async function recordTaipaiWord(env: Env, word: string, postId: string, permalink: string | null, now: number): Promise<void> {
   await env.DB.prepare(
