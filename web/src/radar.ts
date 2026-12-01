@@ -4586,6 +4586,9 @@ export class Radar {
         let node = prevNodes.get(it.id);
         let meta = node ? this.blipMeta.get(node) : undefined;
         if (!node || !meta || meta.look !== v.look) {
+          // 樣子變了（例如拉遠到圖示換成圓點）：舊的馬上拿掉（v1.927 使用者說縮放中圓點跟圖示切換時，不放開兩指移動會同時出現圓點跟圖示：
+          // 縮放中不重排，以前舊的要等停了才清掉）
+          node?.remove();
           node = this.buildBlip(it, p.out, v);
           meta = this.blipMeta.get(node)!;
         } else this.sizeBlip(node, big);
