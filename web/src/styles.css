@@ -2984,6 +2984,12 @@ path.map-canal-flow { --p: 14px; }
 .election-years .ey-kind button { flex: 1; padding: 3px 6px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .election-years .ey-kind button + button { border-left: 1.5px solid #15171c; }
 .election-years .ey-kind button.on { background: #15171c; color: #fff; font-weight: 700; }
+.election-years .ey-grid { display: grid; grid-template-columns: auto auto; }
+.election-years .ey-grid button + button { border-left: 0; }
+.election-years .ey-grid button:nth-child(even) { border-left: 1.5px solid #15171c; }
+.election-years .ey-grid button:nth-child(n + 3) { border-top: 1.5px solid #15171c; }
+.election-years .ey-ballot { margin-top: -2px; }
+.election-years .ey-ballot button { padding: 2px 4px; font-size: 11px; }
 .election-years .ey-body { display: flex; align-items: stretch; gap: 4px; }
 .election-years .ey-labels button.on { color: var(--text); font-weight: 700; }
 .election-years input[type="range"] { writing-mode: vertical-lr; direction: rtl; width: 24px; height: var(--ey-h, 200px); margin: 0; accent-color: var(--text); cursor: pointer; touch-action: none; }
@@ -2999,6 +3005,9 @@ path.map-canal-flow { --p: 14px; }
 .election-panel .el-name small, .election-panel .el-num small { margin-left: 5px; }
 .election-panel .el-num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .election-panel .el-winner { padding-top: 3px; border-top: 1px dashed var(--muted); }
+.election-panel .el-dist { padding-top: 3px; border-top: 1px dashed var(--muted); font-size: 11.5px; color: var(--muted); }
+.election-panel .el-won { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: var(--text); color: var(--card); font-size: 10px; font-weight: 700; white-space: nowrap; }
+.election-panel .el-parties { font-size: 11.5px; }
 .election-county { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 4px; background: none; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .election-county i { width: 14px; height: 14px; }
 .election-county > span { display: flex; flex-direction: column; }

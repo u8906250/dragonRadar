@@ -6,7 +6,7 @@ import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, ha
 import { TAIWAN_RINGS } from './taiwan';
 import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, launchNow, tripSvg } from './rocket-art';
 import type { SceneKind } from './hq-scenes';
-import { ELECTION_STOPS, VILLAGE_YEARS as ELECTION_VILLAGE_YEARS } from './election-years';
+import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
 import { getModule, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
@@ -2917,14 +2917,25 @@ function updateOutline(): void {
 // ---- 政黨雷達（v1.862 使用者說的）----
 /**
  * 縣市長選舉：各鄉鎮市區塗得票最高的政黨的顏色，得票率越高越深（election.ts）；點一區看那一區的票數和那個縣市的當選人。
- * 2018、2022、2026 三屆，雷達左上角的卷軸拉（v1.863 使用者說的）。election.ts（形狀）第一次切到政黨雷達才載入，各年的得票用到才載入
+ * 2018、2022、2026 三屆，雷達左上角的卷軸拉（v1.863 使用者說的）。election.ts（形狀）第一次切到政黨雷達才載入，各年的得票用到才載入。
+ * v1.900 加議員、立委（區域、政黨票）：一個縣市分好幾個選區，資料、塗色在 election.ts 的 SeatYear，說明、清單在 renderSeatPanel、renderSeatList
  */
 const LS_ELECTION_YEAR = 'dr.electionYear';
+const LS_ELECTION_KIND = 'dr.electionKind';
 let electionMod: typeof import('./election') | null = null;
 let electionLoading = false;
 /** 卷軸選的年；那一年載好的得票（還沒載好是 null，畫面先留著上一年的） */
 let electionYear = Number(lsGet(LS_ELECTION_YEAR)) || 2026;
-let electionData: import('./election').YearResult | null = null;
+/** 哪一種選舉（v1.900 加議員、立委）；以前只記年：總統那幾年是總統，其他是縣市長 */
+let electionKind: ElectionKind = ((): ElectionKind => {
+  const k = lsGet(LS_ELECTION_KIND);
+  if (k && k in STOPS_OF) return k as ElectionKind;
+  return STOPS_OF.president.some((st) => st.id === electionYear) ? 'president' : 'mayor';
+})();
+if (!STOPS_OF[electionKind].some((st) => st.id === electionYear)) electionYear = STOPS_OF[electionKind][STOPS_OF[electionKind].length - 1].id;
+let electionData: import('./election').ElectionData | null = null;
+/** 載好的是卷軸現在選的那一種、那一年 */
+const isShownElection = (d: { kind: ElectionKind; year: number } | null): boolean => !!d && d.kind === electionKind && d.year === electionYear;
 /** 點開的那一區（鄉鎮市區代碼），換年也留著 */
 let electionPick: string | null = null;
 /** 上次換算各區形狀的年、級距、選的區、位置（拖曳中移不到範圍的一半只平移，跟海岸線一樣） */
@@ -2932,15 +2943,13 @@ let electionFor = '';
 let electionAt: LatLng | null = null;
 function loadElection(): void {
   if (electionLoading) return;
-  if (electionMod && electionData?.year === electionYear) return;
+  if (electionMod && isShownElection(electionData)) return;
   electionLoading = true;
-  const year = electionYear;
   void (electionMod ? Promise.resolve(electionMod) : import('./election'))
     .then(async (m) => {
       electionMod = m;
-      if (!m.YEARS.includes(year)) electionYear = m.YEARS[m.YEARS.length - 1];
-      const data = await m.loadYear(electionYear);
-      if (data.year !== electionYear) return;
+      const data = await m.loadElection(electionKind, electionYear);
+      if (!isShownElection(data)) return;
       electionData = data;
       electionFor = '';
       electionPanelFor = '';
@@ -2950,22 +2959,30 @@ function loadElection(): void {
     .finally(() => {
       electionLoading = false;
       // 載入中又拉到別的年：接著載
-      if (electionMod && electionData?.year !== electionYear && mod.election) loadElection();
+      if (electionMod && !isShownElection(electionData) && mod.election) loadElection();
     });
 }
 const electionOn = (): boolean => !!mod.election && youOn === 'earth';
 
-/** 卷軸換年：記住，載那一年（載過的馬上換） */
-function setElectionYear(year: number): void {
-  if (year === electionYear) return;
-  const kindChanged = kindOfYear(year) !== kindOfYear(electionYear);
+/** 換選舉種類、年：記住，載那一年（載過的馬上換） */
+function setElection(kind: ElectionKind, year: number): void {
+  if (kind === electionKind && year === electionYear) return;
+  const kindChanged = kind !== electionKind;
+  electionKind = kind;
   electionYear = year;
-  lastElectionYear[kindOfYear(year)] = year;
+  lastElectionYear[kind] = year;
+  // 區域立委、政黨票同一個卷軸：年一起記，立委那一格記得上次看哪一種
+  if (kind === 'legis' || kind === 'party') {
+    lastElectionYear.legis = lastElectionYear.party = year;
+    legisBallot = kind;
+  }
   lsSet(LS_ELECTION_YEAR, String(year));
+  lsSet(LS_ELECTION_KIND, kind);
   if (kindChanged) buildYearSlider();
   else syncYearSlider();
   loadElection();
 }
+const setElectionYear = (year: number): void => setElection(electionKind, year);
 
 function updateElection(): void {
   const d = electionData;
@@ -2984,7 +3001,7 @@ function updateElection(): void {
   // 拉近到 VILLAGE_KM 內、這一年有村里的得票：塗各里（v1.876），載好之前先塗區
   const villages = villageView(d);
   const reach = villages ? Math.max(scaleKm * 1.8, 2) : 2 ** tier * 2.5;
-  const base = `${d.year}|${tier}|${villages ? 'li' : ''}|${electionPick ?? ''}`;
+  const base = `${d.kind}|${d.year}|${tier}|${villages ? 'li' : ''}|${electionPick ?? ''}`;
   if (panFrom && electionAt && electionFor.startsWith(`${base}|`)) {
     const kx = 111.32 * Math.cos((electionAt.lat * Math.PI) / 180);
     const shift: [number, number] = [(origin.lng - electionAt.lng) * kx, (origin.lat - electionAt.lat) * 110.574];
@@ -3003,13 +3020,14 @@ function updateElection(): void {
   const look = lookFrom(origin);
   const regions: RadarRegion[] = [];
   const near = (box: [number, number, number, number]): boolean => !(box[2] < origin.lat - dLat || box[0] > origin.lat + dLat || box[3] < origin.lng - dLng || box[1] > origin.lng + dLng);
+  const range = m.SHARE_RANGE[d.kind];
   if (villages) {
     for (const v of villages.list) {
-      if (v.lead < 0 || !near(v.shape.box)) continue;
+      if (!v.party || !near(v.shape.box)) continue;
       regions.push({
         id: v.shape.code,
-        color: m.partyColor(v.town.county.cands[v.lead][2]),
-        alpha: m.shadeOf(v.share),
+        color: m.partyColor(v.party),
+        alpha: m.shadeOf(v.share, range),
         rings: v.shape.rings.map((r) => {
           const vv = ringVectors(r);
           return r.map((_, i) => look(vv, i));
@@ -3020,13 +3038,11 @@ function updateElection(): void {
     return;
   }
   for (const t of d.towns) {
-    if (t.lead < 0) continue;
-    const box = t.shape.box;
-    if (box[2] < origin.lat - dLat || box[0] > origin.lat + dLat || box[3] < origin.lng - dLng || box[1] > origin.lng + dLng) continue;
+    if (!t.party || !near(t.shape.box)) continue;
     regions.push({
       id: t.code,
-      color: m.partyColor(t.county.cands[t.lead][2]),
-      alpha: m.shadeOf(t.share),
+      color: m.partyColor(t.party),
+      alpha: m.shadeOf(t.share, range),
       rings: t.shape.rings.map((r) => {
         const rr = coarseRing(r, tier);
         const v = ringVectors(rr);
@@ -3039,19 +3055,20 @@ function updateElection(): void {
 
 /** 拉近到這個範圍內塗各里（v1.876） */
 const VILLAGE_KM = 6;
-/** 載好的村里（那一年的）；換年、還沒載好是別年的或 null */
-let electionVillages: import('./election').VillageSet | null = null;
-let villagesLoading = 0;
+/** 載好的村里（那一種、那一年的）；換年、還沒載好是別年的或 null */
+let electionVillages: import('./election').AnyVillageSet | null = null;
+let villagesLoading = '';
 /** 現在要塗各里嗎：拉近、這一年有村里的得票；還沒載就開始載（載好重畫），這次先塗區 */
-function villageView(d: import('./election').YearResult): import('./election').VillageSet | null {
-  if (scaleKm > VILLAGE_KM || !ELECTION_VILLAGE_YEARS.has(d.year) || !electionMod) return null;
-  if (electionVillages?.year === d.year) return electionVillages;
-  if (villagesLoading !== d.year) {
-    villagesLoading = d.year;
+function villageView(d: import('./election').ElectionData): import('./election').AnyVillageSet | null {
+  if (scaleKm > VILLAGE_KM || !VILLAGES_OF[d.kind].has(d.year) || !electionMod) return null;
+  if (electionVillages && electionVillages.kind === d.kind && electionVillages.year === d.year) return electionVillages;
+  const key = `${d.kind}-${d.year}`;
+  if (villagesLoading !== key) {
+    villagesLoading = key;
     void electionMod
-      .loadVillages(d)
+      .loadAnyVillages(d)
       ?.then((v) => {
-        if (electionData?.year !== v.year) return;
+        if (!electionData || electionData.kind !== v.kind || electionData.year !== v.year) return;
         electionVillages = v;
         electionFor = '';
         electionPanelFor = '';
@@ -3059,7 +3076,7 @@ function villageView(d: import('./election').YearResult): import('./election').V
       })
       .catch(() => showBanner(bannerEl, '村里的資料載入失敗，請重新整理再試', 4000))
       .finally(() => {
-        villagesLoading = 0;
+        villagesLoading = '';
       });
   }
   return null;
@@ -3077,26 +3094,29 @@ function pickTown(at: LatLng): void {
 }
 
 /**
- * 左上角的年份卷軸：由下往上舊到新，拉或點年份換（v1.863）。上面「縣市長｜總統」切換兩個卷軸（v1.875 使用者說總統分開卷軸、可以切換），
- * 各自記住上次看的那一年；點選、拖曳、滾輪都掛在外框上（換卷軸時裡面整個重建）
+ * 左上角的年份卷軸：由下往上舊到新，拉或點年份換（v1.863）。上面切換選舉種類（v1.875 使用者說總統分開卷軸、可以切換；
+ * v1.900 加議員、立委，排成「縣市長｜議員／總統｜立委」兩排，立委下面再分「區域｜政黨票」），各自記住上次看的那一年；
+ * 點選、拖曳、滾輪都掛在外框上（換卷軸時裡面整個重建）
  */
 const yearBox = document.createElement('div');
 yearBox.className = 'election-years';
 yearBox.hidden = true;
 document.querySelector('#stage .overlay-tl')!.appendChild(yearBox);
-const isPresidentYear = (y: number): boolean => !!ELECTION_STOPS.find((s) => s.id === y)?.president;
-type ElectionKind = 'mayor' | 'president';
-const kindOfYear = (y: number): ElectionKind => (isPresidentYear(y) ? 'president' : 'mayor');
-/** 兩個卷軸各自上次看的年（換卷軸時回到那一年） */
-const lastElectionYear: Record<ElectionKind, number> = { mayor: 2026, president: 2024 };
-lastElectionYear[kindOfYear(electionYear)] = electionYear;
+/** 每種卷軸各自上次看的年（換卷軸時回到那一年） */
+const lastElectionYear: Record<ElectionKind, number> = { mayor: 2026, council: 2026, president: 2024, legis: 2024, party: 2024 };
+lastElectionYear[electionKind] = electionYear;
+/** 立委那一格上次看的是區域還是政黨票 */
+let legisBallot: 'legis' | 'party' = electionKind === 'party' ? 'party' : 'legis';
+if (electionKind === 'party') lastElectionYear.legis = electionYear;
 /** 現在這個卷軸的格（由舊到新） */
-let yearStops = ELECTION_STOPS.filter((st) => kindOfYear(st.id) === kindOfYear(electionYear));
+let yearStops = STOPS_OF[electionKind];
 function buildYearSlider(): void {
-  const kind = kindOfYear(electionYear);
-  yearStops = ELECTION_STOPS.filter((st) => kindOfYear(st.id) === kind);
-  const tab = (k: ElectionKind, text: string): string => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}"${k === kind ? ' class="on"' : ''}>${text}</button>`;
-  yearBox.innerHTML = `<div class="ey-kind" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('president', '總統')}</div><div class="ey-body"><div class="ey-labels">${[...yearStops]
+  const kind = electionKind;
+  yearStops = STOPS_OF[kind];
+  const btn = (attr: string, k: ElectionKind, on: boolean, text: string): string => `<button type="button" ${attr}="${k}" aria-pressed="${on}"${on ? ' class="on"' : ''}>${text}</button>`;
+  const tab = (k: ElectionKind, text: string): string => btn('data-kind', k, k === kind || (k === 'legis' && kind === 'party'), text);
+  const ballot = kind === 'legis' || kind === 'party' ? `<div class="ey-kind ey-ballot" role="group" aria-label="立委選票">${btn('data-ballot', 'legis', kind === 'legis', '區域')}${btn('data-ballot', 'party', kind === 'party', '政黨票')}</div>` : '';
+  yearBox.innerHTML = `<div class="ey-kind ey-grid" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('council', '議員')}${tab('president', '總統')}${tab('legis', '立委')}</div>${ballot}<div class="ey-body"><div class="ey-labels">${[...yearStops]
     .reverse()
     .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
     .join('')}</div><input type="range" min="0" max="${yearStops.length - 1}" step="1" aria-label="選舉年份" /></div>`;
@@ -3120,10 +3140,12 @@ yearBox.addEventListener('input', (e) => {
 });
 yearBox.addEventListener('click', (e) => {
   const t = e.target as Element;
-  const k = t.closest<HTMLButtonElement>('[data-kind]')?.dataset.kind as ElectionKind | undefined;
-  if (k && k !== kindOfYear(electionYear)) {
-    // 換卷軸：回到那個卷軸上次看的年
-    setElectionYear(lastElectionYear[k]);
+  const kb = t.closest<HTMLButtonElement>('[data-kind], [data-ballot]');
+  if (kb) {
+    // 換卷軸：回到那個卷軸上次看的年（立委回到上次看的區域或政黨票）
+    let k = (kb.dataset.kind ?? kb.dataset.ballot) as ElectionKind;
+    if (kb.dataset.kind === 'legis') k = electionKind === 'party' ? 'party' : legisBallot;
+    setElection(k, lastElectionYear[k]);
     return;
   }
   const b = t.closest<HTMLButtonElement>('[data-year]');
@@ -3196,7 +3218,7 @@ function renderElectionPanel(): void {
   const m = electionMod;
   const d = electionData;
   const on = electionOn();
-  const key = `${on}|${!!m}|${d?.year ?? ''}|${electionPick ?? ''}|${electionLegendOpen}|${electionVillages?.year ?? ''}`;
+  const key = `${on}|${!!m}|${d?.kind ?? ''}|${d?.year ?? ''}|${electionPick ?? ''}|${electionLegendOpen}|${electionVillages?.kind ?? ''}|${electionVillages?.year ?? ''}`;
   if (key === electionPanelFor) return;
   electionPanelFor = key;
   electionPanel.hidden = !on;
@@ -3205,9 +3227,14 @@ function renderElectionPanel(): void {
     electionPanel.innerHTML = '<div class="election-info"><small>載入選舉資料中…</small></div>';
     return;
   }
+  if (m.isSeats(d)) {
+    renderSeatPanel(m, d);
+    return;
+  }
   // 選的是一里（代碼 11 碼，v1.876）：那一年的村里載好了就列那一里，不然列那一區
   const t = electionPick ? d.byCode.get(electionPick.slice(0, 8)) : undefined;
-  const pickV = electionPick && electionPick.length > 8 && electionVillages?.year === d.year ? electionVillages.byCode.get(electionPick) : undefined;
+  const vs = electionVillages && electionVillages.kind === d.kind && electionVillages.year === d.year ? (electionVillages as import('./election').VillageSet) : null;
+  const pickV = electionPick && electionPick.length > 8 ? vs?.byCode.get(electionPick) : undefined;
   const votesOf = pickV?.votes ?? t?.town.votes ?? [];
   const totalOf = pickV?.votes ? pickV.total : (t?.total ?? 0);
   if (!t) {
@@ -3218,7 +3245,7 @@ function renderElectionPanel(): void {
       return `<span class="el-legend"><i style="background:linear-gradient(90deg,${hexAlpha(c, m.ALPHA_LO)},${hexAlpha(c, m.ALPHA_HI)})"></i>${esc(m.partyShort(party))}</span>`;
     };
     electionPanel.innerHTML = electionLegendOpen
-      ? `<div class="election-info"><b>${esc(d.data.title)}</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數${ELECTION_VILLAGE_YEARS.has(d.year) ? `，拉近到 ${VILLAGE_KM} 公里內看各里` : ''}・資料：${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
+      ? `<div class="election-info"><b>${esc(d.data.title)}</b><span>每一區塗得票最高的政黨，越深得票率越高（${Math.round(m.SHARE_LO * 100)}% 以下最淡、${Math.round(m.SHARE_HI * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<small>點雷達上的一區看票數${VILLAGES_OF[d.kind].has(d.year) ? `，拉近到 ${VILLAGE_KM} 公里內看各里` : ''}・資料：${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
       : `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${esc(d.data.label)} 圖例</button></div>`;
     return;
   }
@@ -3249,6 +3276,155 @@ function renderElectionPanel(): void {
   }<small>${esc(electionSource(d.data))}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
 }
 
+/** 「國民黨 29・民進黨 19・其他 13」：前幾名，其他的合起來 */
+const seatsText = (rows: Array<[string, number]>, top: number, abbr: (p: string) => string, unit = ''): string => {
+  const shown = rows.length > top + 1 ? rows.slice(0, top) : rows;
+  const rest = rows.slice(shown.length).reduce((a, r) => a + r[1], 0);
+  return [...shown.map(([p, n]) => `${abbr(p)} ${n}${unit}`), ...(rest > 0 ? [`其他 ${rest}${unit}`] : [])].join('・');
+};
+/** 選區包含的鄉鎮市區（一區分屬好幾個選區的寫「部分」）；太多寫「等 8 區」 */
+function districtTowns(c: import('./election').SeatCounty, di: number): string {
+  const names = c.towns.filter((t) => t.parts.some((p) => p[0] === di)).map((t) => `${t.name}${t.parts.length > 1 ? '部分' : ''}`);
+  return names.length > 4 ? `${names.slice(0, 3).join('、')}等 ${names.length} 區` : names.join('、');
+}
+const SEAT_WHAT: Record<import('./election').SeatKind, string> = {
+  council: '每一區塗政黨總得票最高的政黨（同一黨的議員候選人票數加起來，無黨籍的合成一組）',
+  legis: '每一區塗區域立委得票最高的候選人的政黨',
+  party: '每一區塗不分區政黨票最高的政黨',
+};
+/**
+ * 議員、立委、政黨票（v1.900）的右上角說明：沒選是圖例（各黨當選席次）；選了一區列那一區屬於哪個選區、
+ * 選區每位候選人在這一區的票數、誰當選（一區分屬好幾個選區的每個選區一段）
+ */
+function renderSeatPanel(m: typeof import('./election'), d: import('./election').SeatYearResult): void {
+  const t = electionPick ? d.byCode.get(electionPick.slice(0, 8)) : undefined;
+  const vs = electionVillages && electionVillages.kind === d.kind && electionVillages.year === d.year ? (electionVillages as import('./election').SeatVillageSet) : null;
+  const pickV = electionPick && electionPick.length > 8 ? vs?.byCode.get(electionPick) : undefined;
+  const [lo, hi] = m.SHARE_RANGE[d.kind];
+  const national = d.data.national ?? [];
+  const nationalTotal = national.reduce((a, x) => a + x[2], 0);
+  // 政黨票：全國得票率、分到的席次；議員、立委：各黨當選席次
+  const summary =
+    d.kind === 'party'
+      ? `全國：${[...national]
+          .sort((a, b) => b[2] - a[2])
+          .slice(0, 4)
+          .map((x) => `${esc(m.partyAbbr(x[1]))} ${pctText(x[2], nationalTotal)}${x[3] > 0 ? `（${x[3]} 席）` : ''}`)
+          .join('・')}`
+      : `${d.kind === 'council' ? '區域議員' : '區域立委'}當選：${esc(seatsText(m.seatsByParty(d.data.counties), 4, m.partyAbbr, ' 席'))}`;
+  if (!t) {
+    const parties = [...new Set(d.towns.flatMap((x) => (x.party ? [x.party] : [])))];
+    const swatch = (party: string): string => {
+      const c = m.partyColor(party);
+      return `<span class="el-legend"><i style="background:linear-gradient(90deg,${hexAlpha(c, m.ALPHA_LO)},${hexAlpha(c, m.ALPHA_HI)})"></i>${esc(m.partyShort(party))}</span>`;
+    };
+    electionPanel.innerHTML = electionLegendOpen
+      ? `<div class="election-info"><b>${esc(d.data.title)}</b><span>${SEAT_WHAT[d.kind]}，越深得票率越高（${Math.round(lo * 100)}% 以下最淡、${Math.round(hi * 100)}% 以上最深）</span>${parties.map(swatch).join('')}<span class="el-winner">${summary}</span><small>點雷達上的一區看票數${VILLAGES_OF[d.kind].has(d.year) ? `，拉近到 ${VILLAGE_KM} 公里內看各里` : ''}・資料：中選會選舉資料庫</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`
+      : `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${esc(d.data.label)} 圖例</button></div>`;
+    return;
+  }
+  const c = t.county;
+  const area = pickV ?? t;
+  // 一區分屬好幾個選區：每個選區列少一點
+  const many = area.parts.length > 1;
+  const blocks = area.parts
+    .map(([di, ...votes]) => {
+      const dist = c.districts[di];
+      if (!dist) return '';
+      const totalOf = votes.reduce((a, b) => a + b, 0);
+      const sorted = dist.cands.map((x, i) => ({ x, v: votes[i] ?? 0 })).sort((a, b) => b.v - a.v);
+      const cap = many ? 3 : 5;
+      const shown = sorted.length > cap + 1 ? sorted.slice(0, cap) : sorted;
+      const rest = sorted.slice(shown.length);
+      const restVotes = rest.reduce((a, r) => a + r.v, 0);
+      const won = (x: [number, string, string, number, number]): string => (d.kind !== 'party' && x[4] > 0 ? '<b class="el-won">當選</b>' : '');
+      const rows =
+        shown.map(({ x, v }) => `<li><i style="background:${m.partyColor(x[2])}"></i><span class="el-name">${esc(x[1])}${d.kind === 'party' ? '' : `<small>${esc(m.partyAbbr(x[2]))}</small>`}${won(x)}</span><span class="el-num">${v.toLocaleString('zh-TW')}<small>${pctText(v, totalOf)}</small></span></li>`).join('') +
+        (rest.length > 0 ? `<li><i style="background:transparent"></i><span class="el-name">其他 ${rest.length} ${d.kind === 'party' ? '黨' : '位'}</span><span class="el-num">${restVotes.toLocaleString('zh-TW')}<small>${pctText(restVotes, totalOf)}</small></span></li>` : '');
+      const seats = dist.cands.filter((x) => x[4] > 0).length;
+      const head = d.kind === 'party' ? '' : `<span class="el-dist">${esc(dist.name)}（${esc(districtTowns(c, di))}）${d.kind === 'council' ? `・應選 ${seats} 席` : ''}</span>`;
+      // 立委：這個選區的當選人和全選區得票率（一區分屬好幾個選區的只標「當選」，卡片才不會太長）
+      const winner = d.kind === 'legis' && !many ? dist.cands.find((x) => x[4] > 0) : undefined;
+      const distTotal = dist.cands.reduce((a, x) => a + x[3], 0);
+      const foot = winner ? `<span class="el-winner">當選：<b style="color:${m.partyColor(winner[2])}">${esc(winner[1])}</b>（${esc(m.partyShort(winner[2]))}，選區得票率 ${pctText(winner[3], distTotal)}）</span>` : '';
+      return `${head}<ol class="el-cands">${rows}</ol>${foot}`;
+    })
+    .join('');
+  // 議員：這一區各黨加起來的得票率（塗色照這個）、這個縣市議會各黨的席次
+  const groups = d.kind === 'council' ? m.seatGroups(d.kind, c, area.parts) : [];
+  const groupTotal = groups.reduce((a, g) => a + g.votes, 0);
+  const partySums =
+    groups.length > 1
+      ? `<span class="el-parties">政黨合計：${groups
+          .slice(0, 3)
+          .map((g) => `<b style="color:${m.partyColor(g.party)}">${esc(m.partyAbbr(g.party))}</b> ${pctText(g.votes, groupTotal)}`)
+          .join('・')}</span>`
+      : '';
+  const foot =
+    d.kind === 'council'
+      ? `<span class="el-winner">${esc(c.name)}議會（區域）：${esc(seatsText(m.seatsByParty([c]), 3, m.partyAbbr, ' 席'))}</span>`
+      : d.kind === 'party'
+        ? `<span class="el-winner">${summary}</span>`
+        : '';
+  const villageNote = pickV && !pickV.matched ? `<small>這一里在這一年的資料對不上（里改名、合併過），列的是整區的票數</small>` : '';
+  electionPanel.innerHTML = `<div class="election-info"><b>${esc(d.data.label)}・${esc(c.name)}${esc(t.name)}${pickV ? esc(pickV.shape.name) : ''}</b>${c.date ? `<small>${c.date.replace(/-/g, '/')} 投票</small>` : ''}${villageNote}${partySums}${blocks}${foot}<small>中選會選舉資料庫</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
+}
+
+/** 議員、立委、政黨票的清單（v1.900）：各縣市各黨的當選席次（政黨票是得票最高的幾黨），點了把雷達拉到那個縣市 */
+function renderSeatList(m: typeof import('./election'), d: import('./election').SeatYearResult): void {
+  if (d.kind === 'party') {
+    const nat = [...(d.data.national ?? [])].sort((a, b) => b[2] - a[2]);
+    const total = nat.reduce((a, x) => a + x[2], 0);
+    countLabel.textContent = `${d.data.title}・全國 ${nat
+      .slice(0, 3)
+      .map((x) => `${m.partyAbbr(x[1])} ${pctText(x[2], total)}`)
+      .join('・')}`;
+  } else {
+    const seats = m.seatsByParty(d.data.counties);
+    countLabel.textContent = `${d.data.title}・${d.kind === 'council' ? '區域議員' : '區域立委'} ${seats.reduce((a, x) => a + x[1], 0)} 席：${seatsText(seats, 3, m.partyAbbr)}`;
+  }
+  for (const c of d.data.counties) {
+    let dot = '#ccc';
+    let who = '—';
+    let sub = '';
+    if (d.kind === 'party') {
+      const cands = [...(c.districts[0]?.cands ?? [])].sort((a, b) => b[3] - a[3]);
+      const total = cands.reduce((a, x) => a + x[3], 0);
+      if (cands[0]) {
+        dot = m.partyColor(cands[0][2]);
+        who = `${m.partyShort(cands[0][2])} ${pctText(cands[0][3], total)}`;
+        sub = cands
+          .slice(1, 3)
+          .map((x) => `${m.partyAbbr(x[2])} ${pctText(x[3], total)}`)
+          .join('・');
+      }
+    } else {
+      const seats = m.seatsByParty([c]);
+      if (seats[0]) {
+        dot = m.partyColor(seats[0][0]);
+        who = `${m.partyShort(seats[0][0])} ${seats[0][1]} 席`;
+        sub = `${seats.length > 1 ? `${seatsText(seats.slice(1), 2, m.partyAbbr)}・` : ''}共 ${seats.reduce((a, x) => a + x[1], 0)} 席`;
+      }
+    }
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'election-county';
+    b.innerHTML = `<i style="background:${dot}"></i><span><b>${esc(c.name)}</b><small>${c.districts.length > 1 ? `${c.districts.length} 個選區` : d.kind === 'party' ? '' : '全縣一區'}</small></span><span class="el-who">${esc(who)}${sub ? `<small>${esc(sub)}</small>` : ''}</span>`;
+    b.addEventListener('click', () => zoomToCounty(m, c));
+    li.appendChild(b);
+    listEl.appendChild(li);
+  }
+}
+/** 清單點縣市：把雷達拉到那個縣市 */
+function zoomToCounty(m: typeof import('./election'), c: { towns: Array<{ code: string }> }): void {
+  const box = m.countyBox(c);
+  if (!box) return;
+  const center = { lat: (box[0] + box[2]) / 2, lng: (box[1] + box[3]) / 2 };
+  const half = Math.max(((box[2] - box[0]) * 111) / 2, ((box[3] - box[1]) * 111 * Math.cos((center.lat * Math.PI) / 180)) / 2);
+  zoomToKm(Math.max(3, half * 1.15), { ...center, source: 'manual' });
+}
+
 /** 清單：22 個縣市的當選人（照中選會的順序），點了把雷達拉到那個縣市 */
 function renderElectionList(): void {
   const m = electionMod;
@@ -3260,6 +3436,10 @@ function renderElectionList(): void {
   if (!m || !d) {
     countLabel.textContent = '載入選舉資料中…';
     loadElection();
+    return;
+  }
+  if (m.isSeats(d)) {
+    renderSeatList(m, d);
     return;
   }
   const nation = m.nationalLead(d.data);
@@ -3274,13 +3454,7 @@ function renderElectionList(): void {
     b.className = 'election-county';
     const state = !d.data.updated ? '' : c.sent < c.total ? `開票中 ${c.sent}/${c.total}` : '開票完畢';
     b.innerHTML = `<i style="background:${w ? m.partyColor(w[2]) : '#ccc'}"></i><span><b>${esc(c.name)}</b>${state ? `<small>${state}</small>` : ''}</span><span class="el-who">${w ? `${lead.done ? '' : '領先 '}${esc(w[1])}<small>${esc(m.partyShort(w[2]))}・${pctText(w[3], total)}</small>` : '—'}</span>`;
-    b.addEventListener('click', () => {
-      const box = m.countyBox(c);
-      if (!box) return;
-      const center = { lat: (box[0] + box[2]) / 2, lng: (box[1] + box[3]) / 2 };
-      const half = Math.max(((box[2] - box[0]) * 111) / 2, ((box[3] - box[1]) * 111 * Math.cos((center.lat * Math.PI) / 180)) / 2);
-      zoomToKm(Math.max(3, half * 1.15), { ...center, source: 'manual' });
-    });
+    b.addEventListener('click', () => zoomToCounty(m, c));
     li.appendChild(b);
     listEl.appendChild(li);
   }

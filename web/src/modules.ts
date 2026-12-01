@@ -109,7 +109,7 @@ MODULES.push({
   id: 'party',
   name: '政黨雷達',
   short: '政黨雷達',
-  tagline: '2026 縣市長選舉：各區得票最高的政黨',
+  tagline: '縣市長、議員、總統、立委選舉：各區得票最高的政黨',
   emoji: '🗳️',
   icon: BALLOT_BOX,
   current: false,

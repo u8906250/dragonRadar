@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { countyLead, loadVillages, loadYear, nationalLead, partyColor, shadeOf, shapeAt, SHAPES, YEARS } from '../src/election';
+import { countyLead, loadAnyVillages, loadSeats, loadVillages, loadYear, nationalLead, partyColor, seatsByParty, shadeOf, shapeAt, SHAPES, YEARS, type SeatKind, type SeatVillageSet } from '../src/election';
+import { STOPS_OF } from '../src/election-years';
 
 const winner = async (year: number, county: string): Promise<string> => {
   const d = await loadYear(year);
@@ -91,5 +92,72 @@ describe('政黨雷達的資料', () => {
     expect(shadeOf(0.2)).toBeCloseTo(shadeOf(0.35));
     expect(shadeOf(0.9)).toBeCloseTo(shadeOf(0.75));
     expect(shadeOf(0.6)).toBeGreaterThan(shadeOf(0.5));
+  });
+});
+
+describe('議員、立委、政黨票（v1.900）', () => {
+  it('has every year with the towns, and each part has a vote for every candidate of its district', async () => {
+    for (const kind of ['council', 'legis', 'party'] as SeatKind[]) {
+      for (const { id } of STOPS_OF[kind]) {
+        const d = await loadSeats(kind, id);
+        // 2005 臺東市、臺西鄉資料庫沒有分區的票
+        expect(d.towns.length).toBeGreaterThanOrEqual(kind === 'council' && id === 2006 ? 366 : 368);
+        for (const t of d.towns) {
+          expect(t.parts.length).toBeGreaterThan(0);
+          for (const [di, ...votes] of t.parts) expect(votes).toHaveLength(t.county.districts[di].cands.length);
+        }
+        // 議員、立委每個選區都有人當選
+        if (kind !== 'party') for (const c of d.data.counties) for (const dist of c.districts) expect(dist.cands.some((x) => x[4] > 0)).toBe(true);
+      }
+    }
+  });
+  it('legislators: single-member districts, towns split across districts', async () => {
+    const d = await loadSeats('legis', 2024);
+    expect(d.data.counties.reduce((a, c) => a + c.districts.length, 0)).toBe(73);
+    for (const c of d.data.counties) for (const dist of c.districts) expect(dist.cands.filter((x) => x[4] > 0)).toHaveLength(1);
+    const taipei = d.data.counties.find((c) => c.name === '臺北市')!;
+    expect(taipei.districts[0].name).toBe('第 1 選區');
+    expect(taipei.districts[0].cands.find((x) => x[4] > 0)![1]).toBe('吳思瑤');
+    // 板橋區分屬第 6、第 7 選區
+    const banqiao = d.byCode.get('65000010')!;
+    expect(banqiao.parts.map((p) => banqiao.county.districts[p[0]].name)).toEqual(['第 6 選區', '第 7 選區']);
+    expect(seatsByParty(d.data.counties).reduce((a, x) => a + x[1], 0)).toBe(73);
+  });
+  it('party list: national seats, every county one ballot', async () => {
+    const d = await loadSeats('party', 2024);
+    const seats = Object.fromEntries((d.data.national ?? []).filter((x) => x[3] > 0).map((x) => [x[1], x[3]]));
+    expect(seats).toEqual({ 民主進步黨: 13, 中國國民黨: 13, 台灣民眾黨: 8 });
+    for (const c of d.data.counties) expect(c.districts).toHaveLength(1);
+    // 塗色照政黨票最高的
+    const t = d.byCode.get('63000020')!; // 臺北市信義區
+    expect(['民主進步黨', '中國國民黨', '台灣民眾黨']).toContain(t.party);
+    expect(t.share).toBeGreaterThan(0.25);
+  });
+  it('council: party totals color each area, Taipei has 6 districts', async () => {
+    const d = await loadSeats('council', 2022);
+    const taipei = d.data.counties.find((c) => c.name === '臺北市')!;
+    expect(taipei.districts).toHaveLength(6);
+    for (const t of taipei.towns) expect(t.parts).toHaveLength(1);
+    const t = d.byCode.get('63000020')!;
+    const [di, ...votes] = t.parts[0];
+    // 政黨總得票：同一黨的候選人加起來
+    const sums = new Map<string, number>();
+    taipei.districts[di].cands.forEach((x, i) => sums.set(x[2], (sums.get(x[2]) ?? 0) + votes[i]));
+    const top = [...sums].sort((a, b) => b[1] - a[1])[0];
+    expect(t.party).toBe(top[0]);
+    expect(t.share).toBeCloseTo(top[1] / votes.reduce((a, b) => a + b, 0), 6);
+    expect((await loadSeats('council', 2026)).data.counties).toHaveLength(22);
+    expect((await loadSeats('council', 2006)).byCode.get('10014010')).toBeUndefined(); // 2005 臺東市
+  });
+  it('has village results for seats', async () => {
+    const d = await loadSeats('legis', 2024);
+    const v = (await loadAnyVillages(d)!) as SeatVillageSet;
+    expect(v.list.filter((x) => x.matched).length).toBeGreaterThan(7600);
+    const at = v.at(25.0336, 121.5648)!; // 台北 101
+    expect(at.town.code).toBe('63000020');
+    expect(at.matched).toBe(true);
+    expect(at.parts).toHaveLength(1);
+    expect(at.town.county.districts[at.parts[0][0]].name).toBe('第 7 選區');
+    expect(at.total).toBe(at.parts[0].slice(1).reduce((a, b) => a + b, 0));
   });
 });

@@ -1,7 +1,8 @@
 """
 產生政黨雷達的資料：web/src/election-shapes.ts（鄉鎮市區的形狀，各年共用）、web/src/election-年.ts（卷軸那一格縣市長選舉各鄉鎮市區的得票）。
-用法：python3 gen-election.py towns-10t.json mayor-1994.json … mayor-2026.json（檔名裡的年就是卷軸那一格；寫到 ../src/）
+用法：python3 gen-election.py towns-10t.json mayor-1994.json … mayor-2026.json council-2002.json … legis-2024.json（檔名裡的年就是卷軸那一格；寫到 ../src/）
 - mayor-年.json：fetch-election-db.py（1994～2026 選舉資料庫；2026 開票當晚用過 fetch-election-2026.py 抓開票網頁）抓的
+- council-年.json、legis-年.json：fetch-election-seats.py 抓的議員、立委（v1.900），寫成 election-council-年.ts、election-legis-年.ts、election-party-年.ts（政黨票）
 - towns-10t.json：taiwan-atlas（npm，MIT）的鄉鎮市區界 TopoJSON，原始資料是內政部國土測繪中心的鄉鎮市區界線（政府資料開放授權條款）
 鄉鎮市區的形狀照 TopoJSON 的共用邊簡化（相鄰兩區的邊一起簡化，不會有縫），座標存成 0.0001 度的整數、差值。
 2014 年起中選會的縣市代碼（省市 2 碼 + 縣市 3 碼）、鄉鎮市區代碼（3 碼）跟內政部的一樣；以前的（直轄市是 01000 這種、
@@ -174,8 +175,134 @@ export const VILLAGE_ARCS: number[][] = {json.dumps(venc, separators=(',', ':'))
 export const VILLAGE_SHAPES: Record<string, [string, number[][][]]> = {json.dumps(vshapes, ensure_ascii=False, separators=(',', ':'))};
 """)
 
+def town_code(cname, ccode, tcode, tname):
+    """中選會的鄉鎮市區 → 內政部代碼：代碼對得上、名稱也一樣才用代碼；不然照名稱找現在的區（以前的縣、鄉鎮市改區）"""
+    b = base(norm(tname))
+    code = ccode + tcode
+    if by_name.get((OLD_COUNTY.get(cname, cname), b)) != code:
+        code = by_name.get((OLD_COUNTY.get(cname, cname), OLD_TOWN.get((cname, b), b)))
+    return code
+
+
+def village_code(code, li, name):
+    """中選會的村里 → 內政部代碼：鄉鎮市區代碼加里代碼後 3 碼，名稱對不上照名稱找"""
+    vcode = code + li[-3:]
+    if vcode not in villages or not vsame(villages[vcode][0], name):
+        vcode = vill_by_name.get((code, vbase(name)))
+    return vcode
+
+
+# 議員、立委、政黨票（v1.900 使用者說政黨雷達加市議員、立委）：卷軸那一格的標籤、標題
+SEAT_STOPS = {('council', 2002): ('2002', '2002 縣市議員・直轄市議員選舉'), ('council', 2006): ('2005/06', '2005 縣市議員・2006 直轄市議員選舉'),
+              ('council', 2010): ('2009/10', '2009 縣市議員・2010 直轄市議員選舉')}
+SEAT_NAMES = {'council': '議員', 'legis': '立委', 'party': '政黨票'}
+
+
+def district_name(name):
+    """「臺北市第01選區」「第01選舉區」→「第 1 選區」"""
+    m = re.search(r'第0*(\d+)選(?:舉)?區', name)
+    return f'第 {m.group(1)} 選區' if m else name
+
+
+def write_seats(kind, year, counties, national=None):
+    """寫 election-種類-年.ts（各鄉鎮市區在各選區的得票）、election-種類-年-li.ts（各村里：[選區, 票數…]）
+    counties：[{code, name, date, districts: [{name, cands: [[號次, 姓名, 政黨, 票數, 當選]]}], towns: [{code, name, district: 索引, votes: {號次: 票數}, villages}]}]"""
+    out = []
+    vvotes = {}
+    problems = []
+    vmiss = 0
+    for c in counties:
+        cname = norm(c['name'])
+        tw = {}
+        for t in c['towns']:
+            code = town_code(cname, c['code'], t['code'], t['name'])
+            if code is None:
+                problems.append(f"{c['name']}{t['name']}")
+                continue
+            di = t['district']
+            nos = [x[0] for x in c['districts'][di]['cands']]
+            votes = [t['votes'].get(n, 0) for n in nos]
+            row = tw.setdefault(code, {'code': code, 'name': t['name'], 'parts': []})
+            same = next((p for p in row['parts'] if p[0] == di), None)
+            if same:
+                # 合併過的區（臺南市中區＋西區）：同一個選區的票加起來
+                same[1:] = [a + v for a, v in zip(same[1:], votes)]
+                row['name'] = '中西區' if OLD_TOWN.get((cname, base(norm(t['name'])))) == '中西' else row['name']
+            else:
+                row['parts'].append([di, *votes])
+            for v in t.get('villages', []):
+                vcode = village_code(code, v['code'], v['name'])
+                if vcode is None:
+                    vmiss += 1
+                    continue
+                vv = [di, *[v['votes'].get(n, 0) for n in nos]]
+                old = vvotes.get(vcode)
+                # 同一里對到兩次（合併過的里）：同一個選區的票加起來；不同選區的留第一筆
+                if old is None:
+                    vvotes[vcode] = vv
+                elif old[0] == di:
+                    old[1:] = [a + b for a, b in zip(old[1:], vv[1:])]
+        out.append({'code': c['code'], 'name': c['name'], 'date': c.get('date'), 'districts': c['districts'], 'towns': list(tw.values())})
+    covered = {t['code'] for c in out for t in c['towns']}
+    print(f'{kind} {year}：縣市 {len(out)}、選區 {sum(len(c["districts"]) for c in out)}、鄉鎮市區 {len(covered)}、村里 {len(vvotes)}（對不上 {vmiss}）'
+          + (f'；對不上形狀：{"、".join(problems)}' if problems else ''), file=sys.stderr)
+    label, title = SEAT_STOPS.get((kind, year), (str(year), f'{year} {"立委政黨票" if kind == "party" else SEAT_NAMES[kind] + "選舉"}'))
+    data = {'kind': kind, 'year': year, 'label': f'{label} {SEAT_NAMES[kind]}', 'title': title, **({'national': national} if national else {}), 'counties': out}
+    what = {'council': '直轄市議員、縣市議員（區域）', 'legis': '區域立委', 'party': '立委不分區政黨票'}[kind]
+    open(os.path.join(SRC, f'election-{kind}-{year}.ts'), 'w', encoding='utf-8').write(f"""/**
+ * 政黨雷達：{title}（{what}）各選區的候選人、各鄉鎮市區在各選區的得票。資料：中選會選舉資料庫（db.cec.gov.tw）。
+ * 由 web/scripts/gen-election.py 產生，不要手改。
+ */
+import type {{ SeatYear }} from './election';
+
+export const SEATS: SeatYear = {json.dumps(data, ensure_ascii=False, separators=(',', ':'))};
+""")
+    if vvotes:
+        open(os.path.join(SRC, f'election-{kind}-{year}-li.ts'), 'w', encoding='utf-8').write(f"""/**
+ * 政黨雷達：{title}各村里的得票：[選區（那個縣市的第幾個）, 照那個選區候選人順序的票數…]（中選會選舉資料庫）。由 web/scripts/gen-election.py 產生，不要手改。
+ */
+
+export const VILLAGE_VOTES: Record<string, number[]> = {json.dumps(vvotes, separators=(',', ':'))};
+""")
+
+
+def seat_counties(raw):
+    """fetch-election-seats.py 抓的選區選舉 → write_seats 要的格式"""
+    out = []
+    for c in raw:
+        index = {d['no']: i for i, d in enumerate(c['districts'])}
+        out.append({'code': c['code'], 'name': c['name'], 'date': c['date'],
+                    'districts': [{'name': district_name(d['name']), 'cands': [[x['no'], x['name'], x['party'], x['votes'], x['elected']] for x in d['cands']]} for d in c['districts']],
+                    'towns': [{'code': t['code'], 'name': t['name'], 'district': index[t['district']], 'votes': dict(t['votes']),
+                               'villages': [{'code': v['code'], 'name': v['name'], 'votes': dict(v['votes'])} for v in t['villages']]} for t in c['towns']]})
+    return out
+
+
+def party_counties(raw):
+    """不分區政黨票：每個縣市當成一個「選區」，候選人是各政黨（票數是那個縣市的，當選欄是全國分到的席次）"""
+    seats = {p['no']: p['seats'] for p in raw['parties']}
+    names = {p['no']: p['name'] for p in raw['parties']}
+    nos = sorted(names)
+    out = []
+    for c in raw['counties']:
+        cv = dict(c['votes'])
+        out.append({'code': c['code'], 'name': c['name'], 'date': c['date'],
+                    'districts': [{'name': '不分區政黨票', 'cands': [[n, names[n], names[n], cv.get(n, 0), seats[n]] for n in nos]}],
+                    'towns': [{'code': t['code'], 'name': t['name'], 'district': 0, 'votes': dict(t['votes']),
+                               'villages': [{'code': v['code'], 'name': v['name'], 'votes': dict(v['votes'])} for v in t['villages']]} for t in c['towns']]})
+    return out
+
+
 for path in sys.argv[2:]:
     year = int(re.search(r'(\d{4})', os.path.basename(path)).group(1))
+    if os.path.basename(path).startswith('council-'):
+        write_seats('council', year, seat_counties(json.load(open(path, encoding='utf-8'))))
+        continue
+    if os.path.basename(path).startswith('legis-'):
+        raw = json.load(open(path, encoding='utf-8'))
+        write_seats('legis', year, seat_counties(raw['districts']))
+        write_seats('party', year, party_counties(raw['party']), [[p['no'], p['name'], p['votes'], p['seats']] for p in raw['party']['parties']])
+        continue
     mayor = json.load(open(path, encoding='utf-8'))
     counties = []
     problems = []
