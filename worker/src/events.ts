@@ -10,6 +10,7 @@ import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './t
 import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
+import { SIGHTS_SPEC } from './sights';
 import { storeTypesOf } from './stores';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
 import { adminArea, cityLevel, cityOfDistrict, cityOfRoad, countryOfPlace, geocode, geocodeFirst, geocodeStreet, geocodeWorld, isAreaOnly, placeCandidates, placeCity, regionOfPlace, type GeoPoint } from './geocode';
@@ -726,6 +727,8 @@ export async function planPost(env: Env, post: PostRow, now = nowSec()): Promise
   const first = await planPostWith(env, post, now, null);
   // 貼的是個人頁：店名判成帳號（@ 後面的英文）、帳號有取像店名的名稱時，改用名稱
   if (post.source === 'profile' && post.username) return { ...first, items: first.items.map((it) => useProfileName(it, [profileOfPostText(post.username!, post.text)])) };
+  // 景點雷達不讀帳號簡介（發文的多半是去玩的網友，簡介跟景點無關；景點多半沒寫開放時間，讀了只是多判讀一次）
+  if (moduleOf(post.module) === 'sights') return first;
   // 使用者貼連結回報的、找不到地點：看發文的店家帳號、標記的店家帳號的名稱和簡介，再判讀一次。
   // 店家貼文只寫「在櫃檯出示船員證」、沒寫地址時，模型常直接說不是活動，這種也試
   const noPlace = first.early ? first.early === 'not_event' || first.early === 'no_events' : lacksPlace(first.items);
@@ -815,7 +818,7 @@ export interface PlanResult {
 
 /** 每個模組用哪一套判讀（洋流改版後只判斷活動） */
 export function moduleSpec(module: ModuleId): ExtractSpec {
-  return module === 'dog' ? JOB_SPEC : module === 'work' ? WORK_SPEC : module === 'badminton' ? SESSION_SPEC : module === 'food' ? FOOD_SPEC : module === 'taipai' ? TAIPAI_SPEC : module === 'books' ? BOOKS_SPEC : ACTIVITY_SPEC;
+  return module === 'dog' ? JOB_SPEC : module === 'work' ? WORK_SPEC : module === 'badminton' ? SESSION_SPEC : module === 'food' ? FOOD_SPEC : module === 'taipai' ? TAIPAI_SPEC : module === 'books' ? BOOKS_SPEC : module === 'sights' ? SIGHTS_SPEC : ACTIVITY_SPEC;
 }
 
 /**
@@ -1167,6 +1170,7 @@ const EDIT_BASE: Record<Exclude<ModuleId, 'current'>, { kind: EventKind; extra: 
   food: { kind: 'food', extra: { role: 'vendor' } },
   taipai: { kind: 'store', extra: { type: 'other' } },
   books: { kind: 'store', extra: { type: 'other' } },
+  sights: { kind: 'store', extra: { type: 'other' } },
 };
 
 /**

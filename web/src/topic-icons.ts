@@ -85,8 +85,24 @@ export const FOOD_SHOP_TYPES: Array<{ key: string; label: string }> = [
   { key: 'truck', label: '餐車' },
   { key: 'other', label: '其他' },
 ];
+/**
+ * 景點雷達的景點類型（2026-12-02 使用者說新增景點雷達；跟伺服器 worker/src/sights.ts 的 SIGHT_TYPES 一樣）：
+ * key 不跟其他雷達的類型、活動主題重複，「其他」共用
+ */
+export const SIGHT_TYPES: Array<{ key: string; label: string }> = [
+  { key: 'nature', label: '自然風景' },
+  { key: 'spring', label: '溫泉' },
+  { key: 'history', label: '古蹟歷史' },
+  { key: 'temple', label: '廟宇' },
+  { key: 'museum', label: '藝文展館' },
+  { key: 'park', label: '公園親子' },
+  { key: 'street', label: '老街夜市' },
+  { key: 'farm', label: '農場觀光工廠' },
+  { key: 'rail', label: '鐵道車站' },
+  { key: 'other', label: '其他' },
+];
 /** 所有雷達的店家類型（查名稱用；名稱一樣共用 key 的只列一次） */
-export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES].filter((t) => !STORE_TYPES.some((x) => x.key === t.key))];
+export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
 const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
 export const isStoreType = (v: unknown): v is string => typeof v === 'string' && STORE_KEYS.has(v);
 
@@ -97,7 +113,7 @@ export const isStoreType = (v: unknown): v is string => typeof v === 'string' &&
 export interface CustomType {
   key: string;
   label: string;
-  scope: 'activity' | 'taipai' | 'books' | 'food';
+  scope: 'activity' | 'taipai' | 'books' | 'food' | 'sights';
   icon: string;
   color: string;
 }
@@ -152,7 +168,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
   for (const [key, t] of customs) {
     const n = next.get(key);
     if (n && n.label === t.label && n.icon === t.icon && n.color === t.color && n.scope === t.scope) continue;
-    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
+    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
     STORE_KEYS.delete(key);
     customs.delete(key);
     changed = true;
@@ -162,7 +178,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
     const item = { key: t.key, label: t.label };
     if (t.scope === 'activity') TOPIC_TYPES.push(item);
     else {
-      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES, item);
+      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'sights' ? SIGHT_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES, item);
       ALL_STORE_TYPES.push(item);
       STORE_KEYS.add(t.key);
     }
@@ -210,6 +226,16 @@ const STORE_COLORS: Record<string, string> = {
   lit: '#7a4fcf',
   art: '#14a093',
   comic: '#d93a48',
+  // 景點雷達（2026-12-02）
+  nature: '#3d9c46',
+  spring: '#e8891a',
+  history: '#9a6640',
+  temple: '#d93a48',
+  museum: '#7a4fcf',
+  park: '#14a093',
+  street: '#c98a00',
+  farm: '#7a8a12',
+  rail: '#2f6fd6',
 };
 /** 店家類型的顏色；不是店家類型的（活動主題）是 null */
 export const storeColor = (key: string | null | undefined): string | null => (key && STORE_KEYS.has(key) ? (STORE_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
@@ -259,6 +285,25 @@ export function topicGlyph(topic: string | null | undefined): string | null {
 export function glyphSvg(key: string, c: string): string {
   const s = `stroke="${c}" stroke-linecap="round" stroke-linejoin="round" fill="none"`;
   switch (key) {
+    // ---- 景點雷達的景點類型（2026-12-02）----
+    case 'nature': // 兩座山和太陽
+      return `<path d="M-7.5 6 L-2.2 -4 L1 1.2 L3.4 -2.4 L7.5 6 Z" fill="${c}"/><circle cx="4.6" cy="-5.6" r="1.8" fill="${c}"/>`;
+    case 'spring': // 溫泉（碗上三道熱氣）
+      return `<path d="M-6.5 1.5 q0 5.5 6.5 5.5 q6.5 0 6.5 -5.5 Z" fill="${c}"/><path d="M-3.2 -0.6 q-1.3 -1.5 0 -3 q1.3 -1.5 0 -3 M0.2 -0.6 q-1.3 -1.5 0 -3 q1.3 -1.5 0 -3 M3.6 -0.6 q-1.3 -1.5 0 -3 q1.3 -1.5 0 -3" ${s} stroke-width="1.4"/>`;
+    case 'history': // 古蹟（屋頂、柱子、台階）
+      return `<path d="M-7 -2.6 L0 -7.2 L7 -2.6 Z" fill="${c}"/><path d="M-4.8 -1 V4.4 M0 -1 V4.4 M4.8 -1 V4.4" ${s} stroke-width="1.8"/><rect x="-7" y="5" width="14" height="2.2" rx="0.5" fill="${c}"/>`;
+    case 'temple': // 廟（翹起來的屋頂、門）
+      return `<path d="M-8 -1.6 q4 -0.8 8 -5.6 q4 4.8 8 5.6 q-2 0.6 -2.6 1.6 H-5.4 q-0.6 -1 -2.6 -1.6 Z" fill="${c}"/><rect x="-5" y="0.6" width="10" height="6.4" fill="${c}"/><rect x="-1.5" y="3" width="3" height="4" fill="#00000055"/>`;
+    case 'museum': // 展館（畫框裡的山）
+      return `<rect x="-7" y="-6" width="14" height="11.5" rx="1" ${s} stroke-width="1.8"/><path d="M-5 3.4 L-1.6 -1.4 L0.9 1.6 L2.7 -0.4 L5 3.4 Z" fill="${c}"/><circle cx="2.6" cy="-3.2" r="1.2" fill="${c}"/>`;
+    case 'park': // 公園（樹）
+      return `<circle cx="0" cy="-2.6" r="5" fill="${c}"/><path d="M0 1.5 V7 M-3.2 7 H3.2" ${s} stroke-width="1.8"/>`;
+    case 'street': // 老街夜市（燈籠）
+      return `<ellipse cx="0" cy="0.4" rx="5" ry="5.4" fill="${c}"/><path d="M-2.6 -5.6 H2.6 M-2.6 6.4 H2.6 M0 -7.6 V-5.6 M0 6.4 V8" ${s} stroke-width="1.6"/><path d="M-5 0.4 H5" stroke="#00000044" stroke-width="1"/>`;
+    case 'farm': // 農場（穀倉）
+      return `<path d="M-6.5 7 V-1.6 L0 -7 L6.5 -1.6 V7 Z" fill="${c}"/><path d="M-2.6 7 V2 H2.6 V7 M-2.6 2 L2.6 7 M2.6 2 L-2.6 7" stroke="#00000055" stroke-width="1.1" fill="none"/>`;
+    case 'rail': // 火車頭
+      return `<rect x="-5.5" y="-7" width="11" height="11" rx="2.6" fill="${c}"/><rect x="-3.8" y="-5" width="7.6" height="4" rx="0.8" fill="#00000044"/><path d="M-4 4.5 L-6.2 7.6 M4 4.5 L6.2 7.6" ${s} stroke-width="1.6"/>`;
     case 'gift': // 禮物盒
       return `<rect x="-5.5" y="-1.5" width="11" height="7" rx="1" fill="${c}"/><rect x="-6.5" y="-4.5" width="13" height="3" rx="0.8" fill="${c}"/><path d="M0 -4.5 c-1.2 -3 -4.6 -3 -3.6 -0.6 M0 -4.5 c1.2 -3 4.6 -3 3.6 -0.6" ${s} stroke-width="1.5"/><path d="M0 -4.5 V5.5" stroke="#00000055" stroke-width="1.6"/>`;
     case 'rally': // 擴音器

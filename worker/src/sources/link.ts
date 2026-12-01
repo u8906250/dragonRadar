@@ -53,7 +53,7 @@ export function shortcodeToUnix(code: string, now = Math.floor(Date.now() / 1000
 }
 
 export type EmbedResult =
-  | { status: 'ok'; text: string; username: string | null; location?: string | null }
+  | { status: 'ok'; text: string; username: string | null; location?: string | null; images?: string[] }
   | { status: 'gone' }
   | { status: 'no_text' }
   | { status: 'error'; message: string };
@@ -75,7 +75,23 @@ export function parseEmbedHtml(html: string): EmbedResult {
     .replace(/[ \t\u00a0]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .trim();
-  return text ? { status: 'ok', text, username, location } : { status: 'no_text' };
+  if (!text) return { status: 'no_text' };
+  const images = postImages(main);
+  return { status: 'ok', text, username, location, ...(images.length ? { images } : {}) };
+}
+
+/**
+ * 貼文附的圖（景點雷達的照片用，2026-12-02）：主貼文那一塊的 <img>，scontent（Instagram、Facebook 的圖片主機）的網址，
+ * 不要大頭貼（t51.2885-19）；網址有簽章、過幾天就失效，要用就馬上抓下來
+ */
+export function postImages(main: string): string[] {
+  const out: string[] = [];
+  for (const m of main.matchAll(/<img\b[^>]*?\ssrc="([^"]+)"/g)) {
+    const url = decodeEntities(m[1]);
+    if (!/^https:\/\/[a-z0-9.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//i.test(url) || /\/t51\.2885-19\//.test(url) || out.includes(url)) continue;
+    out.push(url);
+  }
+  return out.slice(0, 10);
 }
 
 /** 內文接上地點標記給判讀用；內文已經寫了同一個地點就不重複 */

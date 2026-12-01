@@ -2,9 +2,9 @@
  * 模組：同一套雷達、地圖、清單、回報，換不同主題的資料（跟伺服器的 worker/src/modules.ts 對應）。
  * 洋流有自己的官方航線、車掃、漂流瓶、地標、搜尋關鍵字；其他模組只有大家回報的貼文。
  */
-import { BOOK_TYPES, FOOD_SHOP_TYPES, STORE_TYPES } from './topic-icons';
+import { BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, STORE_TYPES } from './topic-icons';
 
-export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'party';
+export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'sights' | 'party';
 
 export interface ModuleDef {
   id: ModuleId;
@@ -23,8 +23,13 @@ export interface ModuleDef {
   unit: string;
   /** 政黨雷達：不收回報、沒有光點，雷達塗各區的選舉結果（election.ts），清單列各縣市 */
   election?: boolean;
-  /** 收店家的雷達（台派雷達、書店雷達）才有：店家類型，補充資料的類型選單、類型按鈕照這個 */
+  /** 收店家的雷達（台派雷達、書店雷達、景點雷達）才有：店家類型，補充資料的類型選單、類型按鈕照這個 */
   storeTypes?: Array<{ key: string; label: string }>;
+  /**
+   * 景點雷達（2026-12-02）：店家那套的說法換成景點的（「開放中」「開放時間」「個」），沒寫開放時間的照常顯示、不變淡（使用者選的），
+   * 卡片放回報貼文的第一張圖
+   */
+  sights?: boolean;
   /**
    * 美食品味手動新增的店家（2026-11-30）：店家類型。這個雷達本身不是店家雷達（出攤、推薦、揪團照舊），
    * 只有手動新增的那幾家是店家，類型按鈕、回報問題的類型照這個
@@ -221,6 +226,35 @@ MODULES.push({
     { title: '店的特色', tags: ['寵物友善', '親子友善', '不限時', '有插座', '可包場', '外帶', '平價', '老店', '排隊名店', '深夜營業', '一人用餐', '適合聚餐', '景觀'] },
   ],
   helpPage: 'help-food.html',
+});
+
+/** 山和太陽（景點雷達的小圖）：兩座山（山頂有雪）、太陽，山腳一條河 */
+const MOUNTAIN_SUN =
+  '<svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><circle cx="29" cy="11" r="5" fill="#f2b632"/><path d="M3 33 L15 12.5 L22 24 L27 16.5 L37 33 Z" fill="#3f9b5f"/><path d="M15 12.5 L18.6 18.6 L16 17.8 L14 19.8 L11.8 18.2 Z" fill="#fff"/><path d="M27 16.5 L29.8 21 L27.6 20.3 L26 21.6 L24.6 20.6 Z" fill="#fff"/><rect x="3" y="33" width="34" height="3" rx="1.2" fill="#4a7bd0"/></svg>';
+
+MODULES.push({
+  id: 'sights',
+  name: '景點雷達',
+  short: '景點雷達',
+  tagline: '附近值得走走的景點：自然風景、古蹟、廟宇、展館、公園、老街夜市',
+  emoji: '⛰️',
+  icon: MOUNTAIN_SUN,
+  current: false,
+  unit: '個',
+  storeTypes: SIGHT_TYPES,
+  sights: true,
+  tagSuggest: ['步道', '海景', '夕陽', '賞花', '親子', '免費', '寵物友善', '古蹟', '老街', '夜景', '登山', '拍照'],
+  emptyText: '附近還沒有景點',
+  searchPlaceholder: '搜尋景點、地點、步道、週六…',
+  reportIntro: '看到介紹景點的 Threads 貼文（自然風景、步道、古蹟、廟宇、博物館、公園、老街夜市…，景點自己介紹或網友的遊記、推薦都可以）？貼上連結，雷達會讀出每個景點的名稱、地點、開放時間和類型，標到雷達上；貼文有附圖的話，第一張當景點的照片。',
+  reportTips: [
+    '收值得去走走的地方：自然風景、步道、溫泉、古蹟、廟宇、博物館美術館、公園、老街夜市、休閒農場和觀光工廠、車站鐵道。餐廳、咖啡、店家請到美食雷達、台派雷達；活動請到活動雷達；住宿不收。',
+    '一則貼文可以有好幾個景點（最多 10 個），遊記、一日遊、推薦清單都可以。開放時間照貼文寫的，雷達會標現在有沒有開；沒寫開放時間的也收，照常顯示。',
+    '確認前可以按「補充資料」直接改名稱、地點、開放時間、類型，位置不對可以在雷達上標。放上雷達後一年內都會顯示，原貼文刪除會自動下架，照片也一起刪。',
+  ],
+  notEventText: '這則看起來不是在介紹景點（餐廳、咖啡、店家請到美食雷達、台派雷達；活動請到活動雷達；住宿不收）。貼文要寫出景點名稱或地點；判斷錯了可以按「補充資料」說明。',
+  noPlaceText: '看得出是景點，但貼文沒寫地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補上地址或在雷達上標出位置。',
+  helpPage: 'help-sights.html',
 });
 
 MODULES.push({

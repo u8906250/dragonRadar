@@ -349,6 +349,9 @@ export const dropBottle = (text: string, at: LatLng, photo: string | null = null
   deviceJson<PickedBottle>('/api/bottles', 'POST', { text, lat: at.lat, lng: at.lng, ...(land ? { land: { lat: land.lat, lng: land.lng } } : {}), ...(photo ? { photo } : {}), ...(sign ? { sign: true } : {}) });
 /** 瓶子的照片（看得到內容的人才拿得到：丟的人、收藏的人、走到附近的人帶位置）：回傳可以放在 img 的網址，拿不到是 null；拿過的記起來 */
 const photoUrls = new Map<number, Promise<string | null>>();
+/** 景點雷達的照片（回報貼文的第一張圖，伺服器存的，2026-12-02）：沒有照片的是 404 */
+export const sightPhotoUrl = (postId: string): string => `${API_BASE}/api/sight-photo/${encodeURIComponent(postId)}`;
+
 export function fetchBottlePhoto(id: number, here?: BottleHere): Promise<string | null> {
   let p = photoUrls.get(id);
   if (!p) {

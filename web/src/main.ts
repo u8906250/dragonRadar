@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -395,7 +395,8 @@ function moduleSummary(singles: Row[], spotsIn: Row[], postings: Map<string, Row
   if (mod.id === 'food') return join([[singles.length + spotsIn.length, '個出攤'], [n('recommend'), '家推薦'], [n('meetup'), '個揪團'], [n('shop'), '家店']]);
   if (mod.storeTypes) {
     const open = singles.filter((r) => r.phase === 'active').length;
-    return join([[open, '家營業中'], [singles.length - open, '家休息中'], [n('nohours'), '家沒寫營業時間']]);
+    const w = storeWords();
+    return join([[open, `${w.unit}${w.open}`], [singles.length - open, `${w.unit}休息中`], [n('nohours'), `${w.unit}${w.noHours}`]]);
   }
   return singles.length ? dogSummary(singles) : '';
 }
@@ -441,14 +442,20 @@ function storeClock(t: number, now: number): string {
   const day = dayWord(midnight ? t - 60 : t, now);
   return `${day === '今天' ? '' : `${day} `}${midnight ? '24:00' : fmtTime(t)}`;
 }
+/** 店家那套的說法：景點雷達（2026-12-02）是「開放中」「開放時間」「個」，其他是「營業中」「營業時間」「家」 */
+const storeWords = (): { open: string; hours: string; opens: string; soon: string; unit: string; noHours: string } =>
+  mod.sights
+    ? { open: '開放中', hours: '開放時間', opens: '開放', soon: '快開放了', unit: '個', noHours: '沒寫開放時間' }
+    : { open: '營業中', hours: '營業時間', opens: '開門', soon: '快開門了', unit: '家', noHours: '沒寫營業時間' };
 /** 店家的營業狀態：「營業中・開到 20:00」「休息中・明天 11:00 開門」；沒讀出營業時段的寫營業時間原文 */
 function storeLine(it: Item, now: number): string {
   const { ev } = it;
   const x = storeOf(ev);
-  if (!storeSlots(ev)) return x.hours ? `營業時間 ${x.hours}` : '沒寫營業時間';
-  if (it.phase === 'active') return ev.endAt - now > 3 * 86400 ? '營業中・24 小時' : `營業中・開到 ${storeClock(ev.endAt, now)}`;
+  const w = storeWords();
+  if (!storeSlots(ev)) return x.hours ? `${w.hours} ${x.hours}` : w.noHours;
+  if (it.phase === 'active') return ev.endAt - now > 3 * 86400 ? `${w.open}・24 小時` : `${w.open}・開到 ${storeClock(ev.endAt, now)}`;
   const at = `${dayWord(ev.startAt, now) === '今天' ? '' : `${dayWord(ev.startAt, now)} `}${fmtTime(ev.startAt)}`;
-  return it.phase === 'soon' ? `快開門了・${at} 開門` : `休息中・${at} 開門`;
+  return it.phase === 'soon' ? `${w.soon}・${at} ${w.opens}` : `休息中・${at} ${w.opens}`;
 }
 /** 從帳號簡介讀的那幾項怎麼寫 */
 const PROFILE_WORD: Record<string, string> = { taipai: '台派', name: '店名', hours: '營業時間', place: '地點' };
@@ -459,7 +466,8 @@ function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
-  return `<p>類型：${esc(storeTypeLabel(ev))}<br>營業時間：${esc(x.hours ?? '沒寫')}${x.hours && x.hours_from ? `<small class="muted">（資料：${esc(x.hours_from)}）</small>` : ''}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">營業時間可能有變動，出發前請先確認。</p>`;
+  const w = storeWords();
+  return `<p>類型：${esc(storeTypeLabel(ev))}<br>${w.hours}：${esc(x.hours ?? '沒寫')}${x.hours && x.hours_from ? `<small class="muted">（資料：${esc(x.hours_from)}）</small>` : ''}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">${w.hours}可能有變動，出發前請先確認。</p>`;
 }
 /** 雷達、地圖、清單的顏色：店家跟活動一樣 */
 const blipKind = (ev: { kind: EventKind }): EventKind => (ev.kind === 'store' ? 'activity' : ev.kind);
@@ -835,7 +843,8 @@ function computeItems(now: number): Item[] {
     } else {
       // 店家：照營業時段算營業中、快開門、休息中；沒寫（讀不出）營業時間的當成沒有營業（2026-12-01 使用者說的），雷達上跟休息中一樣淡
       const shown = ev.kind === 'store' ? storeNow(ev, now) : ev;
-      const phase: Phase = ev.kind === 'store' && !storeSlots(ev) ? 'later' : phaseOf(shown, now);
+      // 景點雷達沒寫開放時間的照常顯示、不變淡（2026-12-02 使用者選的；多半是戶外、全天）
+      const phase: Phase = ev.kind === 'store' && !storeSlots(ev) ? (mod.sights ? 'active' : 'later') : phaseOf(shown, now);
       items.push({ ev: shown, distanceKm: haversineKm(me, ev), bearing: bearingDeg(me, ev), phase });
     }
   }
@@ -4469,10 +4478,10 @@ function renderList(items: Item[], now: number): void {
     // 照距離：進行中、即將開始、稍後開始合在一起；職缺從刊登起都算「徵才中」
     ...(byDistance
       ? [{ title: '由近到遠', rows: sorted(singles) }]
-      : (['active', 'soon', 'later'] as const).map((ph) => ({ title: mod.storeTypes ? STORE_PHASE_TITLE[ph] : !mod.current && ph === 'active' ? '刊登中' : (PHASE_TITLE[ph] as string), rows: byPhase(ph) }))),
+      : (['active', 'soon', 'later'] as const).map((ph) => ({ title: mod.storeTypes ? (mod.sights && ph !== 'later' ? { active: '開放中', soon: '快開放了' }[ph] : STORE_PHASE_TITLE[ph]) : !mod.current && ph === 'active' ? '刊登中' : (PHASE_TITLE[ph] as string), rows: byPhase(ph) }))),
     { title: SPOT_SECTION[mod.id] ?? '固定據點', rows: sorted(spotsIn) },
     // 店家：營業中的在前面，再照距離
-    ...Object.entries(POSTING_SECTION).map(([role, title]) => ({ title, rows: role === 'shop' ? [...(postingRows.get(role) ?? [])].sort((a, b) => Number(a.phase !== 'active') - Number(b.phase !== 'active') || near(a, b)) : sorted(postingRows.get(role) ?? []) })),
+    ...Object.entries(POSTING_SECTION).map(([role, title]) => ({ title: role === 'nohours' ? storeWords().noHours : title, rows: role === 'shop' ? [...(postingRows.get(role) ?? [])].sort((a, b) => Number(a.phase !== 'active') - Number(b.phase !== 'active') || near(a, b)) : sorted(postingRows.get(role) ?? []) })),
     { title: laterLabel(), rows: sorted(laterRows) },
     { title: '雷達範圍外', rows: sorted(outRange) },
   ];
@@ -4481,7 +4490,7 @@ function renderList(items: Item[], now: number): void {
   const outText = outRange.length > 0 ? `・範圍外 ${outRange.length} 個` : '';
   const spotText = spotsIn.length > 0 ? `・據點 ${spotsIn.length} 個` : '';
   const laterText = laterRows.length > 0 ? `・${timeSetting === 'now' ? '還沒開始' : laterLabel().replace('才開始', '')} ${laterRows.length} 個` : '';
-  const searching = (searchTerms.length > 0 ? `搜尋「${searchInput.value.trim()}」・` : '') + (typePicks.size > 0 ? `${typePickText()}・` : '') + (noHoursPick ? '沒寫營業時間・' : '') + (dayPick ? `${dayPickLabel()}・` : '');
+  const searching = (searchTerms.length > 0 ? `搜尋「${searchInput.value.trim()}」・` : '') + (typePicks.size > 0 ? `${typePickText()}・` : '') + (noHoursPick ? `${storeWords().noHours}・` : '') + (dayPick ? `${dayPickLabel()}・` : '');
   countLabel.textContent = none
     ? '還沒追蹤關鍵字'
     : searching && rows.length === 0
@@ -4497,7 +4506,7 @@ function renderList(items: Item[], now: number): void {
       : typePicks.size > 0
         ? `目前沒有「${typePickText()}」的發放、活動。再按一次選了的類型清除。`
       : noHoursPick
-        ? '目前沒有沒寫營業時間的店家。再按一次「沒寫營業時間」清除。'
+        ? `目前沒有${storeWords().noHours}的${mod.sights ? '景點' : '店家'}。再按一次「${storeWords().noHours}」清除。`
       : dayPick
         ? `${dayPickLabel()}沒有發放、活動。可以換一天，或按「日期」清除。`
       : none
@@ -6095,7 +6104,7 @@ async function throwBottleFx(text: string, photo: string | null, hide: () => voi
  * 詳細資料裡不再另外寫「距離」（v1.633 使用者說標題就有） */
 function headMeta(it: Item, now: number): string {
   const { ev } = it;
-  const when = ev.kind === 'store' ? (storeSlots(ev) ? (it.phase === 'active' ? '營業中' : '休息中') : '') : ev.kind === 'job' || postingRole(ev) ? '' : isUpcoming(it) ? startsIn(reportedStop(ev)?.at ?? ev.startAt, now) : it.phase === 'active' ? '進行中' : '';
+  const when = ev.kind === 'store' ? (storeSlots(ev) ? (it.phase === 'active' ? storeWords().open : '休息中') : '') : ev.kind === 'job' || postingRole(ev) ? '' : isUpcoming(it) ? startsIn(reportedStop(ev)?.at ?? ev.startAt, now) : it.phase === 'active' ? '進行中' : '';
   const km = haversineKm(stepFrom ?? origin, ev);
   return [when, `${ev.approxArea ? '約 ' : ''}${formatKm(km)}`].filter(Boolean).join('・');
 }
@@ -6272,6 +6281,7 @@ function renderDetail(items: Item[], now: number): void {
       <button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button>
     </div>
     <div class="sheet-body">
+      ${mod.sights ? `<img class="sight-photo" src="${esc(sightPhotoUrl(ev.post.id))}" alt="" hidden>` : ''}
       ${nearbyHtml(it, items)}
       ${routeBoxHtml(ev, items, now)}
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
@@ -6295,6 +6305,13 @@ function renderDetail(items: Item[], now: number): void {
     </div>`, true);
   if (!replaced) return;
   lockStepHeight(stepBtns !== '');
+  // 景點的照片：讀到才顯示，沒有照片（404）就拿掉
+  const photo = detailEl.querySelector<HTMLImageElement>('img.sight-photo');
+  if (photo) {
+    photo.addEventListener('load', () => (photo.hidden = false));
+    photo.addEventListener('error', () => photo.remove());
+    if (photo.complete && photo.naturalWidth > 0) photo.hidden = false;
+  }
   detailEl.querySelector('[data-act="close"]')?.addEventListener('click', () => select(null));
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-select]')) {
     b.addEventListener('click', () => select(Number(b.dataset.select)));
@@ -6450,7 +6467,7 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   const store = ev.kind === 'store' && !!modStoreTypes();
   const types = store || (mod.current && ev.kind === 'activity' && !route);
   $('#feedback-topic-kind').hidden = !types;
-  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'food' ? 'food' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
+  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'sights' ? 'sights' : mod.id === 'food' ? 'food' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
   renderFeedbackTypes();
   // 管理者可以新增類型（2026-11-30 使用者說的）
   const newType = $<HTMLDetailsElement>('#feedback-newtype');
@@ -6658,7 +6675,7 @@ function syncFeedbackPin(): void {
   adminWhy.hidden = !fix;
   adminWhy.textContent =
     fix === 'title'
-      ? `你是管理者，改好按「改${store ? '店名' : '標題'}」直接改。`
+      ? `你是管理者，改好按「改${mod.sights ? '名稱' : store ? '店名' : '標題'}」直接改。`
       : fix === 'time'
         ? '你是管理者，改好按「改時間」直接改（台灣時間）。'
         : fix === 'topic'
@@ -6686,8 +6703,8 @@ function syncFeedbackPin(): void {
       : '改好按「送出」，管理者確認後就會改。';
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
   feedbackNote.maxLength = kind === 'time' ? 500 : 200;
-  feedbackNote.placeholder = directHours ? '新的營業時間，例如：週二至週日 11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）' : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
-  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? '改營業時間' : directTags ? '改關鍵字' : fix === 'title' ? `改${store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
+  feedbackNote.placeholder = directHours ? `新的${storeWords().hours}，例如：週二至週日 ${mod.sights ? '09:00–17:00，週一休館' : '11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）'}` : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
+  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? `改${storeWords().hours}` : directTags ? '改關鍵字' : fix === 'title' ? `改${mod.sights ? '名稱' : store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
   feedbackNote.hidden = direct || directType || directTags || !!fix;
   feedbackSubmit.hidden = direct;
   $('#feedback-foot').hidden = direct || directType || directHours || directTags || !!fix;
@@ -9589,7 +9606,7 @@ function renderSearchTags(items: Item[]): void {
   const picked = top.concat([...count.keys()].filter((t) => tagPicked(t) && !top.includes(t)));
   const html =
     types.map((t) => `<button type="button" class="chip small type-chip${typePicks.has(t.key) ? ' on' : ''}" data-type="${t.key}" aria-pressed="${typePicks.has(t.key)}">${topicChipSvg(t.key)}${t.label}</button>`).join('') +
-    (hoursChip ? `<button type="button" class="chip small${noHoursPick ? ' on' : ''}" data-nohours aria-pressed="${noHoursPick}">沒寫營業時間</button>` : '') +
+    (hoursChip ? `<button type="button" class="chip small${noHoursPick ? ' on' : ''}" data-nohours aria-pressed="${noHoursPick}">${storeWords().noHours}</button>` : '') +
     ((types.length || hoursChip) && picked.length ? '<span class="tags-sep" aria-hidden="true"></span>' : '') +
     picked.map((t) => `<button type="button" class="chip small${tagPicked(t) ? ' on' : ''}" data-tag="${esc(t)}" aria-pressed="${tagPicked(t)}">#${esc(t)}</button>`).join('');
   if (box.dataset.html !== html) {
@@ -10139,7 +10156,7 @@ const editDays = (): boolean => mod.id === 'dog' || mod.id === 'work';
 let editShop = false;
 const editTypes = (): Array<{ key: string; label: string }> | undefined => mod.storeTypes ?? (editShop ? mod.shopTypes : undefined);
 const editUnit = (): string => (mod.current ? '場' : editTypes() ? '家' : '筆');
-const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', party: '' };
+const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', sights: '象山步道', party: '' };
 
 /**
  * 補充資料：每一場直接改標題、時間、地點，位置不對可以在雷達上標。洋流多一個主題；
@@ -10157,7 +10174,7 @@ function editCardHtml(it: EditItem | null): string {
   const storeTypes = editTypes();
   const when = storeTypes
     ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
-      <label>營業時間<textarea name="hours" rows="2" maxlength="500" placeholder="例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間">${esc(it?.hours ?? '')}</textarea></label>
+      <label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
       <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
     : editDays()
     ? `<div class="edit-row">
@@ -10175,10 +10192,10 @@ function editCardHtml(it: EditItem | null): string {
       <legend><span class="edit-no"></span><button type="button" class="chip" data-act="drop">不要這${editUnit()}</button></legend>
       <div class="edit-what">
         ${mod.current ? `<label>主題<input name="topic" maxlength="6" value="${esc(it?.topic ?? '')}" placeholder="例如：遊行"></label>` : ''}
-        <label>${mod.current ? '活動內容' : storeTypes ? '店名' : '內容'}<input name="title" maxlength="${storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${EDIT_TITLE_EG[mod.id]}"></label>
+        <label>${mod.current ? '活動內容' : mod.sights ? '景點名稱' : storeTypes ? '店名' : '內容'}<input name="title" maxlength="${storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${EDIT_TITLE_EG[mod.id]}"></label>
       </div>
       ${when}
-      <label>地點<input name="place" maxlength="200" value="${esc(it?.place ?? '')}" placeholder="店名或地址，例如：厝邊咖啡 台北市萬華區○○路○號"></label>
+      <label>地點<input name="place" maxlength="200" value="${esc(it?.place ?? '')}" placeholder="${mod.sights ? '景點名稱或地址，例如：象山步道 台北市信義區' : '店名或地址，例如：厝邊咖啡 台北市萬華區○○路○號'}"></label>
       <div class="edit-pin"><small class="edit-pin-state"></small><button type="button" class="chip" data-act="locate">查地點</button><button type="button" class="chip" data-act="pin">在雷達上標位置</button><button type="button" class="chip" data-act="unpin" hidden>不用標的位置</button></div>
       <div class="edit-tags">
         <span class="edit-tags-label">關鍵字<small>（讓人搜尋得到，按 × 拿掉）</small></span>
@@ -10403,7 +10420,7 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     const place = val('place');
     // 台派雷達、書店雷達的店家沒有時間
     const store = !!editTypes();
-    if (!title) return `${at}請填${mod.current ? '活動內容' : store ? '店名' : '內容'}`;
+    if (!title) return `${at}請填${mod.current ? '活動內容' : mod.sights ? '景點名稱' : store ? '店名' : '內容'}`;
     const days = editDays();
     if (!store && (!val('date') || (!days && !val('start')))) return days ? `${at}請填第一天` : `${at}請填哪天幾點開始`;
     if (!place) return `${at}請填地點`;
@@ -10648,7 +10665,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
           ${p.item ? `<small>${esc(p.item)}</small>` : ''}
           ${sessionPreviewHtml(p)}
           ${tagsOf(p).length > 0 ? `<small>關鍵字：${tagsHtml(tagsOf(p))}</small>` : ''}
-          <small>${p.kind === 'store' ? '營業時間' : '時間'}：${esc(previewWhen(p))}</small>
+          <small>${p.kind === 'store' ? storeWords().hours : '時間'}：${esc(previewWhen(p))}</small>
           <small>地點：${esc(shortAddress(p.placeText.replace(/\s*\n\s*/g, ' ')))}</small>
           <small>${previewWhere(p)}</small>
           ${p.profileHint ? (p.kind === 'store' ? `<small class="preview-warn">貼文沒寫的${esc(profileWords(storeOf(p)) || '資料')}，是從 ${esc(p.profileHint)} 的帳號簡介讀的，請確認是不是這家店的帳號、寫得對不對。</small>` : `<small class="preview-warn">📍 貼文沒寫地點，這是從 ${esc(p.profileHint)} 的帳號名稱、簡介推的，請確認是不是這裡。</small>`) : ''}

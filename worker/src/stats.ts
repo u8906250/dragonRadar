@@ -62,7 +62,7 @@ export interface StatsOut {
 /** 回報來的貼文（官方航線、新聞、主辦單位公告不算） */
 const REPORT_SOURCES = "('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'profile')";
 const SOURCE_NAMES: Record<string, string> = { link: 'Threads', youtube: 'YouTube', note: '沒有連結（已停用）', accupass: 'ACCUPASS 活動通', opentix: 'OPENTIX', peatix: 'Peatix', luma: 'Luma' };
-const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達' };
+const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '狗狗陪伴', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達', sights: '景點雷達' };
 
 /** 台灣時間的日期「2026-11-13」 */
 const taipeiDay = (t: number): string => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 10);

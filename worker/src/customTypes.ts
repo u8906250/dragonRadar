@@ -7,8 +7,8 @@
  */
 import type { Env } from './env';
 
-export type TypeScope = 'activity' | 'taipai' | 'books' | 'food';
-export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books', 'food'];
+export type TypeScope = 'activity' | 'taipai' | 'books' | 'food' | 'sights';
+export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books', 'food', 'sights'];
 export interface CustomType {
   /** 代碼（u_ 開頭，不跟內建的重複）：店家存在 extra.type、網頁的圖示和類型按鈕照這個分 */
   key: string;
@@ -75,7 +75,7 @@ export function withCustomTypes(base: Record<string, string>, scope: TypeScope):
 }
 
 /** 判讀說明裡列新增的店家類型（接在內建的後面、「其他」前面）：「、u_ab12c（寵物用品）」 */
-export const customTypeOptions = (scope: 'taipai' | 'books' | 'food'): string => customTypes(scope).map((t) => `、${t.key}（${t.label}）`).join('');
+export const customTypeOptions = (scope: 'taipai' | 'books' | 'food' | 'sights'): string => customTypes(scope).map((t) => `、${t.key}（${t.label}）`).join('');
 
 /** 判讀規則的版本要跟著變的部分：新增的類型（沒有是空字串） */
 export const customTypesSig = (): string => cache.map((t) => `${t.scope}:${t.key}:${t.label}`).join('|');
@@ -99,7 +99,7 @@ const randomKey = (): string => {
  */
 export async function addCustomType(env: Env, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
   const b = (body ?? {}) as { scope?: unknown; label?: unknown; icon?: unknown };
-  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai、books 或 food');
+  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai、books、food 或 sights');
   const scope = b.scope as TypeScope;
   const label = typeof b.label === 'string' ? b.label.replace(/\s+/g, '').trim() : '';
   if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);

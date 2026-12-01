@@ -34,6 +34,8 @@ import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
 import { BOOK_TYPES } from './books';
+import { SIGHT_TYPES } from './sights';
+import { purgeSightPhotos, sightPhoto } from './sightPhotos';
 import { FOOD_SHOP_TYPES } from './food';
 import { addFoodShop } from './shops';
 import { HOURS_TEXT_MAX } from './hours';
@@ -379,6 +381,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     ctx.waitUntil(notifyWish(env, out.id, now).catch((e) => console.warn('notify wish failed', e)));
     return jsonResponse(out, 201);
   }
+
+  // 景點雷達的照片（回報貼文的第一張圖，2026-12-02）
+  if (req.method === 'GET' && path.startsWith('/api/sight-photo/')) return sightPhoto(env, decodeURIComponent(path.slice('/api/sight-photo/'.length)));
 
   // ---- 漂流瓶（裝置代碼放在 x-device 標頭）----
   if (path === '/api/bottles' || path.startsWith('/api/bottles/')) {
@@ -764,8 +769,8 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
-  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food, label, icon }
-  const builtinTypes = (scope: TypeScope): string[] => (scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES));
+  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food | sights, label, icon }
+  const builtinTypes = (scope: TypeScope): string[] => (scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'sights' ? SIGHT_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES));
   if (req.method === 'POST' && path === '/api/admin/types') {
     const body = await readJson<{ scope?: unknown }>(req);
     const type = await addCustomType(env, body, builtinTypes(body.scope as TypeScope), now).catch((e: Error) => {
@@ -1098,7 +1103,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeGeoSearch(env, now));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {
