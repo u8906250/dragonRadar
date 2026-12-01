@@ -809,6 +809,70 @@ function polar(deg: number, r: number): { x: number; y: number } {
  * 顏色全部走 CSS 變數，掃描樣式與光點形狀由主題決定。
  * heading 不為 0 時以手機朝向為上，羅盤字會跟著移動，文字維持正立。
  */
+/**
+ * 光點裡的小圖示先畫成圖片（v1.922 使用者說開始畫圖示之後就不順、原本只有圓點的時候很順，選了「圖示改成預先畫好的小圖片」）：
+ * 每一種圖示、顏色畫一次 PNG，幾百家店共用；拖曳、縮放時瀏覽器只要貼圖片，不用每一格重畫每個圖示的線條。還沒畫好的先照舊用線條畫，畫好再重畫一次
+ */
+const GLYPH_IMG_PX = 96;
+/** 圖示＋顏色 → 圖片網址；'' 是畫圖中，null 是畫不出來（照舊用線條） */
+const glyphImgs = new Map<string, string | null>();
+function glyphImage(key: string, color: string, ready: () => void): string | null {
+  const k = `${key}|${color}`;
+  const got = glyphImgs.get(k);
+  if (got !== undefined) return got || null;
+  glyphImgs.set(k, '');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20" width="${GLYPH_IMG_PX}" height="${GLYPH_IMG_PX}"><g transform="scale(0.9)">${glyphSvg(key, color)}</g></svg>`;
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  const img = new Image();
+  img.onload = () => {
+    let url = src;
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = GLYPH_IMG_PX;
+      c.getContext('2d')!.drawImage(img, 0, 0, GLYPH_IMG_PX, GLYPH_IMG_PX);
+      url = c.toDataURL('image/png');
+    } catch {
+      /* 瀏覽器不讓 SVG 畫進 canvas 再讀出來：直接用 SVG 圖片 */
+    }
+    glyphImgs.set(k, url);
+    ready();
+  };
+  img.onerror = () => glyphImgs.set(k, null);
+  img.src = src;
+  return null;
+}
+
+/** 兩組光點一樣嗎（照順序、每個欄位；淡的程度差不到 0.05 算一樣） */
+function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
+  if (a.length !== b.length) return false;
+  const fade = (v: number | undefined): number | undefined => (v === undefined ? v : Math.round(v * 20));
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.id !== y.id ||
+      x.distanceKm !== y.distanceKm ||
+      x.bearing !== y.bearing ||
+      x.phase !== y.phase ||
+      x.selected !== y.selected ||
+      x.showLabel !== y.showLabel ||
+      x.label !== y.label ||
+      x.badge !== y.badge ||
+      fade(x.fade) !== fade(y.fade) ||
+      x.kind !== y.kind ||
+      x.store !== y.store ||
+      x.spot !== y.spot ||
+      x.office !== y.office ||
+      x.approx !== y.approx ||
+      x.outside !== y.outside ||
+      x.flag !== y.flag ||
+      x.topic !== y.topic
+    )
+      return false;
+  }
+  return true;
+}
+
 export class Radar {
   /**
    * 雷達分好幾層，疊在一起：base 外框和底色、sweepBox 掃描（只放目前主題那一種，整層用 CSS 旋轉）、
@@ -957,7 +1021,8 @@ export class Radar {
   private style: RadarStyle = { sweep: 'wedge', blip: 'dot', rose: false };
   private drawFrame = 0;
   /** 上次畫的內容，沒變就不重畫 */
-  private itemsKey = '';
+  /** 上次畫的車掃路線（轉成文字）；null 是還沒畫過，第一次一定畫 */
+  private itemsKey: string | null = null;
   private bottlesKey = '';
   private landmarksKey = '';
   /** 要在掃到時閃一下的節點，at 是一圈裡第幾毫秒被掃到；重畫後重新收集 */
@@ -2055,9 +2120,10 @@ export class Radar {
   }
 
   render(items: RadarItem[], routes: RadarRoute[] = []): void {
-    // 每 5 秒重算一次，內容沒變就不重畫；淡的程度差不到 0.05 看不出來，當作沒變
-    const key = JSON.stringify([items, routes], (k, v: unknown) => (k === 'fade' && typeof v === 'number' ? Math.round(v * 20) : v));
-    if (key === this.itemsKey) return;
+    // 內容沒變就不重畫；淡的程度差不到 0.05 看不出來，當作沒變。光點一個一個比、不一樣就停（v1.922：以前整包轉成文字比，
+    // 拖曳、縮放每一格幾百家店都轉一次，佔了拖曳不少時間）；車掃路線少，照舊轉成文字比
+    const key = routes.length > 0 ? JSON.stringify(routes) : '';
+    if (key === this.itemsKey && sameItems(items, this.items)) return;
     this.itemsKey = key;
     this.items = items;
     this.routes = routes;
@@ -4216,6 +4282,8 @@ export class Radar {
   } | null = null;
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
+  /** 每個光點建的時候的樣子（一樣就沿用）、名稱和小字（變了才換） */
+  private blipMeta = new WeakMap<SVGGElement, { look: string; extra: string }>();
   /** 上一格的比例、最後一次變的時間、停了重建的計時器 */
   private blipLastK = 0;
   private blipZoomAt = 0;
@@ -4299,6 +4367,8 @@ export class Radar {
     this.flashSquare.replaceChildren();
     this.flashOf = new WeakMap();
     this.flashPos = new WeakMap();
+    // 正在亮的光點先回原樣（光點會沿用，不然會一直亮著）
+    for (const l of this.lit) l.el.style.filter = l.base;
     this.lit = [];
     this.drawStreets();
     this.drawPark();
@@ -4341,9 +4411,7 @@ export class Radar {
       this.drawPlaceLabels([...at.values()], moved);
       return;
     }
-    this.blipLayer.replaceChildren();
     this.blipLayer.classList.remove('zooming');
-    this.blipNodes.clear();
     const pos = new Map<number, { x: number; y: number; out: boolean; angle: number; r: number }>();
     // 太空：地球另一面的不畫；地球太小時都擠在一起，不畫
     const all = this.earthHidden ? [] : this.inSpace ? this.items.filter((it) => it.distanceKm <= HORIZON_KM) : this.items;
@@ -4432,24 +4500,62 @@ export class Radar {
     for (const { g, lead } of rest) tryLabel(g, lead.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
     this.drawPlaceLabels([...pos.values()], placed);
     this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, owner: placedBy };
+    /** 建一個光點（樣子的部分：點選範圍、選到的亮環、底圈、圓點和小圖示），位置、名稱、小字另外放 */
+    const build = (it: RadarItem, out: boolean, glyph: string | null, tint: string | null, big: number, shrink: number, img: string | null): SVGGElement => {
+      const node = el('g', {
+        class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
+        tabindex: 0,
+        role: 'button',
+      });
+      node.appendChild(el('circle', { class: 'hit', r: 22 }));
+      // 選到的那一則：外面一圈亮環（慢慢一明一暗），一眼看得出是哪一個
+      if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
+      const body = el('g', { class: 'body' });
+      // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
+      if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: (glyph ? 12.5 : 9) * big }));
+      if (it.flag) {
+        const f = el('text', { class: 'flag' });
+        f.textContent = it.flag;
+        body.appendChild(f);
+      } else if (glyph) {
+        const dot = el('circle', { class: 'dot topic', r: 10 });
+        // 稍後開始的：模糊只加在圓點上，小圖示照樣清楚、看得出類型（v1.673 使用者說模糊但要看得出類型）
+        const blur = it.fade !== undefined && !it.selected ? `filter:blur(${((1 - it.fade) * 1.5).toFixed(2)}px)` : '';
+        if (tint || blur) dot.setAttribute('style', [tint ? `fill:${tint}` : '', blur].filter(Boolean).join(';'));
+        body.appendChild(dot);
+        if (shrink >= STORE_GLYPH_MIN_SCALE) {
+          // 畫好的圖片（v1.922）；還沒畫好照舊用線條
+          if (img) body.appendChild(el('image', { class: 'glyph', href: img, x: -10, y: -10, width: 20, height: 20 }));
+          else {
+            const ink = el('g', { class: 'glyph', transform: 'scale(0.9)' });
+            ink.innerHTML = glyphSvg(glyph, 'currentColor');
+            body.appendChild(ink);
+          }
+        }
+      } else this.appendMark(body, out, it.spot, it.office);
+      // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）
+      if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.6 + 0.4 * it.fade).toFixed(2)}`);
+      else if (it.fade !== undefined && !it.selected) {
+        const blur = ((1 - it.fade) * 1.5).toFixed(2);
+        body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
+        body.dataset.blur = blur;
+      }
+      // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
+      if (big !== 1) body.setAttribute('transform', `scale(${big.toFixed(3)})`);
+      node.appendChild(body);
+      return node;
+    };
+    // 光點沿用上次建的（v1.922 使用者選「停下來沿用原本的圖示」：以前每次重建把幾百個光點全部丟掉重做，放開手指後頓一下）：
+    // 樣子（種類、階段、圖示、顏色、大小、選到…）一樣就只改位置、名稱、小字，不一樣才重做；順序有變才重排
+    const prevNodes = this.blipNodes;
+    this.blipNodes = new Map();
+    const order: SVGGElement[] = [];
     for (const g of groups) {
       const lead = leaderOf(g);
       const ids = g.map((it) => it.id).join(',');
       // 代表最後畫，疊在最上面
       for (const it of [...g.filter((x) => x !== lead), lead]) {
         const p = pos.get(it.id)!;
-        const node = el('g', {
-          class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${p.out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
-          transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`,
-          tabindex: 0,
-          role: 'button',
-        });
-        node.dataset.id = String(lead.id);
-        node.dataset.group = ids;
-        node.appendChild(el('circle', { class: 'hit', r: 22 }));
-        // 選到的那一則：外面一圈亮環（慢慢一明一暗），一眼看得出是哪一個
-        if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
-        const body = el('g', { class: 'body' });
         // 分得出主題的活動畫大一點的圓點、裡面畫小圖示（v1.672 使用者說全螢幕也顯示地圖的新圖示，v1.674 說雷達裡面也一樣）；範圍外的小點、據點照舊。
         // 約略位置也畫（v1.795 使用者說宜蘭的 M.Y.J.S 圖示沒畫出來），淡一點、虛線框
         const glyph = !p.out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
@@ -4457,64 +4563,58 @@ export class Radar {
         // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
         const tint = typeColor(glyph);
         const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
-        // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
-        if (this.fill && !p.out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: glyph ? 12.5 : 9 }));
-        if (it.flag) {
-          const f = el('text', { class: 'flag' });
-          f.textContent = it.flag;
-          body.appendChild(f);
-        } else if (glyph) {
-          const dot = el('circle', { class: 'dot topic', r: 10 });
-          // 稍後開始的：模糊只加在圓點上，小圖示照樣清楚、看得出類型（v1.673 使用者說模糊但要看得出類型）
-          const blur = it.fade !== undefined && !it.selected ? `filter:blur(${((1 - it.fade) * 1.5).toFixed(2)}px)` : '';
-          if (tint || blur) dot.setAttribute('style', [tint ? `fill:${tint}` : '', blur].filter(Boolean).join(';'));
-          body.appendChild(dot);
-          if (shrink >= STORE_GLYPH_MIN_SCALE) {
-            const ink = el('g', { class: 'glyph', transform: 'scale(0.9)' });
-            ink.innerHTML = glyphSvg(glyph, 'currentColor');
-            body.appendChild(ink);
-          }
-        } else this.appendMark(body, p.out, it.spot, it.office);
-        // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）
-        if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.6 + 0.4 * it.fade).toFixed(2)}`);
-        else if (it.fade !== undefined && !it.selected) {
-          const blur = ((1 - it.fade) * 1.5).toFixed(2);
-          body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
-          body.dataset.blur = blur;
-        }
-        // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
         const big = (it.phase === 'active' && !p.out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
-        if (big !== 1) {
-          body.setAttribute('transform', `scale(${big.toFixed(3)})`);
-          const halo = node.querySelector('.halo');
-          if (halo) halo.setAttribute('r', String(Number(halo.getAttribute('r')) * big));
+        // 小圖示的顏色（跟 CSS 的 .glyph 一樣：快開始的據點深色，其他白色）
+        const ink = it.phase === 'soon' && it.kind !== 'activity' ? '#4a3a00' : '#ffffff';
+        const img = glyph && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(glyph, ink, () => this.draw()) : null;
+        const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, p.out, it.selected, it.flag ?? '', glyph ?? '', tint ?? '', big.toFixed(3), shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+        let node = prevNodes.get(it.id);
+        let meta = node ? this.blipMeta.get(node) : undefined;
+        if (!node || !meta || meta.look !== look) {
+          node = build(it, p.out, glyph, tint, big, shrink, img);
+          meta = { look, extra: '' };
+          this.blipMeta.set(node, meta);
         }
-        node.appendChild(body);
+        node.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`);
+        node.dataset.id = String(lead.id);
+        node.dataset.group = ids;
         this.addFlash(node, p.angle, p.r, (p.out ? 5 : 7) * bs * big);
         // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組；店家營業中不擴散（v1.871，幾百家店一起一直播動畫會卡）
         if (it.phase === 'active' && !it.store) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
         const lbl = it === lead ? labelLines.get(it.id) : undefined;
         // 還有多久開始：寫在光點正下方，不跟著變淡；名稱寫在下方時不寫，免得疊在一起
-        if (it === lead && it.badge && lbl?.at !== 'below') {
-          const badge = el('text', { class: 'badge', 'text-anchor': 'middle', y: 19 });
-          badge.textContent = it.badge;
-          node.appendChild(badge);
+        const badge = it === lead && it.badge && lbl?.at !== 'below' ? it.badge : '';
+        // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
+        const anchor = lbl ? (lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : anchorAt(p.x)) : 'middle';
+        const tip = g.length > 1 ? g.map((x) => x.label).join('、') : it.label;
+        const extra = [badge, lbl ? `${lbl.at}|${anchor}|${lbl.text}` : '', tip].join('\u0001');
+        if (meta.extra !== extra) {
+          meta.extra = extra;
+          node.querySelectorAll(':scope > .badge, :scope > .label, :scope > title').forEach((e) => e.remove());
+          if (badge) {
+            const b = el('text', { class: 'badge', 'text-anchor': 'middle', y: 19 });
+            b.textContent = badge;
+            node.appendChild(b);
+          }
+          if (lbl) {
+            const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
+            // 一行，直接寫在 <text>（不另外包 tspan，名稱一多元素少一半）
+            const label = el('text', { class: 'label', 'text-anchor': anchor, x, y: lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4 });
+            label.textContent = lbl.text;
+            node.appendChild(label);
+          }
+          const title = el('title');
+          title.textContent = tip;
+          node.appendChild(title);
         }
-        if (lbl) {
-          // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
-          const anchor = lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : anchorAt(p.x);
-          const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
-          // 一行，直接寫在 <text>（不另外包 tspan，名稱一多元素少一半）
-          const label = el('text', { class: 'label', 'text-anchor': anchor, x, y: lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4 });
-          label.textContent = lbl.text;
-          node.appendChild(label);
-        }
-        const title = el('title');
-        title.textContent = g.length > 1 ? g.map((x) => x.label).join('、') : it.label;
-        node.appendChild(title);
-        this.blipLayer.appendChild(node);
+        order.push(node);
         this.blipNodes.set(it.id, node);
       }
     }
+    // 順序有變（或有新的、拿掉的）才重排；一樣就不動，瀏覽器不用重算
+    const kids = this.blipLayer.children;
+    let same = kids.length === order.length;
+    for (let i = 0; same && i < order.length; i++) same = kids[i] === order[i];
+    if (!same) this.blipLayer.replaceChildren(...order);
   }
 }
