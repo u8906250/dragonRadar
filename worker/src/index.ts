@@ -37,7 +37,7 @@ import { FOOD_SHOP_TYPES } from './food';
 import { addFoodShop } from './shops';
 import { HOURS_TEXT_MAX } from './hours';
 import { storeTypeName } from './stores';
-import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, type TypeScope } from './customTypes';
+import { addCustomType, customTypes, deleteCustomType, loadCustomTypes, renameCustomType, type TypeScope } from './customTypes';
 import { CALLBACK_PATH, DELETE_PATH, DELETION_STATUS_PATH, UNINSTALL_PATH, deletionStatus, handleCallback, handleDelete, handleUninstall, startAuth } from './oauth';
 import { etagMatches, jsonResponse, nowSec, parseIsoToUnix } from './util';
 
@@ -759,17 +759,25 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
   // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food, label, icon }
+  const builtinTypes = (scope: TypeScope): string[] => (scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES));
   if (req.method === 'POST' && path === '/api/admin/types') {
     const body = await readJson<{ scope?: unknown }>(req);
-    const scope = body.scope as TypeScope;
-    const builtin = scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES);
-    const type = await addCustomType(env, body, builtin, now).catch((e: Error) => {
+    const type = await addCustomType(env, body, builtinTypes(body.scope as TypeScope), now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     });
     return jsonResponse({ type });
   }
-  // 刪掉新增的類型：店家改回「其他」
+  // 改新增的類型的名稱（2026-12-01）：POST { label }；刪掉新增的類型：店家改回「其他」
   const typeMatch = /^\/api\/admin\/types\/(u_[0-9a-z]+)$/.exec(path);
+  if (req.method === 'POST' && typeMatch) {
+    const body = await readJson<{ label?: unknown }>(req);
+    const scope = (await loadCustomTypes(env, true)).find((t) => t.key === typeMatch[1])?.scope;
+    if (!scope) throw new HttpError(404, '沒有這個類型');
+    const type = await renameCustomType(env, typeMatch[1], body, builtinTypes(scope), now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    });
+    return jsonResponse({ type });
+  }
   if (req.method === 'DELETE' && typeMatch) return jsonResponse(await deleteCustomType(env, typeMatch[1], now));
 
   const storeHoursMatch = /^\/api\/admin\/events\/(\d+)\/store-hours$/.exec(path);

@@ -114,6 +114,35 @@ export async function addCustomType(env: Env, body: unknown, builtin: readonly s
 }
 
 /**
+ * 改新增的類型的名稱（2026-12-01 使用者說「工作室」改「工作空間」）：{ label }，規則跟新增一樣。代碼、圖示、顏色不變，
+ * 店家照舊是這個類型（存的是代碼）；活動的主題存的是名稱，這個主題的活動、手動改過的主題一起改成新名稱
+ */
+export async function renameCustomType(env: Env, key: string, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
+  const list = await loadCustomTypes(env, true);
+  const t = list.find((x) => x.key === key);
+  if (!t) throw new TypeError('沒有這個類型');
+  const raw = (body ?? {}) as { label?: unknown };
+  const label = typeof raw.label === 'string' ? raw.label.replace(/\s+/g, '').trim() : '';
+  if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);
+  if (label === t.label) return t;
+  if (t.scope === 'activity' && /活動$/.test(label)) throw new TypeError('活動類型的名稱不要用「活動」結尾');
+  if (builtin.includes(label) || list.some((x) => x.scope === t.scope && x.key !== key && x.label === label)) throw new TypeError(`已經有「${label}」這個類型了`);
+  if (t.scope === 'activity') {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE events SET extra = json_set(extra, '$.topic', ?), updated_at = ? WHERE json_valid(extra) AND json_extract(extra, '$.topic') = ?").bind(label, now, t.label),
+      env.DB.prepare("UPDATE manual_fixes SET topic = ? WHERE kind = 'topic' AND topic = ?").bind(label, t.label),
+    ]);
+  }
+  const renamed = { ...t, label };
+  await save(
+    env,
+    list.map((x) => (x.key === key ? renamed : x)),
+    now,
+  );
+  return renamed;
+}
+
+/**
  * 刪掉新增的類型：店家是這個類型的改回「其他」；活動的主題是文字，留著（雷達上只是不再有那個圖示）
  */
 export async function deleteCustomType(env: Env, key: string, now: number): Promise<{ removed: boolean; reverted: number }> {

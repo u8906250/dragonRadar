@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { bookTypes, BOOKS_SPEC } from '../src/books';
-import { addCustomType, CUSTOM_PALETTE, customTypes, deleteCustomType, loadCustomTypes, setCustomTypes, type CustomType } from '../src/customTypes';
+import { addCustomType, CUSTOM_PALETTE, customTypes, deleteCustomType, loadCustomTypes, renameCustomType, setCustomTypes, type CustomType } from '../src/customTypes';
 import { ACTIVITY_SPEC } from '../src/extract';
 import { feedbackTopics } from '../src/feedback';
 import { storeTypeName, storeTypesOf } from '../src/stores';
@@ -87,5 +87,55 @@ describe('管理者新增的類型', () => {
     expect(stored()).toEqual([]);
     expect(isStoreType('u_abcde')).toBe(false);
     expect(await deleteCustomType(env, 'u_zzzzz', 2000)).toEqual({ removed: false, reverted: 0 });
+  });
+});
+
+describe('新增的類型改名（2026-12-01）', () => {
+  const base: CustomType[] = [
+    { key: 'u_s0b8r', label: '工作室', scope: 'taipai', icon: 'house', color: '#be185d', created_at: 1 },
+    { key: 'u_hik01', label: '健行', scope: 'activity', icon: 'leaf', color: '#0f766e', created_at: 1 },
+    { key: 'u_ak3k2', label: '占星占卜', scope: 'taipai', icon: 'moon', color: '#0f766e', created_at: 1 },
+  ];
+  /** envWith 加上 batch（活動改名要一起改活動的主題） */
+  const withBatch = () => {
+    const w = envWith(base);
+    const batched: string[] = [];
+    (w.env.DB as unknown as { batch: (s: unknown[]) => Promise<unknown[]> }).batch = async (s) => {
+      batched.push(...s.map(String));
+      return [];
+    };
+    return { ...w, batched };
+  };
+  it('renames a store type: same key, icon and color, stores keep the type', async () => {
+    const { env, stored, writes } = withBatch();
+    const t = await renameCustomType(env, 'u_s0b8r', { label: '工作 空間' }, ['餐廳小吃', '其他'], 2000);
+    expect(t).toEqual({ ...base[0], label: '工作空間' });
+    expect(stored().map((x) => x.label)).toEqual(['工作空間', '健行', '占星占卜']);
+    expect(writes.some((x) => /UPDATE events/.test(x.q))).toBe(false);
+    expect(customTypes('taipai').map((x) => x.label)).toContain('工作空間');
+  });
+  it('renames an activity type and its events’ topics', async () => {
+    const { env } = withBatch();
+    const prepared: Array<{ q: string; b: unknown[] }> = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    (env.DB as unknown as { prepare: (q: string) => unknown }).prepare = (q: string) => {
+      const st = prepare(q) as { bind: (...b: unknown[]) => unknown };
+      return { ...st, bind: (...b: unknown[]) => (prepared.push({ q, b }), st.bind(...b)) };
+    };
+    await renameCustomType(env, 'u_hik01', { label: '登山' }, [], 2000);
+    expect(prepared.find((x) => /UPDATE events/.test(x.q))?.b).toEqual(['登山', 2000, '健行']);
+    expect(prepared.find((x) => /UPDATE manual_fixes/.test(x.q))?.b).toEqual(['登山', '健行']);
+  });
+  it('checks the name like adding one', async () => {
+    const { env } = withBatch();
+    const bad = (key: string, label: string, builtin: string[] = []) => renameCustomType(env, key, { label }, builtin, 2000).then(() => 'ok', (e: Error) => e.message);
+    expect(await bad('u_s0b8r', '占星占卜')).toMatch(/已經有/);
+    expect(await bad('u_s0b8r', '咖啡甜點', ['咖啡甜點'])).toMatch(/已經有/);
+    expect(await bad('u_s0b8r', '')).toMatch(/1～6/);
+    expect(await bad('u_s0b8r', '一二三四五六七')).toMatch(/1～6/);
+    expect(await bad('u_hik01', '登山活動')).toMatch(/活動/);
+    expect(await bad('u_nope1', '工作空間')).toMatch(/沒有這個類型/);
+    // 同一個雷達以外的同名沒關係
+    expect(await bad('u_hik01', '工作室')).toBe('ok');
   });
 });
