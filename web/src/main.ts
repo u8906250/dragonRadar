@@ -830,9 +830,10 @@ function computeItems(now: number): Item[] {
       const k = spotKey(ev);
       spots.set(k, [...(spots.get(k) ?? []), ev]);
     } else {
-      // 店家：照營業時段算營業中、快開門、休息中
+      // 店家：照營業時段算營業中、快開門、休息中；沒寫（讀不出）營業時間的當成沒有營業（2026-12-01 使用者說的），雷達上跟休息中一樣淡
       const shown = ev.kind === 'store' ? storeNow(ev, now) : ev;
-      items.push({ ev: shown, distanceKm: haversineKm(me, ev), bearing: bearingDeg(me, ev), phase: phaseOf(shown, now) });
+      const phase: Phase = ev.kind === 'store' && !storeSlots(ev) ? 'later' : phaseOf(shown, now);
+      items.push({ ev: shown, distanceKm: haversineKm(me, ev), bearing: bearingDeg(me, ev), phase });
     }
   }
   for (const [k, sessions] of spots) items.push(spotItem(k, sessions, me, now));
@@ -3653,11 +3654,11 @@ const daysOf = new WeakMap<EventOut, Set<number>>();
 function itemDays(it: Item): Set<number> {
   let days = daysOf.get(it.ev);
   if (!days && it.ev.kind === 'store') {
-    // 店家：接下來兩週有開的每一天（沒寫營業時間的每一天都算）
+    // 店家：接下來兩週有開的每一天（沒寫營業時間的當成沒有營業，哪一天都不算）
     days = new Set<number>();
     const slots = storeSlots(it.ev);
     const today = taipeiDay(nowSec());
-    for (let d = today; d < today + 14; d++) if (!slots || slotsOn(slots, d).length > 0) days.add(d);
+    for (let d = today; d < today + 14; d++) if (slots && slotsOn(slots, d).length > 0) days.add(d);
     daysOf.set(it.ev, days);
   }
   if (!days) {
