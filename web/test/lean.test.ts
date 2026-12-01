@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cityShare, cityShift, cityWhyMedian, coreIdx, idx, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, pointsText, ranked, sideText, whyMeans, whyOf, whyStats, whySummary, whyText } from '../src/lean';
+import { cityShare, cityWhyMedian, coreIdx, idx, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, ranked, sideText, whyMeans, whyOf, whyPlain, whyStats, whyText } from '../src/lean';
 
 /** 一里每一次的 [綠, 藍, 有效票]（-1 是對不上） */
 const row = (...xs: Array<[number, number, number] | null>): number[] => xs.flatMap((x) => x ?? [-1, -1, -1]);
@@ -16,7 +16,7 @@ describe('藍綠（2026-12-01）', () => {
     expect(coreIdx('65000')).toHaveLength(8);
     // 全市兩黨票：2026 臺北市長 沈伯洋 664,586、蔣萬安 781,312
     expect(cityShare('63000', idx(2026))).toBeCloseTo(664586 / (664586 + 781312), 6);
-    expect(cityShift('65000')).toBeGreaterThan(0.1);
+    expect(cityShare('65000', idx(2026))! - cityShare('65000', idx(2022))!).toBeGreaterThan(0.1);
   });
   it('works out one village: two-party share, average, steady, trend, shift', () => {
     const v = leanVillage('63000010099', row([600, 400, 1100], null, [700, 300, 1000], [200, 500, 1000], [650, 350, 1000], [550, 450, 1300], [500, 300, 1200], [600, 400, 1000]));
@@ -35,14 +35,14 @@ describe('藍綠（2026-12-01）', () => {
     const gap = leanVillage('65000010097', row(null, [1, 1, 2], [1, 1, 2], [1, 1, 2], [1, 1, 2], [1, 1, 2], [1, 1, 2], [1, 1, 2]));
     expect(gap.deep).toBeNull();
     expect(gap.steady).toBeNull();
-    expect(gap.trend).toBeNull();
+    expect(gap.shift).toBeCloseTo(0);
   });
   it('paints by mode', () => {
     const v = leanVillage('63000010099', row([800, 200, 1000], null, [800, 200, 1000], [1, 1, 2], [800, 200, 1000], [500, 500, 1000], [800, 200, 1000], [400, 600, 1000]));
     expect(leanPaint(v, 'deep')).toEqual({ side: 'green', strength: 1 });
     expect(leanPaint(v, 'shift')).toEqual({ side: 'blue', strength: expect.closeTo(0.1 / 0.15, 6) });
     // 2022 平手：不算每次都綠贏
-    expect(leanPaint(v, 'steady')?.side).toBe('swing');
+    expect(v.steady).toBe('swing');
   });
   it('ranks the real villages, leaving out the tiny ones', () => {
     const all = leanVillages();
@@ -56,8 +56,7 @@ describe('藍綠（2026-12-01）', () => {
   it('writes the numbers', () => {
     expect(sideText(0.62)).toBe('綠 62%');
     expect(sideText(0.3)).toBe('藍 70%');
-    expect(pointsText(0.032)).toBe('+3.2');
-    expect(pointsText(-0.015)).toBe('−1.5');
+
   });
   it('has the background of every village and relates it to the votes', () => {
     // 大安區龍坡里：內政部 2025 年 12 月、114 年底，財政部 112 年度（中位數 906 千元）
@@ -66,7 +65,7 @@ describe('藍綠（2026-12-01）', () => {
     expect(w.uni).toBeGreaterThan(0.6);
     expect(w.old).toBeGreaterThan(0.2);
     expect(leanVillages().every((v) => whyOf(v.code) !== null)).toBe(true);
-    expect(whyText('income', 906)).toBe('90.6 萬');
+    expect(whyText('income', 906)).toBe('91 萬');
     expect(whyText('uni', 0.523)).toBe('52%');
     expect(whyText('indig', 0.0083)).toBe('0.8%');
     expect(cityWhyMedian('63000', 'uni')).toBeGreaterThan(0.3);
@@ -79,16 +78,18 @@ describe('藍綠（2026-12-01）', () => {
       expect(uni.r).toBeLessThan(-0.4);
       expect(uni.bottom).toBeGreaterThan(uni.top);
     }
-    const text = whySummary(
+    // 白話：差得明顯的說比較大的那一邊，差不多的合成一句，中間的不說（v1.912 使用者說要簡單）
+    const text = whyPlain(
       [
-        { key: 'uni', label: '大學以上', phrase: '大學以上的比例', r: -0.56, top: 0.37, bottom: 0.52 },
-        { key: 'young', label: '20～39 歲', phrase: '20～39 歲的比例', r: 0.22, top: 0.22, bottom: 0.21 },
-        { key: 'old', label: '65 歲以上', phrase: '65 歲以上的比例', r: -0.07, top: 0.25, bottom: 0.25 },
+        { key: 'uni', r: -0.56, top: 0.37, bottom: 0.52 },
+        { key: 'income', r: -0.45, top: 555, bottom: 708 },
+        { key: 'young', r: 0.3, top: 0.22, bottom: 0.21 },
+        { key: 'old', r: -0.07, top: 0.25, bottom: 0.25 },
       ],
-      '越綠',
-      '越藍',
+      '最綠的里',
+      '最藍的里',
     );
-    expect(text).toBe('大學以上的比例越高的里越藍（明顯，−0.56）；20～39 歲的比例越高的里越綠（有一點，0.22）；65 歲以上關係不大');
+    expect(text).toBe('最藍的里，大學畢業的比較多（52%，最綠的里 37%）；最藍的里，所得中位數比較高（71 萬，最綠的里 56 萬）；65 歲以上差不多');
     expect(whyMeans([]).uni).toBeNull();
   });
 });

@@ -3,7 +3,8 @@
  * 2012～2026 總統、市長選舉綠（民進黨）、藍（國民黨）的得票（election-lean.ts）。
  * 都只看綠、藍兩黨的票（綠占兩黨票的比例）：2024 柯文哲、2022 黃珊珊這種第三人分走的票不算，
  * 不然有第三人的那一次每一里看起來都比較不藍不綠。
- * 三種看法：深藍深綠（四次總統平均）、一直深／搖擺（每次都綠贏、都藍贏、有時綠有時藍）、2026 變化（2026 市長比 2022 市長）
+ * 兩種看法（v1.912 使用者說三種不容易懂，選了減成兩種、說明改白話）：藍綠地圖（四次總統平均）、2026 轉向（2026 市長比 2022 市長）；
+ * 每次都綠贏、都藍贏還是有時綠有時藍，點一里寫一句
  */
 import { LEAN_CITIES, LEAN_ELECTIONS, LEAN_TOWNS, LEAN_VOTES, LEAN_WHY } from './election-lean';
 import type { LeanMode } from './election-years';
@@ -16,9 +17,6 @@ export const LEAN_MIN_VOTES = 300;
 export const idx = (year: number): number => LEAN_ELECTIONS.findIndex((e) => e.year === year);
 /** 四次總統 */
 export const PRESIDENT_IDX = LEAN_ELECTIONS.flatMap((e, i) => (e.kind === 'president' ? [i] : []));
-const I2012 = idx(2012);
-const I2016 = idx(2016);
-const I2020 = idx(2020);
 const I2022 = idx(2022);
 const I2024 = idx(2024);
 const I2026 = idx(2026);
@@ -45,9 +43,7 @@ export interface LeanVillage {
   deep: number | null;
   /** 每次都綠贏、每次都藍贏、有時綠有時藍 */
   steady: 'green' | 'blue' | 'swing' | null;
-  /** 越來越綠（正）還是越來越藍（負）：2020、2024 比全市綠多少的平均 − 2012、2016 的平均 */
-  trend: number | null;
-  /** 2026 市長比 2022 市長，綠占兩黨票的比例多了多少（正是轉綠） */
+  /** 2026 市長比 2022 市長，綠占兩黨票的比例多了多少（正是變綠） */
   shift: number | null;
   /** 有效票太少，不列排行 */
   small: boolean;
@@ -61,43 +57,24 @@ export function leanVillage(code: string, row: number[]): LeanVillage {
   const deep = pres.every((s) => s !== null) ? (pres as number[]).reduce((a, b) => a + b, 0) / pres.length : null;
   const core = coreIdx(city).map((i) => votes[i]);
   const steady = core.some((v) => !v) ? null : core.every((v) => v![0] > v![1]) ? 'green' : core.every((v) => v![1] > v![0]) ? 'blue' : 'swing';
-  const rel = (i: number): number | null => {
-    const s = share[i];
-    const c = cityShare(city, i);
-    return s === null || c === null ? null : s - c;
-  };
-  const r = [I2012, I2016, I2020, I2024].map(rel);
-  const trend = r.every((x) => x !== null) ? ((r[2]! + r[3]!) - (r[0]! + r[1]!)) / 2 : null;
   const shift = share[I2026] !== null && share[I2022] !== null ? share[I2026]! - share[I2022]! : null;
-  return { code, city, votes, share, deep, steady, trend, shift, small: (votes[I2024]?.[2] ?? 0) < LEAN_MIN_VOTES };
+  return { code, city, votes, share, deep, steady, shift, small: (votes[I2024]?.[2] ?? 0) < LEAN_MIN_VOTES };
 }
 
-/** 全市 2026 比 2022 轉綠多少 */
-export const cityShift = (city: string): number | null => {
-  const a = cityShare(city, I2026);
-  const b = cityShare(city, I2022);
-  return a === null || b === null ? null : a - b;
-};
-
 export interface LeanPaint {
-  side: 'green' | 'blue' | 'swing';
+  side: 'green' | 'blue';
   /** 0～1：越大越深 */
   strength: number;
 }
-/** 深藍深綠：綠占兩黨票 75% 以上（藍 75% 以上）最深 */
+/** 藍綠地圖：一邊 75% 以上最深 */
 export const DEEP_FULL = 0.25;
-/** 2026 變化：轉 15 個百分點以上最深 */
+/** 2026 轉向：變 15 個百分點以上最深 */
 export const SHIFT_FULL = 0.15;
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 /** 這一里在這一種看法塗什麼（沒有資料不塗） */
 export function leanPaint(v: LeanVillage, mode: LeanMode): LeanPaint | null {
   if (mode === 'shift') return v.shift === null ? null : { side: v.shift >= 0 ? 'green' : 'blue', strength: clamp01(Math.abs(v.shift) / SHIFT_FULL) };
-  if (v.deep === null) return null;
-  const depth = clamp01(Math.abs(v.deep - 0.5) / DEEP_FULL);
-  if (mode === 'deep') return { side: v.deep >= 0.5 ? 'green' : 'blue', strength: depth };
-  if (!v.steady) return null;
-  // 每次都同一邊的照深淺（至少中等，才看得出跟搖擺的分開）；搖擺的一樣深
-  return v.steady === 'swing' ? { side: 'swing', strength: 0.45 } : { side: v.steady, strength: 0.35 + 0.65 * depth };
+  return v.deep === null ? null : { side: v.deep >= 0.5 ? 'green' : 'blue', strength: clamp01(Math.abs(v.deep - 0.5) / DEEP_FULL) };
 }
 
 /** 各里（排好代碼） */
@@ -113,8 +90,6 @@ export function ranked(city: string, value: (v: LeanVillage) => number | null): 
 
 /** 「綠 62%」「藍 55%」：兩黨票裡多的那一邊 */
 export const sideText = (share: number): string => (share >= 0.5 ? `綠 ${Math.round(share * 100)}%` : `藍 ${Math.round((1 - share) * 100)}%`);
-/** 「+3.2」「−1.5」個百分點 */
-export const pointsText = (d: number): string => `${d >= 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(1)}`;
 /** 「臺北市士林區」（里名另外接） */
 export const townName = (code: string): string => `${LEAN_CITIES[code.slice(0, 5)]?.name ?? ''}${LEAN_TOWNS[code.slice(0, 8)] ?? ''}`;
 /** 一次選舉的名稱：「2024 總統」「2026 市長」 */
@@ -122,13 +97,13 @@ export const electionName = (i: number): string => `${LEAN_ELECTIONS[i].year} ${
 
 // ---- 為什麼這麼藍或綠（使用者選的）：各里的背景（內政部、財政部的開放資料，election-lean.ts LEAN_WHY）----
 export type WhyKey = 'uni' | 'income' | 'old' | 'young' | 'indig';
-/** 背景的幾項（LEAN_WHY 的第幾個；比例存的是千分之幾，所得是千元） */
-export const WHY_FACTORS: ReadonlyArray<{ key: WhyKey; label: string; phrase: string; at: number }> = [
-  { key: 'uni', label: '大學以上', phrase: '大學以上的比例', at: 3 },
-  { key: 'income', label: '所得中位數', phrase: '所得中位數', at: 4 },
-  { key: 'old', label: '65 歲以上', phrase: '65 歲以上的比例', at: 1 },
-  { key: 'young', label: '20～39 歲', phrase: '20～39 歲的比例', at: 2 },
-  { key: 'indig', label: '原住民', phrase: '原住民的比例', at: 5 },
+/** 背景的幾項（LEAN_WHY 的第幾個；比例存的是千分之幾，所得是千元）；more、less 是比較時的說法 */
+export const WHY_FACTORS: ReadonlyArray<{ key: WhyKey; label: string; more: string; less: string; at: number }> = [
+  { key: 'uni', label: '大學畢業', more: '比較多', less: '比較少', at: 3 },
+  { key: 'income', label: '所得中位數', more: '比較高', less: '比較低', at: 4 },
+  { key: 'old', label: '65 歲以上', more: '比較多', less: '比較少', at: 1 },
+  { key: 'young', label: '20～39 歲', more: '比較多', less: '比較少', at: 2 },
+  { key: 'indig', label: '原住民', more: '比較多', less: '比較少', at: 5 },
 ];
 /** 一里的背景（沒有那一項是 null；比例是 0～1，所得是千元） */
 export function whyOf(code: string): Record<WhyKey, number | null> | null {
@@ -138,9 +113,9 @@ export function whyOf(code: string): Record<WhyKey, number | null> | null {
   for (const f of WHY_FACTORS) out[f.key] = w[f.at] < 0 ? null : f.key === 'income' ? w[f.at] : w[f.at] / 1000;
   return out;
 }
-/** 「52%」「69.3 萬」「0.8%」 */
+/** 「52%」「69 萬」「0.8%」 */
 export function whyText(key: WhyKey, x: number): string {
-  if (key === 'income') return `${(x / 10).toFixed(1)} 萬`;
+  if (key === 'income') return `${Math.round(x / 10)} 萬`;
   return `${(x * 100).toFixed(key === 'indig' ? 1 : 0)}%`;
 }
 /** 那一市各里的中間值（跟一里比） */
@@ -174,15 +149,13 @@ export function pearson(xs: number[], ys: number[]): number {
 }
 export interface WhyStat {
   key: WhyKey;
-  label: string;
-  phrase: string;
-  /** 跟 value 的相關係數（各里，不列排行的里不算） */
+  /** 跟 value 的相關係數（各里，不列排行的里不算）：畫面上不寫，用來決定哪幾項差得明顯 */
   r: number;
   /** value 最大的五分之一里、最小的五分之一里，這一項的平均 */
   top: number;
   bottom: number;
 }
-/** 一個市照 value（例如綠占兩黨票）排，各項背景跟它的關係 */
+/** 一個市照 value（例如綠占兩黨票）排，各項背景在兩頭的五分之一里差多少 */
 export function whyStats(city: string, value: (v: LeanVillage) => number | null): WhyStat[] {
   const rows = ranked(city, value);
   return WHY_FACTORS.flatMap((f): WhyStat[] => {
@@ -193,27 +166,28 @@ export function whyStats(city: string, value: (v: LeanVillage) => number | null)
     if (pairs.length < 10) return [];
     const q = Math.max(1, Math.round(pairs.length / 5));
     const mean = (a: typeof pairs): number => a.reduce((s, p) => s + p.x, 0) / a.length;
-    return [{ key: f.key, label: f.label, phrase: f.phrase, r: pearson(pairs.map((p) => p.x), pairs.map((p) => p.y)), top: mean(pairs.slice(0, q)), bottom: mean(pairs.slice(-q)) }];
+    return [{ key: f.key, r: pearson(pairs.map((p) => p.x), pairs.map((p) => p.y)), top: mean(pairs.slice(0, q)), bottom: mean(pairs.slice(-q)) }];
   });
 }
-/** 相關係數多大算「明顯」「有一點」 */
+/** 相關係數 0.4 以上才說「差在這裡」，0.2 以下說差不多 */
 export const R_CLEAR = 0.4;
-export const R_SOME = 0.2;
-/** 相關係數「−0.56」 */
-export const rText = (r: number): string => `${r < 0 ? '−' : ''}${Math.abs(r).toFixed(2)}`;
-/** 關係多大：明顯、有一點 */
-export const rWord = (r: number): string => (Math.abs(r) >= R_CLEAR ? '明顯' : '有一點');
+export const R_WEAK = 0.2;
 /**
- * 一句話說關係：「大學以上的比例越高的里越藍（明顯，−0.56）」；more、less 是 value 大、小那一邊的說法（例如「越綠」「越藍」）。
- * 照關係大小排，關係不大的合成一句
+ * 白話說兩頭的里差在哪（不寫相關係數，使用者說要簡單）：「最藍的里，大學畢業的比較多（52%，最綠的里 37%）；年齡差不多」。
+ * 每一項說比較大的那一邊；top、bottom 是兩頭的名稱（「最綠的里」「最藍的里」）
  */
-export function whySummary(stats: WhyStat[], more: string, less: string): string {
+export function whyPlain(stats: WhyStat[], top: string, bottom: string): string {
   const sorted = [...stats].sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
-  const strong = sorted.filter((s) => Math.abs(s.r) >= R_SOME).map((s) => `${s.phrase}越高的里${s.r > 0 ? more : less}（${rWord(s.r)}，${rText(s.r)}）`);
-  const weak = sorted.filter((s) => Math.abs(s.r) < R_SOME).map((s) => s.label);
-  return [...strong, ...(weak.length ? [`${weak.join('、')}關係不大`] : [])].join('；');
+  const clear = sorted
+    .filter((s) => Math.abs(s.r) >= R_CLEAR)
+    .map((s) => {
+      const f = WHY_FACTORS.find((x) => x.key === s.key)!;
+      const [hi, lo, hiName, loName] = s.top >= s.bottom ? [s.top, s.bottom, top, bottom] : [s.bottom, s.top, bottom, top];
+      return `${hiName}，${f.label}${f.key === 'income' ? '' : '的'}${f.more}（${whyText(s.key, hi)}，${loName} ${whyText(s.key, lo)}）`;
+    });
+  const same = sorted.filter((s) => Math.abs(s.r) < R_WEAK).map((s) => WHY_FACTORS.find((x) => x.key === s.key)!.label);
+  return [...clear, ...(same.length ? [`${same.join('、')}差不多`] : [])].join('；');
 }
-
 /** 一群里各項背景的平均（沒有那一項的不算） */
 export function whyMeans(list: LeanVillage[]): Record<WhyKey, number | null> {
   const out = {} as Record<WhyKey, number | null>;

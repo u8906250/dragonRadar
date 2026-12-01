@@ -2929,7 +2929,8 @@ let electionAt: LatLng | null = null;
  * 臺北市、新北市各里照三種看法塗（lean.ts）；null 是照卷軸的選舉、年份塗（原本的）
  */
 const LS_ELECTION_LEAN = 'dr.electionLean';
-let leanMode: LeanMode | null = ((v) => (isLeanMode(v) ? v : null))(lsGet(LS_ELECTION_LEAN));
+// v1.912 拿掉「一直深／搖擺」：記著那一種的改看藍綠地圖
+let leanMode: LeanMode | null = ((v) => (isLeanMode(v) ? v : v === 'steady' ? 'deep' : null))(lsGet(LS_ELECTION_LEAN));
 /** 上次看的看法（再按「藍綠」回到這一種） */
 let lastLean: LeanMode = leanMode ?? 'deep';
 /** 清單列哪一個市的排行（63000 臺北市、65000 新北市） */
@@ -3533,19 +3534,19 @@ function renderElectionList(): void {
   }
 }
 
-// ---- 藍綠（2026-12-01）----
-/** 有時綠有時藍的里：紫色（不跟任何政黨的顏色撞） */
-const LEAN_SWING = '#9070b8';
-function leanColor(m: typeof import('./election'), side: 'green' | 'blue' | 'swing'): string {
-  return side === 'swing' ? LEAN_SWING : m.partyColor(side === 'green' ? '民主進步黨' : '中國國民黨');
+// ---- 藍綠（2026-12-01；v1.912 使用者說三種看法不容易懂，選了減成兩種、說明改白話）----
+function leanColor(m: typeof import('./election'), side: 'green' | 'blue'): string {
+  return m.partyColor(side === 'green' ? '民主進步黨' : '中國國民黨');
 }
-const LEAN_SOURCE = '只算綠（民進黨）、藍（國民黨）兩黨的票・資料：中選會選舉資料庫';
-/** 背景的資料來源（大學以上是 15 歲以上的；所得是每個納稅單位） */
-const LEAN_WHY_SOURCE = '背景：內政部 2025 年底戶籍人口、教育程度（15 歲以上），財政部 112 年度綜合所得（每個納稅單位）';
-/** 背景只看得出哪種里比較藍或綠 */
-const LEAN_WHY_NOTE = '這是各里平均的數字：看得出哪一種里比較藍或綠，不代表那一里的每個人，也不一定是原因；人口、教育程度是戶籍登記的。數字是相關係數（−1～1，0 是沒關係）';
-const LEAN_STEADY: Record<'green' | 'blue' | 'swing', string> = { green: '每次都綠贏', blue: '每次都藍贏', swing: '有時綠有時藍' };
-/** 右上角：沒選里是圖例（照看法），選了一里列那一里的歷年 */
+/** 資料來源（清單最下面寫完整的，卡片上寫短的） */
+const LEAN_SOURCE = '只算民進黨（綠）、國民黨（藍）兩位候選人的票。選舉：中選會選舉資料庫；人口、年齡、教育程度：內政部 2025 年底的戶籍資料（大學畢業包括碩士、博士，算 15 歲以上的人）；所得：財政部 112 年度綜合所得（每個納稅單位的中位數）';
+const LEAN_WHY_NOTE = '這是整個里的平均，不代表每個人，也不一定是原因。';
+/** 每次都綠贏、都藍贏（點一里寫一句；清單寫短的） */
+const LEAN_STEADY: Record<'green' | 'blue' | 'swing', string> = { green: '2012 年後每次都是綠贏', blue: '2012 年後每次都是藍贏', swing: '有時綠贏、有時藍贏' };
+const LEAN_STEADY_SHORT: Record<'green' | 'blue' | 'swing', string> = { green: '每次都綠贏', blue: '每次都藍贏', swing: '有時綠有時藍' };
+/** 「偏綠」「偏藍」「差不多」（兩邊差不到 5 個百分點） */
+const leanSideWord = (share: number): string => (Math.abs(share - 0.5) < 0.025 ? '藍綠差不多' : share >= 0.5 ? '偏綠' : '偏藍');
+/** 右上角：沒選里是圖例（照看法），選了一里列那一里 */
 function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
   const L = leanData;
   if (!L) {
@@ -3554,53 +3555,42 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
   }
   const lean = L.lean;
   const it = electionPick ? L.byCode.get(electionPick) : undefined;
-  const swatch = (color: string, text: string, flat = false): string =>
-    `<span class="el-legend"><i style="background:${flat ? hexAlpha(color, m.ALPHA_LO + (m.ALPHA_HI - m.ALPHA_LO) * 0.45) : `linear-gradient(90deg,${hexAlpha(color, m.ALPHA_LO)},${hexAlpha(color, m.ALPHA_HI)})`}"></i>${text}</span>`;
+  const swatch = (color: string, text: string): string => `<span class="el-legend"><i style="background:linear-gradient(90deg,${hexAlpha(color, m.ALPHA_LO)},${hexAlpha(color, m.ALPHA_HI)})"></i>${text}</span>`;
   const green = leanColor(m, 'green');
   const blue = leanColor(m, 'blue');
   if (!it) {
     if (!electionLegendOpen) {
-      electionPanel.innerHTML = `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">藍綠 圖例</button></div>`;
+      electionPanel.innerHTML = `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${mode === 'deep' ? '藍綠地圖' : '2026 轉向'} 圖例</button></div>`;
       return;
     }
-    const cities = Object.keys(lean.LEAN_CITIES);
-    let body = '';
+    let body: string;
     if (mode === 'deep') {
-      body = `<b>深藍深綠</b><span>2012～2024 四次總統選舉，每一里綠、藍兩黨票的平均：越深越偏一邊（一邊 ${Math.round((0.5 + lean.DEEP_FULL) * 100)}% 以上最深）</span>${swatch(green, '偏綠')}${swatch(blue, '偏藍')}`;
-    } else if (mode === 'steady') {
-      const counts = cities
-        .map((c) => {
-          const n = { green: 0, blue: 0, swing: 0 };
-          for (const x of L.list) if (x.v.city === c && x.v.steady) n[x.v.steady]++;
-          return `${lean.LEAN_CITIES[c].name}：每次都綠 ${n.green}・每次都藍 ${n.blue}・搖擺 ${n.swing} 里`;
-        })
-        .join('<br>');
-      body = `<b>一直深／搖擺</b><span>2012～2026 總統、市長選舉，每次都綠贏、每次都藍贏，還是有時綠有時藍（每次都同一邊的，越深越偏一邊）。2014 臺北市長民進黨沒推人、2018 臺北市長民進黨第三，不算</span>${swatch(green, '每次都綠贏')}${swatch(blue, '每次都藍贏')}${swatch(LEAN_SWING, '有時綠有時藍', true)}<span class="el-dist">${counts}</span>`;
+      body = `<b>藍綠地圖</b><span>每一里偏綠還是偏藍，越深越偏一邊。看的是 2012～2024 四次總統選舉的平均。</span>${swatch(green, '偏綠')}${swatch(blue, '偏藍')}`;
     } else {
-      const i22 = lean.idx(2022);
-      const i26 = lean.idx(2026);
-      const lines = cities
+      const lines = Object.keys(lean.LEAN_CITIES)
         .map((c) => {
-          const a = lean.cityShare(c, i22);
-          const b = lean.cityShare(c, i26);
-          return a === null || b === null ? '' : `${lean.LEAN_CITIES[c].name}：綠 ${(a * 100).toFixed(1)}% → ${(b * 100).toFixed(1)}%（${lean.pointsText(b - a)} 點）`;
+          const a = lean.cityShare(c, lean.idx(2022));
+          const b = lean.cityShare(c, lean.idx(2026));
+          return a === null || b === null ? '' : `${lean.LEAN_CITIES[c].name}：${lean.sideText(a)} → ${lean.sideText(b)}`;
         })
         .join('<br>');
-      body = `<b>2026 變化</b><span>2026 市長比 2022 市長，每一里綠占兩黨票多了（轉綠）還是少了（轉藍）幾個百分點，${Math.round(lean.SHIFT_FULL * 100)} 點以上最深</span>${swatch(green, '轉綠')}${swatch(blue, '轉藍')}<span class="el-dist">${lines}</span>`;
+      body = `<b>2026 轉向</b><span>這次（2026）市長選舉比上一屆（2022），每一里變綠還是變藍，越深變越多。</span>${swatch(green, '變綠')}${swatch(blue, '變藍')}<span class="el-dist">${lines}</span>`;
     }
-    electionPanel.innerHTML = `<div class="election-info">${body}<small>點一里看歷年，下面的清單有排行・${LEAN_SOURCE}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`;
+    electionPanel.innerHTML = `<div class="election-info">${body}<small>點一里看詳細，下面的清單有排行・只算民進黨、國民黨的票</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`;
     return;
   }
   const v = it.v;
   const city = lean.LEAN_CITIES[v.city];
   const lines: string[] = [];
   if (v.deep !== null) {
-    const r = lean.ranked(v.city, (x) => (v.deep! >= 0.5 ? x.deep : x.deep === null ? null : 1 - x.deep));
+    // 前 30 名寫「臺北市第 3 綠」（第 1 名寫最綠）
+    const isGreen = v.deep >= 0.5;
+    const r = lean.ranked(v.city, (x) => (x.deep === null ? null : isGreen ? x.deep : 1 - x.deep));
     const n = r.findIndex((x) => x.code === v.code);
-    lines.push(`四次總統平均：<b style="color:${v.deep >= 0.5 ? green : blue}">${lean.sideText(v.deep)}</b>${n >= 0 ? `<small>${city.name} ${r.length} 里第 ${n + 1} ${v.deep >= 0.5 ? '綠' : '藍'}</small>` : ''}`);
+    const rank = n === 0 ? `${city.name}最${isGreen ? '綠' : '藍'}` : n > 0 && n < 30 ? `${city.name}第 ${n + 1} ${isGreen ? '綠' : '藍'}` : '';
+    lines.push(`${leanSideWord(v.deep)}：<b style="color:${isGreen ? green : blue}">${lean.sideText(v.deep)}</b>${rank ? `<small>${rank}</small>` : ''}`);
   }
-  if (v.steady) lines.push(`${LEAN_STEADY[v.steady]}<small>2012～2026 總統、市長 ${lean.coreIdx(v.city).length} 次</small>`);
-  if (v.trend !== null) lines.push(Math.abs(v.trend) < 0.02 ? '跟全市比：沒什麼變' : `跟全市比：越來越${v.trend > 0 ? '綠' : '藍'}（${lean.pointsText(v.trend)} 點）<small>2020、2024 比 2012、2016</small>`);
+  if (v.steady) lines.push(LEAN_STEADY[v.steady]);
   const hist = lean.LEAN_ELECTIONS.map((_, i) => {
     const ce = city.elections[i];
     const name = lean.electionName(i);
@@ -3609,10 +3599,12 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
     if (!ce) return `<li><span class="lean-y">${name}</span><small>民進黨沒推人</small></li>`;
     if (!vv || sh === null) return `<li><span class="lean-y">${name}</span><small>這一里對不上（改名、合併過）</small></li>`;
     const title = `${ce.green} ${vv[0].toLocaleString('zh-TW')}：${ce.blue} ${vv[1].toLocaleString('zh-TW')}`;
-    return `<li title="${esc(title)}"><span class="lean-y">${name}${ce.top2 ? '' : '＊'}</span><span class="lean-bar" aria-hidden="true"><i style="width:${(sh * 100).toFixed(1)}%;background:${green}"></i><i style="background:${blue}"></i></span><span class="el-num">${lean.sideText(sh)}</span></li>`;
+    return `<li title="${esc(title)}"><span class="lean-y">${name}</span><span class="lean-bar" aria-hidden="true"><i style="width:${(sh * 100).toFixed(1)}%;background:${green}"></i><i style="background:${blue}"></i></span><span class="el-num">${lean.sideText(sh)}</span></li>`;
   }).join('');
-  const odd = city.elections.some((e) => e && !e.top2) ? '<small>＊民進黨不是前兩名</small>' : '';
-  // 這一里的背景（為什麼這麼藍或綠，使用者選的）：跟全市各里的中間值比；原住民 2% 以上才列
+  const a = v.share[lean.idx(2022)];
+  const b = v.share[lean.idx(2026)];
+  const turn = a !== null && b !== null ? `<span class="el-winner">2026 市長比上一屆：${Math.abs(b - a) < 0.01 ? '差不多' : b > a ? '變綠' : '變藍'}<small>${lean.sideText(a)} → ${lean.sideText(b)}</small></span>` : '';
+  // 這裡的人（為什麼這麼藍或綠，使用者選的）：跟全市各里的中間值比；原住民 2% 以上才列
   const w = lean.whyOf(v.code);
   const whyRows = w
     ? lean.WHY_FACTORS.filter((f) => w[f.key] !== null && (f.key !== 'indig' || w.indig! >= 0.02))
@@ -3622,13 +3614,11 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
         })
         .join('')
     : '';
-  const why = whyRows ? `<table class="lean-why"><thead><tr><th>背景</th><th>這一里</th><th>全市＊</th></tr></thead><tbody>${whyRows}</tbody></table>` : '';
-  const cs = lean.cityShift(v.city);
-  const shift = v.shift !== null ? `<span class="el-winner">2026 市長比 2022：${v.shift >= 0 ? '轉綠' : '轉藍'} ${lean.pointsText(v.shift)} 點${cs !== null ? `<small>全市 ${lean.pointsText(cs)}</small>` : ''}</span>` : '';
+  const why = whyRows ? `<table class="lean-why"><thead><tr><th>這裡的人</th><th>這一里</th><th>全市</th></tr></thead><tbody>${whyRows}</tbody></table>` : '';
   // 資料來源寫短的（手機上卡片才不會太長），詳細的在清單最下面、說明頁
-  electionPanel.innerHTML = `<div class="election-info lean-info"><b>${esc(lean.townName(v.code))}${esc(it.shape.name)}</b>${lines.map((x) => `<span class="lean-line">${x}</span>`).join('')}<ol class="lean-hist">${hist}</ol>${odd}${shift}${why}${v.small ? '<small>有效票不到 300，不列排行</small>' : ''}<small>只算綠、藍兩黨的票${why ? '；＊全市各里的中間值' : ''}・資料：中選會${why ? '、內政部、財政部' : ''}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
+  electionPanel.innerHTML = `<div class="election-info lean-info"><b>${esc(lean.townName(v.code))}${esc(it.shape.name)}</b>${lines.map((x) => `<span class="lean-line">${x}</span>`).join('')}<ol class="lean-hist">${hist}</ol>${turn}${why}${v.small ? '<small>票數太少，不列排行</small>' : ''}<small>只算民進黨、國民黨的票${why ? '・全市是各里的中間值' : ''}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
 }
-/** 清單：那一市照這種看法的排行，點了把雷達拉到那一里、選它 */
+/** 清單：那一市的排行，點了把雷達拉到那一里、選它；最下面比較兩頭的里差在哪 */
 function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
   const L = leanData;
   if (!L) {
@@ -3637,8 +3627,9 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
     return;
   }
   const lean = L.lean;
+  type LV = import('./lean').LeanVillage;
   const city = lean.LEAN_CITIES[leanCity];
-  countLabel.textContent = `藍綠・${LEAN_MODES.find((x) => x.key === mode)?.label ?? ''}・${city.name}`;
+  countLabel.textContent = `${LEAN_MODES.find((x) => x.key === mode)?.label ?? '藍綠'}・${city.name}`;
   const head = document.createElement('li');
   head.className = 'lean-cities';
   head.innerHTML = Object.entries(lean.LEAN_CITIES)
@@ -3657,7 +3648,7 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
     li.innerHTML = `${html ? `<span>${html}</span>` : ''}${sub ? `<small>${sub}</small>` : ''}`;
     listEl.appendChild(li);
   };
-  const section = (title: string, sub: string, rows: Array<import('./lean').LeanVillage>, value: (v: import('./lean').LeanVillage) => string, detail: (v: import('./lean').LeanVillage) => string, color: (v: import('./lean').LeanVillage) => string): void => {
+  const section = (title: string, sub: string, rows: LV[], value: (v: LV) => string, detail: (v: LV) => string, color: (v: LV) => string): void => {
     note(`<b>${title}</b>`, sub);
     rows.forEach((v, n) => {
       const it = L.byCode.get(v.code);
@@ -3672,62 +3663,56 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
       listEl.appendChild(li);
     });
   };
-  /** 背景的表：每一列 [哪一項, 各欄的值…, 相關係數（有的話）] */
-  const whyTable = (title: string, summary: string, cols: string[], rows: Array<[import('./lean').WhyKey, ...Array<number | null>]>): void => {
-    note(`<b>${title}</b>`, summary);
-    const hasR = rows.some((r) => r.length > cols.length + 1);
+  /** 兩頭的里差在哪：一句白話＋一張表（每一列 [項目, 左欄, 右欄]） */
+  const whyTable = (title: string, sentence: string, cols: [string, string], rows: Array<[string, string, string]>): void => {
+    note(`<b>${title}</b>`, sentence);
     const li = document.createElement('li');
     li.className = 'lean-note';
-    li.innerHTML = `<table class="lean-why"><thead><tr><th></th>${cols.map((c) => `<th>${c}</th>`).join('')}${hasR ? '<th>相關</th>' : ''}</tr></thead><tbody>${rows
-      .map(([key, ...vals]) => {
-        const label = lean.WHY_FACTORS.find((f) => f.key === key)?.label ?? key;
-        const cells = vals.slice(0, cols.length).map((x) => `<td>${x === null || x === undefined ? '—' : lean.whyText(key, x)}</td>`).join('');
-        const r = vals[cols.length];
-        return `<tr><th>${label}</th>${cells}${hasR ? `<td>${r === null || r === undefined ? '' : lean.rText(r)}</td>` : ''}</tr>`;
-      })
-      .join('')}</tbody></table><small>${LEAN_WHY_NOTE}</small>`;
+    li.innerHTML = `<table class="lean-why"><thead><tr><th></th><th>${cols[0]}</th><th>${cols[1]}</th></tr></thead><tbody>${rows.map(([k, x, y]) => `<tr><th>${k}</th><td>${x}</td><td>${y}</td></tr>`).join('')}</tbody></table><small>${cols[0]}、${cols[1]}各是那一頭五分之一的里的平均。${LEAN_WHY_NOTE}</small>`;
     listEl.appendChild(li);
   };
+  const factorRows = (st: Array<import('./lean').WhyStat>): Array<[string, string, string]> =>
+    st.filter((x) => x.key !== 'indig').map((x) => [lean.WHY_FACTORS.find((f) => f.key === x.key)!.label, lean.whyText(x.key, x.top), lean.whyText(x.key, x.bottom)]);
   const green = leanColor(m, 'green');
   const blue = leanColor(m, 'blue');
-  const i24 = lean.idx(2024);
   const i22 = lean.idx(2022);
   const i26 = lean.idx(2026);
-  const at = (v: import('./lean').LeanVillage, i: number): string => (v.share[i] === null ? '—' : lean.sideText(v.share[i]!));
-  const steadyColor = (v: import('./lean').LeanVillage): string => (v.steady ? leanColor(m, v.steady) : '#ccc');
+  const at = (v: LV, i: number): string => (v.share[i] === null ? '—' : lean.sideText(v.share[i]!));
+  const steadyOf = (v: LV): string => (v.steady ? LEAN_STEADY_SHORT[v.steady] : '');
   if (mode === 'deep') {
     const r = lean.ranked(leanCity, (v) => v.deep);
-    section('最綠的 10 里', '2012～2024 四次總統，兩黨票的平均', r.slice(0, 10), (v) => lean.sideText(v.deep!), (v) => `2024 ${at(v, i24)}`, () => green);
-    section('最藍的 10 里', '2012～2024 四次總統，兩黨票的平均', r.slice(-10).reverse(), (v) => lean.sideText(v.deep!), (v) => `2024 ${at(v, i24)}`, () => blue);
+    section('最綠的 10 里', '2012～2024 四次總統的平均', r.slice(0, 10), (v) => lean.sideText(v.deep!), steadyOf, () => green);
+    section('最藍的 10 里', '2012～2024 四次總統的平均', r.slice(-10).reverse(), (v) => lean.sideText(v.deep!), steadyOf, () => blue);
     const st = lean.whyStats(leanCity, (v) => v.deep);
-    whyTable('為什麼？最綠、最藍的里差在哪', lean.whySummary(st, '越綠', '越藍'), ['最綠的 1/5 里', '最藍的 1/5 里'], st.map((x) => [x.key, x.top, x.bottom, x.r]));
-  } else if (mode === 'steady') {
-    const n = { green: 0, blue: 0, swing: 0 };
-    for (const x of L.list) if (x.v.city === leanCity && x.v.steady) n[x.v.steady]++;
-    note(`${city.name}：每次都綠贏 <b>${n.green}</b> 里・每次都藍贏 <b>${n.blue}</b> 里・有時綠有時藍 <b>${n.swing}</b> 里`, `2012～2026 總統、市長 ${lean.coreIdx(leanCity).length} 次${leanCity === '63000' ? '（2014 臺北市長民進黨沒推人、2018 臺北市長民進黨第三，不算）' : ''}`);
-    const deepest = (side: 'green' | 'blue') => lean.ranked(leanCity, (v) => (v.steady !== side || v.deep === null ? null : side === 'green' ? v.deep : 1 - v.deep)).slice(0, 10);
-    section('每次都綠贏，最綠的 10 里', '四次總統兩黨票的平均', deepest('green'), (v) => lean.sideText(v.deep!), () => LEAN_STEADY.green, () => green);
-    section('每次都藍贏，最藍的 10 里', '四次總統兩黨票的平均', deepest('blue'), (v) => lean.sideText(v.deep!), () => LEAN_STEADY.blue, () => blue);
-    const r = lean.ranked(leanCity, (v) => v.trend);
-    section('越來越綠的 10 里', '跟全市比，2020、2024 比 2012、2016 綠多少（百分點）', r.slice(0, 10), (v) => `${lean.pointsText(v.trend!)} 點`, (v) => (v.steady ? LEAN_STEADY[v.steady] : ''), steadyColor);
-    section('越來越藍的 10 里', '跟全市比，2020、2024 比 2012、2016 藍多少（百分點）', r.slice(-10).reverse(), (v) => `${lean.pointsText(v.trend!)} 點`, (v) => (v.steady ? LEAN_STEADY[v.steady] : ''), steadyColor);
-    const groups = (['green', 'blue', 'swing'] as const).map((k) => lean.whyMeans(L.list.filter((x) => x.v.city === leanCity && !x.v.small && x.v.steady === k).map((x) => x.v)));
-    whyTable('為什麼？三種里的背景', '各里的平均', ['每次都綠', '每次都藍', '搖擺'], lean.WHY_FACTORS.map((f) => [f.key, ...groups.map((g) => g[f.key])]));
+    whyTable('最綠、最藍的里差在哪', lean.whyPlain(st, '最綠的里', '最藍的里'), ['最綠的里', '最藍的里'], factorRows(st));
   } else {
     const a = lean.cityShare(leanCity, i22);
     const b = lean.cityShare(leanCity, i26);
-    if (a !== null && b !== null) note(`${city.name}：2022 綠 ${(a * 100).toFixed(1)}% → 2026 綠 ${(b * 100).toFixed(1)}%（${lean.pointsText(b - a)} 點）`, '市長選舉，綠占兩黨票的比例');
+    if (a !== null && b !== null) note(`${city.name}：2022 ${lean.sideText(a)} → 2026 ${lean.sideText(b)}`, '市長選舉');
     const r = lean.ranked(leanCity, (v) => v.shift);
-    section('轉綠最多的 10 里', '2026 市長比 2022 市長（百分點）', r.slice(0, 10), (v) => `${lean.pointsText(v.shift!)} 點`, (v) => `2026 ${at(v, i26)}`, (v) => (v.shift! >= 0 ? green : blue));
-    section(r.length > 0 && r[r.length - 1].shift! < 0 ? '轉藍最多的 10 里' : '轉綠最少的 10 里', '2026 市長比 2022 市長（百分點）', r.slice(-10).reverse(), (v) => `${lean.pointsText(v.shift!)} 點`, (v) => `2026 ${at(v, i26)}`, (v) => (v.shift! >= 0 ? green : blue));
-    const st = lean.whyStats(leanCity, (v) => v.shift);
-    // 原本多藍、多綠跟轉多少的關係（四次總統的平均）
+    section('變綠最多的 10 里', '2026 市長比 2022', r.slice(0, 10), (v) => `2026 ${at(v, i26)}`, (v) => `2022 ${at(v, i22)}`, (v) => (v.shift! >= 0 ? green : blue));
+    const bluer = r.length > 0 && r[r.length - 1].shift! < 0;
+    section(bluer ? '變藍最多的 10 里' : '變綠最少的 10 里', '2026 市長比 2022', r.slice(-10).reverse(), (v) => `2026 ${at(v, i26)}`, (v) => `2022 ${at(v, i22)}`, (v) => (v.shift! >= 0 ? green : blue));
+    // 原本多藍多綠（四次總統的平均）也比一下
+    const q = Math.max(1, Math.round(r.length / 5));
+    const deepMean = (list: LV[]): number | null => {
+      const xs = list.filter((v) => v.deep !== null).map((v) => v.deep!);
+      return xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : null;
+    };
+    const top = deepMean(r.slice(0, q));
+    const bottom = deepMean(r.slice(-q));
     const withDeep = r.filter((v) => v.deep !== null);
     const rd = lean.pearson(withDeep.map((v) => v.deep!), withDeep.map((v) => v.shift!));
-    const before = Math.abs(rd) >= lean.R_SOME ? `原本越${rd < 0 ? '藍' : '綠'}的里轉綠越多（${lean.rWord(rd)}，${lean.rText(rd)}）；` : '';
-    whyTable('為什麼？轉綠多、轉綠少的里差在哪', before + lean.whySummary(st, '轉綠越多', '轉綠越少'), ['轉綠最多的 1/5 里', '轉綠最少的 1/5 里'], st.map((x) => [x.key, x.top, x.bottom, x.r]));
+    const topName = '變綠最多的里';
+    const bottomName = bluer ? '變藍最多的里' : '變綠最少的里';
+    const before = top !== null && bottom !== null && Math.abs(rd) >= lean.R_CLEAR ? `${topName}，原本比較${top < bottom ? '藍' : '綠'}（${lean.sideText(top)}，${bottomName} ${lean.sideText(bottom)}）；` : '';
+    const st = lean.whyStats(leanCity, (v) => v.shift);
+    whyTable('變綠多、變綠少的里差在哪', before + lean.whyPlain(st, topName, bottomName), [topName, bottomName], [
+      ...(top !== null && bottom !== null ? [['原本（四次總統）', lean.sideText(top), lean.sideText(bottom)] as [string, string, string]] : []),
+      ...factorRows(st),
+    ]);
   }
-  note('', `有效票不到 ${lean.LEAN_MIN_VOTES} 的里不列排行・${LEAN_SOURCE}；${LEAN_WHY_SOURCE}`);
+  note('', `票數太少（2024 總統不到 ${lean.LEAN_MIN_VOTES} 票）的里不列排行。${LEAN_SOURCE}`);
 }
 /** 清單點一里：雷達拉到那一里、選它（手機上捲回雷達） */
 function zoomToLeanVillage(it: import('./election').LeanItem): void {
