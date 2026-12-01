@@ -694,6 +694,26 @@ const BLIP_ACTIVE_PX = 26;
 const BLIP_UNITS = 20;
 /** 標籤每行高度 */
 const LINE_PX = 14;
+/** 沒選到也寫的名稱（v1.917 全螢幕拉近時每個都寫）最多多寬（em，中文一個字 1），太長的寫前面幾個字加「…」；選到的照舊寫全名 */
+const AUTO_LABEL_EM = 8;
+/** 名稱先寫誰：進行中（營業中）的先，再來快開始的、稍後的，休息中的最後 */
+const LABEL_PHASE_ORDER: Record<Phase, number> = { active: 0, soon: 1, later: 2, closed: 3 };
+/** 字寬（em）：英文、數字算半個多字 */
+const textEm = (s: string): number => [...s].reduce((n, c) => n + (/[\u0000-\u024f]/.test(c) ? 0.58 : 1), 0);
+/** 自動寫的名稱：超過 AUTO_LABEL_EM 寬就寫前面的加「…」 */
+function shortLabel(s: string): string {
+  if (textEm(s) <= AUTO_LABEL_EM) return s;
+  let out = '';
+  let em = 0;
+  for (const c of s) {
+    em += textEm(c);
+    if (em > AUTO_LABEL_EM - 1) break;
+    out += c;
+  }
+  return `${out.trimEnd()}…`;
+}
+/** 名稱寫在光點的哪一邊 */
+type LabelAt = 'above' | 'below' | 'right' | 'left';
 
 /** 距離換成半徑比例（0 = 圓心，1 = 外圈，超出範圍會大於 1），全部照比例 */
 /** 雷達在螢幕上的位置（getScreenCTM）最多記住多久（Radar.screenCTM） */
@@ -4298,35 +4318,59 @@ export class Radar {
       else groups.push([it]);
     }
     const leaderOf = (g: RadarItem[]): RadarItem => g.find((it) => it.selected) ?? g.find((it) => it.showLabel) ?? g[0];
-    // 標籤避讓：選取的優先，其次依清單順序（進行中、近的在前），和已放的標籤重疊就不畫。
+    // 標籤避讓：選取的優先，其次進行中（營業中）、離正中間近的，和已放的標籤重疊就不畫。
     // 同一群只標代表的名稱加「+N」，點下去再選
     const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
     // 標籤不超出畫面（鋪滿時是長方形）
-    const [, labelTop, , labelBottom] = viewRect();
-    const labelLines = new Map<number, { lines: string[]; below: boolean }>();
-    for (const g of [...groups].sort((a, b) => Number(b.some((it) => it.selected)) - Number(a.some((it) => it.selected)))) {
+    const [labelLeft, labelTop, labelRight, labelBottom] = viewRect();
+    const labelLines = new Map<number, { lines: string[]; at: LabelAt }>();
+    // 自動寫的名稱也不蓋到別的光點（同一群的不算）
+    const groupOf = new Map<number, number>();
+    groups.forEach((g, i) => g.forEach((it) => groupOf.set(it.id, i)));
+    const dots = [...pos].filter(([, p]) => !p.out).map(([id, p]) => ({ g: groupOf.get(id)!, l: p.x - 11 * bs, r: p.x + 11 * bs, t: p.y - 11 * bs, b: p.y + 11 * bs }));
+    /** 放一群的名稱：照順序試幾個位置，都擠不下就不寫 */
+    const tryLabel = (g: RadarItem[], tries: LabelAt[]): void => {
       const lead = leaderOf(g);
-      if (!g.some((it) => it.showLabel)) continue;
-      const one = [g.length > 1 ? `${lead.label} +${g.length - 1}` : lead.label];
+      // 沒選到、自動寫的（v1.917 全螢幕拉近時）寫短的，整個要在畫面裡、不蓋到別的光點
+      const auto = !lead.selected;
+      const name = auto ? shortLabel(lead.label) : lead.label;
+      const lines = [g.length > 1 ? `${name} +${g.length - 1}` : name];
       const p = pos.get(lead.id)!;
       const anchor = anchorAt(p.x);
-      // 先放上方，擠不下改放下方
-      const tries = [
-        { lines: one, below: false },
-        { lines: one, below: true },
-      ];
-      for (const t of tries) {
-        const w = Math.max(...t.lines.map((x) => [...x].length * 12)) * bs;
-        const h = t.lines.length * LINE_PX * bs;
-        const left = anchor === 'end' ? p.x + 6 * bs - w : anchor === 'start' ? p.x - 6 * bs : p.x - w / 2;
-        const box = { left, right: left + w, top: t.below ? p.y + 8 * bs : p.y - 9 * bs - h, bottom: t.below ? p.y + 8 * bs + h : p.y - 9 * bs };
+      const gi = groupOf.get(lead.id);
+      const w = Math.max(...lines.map(textEm)) * 12 * bs;
+      const h = lines.length * LINE_PX * bs;
+      for (const at of tries) {
+        const left = at === 'right' ? p.x + 13 * bs : at === 'left' ? p.x - 13 * bs - w : anchor === 'end' ? p.x + 6 * bs - w : anchor === 'start' ? p.x - 6 * bs : p.x - w / 2;
+        const top = at === 'below' ? p.y + 8 * bs : at === 'above' ? p.y - 9 * bs - h : p.y - h / 2;
+        const box = { left, right: left + w, top, bottom: top + h };
         if (box.top < labelTop || box.bottom > labelBottom) continue;
+        if (auto && (box.left < labelLeft || box.right > labelRight)) continue;
         if (placed.some((q) => q.left < box.right && box.left < q.right && q.top < box.bottom && box.top < q.bottom)) continue;
+        if (auto && dots.some((d) => d.g !== gi && d.l < box.right && box.left < d.r && d.t < box.bottom && box.top < d.b)) continue;
         placed.push(box);
-        labelLines.set(lead.id, t);
-        break;
+        labelLines.set(lead.id, { lines, at });
+        return;
       }
+    };
+    const labeled = groups.filter((g) => g.some((it) => it.showLabel));
+    // 選取的：先放上方，擠不下改放下方（放下方時不寫還有多久開始）
+    for (const g of labeled) if (g.some((it) => it.selected)) tryLabel(g, ['above', 'below']);
+    // 光點下方還有多久開始的小字（「5小時」）先佔位置，其他名稱不蓋到它
+    for (const g of groups) {
+      const lead = leaderOf(g);
+      if (!lead.badge || labelLines.get(lead.id)?.at === 'below') continue;
+      const p = pos.get(lead.id)!;
+      const w = textEm(lead.badge) * 10 * bs;
+      placed.push({ left: p.x - w / 2, right: p.x + w / 2, top: p.y + 10 * bs, bottom: p.y + 21 * bs });
     }
+    // 其他的（全螢幕拉近時每個都寫）：進行中、營業中的先，再來快開始、稍後的，休息中的最後；一樣的話離正中間近的先。
+    // 範圍外畫小的不寫；上方、右邊、左邊、下方（有還有多久開始的不放下方）
+    const rest = labeled
+      .filter((g) => !g.some((it) => it.selected) && !pos.get(leaderOf(g).id)!.out)
+      .map((g) => ({ g, lead: leaderOf(g) }))
+      .sort((a, b) => LABEL_PHASE_ORDER[a.lead.phase] - LABEL_PHASE_ORDER[b.lead.phase] || a.lead.distanceKm - b.lead.distanceKm);
+    for (const { g, lead } of rest) tryLabel(g, lead.badge ? ['above', 'right', 'left'] : ['above', 'right', 'left', 'below']);
     this.drawPlaceLabels([...pos.values()], placed);
     this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed };
     for (const g of groups) {
@@ -4391,19 +4435,20 @@ export class Radar {
         // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組；店家營業中不擴散（v1.871，幾百家店一起一直播動畫會卡）
         if (it.phase === 'active' && !it.store) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
         const lbl = it === lead ? labelLines.get(it.id) : undefined;
-        // 還有多久開始：寫在光點正下方，不跟著變淡；有名稱標籤時不寫，免得疊在一起
-        if (it === lead && it.badge && !lbl) {
+        // 還有多久開始：寫在光點正下方，不跟著變淡；名稱寫在下方時不寫，免得疊在一起
+        if (it === lead && it.badge && lbl?.at !== 'below') {
           const badge = el('text', { class: 'badge', 'text-anchor': 'middle', y: 19 });
           badge.textContent = it.badge;
           node.appendChild(badge);
         }
         if (lbl) {
-          const anchor = anchorAt(p.x);
-          const x = anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
+          // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
+          const anchor = lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : anchorAt(p.x);
+          const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
           const n = lbl.lines.length;
           const label = el('text', { class: 'label', 'text-anchor': anchor });
           lbl.lines.forEach((line, i) => {
-            const y = lbl.below ? 22 + i * LINE_PX : -13 - (n - 1 - i) * LINE_PX;
+            const y = lbl.at === 'below' ? 22 + i * LINE_PX : lbl.at === 'above' ? -13 - (n - 1 - i) * LINE_PX : 4 + (i - (n - 1) / 2) * LINE_PX;
             const span = el('tspan', { x, y });
             span.textContent = line;
             label.appendChild(span);

@@ -1574,6 +1574,8 @@ function decodePolyline(str: string): Float64Array {
 let poisMod: typeof import('./pois-tw') | null = null;
 /** 運動中心、體育館、羽球館：雷達外圈這麼近才寫（v1.842 使用者說拉近一點再顯示，原本 5 km） */
 const SPORT_KM = 2;
+/** 全螢幕拉近到外圈幾公里內，每個光點都寫名稱（v1.917，跟運動中心一樣） */
+const TITLE_KM = 2;
 let poisLoading = false;
 function loadPois(): void {
   if (poisMod || poisLoading) return;
@@ -4146,8 +4148,9 @@ function render(): void {
       flag: flagOf(it.ev),
       // 圓點裡的小圖示照活動的主題（跟地圖一樣，v1.672 全螢幕、v1.674 一般雷達也有）
       topic: topicFor(it.ev),
-      // 名稱只在選取時顯示，光點一多標題會蓋成一片
-      showLabel: it.ev.id === selectedId,
+      // 名稱：選取的寫全名；全螢幕拉近到外圈 TITLE_KM 內每個都寫（v1.917 使用者說放大到某個程度顯示標題，選了 2 km、只有全螢幕、標題優先：
+      // 雷達寫前 8 個字、不重疊，擠不下的不寫，路名、地標讓開）；一般雷達、拉遠只寫選取的，光點一多標題會蓋成一片
+      showLabel: it.ev.id === selectedId || (radar.filling && scaleKm <= TITLE_KM),
       selected: it.ev.id === selectedId,
       // 稍後開始的越久越淡；還沒開始的都在光點下寫還有多久
       // 回報的車掃：寫還有多久經過（不是前 10 分鐘的開始）
