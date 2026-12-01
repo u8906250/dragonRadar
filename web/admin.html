@@ -110,7 +110,7 @@
       <p id="tp-msg" class="msg err" aria-live="polite"></p>
 
       <h2 id="types">新增的類型</h2>
-      <p class="meta">在「類型錯誤」的回報按「＋新增類型」加的活動類型、店家類型（雷達的類型按鈕、圖示照這些，之後 AI 判讀也會用）。圖示是新增時選的，顏色自動配。刪掉的話，店家是這個類型的改回「其他」；活動的主題是文字，留著，只是雷達上不再有這個圖示和類型按鈕。</p>
+      <p class="meta">在「類型錯誤」的回報按「＋新增類型」加的活動類型、店家類型（雷達的類型按鈕、圖示照這些，之後 AI 判讀也會用）。圖示是新增時選的，顏色自動配。</p>
       <ul id="type-list" class="list" aria-live="polite"></ul>
       <p id="type-msg" class="msg err" aria-live="polite"></p>
 
@@ -371,9 +371,10 @@
       renderTypes();
     }
     const typeChip = (key, icon) => `<svg class="type-chip" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="${key ? typeColor(key) || '#66788a' : '#66788a'}"/>${glyphSvg(key || icon, '#ffffff')}</svg>`;
+    /** 新增的類型：管理者自己加的，不放刪除按鈕（2026-12-01 使用者說的） */
     function renderTypes() {
       $('#type-list').innerHTML = customTypes.length
-        ? customTypes.map((t) => `<li>${typeChip(t.key)}<b>${esc(t.label)}</b><span class="muted">・${SCOPE_NAME[t.scope] || t.scope}</span> <button type="button" class="btn" data-del-type="${t.key}">刪除</button></li>`).join('')
+        ? customTypes.map((t) => `<li>${typeChip(t.key)}<b>${esc(t.label)}</b><span class="muted">・${SCOPE_NAME[t.scope] || t.scope}</span></li>`).join('')
         : '<li class="muted">還沒有新增的類型</li>';
     }
     async function loadTypes() {
@@ -384,28 +385,12 @@
         if (!e.auth) $('#type-msg').textContent = e.message;
       }
     }
-    $('#type-list').addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-del-type]');
-      if (!b) return;
-      const t = customTypes.find((x) => x.key === b.dataset.delType);
-      if (!t || !confirm(`刪除「${t.label}」（${SCOPE_NAME[t.scope]}）？${t.scope === 'activity' ? '雷達上不再有這個類型的圖示和類型按鈕（活動的主題文字留著）。' : '店家是這個類型的會改回「其他」。'}`)) return;
-      b.disabled = true;
-      try {
-        const r = await api(`/api/admin/types/${t.key}`, { method: 'DELETE' });
-        applyCustomTypes(customTypes.filter((x) => x.key !== t.key));
-        showResult(`已刪除「${esc(t.label)}」${r.reverted ? `，${r.reverted} 家店改回「其他」` : ''}。`);
-        void load();
-      } catch (err) {
-        b.disabled = false;
-        if (!err.auth) $('#type-msg').textContent = err.message;
-      }
-    });
     /** 新增類型的表單（類型錯誤的回報）：名稱、圖示，按了新增並把這一則改成新類型 */
     const newTypeForm = (f) => `<details class="newtype"><summary>＋新增類型</summary>
                 <div class="row"><input type="text" class="title-input" data-newtype-name="${f.id}" maxlength="6" placeholder="新類型的名稱（最多 6 個字）" aria-label="新類型的名稱" /></div>
                 <div class="icon-pick" role="radiogroup" aria-label="圖示">${CUSTOM_ICONS.map((ic) => `<label title="${ic.label}"><input type="radio" name="newtype-icon-${f.id}" value="${ic.key}" />${typeChip(null, ic.key)}</label>`).join('')}</div>
                 <div class="row"><button type="button" class="btn primary" data-newtype="${f.id}">新增並改成這個類型</button></div>
-                <p class="hint">新增一個${{ books: '書店雷達的書店', food: '美食品味的店家', taipai: '台派雷達的店家', activity: '活動雷達的活動' }[scopeOf(f)]}類型：選一個圖示，顏色自動配。雷達的類型按鈕、圖示都會有${scopeOf(f) === 'food' ? '，手動新增店家也選得到' : '，之後 AI 判讀也會用'}；新增後這一則直接改成新類型。新增的類型在下面「新增的類型」可以刪掉。</p>
+                <p class="hint">新增一個${{ books: '書店雷達的書店', food: '美食品味的店家', taipai: '台派雷達的店家', activity: '活動雷達的活動' }[scopeOf(f)]}類型：選一個圖示，顏色自動配。雷達的類型按鈕、圖示都會有${scopeOf(f) === 'food' ? '，手動新增店家也選得到' : '，之後 AI 判讀也會用'}；新增後這一則直接改成新類型。</p>
               </details>`;
 
     /** 回報問題的類型：店家存 key（cafe、venue…），寫名稱 */
