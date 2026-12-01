@@ -3029,6 +3029,7 @@ path.map-canal-flow { --p: 14px; }
 .lean-why thead th { color: var(--muted); font-size: 11px; font-weight: 400; }
 .election-panel .lean-why { margin-top: 3px; padding-top: 3px; border-top: 1px dashed var(--muted); font-size: 11.5px; }
 .lean-note .lean-why { margin: 4px 0; font-size: 13px; }
+.lean-story { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; line-height: 1.5; }
 .lean-cities { display: flex; gap: 8px; padding: 6px 4px 2px; }
 .lean-note { display: flex; flex-direction: column; gap: 2px; padding: 12px 4px 4px; font-size: 13px; }
 .lean-note small { color: var(--muted); font-size: 12px; }

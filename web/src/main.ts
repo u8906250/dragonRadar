@@ -3689,6 +3689,9 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
     const a = lean.cityShare(leanCity, i22);
     const b = lean.cityShare(leanCity, i26);
     if (a !== null && b !== null) note(`${city.name}：2022 ${lean.sideText(a)} → 2026 ${lean.sideText(b)}`, '市長選舉');
+    // 轉向是怎麼來的（使用者問的原因，放在排行前面）
+    const story = lean.shiftStory(leanCity);
+    if (story) shiftStoryNote(lean, story);
     const r = lean.ranked(leanCity, (v) => v.shift);
     section('變綠最多的 10 里', '2026 市長比 2022', r.slice(0, 10), (v) => `2026 ${at(v, i26)}`, (v) => `2022 ${at(v, i22)}`, (v) => (v.shift! >= 0 ? green : blue));
     const bluer = r.length > 0 && r[r.length - 1].shift! < 0;
@@ -3713,6 +3716,57 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
     ]);
   }
   note('', `票數太少（2024 總統不到 ${lean.LEAN_MIN_VOTES} 票）的里不列排行。${LEAN_SOURCE}`);
+}
+/**
+ * 「2026 轉向」清單：轉向是怎麼來的（2026-12-01 使用者問能不能分析轉向的原因，說放進雷達）。數字都從票數算，
+ * 只講看得出的增減，不講原因（看不出誰換邊、誰沒去投，候選人、議題資料裡沒有）
+ */
+function shiftStoryNote(lean: typeof import('./lean'), st: import('./lean').ShiftStory): void {
+  const wan = (n: number): string => `${(Math.abs(n) / 10000).toFixed(1)} 萬`;
+  const more = (n: number, unit = ''): string => `${n >= 0 ? '多' : '少'} ${unit === '%' ? `${Math.round(Math.abs(n) * 100)}%` : wan(n)}`;
+  const pct = (x: number): string => `${Math.round(x * 100)}%`;
+  const [g22, g26] = st.names.green;
+  const [b22, b26] = st.names.blue;
+  const dValid = st.after[3] - st.before[3];
+  const lines: string[] = [];
+  if (st.vs2024) {
+    const { share24, share26, bluer } = st.vs2024;
+    lines.push(
+      share26 < share24
+        ? `2026 比 2022 綠，但比 2024 總統藍：2024 總統綠 ${pct(share24)}，2026 市長綠 ${pct(share26)}，${pct(bluer)} 的里都比 2024 藍。`
+        : `2026 比 2022 綠，也比 2024 總統綠：2024 總統綠 ${pct(share24)}，2026 市長綠 ${pct(share26)}。`,
+    );
+  }
+  const blueWho = b22 === b26 ? `${b26}比自己 2022 年` : `${b26}比${b22}`;
+  if (st.names.third) {
+    lines.push(`2022 ${st.names.third}等其他候選人拿了 ${wan(st.before[2])}，2026 其他候選人只剩 ${wan(st.after[2])}。這些票加上${dValid >= 0 ? '多投的' : '少投的'} ${wan(dValid)}，${g26}比${g22}${more(st.after[0] - st.before[0])}，${blueWho}${more(st.after[1] - st.before[1])}。`);
+  } else {
+    lines.push(`投票數${more(dValid)}（${more(dValid / st.before[3], '%')}）：${g26}比${g22}${more(st.after[0] - st.before[0])}，${blueWho}${more(st.after[1] - st.before[1])}。`);
+  }
+  lines.push(`${st.n} 個里裡，藍的票在 ${st.blueFell} 個里變少，綠的票在 ${st.greenRose} 個里變多。`);
+  // 2022 有第三人的（臺北市黃珊珊）：多出來的票主要是那些票重新分，看投票數多少看不出什麼，不列
+  if (!st.names.third) {
+    const [tv, tg, tb] = st.growth.top;
+    const [bv, bg, bb] = st.growth.bottom;
+    let line = `投票數多最多的五分之一里（${more(tv, '%')}）：綠的票${more(tg, '%')}、藍的票${more(tb, '%')}`;
+    if (tg - tb >= 0.2) line += '，多出來的票大多投給綠';
+    line += `；投票數${Math.abs(bv) < 0.03 ? '差不多' : more(bv, '%')}的五分之一里：綠的票${more(bg, '%')}、藍的票${more(bb, '%')}`;
+    if (bb < 0 && bg > 0) line += '，像是有人從藍換到綠（也可能是投藍的人這次沒去投、換別人投綠，光看票數分不出來）';
+    lines.push(`${line}。`);
+  }
+  if (st.names.third && st.thirdR !== null && Math.abs(st.thirdR) >= lean.R_WEAK) lines.push(`2022 ${st.names.third}得票越高的里，轉綠越${st.thirdR < 0 ? '少' : '多'}：那些票在這些里看起來比較多投給${st.thirdR < 0 ? '藍' : '綠'}。`);
+  const d = (x: { name: string; before: number; after: number }): string => `${x.name} ${pct(x.before)}→${pct(x.after)}`;
+  if (st.districts.length >= 6) lines.push(`轉綠最多的區：${st.districts.slice(0, 3).map(d).join('、')}；最少：${st.districts.slice(-3).reverse().map(d).join('、')}（綠的比例）。`);
+  const [i22, i26] = st.incumbent;
+  const who = (side: 'green' | 'blue' | null, year: number): string => (side ? `${year} 年${side === 'green' ? (year === 2022 ? g22 : g26) : year === 2022 ? b22 : b26}是現任` : '');
+  const inc = [who(i22, 2022), who(i26, 2026)].filter(Boolean);
+  if (inc.length) lines.push(`${inc.join('；')}${!i26 ? '，2026 年兩位都不是' : ''}。`);
+  const li = document.createElement('li');
+  li.className = 'lean-note';
+  const row = (label: string, k: number): string => `<tr><th>${label}</th><td>${wan(st.before[k])}</td><td>${wan(st.after[k])}</td><td>${st.after[k] >= st.before[k] ? '+' : '−'}${wan(st.after[k] - st.before[k])}</td></tr>`;
+  const third = st.before[2] + st.after[2] > 0.01 * st.before[3] ? row(st.names.third ? `其他（${st.names.third}等）` : '其他', 2) : '';
+  li.innerHTML = `<span><b>轉向是怎麼來的</b></span><small>只看得出每個里票數的增減，看不出誰換邊、誰沒去投；候選人、議題這些資料裡沒有</small><table class="lean-why"><thead><tr><th></th><th>2022</th><th>2026</th><th>差</th></tr></thead><tbody>${row(`綠（${g22 === g26 ? g26 : `${g22}→${g26}`}）`, 0)}${row(`藍（${b22 === b26 ? b26 : `${b22}→${b26}`}）`, 1)}${third}${row('投票數', 3)}</tbody></table><ul class="lean-story">${lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  listEl.appendChild(li);
 }
 /** 清單點一里：雷達拉到那一里、選它（手機上捲回雷達） */
 function zoomToLeanVillage(it: import('./election').LeanItem): void {

@@ -23,7 +23,7 @@ const DPP = '民主進步黨';
 const KMT = '中國國民黨';
 
 type Cand = [number, string, string, number];
-const cities: Record<string, { name: string; elections: Array<{ green: string; blue: string; votes: [number, number, number]; top2: boolean } | null> }> = {};
+const cities: Record<string, { name: string; elections: Array<{ green: string; blue: string; votes: [number, number, number]; top2: boolean; third: [string, number] | null } | null> }> = {};
 const villages: Record<string, number[]> = {};
 /** 鄉鎮市區的名稱（照 2024 總統的） */
 const towns: Record<string, string> = {};
@@ -40,7 +40,9 @@ for (const [i, e] of ELECTIONS.entries()) {
     if (!c || di < 0 || ki < 0) continue;
     const total = c.cands.reduce((a, x) => a + x[3], 0);
     const top2 = [...c.cands].sort((a, b) => b[3] - a[3]).slice(0, 2).every((x) => x[2] === DPP || x[2] === KMT);
-    city.elections[i] = { green: c.cands[di][1], blue: c.cands[ki][1], votes: [c.cands[di][3], c.cands[ki][3], total], top2 };
+    // 綠、藍以外得票最多的候選人（2022 臺北市長黃珊珊）
+    const other = c.cands.filter((x) => x[2] !== DPP && x[2] !== KMT).sort((a, b) => b[3] - a[3])[0];
+    city.elections[i] = { green: c.cands[di][1], blue: c.cands[ki][1], votes: [c.cands[di][3], c.cands[ki][3], total], top2, third: other ? [other[1], other[3]] : null };
     for (const [vcode, v] of Object.entries(VILLAGE_VOTES)) {
       if (!vcode.startsWith(code)) continue;
       const t = v.reduce((a, b) => a + b, 0);
@@ -128,9 +130,9 @@ writeFileSync(
 export const LEAN_ELECTIONS: ReadonlyArray<{ year: number; kind: 'president' | 'mayor' }> = ${JSON.stringify(ELECTIONS)};
 /**
  * 兩個市每一次的候選人和全市得票 [綠, 藍, 有效票]；top2 是綠、藍是全市前兩名（2018 臺北市長民進黨第三，不算正面對決）；
- * 那一次沒有綠或藍的候選人是 null
+ * third 是綠、藍以外得票最多的候選人 [名字, 票數]（沒有是 null）；那一次沒有綠或藍的候選人是 null
  */
-export const LEAN_CITIES: Record<string, { name: string; elections: Array<{ green: string; blue: string; votes: [number, number, number]; top2: boolean } | null> }> = ${JSON.stringify(cities)};
+export const LEAN_CITIES: Record<string, { name: string; elections: Array<{ green: string; blue: string; votes: [number, number, number]; top2: boolean; third: [string, number] | null } | null> }> = ${JSON.stringify(cities)};
 /** 鄉鎮市區的名稱（代碼 8 碼） */
 export const LEAN_TOWNS: Record<string, string> = ${JSON.stringify(towns)};
 /** 各里（內政部村里代碼）每一次的 [綠, 藍, 有效票] 接成一列；那一次對不上這一里（改名、合併）是 -1 */

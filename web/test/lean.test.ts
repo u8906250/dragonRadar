@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cityShare, cityWhyMedian, coreIdx, idx, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, ranked, sideText, whyMeans, whyOf, whyPlain, whyStats, whyText } from '../src/lean';
+import { cityShare, cityWhyMedian, coreIdx, idx, incumbent, shiftStory, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, ranked, sideText, whyMeans, whyOf, whyPlain, whyStats, whyText } from '../src/lean';
 
 /** 一里每一次的 [綠, 藍, 有效票]（-1 是對不上） */
 const row = (...xs: Array<[number, number, number] | null>): number[] => xs.flatMap((x) => x ?? [-1, -1, -1]);
@@ -91,5 +91,30 @@ describe('藍綠（2026-12-01）', () => {
     );
     expect(text).toBe('最藍的里，大學畢業的比較多（52%，最綠的里 37%）；最藍的里，所得中位數比較高（71 萬，最綠的里 56 萬）；65 歲以上差不多');
     expect(whyMeans([]).uni).toBeNull();
+  });
+  it('works out where the 2026 shift came from (2026-12-01)', () => {
+    const tp = shiftStory('63000')!;
+    // 2022 黃珊珊等其他候選人 35 萬票，2026 幾乎沒有
+    expect(tp.names).toEqual({ green: ['陳時中', '沈伯洋'], blue: ['蔣萬安', '蔣萬安'], third: '黃珊珊' });
+    expect(tp.before[2]).toBeGreaterThan(300_000);
+    expect(tp.after[2]).toBeLessThan(20_000);
+    expect(tp.before[0] + tp.before[1] + tp.before[2]).toBe(tp.before[3]);
+    // 比 2022 綠、比 2024 總統藍
+    expect(tp.vs2024!.share26).toBeLessThan(tp.vs2024!.share24);
+    expect(tp.vs2024!.bluer).toBeGreaterThan(0.9);
+    expect(tp.thirdR).toBeLessThan(0);
+    expect(tp.incumbent).toEqual([null, 'blue']);
+    const ntp = shiftStory('65000')!;
+    expect(ntp.names.third).toBeNull();
+    expect(ntp.after[1]).toBeLessThan(ntp.before[1]);
+    expect(ntp.blueFell).toBeGreaterThan(ntp.n / 2);
+    // 投票數多最多的里多出來的票大多投給綠；投票數沒變的里藍少綠多
+    expect(ntp.growth.top[1] - ntp.growth.top[2]).toBeGreaterThan(0.2);
+    expect(ntp.growth.bottom[2]).toBeLessThan(0);
+    expect(ntp.incumbent).toEqual(['blue', null]);
+    expect(ntp.districts[0].after - ntp.districts[0].before).toBeGreaterThan(ntp.districts.at(-1)!.after - ntp.districts.at(-1)!.before);
+    // 2018 臺北市長是柯文哲當選：2022 沒有現任
+    expect(incumbent('63000', idx(2022))).toBeNull();
+    expect(incumbent('63000', idx(2024))).toBeNull();
   });
 });

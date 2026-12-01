@@ -197,3 +197,87 @@ export function whyMeans(list: LeanVillage[]): Record<WhyKey, number | null> {
   }
   return out;
 }
+
+// ---- 2026 轉向是怎麼來的（2026-12-01 使用者問能不能分析轉向的原因，說放進雷達）----
+type Side = 'green' | 'blue';
+/** 那一次市長選舉的現任：上一屆市長選舉同一邊、同一個人當選，這次又選（2018 臺北市長是柯文哲當選，2022 沒有現任） */
+export function incumbent(city: string, i: number): Side | null {
+  const e = LEAN_CITIES[city]?.elections[i];
+  const prev = LEAN_CITIES[city]?.elections[idx(LEAN_ELECTIONS[i].year - 4)];
+  if (!e || !prev || LEAN_ELECTIONS[i].kind !== 'mayor') return null;
+  const [g, b] = prev.votes;
+  const third = prev.third?.[1] ?? 0;
+  const won: Side | null = g > b && g > third ? 'green' : b > g && b > third ? 'blue' : null;
+  return won === 'green' && prev.green === e.green ? 'green' : won === 'blue' && prev.blue === e.blue ? 'blue' : null;
+}
+export interface ShiftStory {
+  /** 2022、2026 全市的 [綠, 藍, 第三人（綠藍以外加起來）, 有效票] */
+  before: [number, number, number, number];
+  after: [number, number, number, number];
+  names: { green: [string, string]; blue: [string, string]; third: string | null };
+  /** 2024 總統、2026 市長綠占兩黨票，2026 比 2024 藍的里占幾成 */
+  vs2024: { share24: number; share26: number; bluer: number } | null;
+  /** 列進來的里（票數不太少、兩次都對得上）裡：藍的票變少、綠的票變多的里數 */
+  n: number;
+  blueFell: number;
+  greenRose: number;
+  /** 投票數多最多、最少的五分之一里：有效票、綠、藍的票各比自己 2022 多了幾成（平均；0.27 是多 27%，負的是少了） */
+  growth: { top: [number, number, number]; bottom: [number, number, number] };
+  /** 2022 第三人得票比例跟轉綠的相關（2022 第三人有一成以上才算，不然 null） */
+  thirdR: number | null;
+  /** 各區 2022、2026 綠占兩黨票（照轉綠多到少） */
+  districts: Array<{ name: string; before: number; after: number }>;
+  /** 2022、2026 的現任 */
+  incumbent: [Side | null, Side | null];
+}
+/** 一個市 2026 市長比 2022 的變化是怎麼來的（只看票數的淨增減，看不出誰換邊、誰沒去投） */
+export function shiftStory(city: string): ShiftStory | null {
+  const I22 = idx(2022);
+  const e22 = LEAN_CITIES[city]?.elections[I22];
+  const e26 = LEAN_CITIES[city]?.elections[I2026];
+  if (!e22 || !e26) return null;
+  const four = (v: [number, number, number]): [number, number, number, number] => [v[0], v[1], v[2] - v[0] - v[1], v[2]];
+  const c24 = cityShare(city, I2024);
+  const c26 = cityShare(city, I2026);
+  const vs = leanVillages().filter((v) => v.city === city && !v.small && v.votes[I22] && v.votes[I2026]);
+  const with24 = vs.filter((v) => v.share[I2024] !== null && v.share[I2026] !== null);
+  const rate = (v: LeanVillage, k: number): number => (v.votes[I22]![k] > 0 ? v.votes[I2026]![k] / v.votes[I22]![k] - 1 : 0);
+  const byGrowth = [...vs].sort((a, b) => rate(b, 2) - rate(a, 2));
+  const q = Math.max(1, Math.round(vs.length / 5));
+  const mean = (list: LeanVillage[], k: number): number => list.reduce((s, v) => s + rate(v, k), 0) / list.length;
+  const part = (list: LeanVillage[]): [number, number, number] => [mean(list, 2), mean(list, 0), mean(list, 1)];
+  const third22 = e22.votes[2] - e22.votes[0] - e22.votes[1];
+  const withShift = vs.filter((v) => v.shift !== null);
+  // 各區照全部的里加（票數少的里也算）
+  const towns = new Map<string, [number, number, number, number]>();
+  for (const v of leanVillages().filter((x) => x.city === city && x.votes[I22] && x.votes[I2026])) {
+    const k = v.code.slice(0, 8);
+    const t = towns.get(k) ?? [0, 0, 0, 0];
+    t[0] += v.votes[I22]![0];
+    t[1] += v.votes[I22]![1];
+    t[2] += v.votes[I2026]![0];
+    t[3] += v.votes[I2026]![1];
+    towns.set(k, t);
+  }
+  return {
+    before: four(e22.votes),
+    after: four(e26.votes),
+    names: { green: [e22.green, e26.green], blue: [e22.blue, e26.blue], third: e22.third && e22.third[1] / e22.votes[2] >= 0.1 ? e22.third[0] : null },
+    vs2024: c24 !== null && c26 !== null && with24.length ? { share24: c24, share26: c26, bluer: with24.filter((v) => v.share[I2026]! < v.share[I2024]!).length / with24.length } : null,
+    n: vs.length,
+    blueFell: vs.filter((v) => v.votes[I2026]![1] < v.votes[I22]![1]).length,
+    greenRose: vs.filter((v) => v.votes[I2026]![0] > v.votes[I22]![0]).length,
+    growth: { top: part(byGrowth.slice(0, q)), bottom: part(byGrowth.slice(-q)) },
+    thirdR:
+      third22 / e22.votes[2] >= 0.1
+        ? pearson(
+            withShift.map((v) => (v.votes[I22]![2] - v.votes[I22]![0] - v.votes[I22]![1]) / v.votes[I22]![2]),
+            withShift.map((v) => v.shift!),
+          )
+        : null,
+    districts: [...towns]
+      .map(([k, t]) => ({ name: LEAN_TOWNS[k] ?? k, before: t[0] / (t[0] + t[1]), after: t[2] / (t[2] + t[3]) }))
+      .sort((a, b) => b.after - b.before - (a.after - a.before)),
+    incumbent: [incumbent(city, I22), incumbent(city, I2026)],
+  };
+}
