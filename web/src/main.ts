@@ -10316,8 +10316,18 @@ interface EditPin {
   pinned: LatLng | null;
   /** 判讀結果的標題（雷達上的虛線圈照位置＋這個標題對到這一場；新加的是 null） */
   title: string | null;
+  /** 判讀結果的時間（沒改的話不檢查最長幾天；新加的是 null） */
+  judged: { startAt: number | null; endAt: number | null } | null;
 }
 const editPins = new Map<HTMLElement, EditPin>();
+/**
+ * 判讀出來的時間沒改（長度一樣、開始差不到一天，國外的換成當地時間會差幾小時）：不檢查最長幾天，跟 worker 的 sameJudgedSpan 一樣
+ *（2026-12-02 使用者說拖位置時跳出「第一場活動最長 3 天」：AI 判讀沒有限制一場多長，表單整張送不出去、每一筆都拖不動）
+ */
+function asJudged(card: HTMLElement, startAt: number, endAt: number): boolean {
+  const j = editPins.get(card)?.judged;
+  return !!j && j.startAt !== null && j.endAt !== null && j.endAt - j.startAt === endAt - startAt && Math.abs(j.startAt - startAt) < 86400;
+}
 /** 這一場現在的確切位置：標的，或依地點查到的（地點沒改、不是約略位置） */
 function exactAt(card: HTMLElement): LatLng | null {
   const pin = editPins.get(card);
@@ -10521,7 +10531,7 @@ function updatePinState(card: HTMLElement): void {
 
 function wireEditCard(c: { postId: string; token: string }, card: HTMLElement, it: EditItem | null, form: HTMLFormElement): void {
   const found = it && it.lat !== null && it.lng !== null ? { lat: it.lat, lng: it.lng } : null;
-  const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null, title: it?.title ?? null };
+  const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null, title: it?.title ?? null, judged: it ? { startAt: it.startAt, endAt: it.endAt } : null };
   editPins.set(card, pin);
   // 關鍵字：判讀出來的；再加一場的先帶上一場的
   const prev = card.previousElementSibling instanceof HTMLElement && card.previousElementSibling.matches('.edit-item') ? card.previousElementSibling : null;
@@ -10621,13 +10631,13 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
       endAt = endDate ? tpeUnix(endDate, '00:00') : null;
       if (endAt !== null && endAt < startAt) return `${at}最後一天要在第一天之後`;
       if (endAt === startAt) endAt = null;
-      if (endAt !== null && endAt - startAt >= 7 * 86400) return `${at}最多連續 7 天，再長的雷達不收`;
+      if (endAt !== null && endAt - startAt >= 7 * 86400 && !asJudged(card, startAt, endAt)) return `${at}最多連續 7 天，再長的雷達不收`;
     } else {
       if (endDate && !val('end')) return `${at}填了結束日期，也請填幾點結束`;
       endAt = val('end') ? tpeUnix(endDate || val('date'), val('end')) : null;
       if (endAt !== null && !endDate && endAt <= startAt) endAt += 86400;
       if (endAt !== null && endAt <= startAt) return `${at}結束要在開始之後`;
-      if (endAt !== null && endAt - startAt > MAX_EDIT_SPAN_SEC) return `${at}一場活動最長 3 天，再長的請分成幾場`;
+      if (endAt !== null && endAt - startAt > MAX_EDIT_SPAN_SEC && !asJudged(card, startAt, endAt)) return `${at}一場活動最長 3 天，再長的請分成幾場`;
     }
     // 位置：標的，沒標的帶現在查到的（地點沒改、不是約略位置），伺服器就不會照地點文字重查、跑到別的地方
     //（2026-12-02 使用者說判讀出兩筆活動時第二筆移不動：拖了一筆，其他筆照文字重查會跳走、甚至疊到同一點）

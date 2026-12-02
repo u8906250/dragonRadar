@@ -167,6 +167,13 @@ describe('parseEditItems', () => {
     // 一場最長 3 天（v1.567：兩天的市集要填得進去）
     expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18, endAt: T18 + 36 * 3600 }])[0]).toMatchObject({ endAt: T18 + 36 * 3600 });
     expect(() => parseEditItems([{ title: 'x', place: 'y', startAt: T18, endAt: T18 + 3 * 86400 + 60 }])).toThrow('結束時間');
+    // 判讀出來的時間沒改（2026-12-02 拖位置時跳出最長 3 天）：判讀成兩週的展覽照樣收；國外換成當地時間開始差幾小時也算沒改
+    const judged = [{ startAt: T18, endAt: T18 + 14 * 86400 }];
+    expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18, endAt: T18 + 14 * 86400 }], 'current', false, judged)[0]).toMatchObject({ endAt: T18 + 14 * 86400 });
+    expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18 - 9 * 3600, endAt: T18 + 14 * 86400 - 9 * 3600 }], 'current', false, judged)[0].startAt).toBe(T18 - 9 * 3600);
+    // 改了時間（長度不一樣）照樣最長 3 天
+    expect(() => parseEditItems([{ title: 'x', place: 'y', startAt: T18, endAt: T18 + 13 * 86400 }], 'current', false, judged)).toThrow('結束時間');
+    expect(() => parseEditItems([{ title: 'x', place: 'y', startAt: T18 + 2 * 86400, endAt: T18 + 16 * 86400 }], 'current', false, judged)).toThrow('結束時間');
     expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18, endAt: T20, lat: 25.02, lng: 121.53 }])[0]).toMatchObject({ endAt: T20, lat: 25.02, lng: 121.53 });
     expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18, lat: 25.02 }])[0]).toMatchObject({ lat: null, lng: null });
     expect(parseEditItems([{ title: 'x', place: 'y', startAt: T18, lat: 95, lng: 121 }])[0]).toMatchObject({ lat: null, lng: null });

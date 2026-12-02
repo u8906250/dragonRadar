@@ -1159,8 +1159,15 @@ const MAX_EDIT_ITEMS = 20;
 /** 一場活動最長多久（開始到結束）：v1.567 使用者說「活動持續三天以內」都要收（原本 24 小時，兩天的市集填不進去） */
 export const MAX_EDIT_SPAN_SEC = 3 * 86400;
 
-/** 表單送來的每一場：標題、地點、開始時間一定要有；結束可以不填；有標地圖位置才帶座標 */
-export function parseEditItems(raw: unknown, module: ModuleId = 'current', store = isStoreModule(module)): ManualActivity[] {
+/**
+ * 判讀出來的時間沒改的那一場不檢查最長幾天（2026-12-02 使用者說拖位置時跳出「第一場活動最長 3 天」：AI 判讀沒有限制一場多長，
+ * 例如展覽判讀成兩週，表單整張送不出去、每一筆都拖不動）。長度一樣、開始差不到一天（國外的換成當地時間會差幾小時）就算沒改
+ */
+export const sameJudgedSpan = (startAt: number, endAt: number, judged: ReadonlyArray<{ startAt: number | null; endAt: number | null }>): boolean =>
+  judged.some((j) => j.startAt !== null && j.endAt !== null && j.endAt - j.startAt === endAt - startAt && Math.abs(j.startAt - startAt) < 86400);
+
+/** 表單送來的每一場：標題、地點、開始時間一定要有；結束可以不填；有標地圖位置才帶座標。judged 是判讀結果（時間沒改的不檢查最長幾天） */
+export function parseEditItems(raw: unknown, module: ModuleId = 'current', store = isStoreModule(module), judged: ReadonlyArray<{ startAt: number | null; endAt: number | null }> = []): ManualActivity[] {
   // 狗狗陪伴、找工作：時間是工作期間的第一天、最後一天，最多連續 7 天（跟判讀一樣只收單次的）
   const days = module === 'dog' || module === 'work';
   // 台派雷達、書店雷達（還有貼個人頁的）：一家店一筆，填名稱、地點、營業時間、類型，沒有時間
@@ -1186,8 +1193,9 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     if (!Number.isSafeInteger(o.startAt)) throw new ReportError(400, days ? `${at}請填哪天開始做` : `${at}請填哪天幾點開始`);
     const startAt = o.startAt as number;
     const endAt = o.endAt === null || o.endAt === undefined ? null : Number.isSafeInteger(o.endAt) ? (o.endAt as number) : NaN;
-    if (days && endAt !== null && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
-    if (!days && endAt !== null && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 3 天內`);
+    const asJudged = endAt !== null && Number.isSafeInteger(endAt) && endAt > startAt && sameJudgedSpan(startAt, endAt, judged);
+    if (days && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
+    if (!days && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 3 天內`);
     const lat = coord(o.lat, 90);
     const lng = coord(o.lng, 180);
     // 關鍵字：新版網頁一定送（全部拿掉是空的），舊版沒送就沿用判讀出來的
@@ -1247,14 +1255,14 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   const post = await checkConfirm(env, body);
   assertEditable(post, '修改');
   const module = moduleOf(post.module);
-  const parsed = parseEditItems(body.items, module, isStorePost(post));
+  const stored = readPlan(post);
+  const parsed = parseEditItems(body.items, module, isStorePost(post), stored ? editItemsOf(stored.items, module) : []);
   // 新版網頁填的是活動當地的時間：國外的換成當地時間的時間點（舊版網頁一律是台北時間）
   const acts = body.localTimes === true ? await atLocalTimes(env, parsed) : parsed;
   const times = await countSince(env, "SELECT COUNT(*) AS n FROM submissions WHERE post_id = ? AND result = '\"supplement\"'", [post.id]);
   if (times >= EDITS_PER_POST) throw new ReportError(429, '這則已經修改太多次了，請聯絡管理者');
   await env.DB.prepare("INSERT INTO submissions (post_id, ip_hash, device, result, created_at) VALUES (?, ?, ?, '\"supplement\"', ?)").bind(post.id, ip, device, now).run();
 
-  const stored = readPlan(post);
   // 車掃：路線名稱沿用判讀出來的
   const routeTitle = stored?.items.find((it) => it.route)?.route?.title ?? null;
   // 舊版網頁沒送關鍵字：沿用判讀出來的
