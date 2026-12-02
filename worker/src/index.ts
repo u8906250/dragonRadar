@@ -22,7 +22,7 @@ import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
 import { PUSH_RADIUS_KM, PushError, b64urlEncode, deleteSubscription, encryptPayload, purgeSubscriptions, pushStarted, saveSubscription, sendPush, vapidKeys } from './push';
-import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, withdrawReport } from './reports';
+import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, withdrawReport } from './reports';
 import { D1Meter, isTransient, withResilientDb } from './db';
 import { addressCacheKey, geocodeAddress, parseTwAddress } from './address';
 import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejects, moderate, moderatePhoto, purgeBottleReads, purgeBottleRejects, BOTTLE_MAX_WEIGHT, bottleInfo, bottlePhoto, bottlesEnabled, photosEnabled, readBottle, SEE_RADIUS_KM, deleteBottle, DRIFT_EVERY_SEC, driftBottles, dropBottle, listBottles, myBottles, PER_DEVICE_PER_DAY, PICK_RADIUS_M, pickBottle, proofFor, purgeBottles, reportBottle, SEA_AFTER_SEC, uncollectLetter, verifyProof, WOOF_STAY_SEC } from './bottles';
@@ -269,21 +269,23 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   // 回報的人確認判讀沒錯就放上雷達：{ postId, token }；說判讀錯了：{ postId, token, note? }
   if (req.method === 'POST' && path === '/api/reports/confirm') {
-    const result = await confirmLink(env, await readJson<{ postId?: unknown; token?: unknown }>(req), now, await deviceId(env, req));
+    const result = await confirmLink(env, await readJson<{ postId?: unknown; token?: unknown }>(req), now, await deviceId(env, req), isAdmin(req, env));
     await mergeIntoOfficial(env, now).catch((e) => console.warn('merge failed', e));
     return jsonResponse(result);
   }
   // 貼文沒寫地點或時間：回報的人補充後再判讀一次 { postId, token, note }
   // 洋流的活動：回報的人直接改每一場的標題、時間、地點、地圖位置
   if (req.method === 'POST' && path === '/api/reports/edit') {
-    return jsonResponse(await finishEvenIfGone(ctx, editLink(env, await readJson<{ postId?: unknown; token?: unknown; items?: unknown; localTimes?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req))));
+    const r = await finishEvenIfGone(ctx, editLink(env, await readJson<{ postId?: unknown; token?: unknown; items?: unknown; localTimes?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req)));
+    return jsonResponse(isAdmin(req, env) ? adminView(r) : r);
   }
   // 修改表單先查填的地點，在小地圖上標出來：{ postId, token, place }
   if (req.method === 'POST' && path === '/api/reports/locate') {
     return jsonResponse(await locateForEdit(env, await readJson<{ postId?: unknown; token?: unknown; place?: unknown }>(req), now));
   }
   if (req.method === 'POST' && path === '/api/reports/supplement') {
-    return jsonResponse(await finishEvenIfGone(ctx, supplementLink(env, await readJson<{ postId?: unknown; token?: unknown; note?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req))));
+    const r = await finishEvenIfGone(ctx, supplementLink(env, await readJson<{ postId?: unknown; token?: unknown; note?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req)));
+    return jsonResponse(isAdmin(req, env) ? adminView(r) : r);
   }
   // 市民之夜的直播派對地點（2026-11-27 只限今晚，night.ts）
   if (req.method === 'GET' && path === '/api/night-venues') {
@@ -327,7 +329,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const result = await submitLink(env, body.url as string, await ipHash(env, req), now, await deviceId(env, req), moduleOf(body.module), isAdmin(req, env));
       // 回報的如果是官方車掃，馬上併進去，不用等排程
       await mergeIntoOfficial(env, now).catch((e) => console.warn('merge failed', e));
-      return result;
+      // 管理者回報的台派店家看不出是台派：照一般預覽，直接放上雷達（2026-12-02 使用者說的）
+      return isAdmin(req, env) ? adminView(result) : result;
     })();
     return jsonResponse(await finishEvenIfGone(ctx, work));
   }

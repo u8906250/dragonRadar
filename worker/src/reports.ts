@@ -1077,7 +1077,14 @@ function assertEditable(post: PostRow, what: string): void {
 }
 
 /** 回報的人確認判讀沒錯：寫進雷達 */
-export async function confirmLink(env: Env, body: { postId?: unknown; token?: unknown }, now: number, device: string | null = null): Promise<SubmitResult> {
+/**
+ * 管理者送的回報、補充資料、修改（2026-12-02 使用者說管理員手動加入的台派店家不用再送給管理員判斷）：
+ * 看不出是台派的照一般預覽回，管理者按「對，放上雷達」直接放（confirmLink 的 admin）；reasons 留著 not_taipai，網頁寫一句 AI 看不出是台派
+ */
+export const adminView = (r: SubmitResult): SubmitResult => (r.outcome === 'needs_review' && r.reasons.includes(NOT_TAIPAI) ? { ...r, outcome: 'preview' } : r);
+
+/** admin：帶了管理 token 的，看不出是台派的也可以直接放上雷達（管理者自己就是判斷的人） */
+export async function confirmLink(env: Env, body: { postId?: unknown; token?: unknown }, now: number, device: string | null = null, admin = false): Promise<SubmitResult> {
   const post = await checkConfirm(env, body);
   const permalink = post.permalink ?? '';
   if (post.confirm_state === 'confirmed') {
@@ -1089,8 +1096,8 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   const plan = readPlan(post);
   if (!plan) throw new ReportError(409, '判讀結果不見了，請重新貼一次連結');
   if (post.source === 'note') throw new ReportError(410, NOTES_CLOSED);
-  // 看不出是台派的只能送給管理者判斷
-  if (plan.early === NOT_TAIPAI) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
+  // 看不出是台派的只能送給管理者判斷（管理者自己可以直接放）
+  if (plan.early === NOT_TAIPAI && !admin) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
   const result = await commitPlan(env, post.id, plan.items, now);
   await env.DB.batch([
     env.DB.prepare("UPDATE posts SET confirm_state = 'confirmed', confirm_plan = NULL WHERE id = ?").bind(post.id),

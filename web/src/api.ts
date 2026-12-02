@@ -428,13 +428,15 @@ export const reportBottle = (id: number, here?: BottleHere): Promise<Result<{ hi
 export const submitLink = (url: string, module = 'current', adminToken?: string): Promise<Result<SubmitResult>> =>
   deviceJson<SubmitResult>('/api/reports', 'POST', { url, module }, false, adminToken ? { authorization: `Bearer ${adminToken}` } : {});
 /** 判讀結果對：放上雷達 */
-export const confirmReport = (c: { postId: string; token: string }): Promise<Result<SubmitResult>> => deviceJson<SubmitResult>('/api/reports/confirm', 'POST', c);
+/** adminToken：管理者確認看不出是台派的店家也直接放上雷達（2026-12-02） */
+const adminAuth = (adminToken?: string): Record<string, string> => (adminToken ? { authorization: `Bearer ${adminToken}` } : {});
+export const confirmReport = (c: { postId: string; token: string }, adminToken?: string): Promise<Result<SubmitResult>> => deviceJson<SubmitResult>('/api/reports/confirm', 'POST', c, false, adminAuth(adminToken));
 /** 貼文沒寫地點或時間：補充後再判讀一次 */
-export const supplementReport = (c: { postId: string; token: string }, note: string): Promise<Result<SubmitResult>> =>
-  deviceJson<SubmitResult>('/api/reports/supplement', 'POST', { ...c, note });
+export const supplementReport = (c: { postId: string; token: string }, note: string, adminToken?: string): Promise<Result<SubmitResult>> =>
+  deviceJson<SubmitResult>('/api/reports/supplement', 'POST', { ...c, note }, false, adminAuth(adminToken));
 /** 洋流的活動：直接改每一場的標題、時間、地點、地圖位置，回傳新的預覽。時間是活動當地的（localTimes），伺服器看地點換算 */
-export const editReport = (c: { postId: string; token: string }, items: EditInput[]): Promise<Result<SubmitResult>> =>
-  deviceJson<SubmitResult>('/api/reports/edit', 'POST', { ...c, items, localTimes: true });
+export const editReport = (c: { postId: string; token: string }, items: EditInput[], adminToken?: string): Promise<Result<SubmitResult>> =>
+  deviceJson<SubmitResult>('/api/reports/edit', 'POST', { ...c, items, localTimes: true }, false, adminAuth(adminToken));
 /** 修改表單先查填的地點，在小地圖上標出來 */
 export const locatePlace = (c: { postId: string; token: string }, place: string): Promise<Result<LocateResult>> =>
   deviceJson<LocateResult>('/api/reports/locate', 'POST', { ...c, place });

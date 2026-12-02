@@ -10180,7 +10180,7 @@ async function movePin(i: number, to: LatLng): Promise<void> {
   const looking = reportSheet.classList.contains('looking');
   setReportBusy(true, '更新位置中…');
   pinMoving = true;
-  const res = await editReport(c, read).finally(() => {
+  const res = await editReport(c, read, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => {
     setReportBusy(false);
     pinMoving = false;
   });
@@ -10327,7 +10327,7 @@ function wireSupplement(c: { postId: string; token: string }, actions: HTMLEleme
       return;
     }
     setReportBusy(true, '重新判讀中…', form.querySelector('[type="submit"]'));
-    const res = await supplementReport(c, note).finally(() => setReportBusy(false));
+    const res = await supplementReport(c, note, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
       return;
@@ -10782,7 +10782,7 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
       return;
     }
     setReportBusy(true, '更新預覽中…', form.querySelector('[type="submit"]'));
-    const res = await editReport(c, read).finally(() => setReportBusy(false));
+    const res = await editReport(c, read, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
       return;
@@ -10907,7 +10907,10 @@ function renderPreview(r: SubmitResult, fly = true): void {
   const review = r.outcome === 'needs_review';
   const head = review
     ? `<p class="msg">${OUTCOME_TEXT.needs_review}</p>${r.note ? `<p class="muted sheet-note">AI 的判斷：${esc(r.note)}</p>` : ''}`
-    : `<p class="msg">${OUTCOME_TEXT.preview}對的話才會放上雷達。</p>`;
+    : `<p class="msg">${OUTCOME_TEXT.preview}對的話才會放上雷達。</p>${
+        // 管理者回報、手動填的台派店家（2026-12-02 使用者說不用再送給管理者判斷）：伺服器照一般預覽回，這裡寫一句
+        r.reasons.includes('not_taipai') ? `<p class="muted sheet-note">AI 看不出是台派${r.note ? `（${esc(r.note)}）` : ''}；你是管理者，確認了就直接放上雷達。</p>` : ''
+      }`;
   const buttons = review
     ? `<button type="button" class="btn primary" data-act="review"${items.some((p) => p.lat !== null && p.lng !== null) ? '' : ' disabled'}>送給管理者判斷</button>
       <button type="button" class="btn" data-act="more">補充資料</button>`
@@ -10954,7 +10957,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
   reportResult.querySelector('[data-act="confirm"]')?.addEventListener('click', async (e) => {
     if (reportBusy) return;
     setReportBusy(true, '放上雷達中…', e.currentTarget as Element);
-    const res = await confirmReport(c).finally(() => setReportBusy(false));
+    const res = await confirmReport(c, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
       return;
