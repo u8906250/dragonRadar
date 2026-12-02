@@ -242,6 +242,17 @@ export interface StationName {
   lat: number;
   lng: number;
 }
+/** 門牌（housenumber 圖層，z14 才有）：num 寫雷達上的樣子（「63」「89之5」，拿掉「號」） */
+export interface HouseNo {
+  num: string;
+  lat: number;
+  lng: number;
+}
+/** 圖磚的門牌寫成雷達上的：「63號」→「63」、「89之5號」→「89之5」；太長的（寫了路名、好幾號）不寫 */
+export function houseLabel(raw: string): string | null {
+  const t = raw.trim().replace(/號$/, '').replace(/[-－]/g, '之');
+  return /^\d{1,5}(之\d{1,4})?$/.test(t) ? t : null;
+}
 /**
  * 公園綠地（全螢幕雷達塗淡綠，v1.705 使用者說的；v1.707 拉遠到整個台灣也塗，那時主要是山上的樹林）：landcover 圖層的草地（公園、草地、高爾夫球場）、樹林；
  * rings 是外圈和挖空的圈（[緯度, 經度, …]）：外圈在地圖上順時針、挖空的逆時針，雷達用 nonzero 填色（v1.707）；
@@ -379,9 +390,10 @@ export function decodeTile(
   z: number,
   classes: Classes,
   coast: boolean,
-  names: { roads?: string[]; stations?: boolean; green?: boolean } = {},
-): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; waterways: WaterLine[] } {
+  names: { roads?: string[]; stations?: boolean; green?: boolean; houses?: boolean } = {},
+): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; waterways: WaterLine[]; houses: HouseNo[] } {
   const tile = new Pbf(buf);
+  const housesOut: HouseNo[] = [];
   const coastOut: CoastLine[] = [];
   const roadsOut: RoadName[] = [];
   const stationsOut: StationName[] = [];
@@ -392,7 +404,7 @@ export function decodeTile(
   const anyClass = Object.keys(classes).length > 0;
   /** 要讀的圖層：其他的（建築、門牌、店家…，z14 很大）連 keys、values 都不讀 */
   const wanted = (n: string): boolean =>
-    n === 'transportation' ? anyClass : n === 'transportation_name' ? nameClasses.size > 0 : n === 'water' ? coast || !!names.green : n === 'waterway' || n === 'landcover' ? !!names.green : n === 'poi' && !!names.stations;
+    n === 'transportation' ? anyClass : n === 'transportation_name' ? nameClasses.size > 0 : n === 'water' ? coast || !!names.green : n === 'waterway' || n === 'landcover' ? !!names.green : n === 'housenumber' ? !!names.houses : n === 'poi' && !!names.stations;
   // 圖層照字母排（landcover、poi、transportation、transportation_name、water、waterway）：要名稱、綠地（河、湖）、海岸線就讀完整張
   const whole = coast || nameClasses.size > 0 || !!names.stations || !!names.green;
   let linesOut: StreetLine[] = [];
@@ -500,6 +512,17 @@ export function decodeTile(
       }
       continue;
     }
+    // 門牌（2026-12-02 使用者說地圖上顯示號）：點，housenumber 標籤
+    if (name === 'housenumber' && names.houses) {
+      for (const f of features) {
+        const { tags, type, geom } = readFeature(f);
+        if (type !== 1) continue;
+        const num = houseLabel(tagsOf(tags).housenumber ?? '');
+        if (!num) continue;
+        for (const part of geomParts(geom, toLatLng)) housesOut.push({ num, lat: part[0], lng: part[1] });
+      }
+      continue;
+    }
     if (name === 'poi' && names.stations) {
       for (const f of features) {
         const { tags, type, geom } = readFeature(f);
@@ -572,7 +595,7 @@ export function decodeTile(
     linesOut = out;
     if (!whole) break;
   }
-  return { lines: linesOut, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, water: waterOut, waterways: waterwaysOut };
+  return { lines: linesOut, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, water: waterOut, waterways: waterwaysOut, houses: housesOut };
 }
 
 /**
@@ -774,11 +797,15 @@ export function streetTiles(
  * 另外抓 z14 的圖磚，只留路名（市區一張壓縮後 100～500 KB，只抓畫面碰到的）。這時路名都用 z14 的
  */
 export const NAME_KM = 0.5;
+/** 門牌（2026-12-02 使用者說地圖上顯示號，選了外圈 0.2 km 內、只寫數字）：同一張 z14 圖磚的 housenumber 圖層，不用多抓 */
+export const HOUSE_KM = 0.2;
 const NAME_ZOOM = 14;
 const NAME_CLASSES = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service', 'path', 'track'];
 /** 最多記住幾張（只有路名，不大） */
 const MAX_NAME_TILES = 16;
 const nameTiles = new Map<string, RoadName[] | 'loading'>();
+/** 同一張 z14 圖磚的門牌（跟 nameTiles 一起抓、一起丟） */
+const houseTiles = new Map<string, HouseNo[]>();
 /** 巷、弄：號碼加「巷」「弄」結尾（「忠孝東路三段248巷18弄」） */
 const LANE_NAME = /\d+[巷弄]$/;
 
@@ -801,13 +828,14 @@ export function laneNames(roads: RoadName[]): RoadName[] {
 export const laneLabel = (name: string): string => LANE_NAME.exec(name)?.[0] ?? name;
 
 /** (lat, lng) 方圓 km 的 z14 路名（一張一組）：抓到的先給，還沒抓的去抓，抓到了呼叫 onLoad */
-export function nameTilesAround(lat: number, lng: number, km: number, onLoad: () => void): { tiles: RoadName[][]; keys: string[]; pending: number } {
+export function nameTilesAround(lat: number, lng: number, km: number, onLoad: () => void): { tiles: RoadName[][]; keys: string[]; houses: HouseNo[][]; pending: number } {
   const dLat = km / 110.574;
   const dLng = km / (111.32 * Math.cos((lat * Math.PI) / 180));
   const a = tileOf(lat + dLat, lng - dLng, NAME_ZOOM);
   const b = tileOf(lat - dLat, lng + dLng, NAME_ZOOM);
   const out: RoadName[][] = [];
   const keys: string[] = [];
+  const houses: HouseNo[][] = [];
   let pending = 0;
   for (let x = a.x; x <= b.x; x++) {
     for (let y = a.y; y <= b.y; y++) {
@@ -822,6 +850,7 @@ export function nameTilesAround(lat: number, lng: number, km: number, onLoad: ()
         nameTiles.set(key, got);
         out.push(got);
         keys.push(key);
+        houses.push(houseTiles.get(key) ?? []);
         continue;
       }
       nameTiles.set(key, 'loading');
@@ -831,14 +860,20 @@ export function nameTilesAround(lat: number, lng: number, km: number, onLoad: ()
         .then((r) => (r?.ok ? r.arrayBuffer() : null))
         .then((ab) => {
           if (!ab) throw new Error('no tile');
-          nameTiles.set(key, laneNames(decodeTile(new Uint8Array(ab), x, y, NAME_ZOOM, {}, false, { roads: NAME_CLASSES }).roads));
-          while (nameTiles.size > MAX_NAME_TILES) nameTiles.delete(nameTiles.keys().next().value as string);
+          const d = decodeTile(new Uint8Array(ab), x, y, NAME_ZOOM, {}, false, { roads: NAME_CLASSES, houses: true });
+          nameTiles.set(key, laneNames(d.roads));
+          houseTiles.set(key, d.houses);
+          while (nameTiles.size > MAX_NAME_TILES) {
+            const old = nameTiles.keys().next().value as string;
+            nameTiles.delete(old);
+            houseTiles.delete(old);
+          }
           onLoad();
         })
         .catch(() => nameTiles.delete(key));
     }
   }
-  return { tiles: out, keys, pending };
+  return { tiles: out, keys, houses, pending };
 }
 
 /**

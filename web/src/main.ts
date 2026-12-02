@@ -1472,7 +1472,9 @@ function updateStreets(): void {
   if (labelKey !== labelsFor || !streetLines || streetLines.frame !== fr.id || (panFrom ? moved > reach / 3 : moved > 0)) {
     labelsFor = labelKey;
     labelsAt = { lat: origin.lat, lng: origin.lng };
-    labels = placeLabels(streetsMod, roads, stations, get, fr.kx, ky, mask, shift, tiles.map((t) => t.roads), `${zoom}|${tiles.map((t) => t.key).join(',')}`, fine);
+    // 門牌（2026-12-02 使用者說地圖上顯示號）：外圈 HOUSE_KM 內，同一張 z14 圖磚的門牌
+    const houses = near && scaleKm <= streetsMod.HOUSE_KM ? { keys: near.keys, lists: near.houses } : null;
+    labels = placeLabels(streetsMod, roads, stations, get, fr.kx, ky, mask, shift, tiles.map((t) => t.roads), `${zoom}|${tiles.map((t) => t.key).join(',')}`, fine, houses);
     noLabel = undefined;
     // 畫了樹冠、屋頂的中山公園上面不寫名稱（v1.698：大巨蛋的名字被擠到公園上）
     if (labels.length > 0 && trees && parkMod) {
@@ -1964,6 +1966,43 @@ function roadBox(pts: Float64Array): [number, number, number, number] {
 
 /** 路名上次寫在哪一點（名稱 → 位置） */
 const roadLabelAt = new Map<string, LatLng>();
+/** 門牌照地圖上的格子分幾層挑（每層格子小一半） */
+const HOUSE_LEVELS = 6;
+interface HouseLeveled {
+  h: import('./streets').HouseNo;
+  level: number;
+  hash: number;
+}
+/** 一張圖磚的門牌分好層（圖磚、最大的格子一樣就記住；最多記幾張） */
+const houseLevelMemo = new Map<string, HouseLeveled[]>();
+function leveledHouses(tile: string, list: import('./streets').HouseNo[], base: number): HouseLeveled[] {
+  const key = `${tile}|${base}`;
+  const got = houseLevelMemo.get(key);
+  if (got) return got;
+  const kxH = 111.32 * Math.cos(((list[0]?.lat ?? 25) * Math.PI) / 180);
+  const items = list.map((h) => ({ h, level: HOUSE_LEVELS, hash: houseHash(h), x: h.lng * kxH, y: h.lat * 110.574 }));
+  for (let l = 0, cell = base; l < HOUSE_LEVELS; l++, cell /= 2) {
+    const best = new Map<number, (typeof items)[number]>();
+    for (const it of items) {
+      if (it.level < HOUSE_LEVELS) continue;
+      const k = Math.floor(it.x / cell) * 4194304 + Math.floor(it.y / cell);
+      const b = best.get(k);
+      if (!b || it.hash < b.hash) best.set(k, it);
+    }
+    for (const it of best.values()) it.level = l;
+  }
+  const out = items.map(({ h, level, hash }) => ({ h, level, hash }));
+  houseLevelMemo.set(key, out);
+  while (houseLevelMemo.size > 48) houseLevelMemo.delete(houseLevelMemo.keys().next().value as string);
+  return out;
+}
+/** 門牌固定的亂數（同一格挑哪一個；跟畫面位置無關） */
+const houseHash = (h: { num: string; lat: number; lng: number }): number => {
+  let x = Math.round(h.lat * 1e5) * 31 + Math.round(h.lng * 1e5);
+  for (const ch of h.num) x = (x * 33 + ch.charCodeAt(0)) | 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+};
 function placeLabels(
   sm: typeof import('./streets'),
   roads: import('./streets').RoadName[],
@@ -1980,6 +2019,8 @@ function placeLabels(
   tilesKey = '',
   /** 巷弄（v1.783，NAME_KM 內）：z14 圖磚的路名（一張一組），有的話路名都用這個 */
   fine: { tiles: import('./streets').RoadName[][]; key: string } | null = null,
+  /** 門牌（HOUSE_KM 內）：z14 圖磚的門牌（一張一組，keys 是圖磚） */
+  houses: { keys: string[]; lists: import('./streets').HouseNo[][] } | null = null,
 ): RadarLabel[] {
   if (hqVoyageAt !== null || !radar.filling) return [];
   const km = scaleKm;
@@ -2120,9 +2161,29 @@ function placeLabels(
       add(st.lat, st.lng, /站$/.test(st.name) ? st.name : `${st.name}站`, 'station', 75);
     }
   }
+  // 門牌（2026-12-02 使用者說地圖上顯示號，選了外圈 0.2 km 內、只寫數字）：最不重要，雷達另外算數量，擠不下的不寫；近的先
+  // 雷達只寫得下一部分（手機約 100 個）：照地圖上固定的格子分層，先每一大格挑一個、再每一小格，整個畫面平均分散；
+  // 格子、挑哪一個跟著地圖不跟著畫面，拖曳時寫的門牌不會換來換去。分層一張圖磚算一次記住（拖曳中常常重挑，每次重算會卡）
+  const houseOut: typeof out = [];
+  if (houses) {
+    const kxH = 111.32 * Math.cos((origin.lat * Math.PI) / 180);
+    const base = 2 ** Math.floor(Math.log2(km / 3));
+    const picked: HouseLeveled[] = [];
+    houses.lists.forEach((list, i) => {
+      for (const it of leveledHouses(houses.keys[i], list, base)) {
+        const x = (it.h.lng - origin.lng) * kxH;
+        const y = (it.h.lat - origin.lat) * ky;
+        if (Math.abs(x) <= get && Math.abs(y) <= get) picked.push(it);
+      }
+    });
+    picked.sort((a, b) => a.level - b.level || a.hash - b.hash);
+    const from = out.length;
+    for (const it of picked.slice(0, 600)) add(it.h.lat, it.h.lng, it.h.num, 'house', 0);
+    houseOut.push(...out.splice(from));
+  }
   out.sort((a, b) => b.pri - a.pri || a.d - b.d);
   // 候選多留一點（v1.713：以前 80 個，拖曳時抓大一圈的範圍，畫面裡的小公園被遠處比較重要的擠出候選，移動時名字就不見）
-  return out.slice(0, 400).map(({ x, y, text, kind, key, pri, path, pathAt }) => ({ x, y, text, kind, key, pri, ...(path ? { path, pathAt } : {}) }));
+  return [...out.slice(0, 400), ...houseOut].map(({ x, y, text, kind, key, pri, path, pathAt }) => ({ x, y, text, kind, key, pri, ...(path ? { path, pathAt } : {}) }));
 }
 
 // ---- 中山公園（park.ts，跟汪星共用一份）：地球的雷達上第一次在公園附近才載入 ----

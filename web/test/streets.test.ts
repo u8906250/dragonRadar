@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { decodeStreets, decodeTile, laneLabel, laneNames, onDrawnLines, onTaiwan, ringArea, STREET_TIERS, streetTiles, tileOf, type RoadName, type StreetLine } from '../src/streets';
+import { decodeStreets, decodeTile, laneLabel, laneNames, onDrawnLines, onTaiwan, ringArea, STREET_TIERS, streetTiles, tileOf, type RoadName, type StreetLine, houseLabel } from '../src/streets';
 
 /** 組一張只有 transportation 圖層的小圖磚（protobuf） */
 function varint(n: number): number[] {
@@ -314,3 +314,17 @@ describe('OSM 寫錯的路名（v1.790）', () => {
     expect(fixRoadName('龍水一路', 25.04, 121.55)).toBe('龍水一路');
   });
 });
+
+describe('門牌（2026-12-02 使用者說地圖上顯示號）', () => {
+  it('writes only the number, dropping 號', () => {
+    expect(houseLabel('63號')).toBe('63');
+    expect(houseLabel('89之5號')).toBe('89之5');
+    expect(houseLabel('171')).toBe('171');
+    expect(houseLabel('12-1號')).toBe('12之1');
+    // 寫了路名、好幾號的不寫
+    expect(houseLabel('信義路四段399號')).toBeNull();
+    expect(houseLabel('1、3號')).toBeNull();
+    expect(houseLabel('')).toBeNull();
+  });
+});
+

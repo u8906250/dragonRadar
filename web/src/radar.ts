@@ -171,8 +171,8 @@ export interface RadarLabel {
   x: number;
   y: number;
   text: string;
-  /** lane：巷弄（v1.783，寫短的、字小一點） */
-  kind: 'county' | 'town' | 'road' | 'lane' | 'station' | 'poi';
+  /** lane：巷弄（v1.783，寫短的、字小一點）；house：門牌（2026-12-02，只寫數字、最小、另外算數量） */
+  kind: 'county' | 'town' | 'road' | 'lane' | 'station' | 'poi' | 'house';
   /** 認同一個名稱用的（同名不同地方的地標要分開）；沒有就用種類和名稱 */
   key?: string;
   /** 重要的程度（大的先排，可以擠掉已經寫出來、比較不重要的）；沒有算 0 */
@@ -203,7 +203,16 @@ export function labelSpanEm(text: string): number {
   return Math.max(...[true, false].map((flat) => unitOffsets(unitEms(units, flat)).pop()!));
 }
 /** 字的大小（螢幕像素：雷達多大字都一樣大，電腦全螢幕不會變成大字） */
-const PLACE_LABEL_PX: Record<RadarLabel['kind'], number> = { county: 13, town: 12, road: 10.5, lane: 9.5, station: 11, poi: 11 };
+const PLACE_LABEL_PX: Record<RadarLabel['kind'], number> = { county: 13, town: 12, road: 10.5, lane: 9.5, station: 11, poi: 11, house: 8.5 };
+/**
+ * 門牌（2026-12-02 使用者說地圖上顯示號）：不算在上面的數量裡，另外最多寫幾個；彼此只留一點空（字的大小的幾倍），
+ * 一樣要讓開路名、地名、光點，擠不下的不寫
+ */
+const HOUSE_LABEL_MAX = 160;
+const HOUSE_LABEL_GAP = 0.35;
+/** 門牌照看得到的面積：每這麼多平方像素一個（手機約 85 個）；多了拖曳時重畫字太多會卡（4 倍慢的手機 150 個就卡） */
+const HOUSE_LABEL_PER_PX2 = 2600;
+const HOUSE_LABEL_MIN = 60;
 /**
  * 一個畫面最多幾個（只有全螢幕鋪滿時寫，v1.692）：照看得到的面積，每 12000 平方像素一個，手機約 18 個（跟以前一樣）、電腦最多 30 個。
  * v1.713 像 Google 地圖：主要靠名稱之間留空（PLACE_LABEL_GAP）、已經寫出來的多算重要程度（PLACE_LABEL_KEEP），
@@ -3089,6 +3098,8 @@ export class Radar {
   private labelShown = new Map<string, [number, number]>();
   private labelHidden = new Map<string, [number, number]>();
   private labelEls = new Map<string, SVGTextElement>();
+  /** 門牌上次排的時候的位置、比例、方向（拖曳中門牌整層平移，不一個一個重排；2026-12-02 門牌 150 個，一格一格排拖起來會卡） */
+  private houseAt: { sx: number; sy: number; k: number; heading: number; unit: number } | null = null;
   /** 淡出中的（什麼時候開始淡出），淡完才拿掉 */
   private labelOff = new Map<string, number>();
   /** 上一格的比例、指北針角度和最後一次變的時間：變了 LABEL_SETTLE_MS 內算還在縮放、轉動 */
@@ -3105,6 +3116,7 @@ export class Radar {
       this.labelOff.clear();
       this.labelShown.clear();
       this.labelHidden.clear();
+      this.houseAt = null;
       return;
     }
     const k = (R - 8) / this.scaleKm;
@@ -3162,9 +3174,25 @@ export class Radar {
       this.placeLabelLayer.appendChild(g);
     }
     g.setAttribute('stroke-width', (2.5 * unit).toFixed(2));
+    // 門牌一層（畫在其他名稱下面）：拖曳中（比例、方向沒變）整層平移，停了再一個一個排
+    let hg = g.querySelector<SVGGElement>(':scope > g.house-labels');
+    if (!hg) {
+      hg = el('g', { class: 'house-labels' }) as SVGGElement;
+      g.prepend(hg);
+    }
+    const ha = this.houseAt;
+    const houseSlide = moving && !!ha && ha.k === k && ha.heading === this.heading && ha.unit === unit;
+    if (houseSlide) {
+      const [dx, dy] = [sx - ha.sx, sy - ha.sy];
+      hg.setAttribute('transform', `translate(${(-k * (dx * cos - dy * sin)).toFixed(1)} ${(k * (dy * cos + dx * sin)).toFixed(1)})`);
+    } else {
+      hg.removeAttribute('transform');
+      this.houseAt = { sx, sy, k, heading: this.heading, unit };
+    }
     const keyOf = (lb: RadarLabel): string => lb.key ?? `${lb.kind}|${lb.text}`;
     const byKey = new Map<string, RadarLabel>();
-    for (const lb of labels) if (!byKey.has(keyOf(lb))) byKey.set(keyOf(lb), lb);
+    // 門牌整層平移中：門牌不排（連排序都不用，幾百個每一格排會卡）
+    for (const lb of labels) if (!(houseSlide && lb.kind === 'house') && !byKey.has(keyOf(lb))) byKey.set(keyOf(lb), lb);
     // 照重要的順序排（明顯比較重要的可以擠掉已經寫出來的，像 Google 地圖；v1.713：以前已經寫出來的一律先排，
     // 先載入的地標把後來才到的路名、車站擋在外面）；已經寫出來的多算 PLACE_LABEL_KEEP，一樣重要的已經寫出來的先、移動中被擋住記著的再來，最後才是新的
     const rank = (key: string): number => (this.labelShown.has(key) ? 0 : this.labelHidden.has(key) ? 1 : 2);
@@ -3260,14 +3288,20 @@ export class Radar {
     const hidden = new Map<string, [number, number]>();
     const areaPx = (4 * RADAR_VIEW.hx * RADAR_VIEW.hy) / (unit * unit);
     const max = Math.max(PLACE_LABEL_MAX[0], Math.min(PLACE_LABEL_MAX[1], Math.round(areaPx / PLACE_LABEL_PER_PX2)));
+    const houseMax = Math.max(HOUSE_LABEL_MIN, Math.min(HOUSE_LABEL_MAX, Math.round(areaPx / HOUSE_LABEL_PER_PX2)));
     let n = 0;
+    let nh = 0;
+    // 整層平移中的門牌：寫出來的照舊留著（位置不動，整層跟著移）
+    if (houseSlide) for (const [key, pos] of this.labelShown) if (key.startsWith('house|') && this.labelEls.has(key)) shown.set(key, pos);
     for (const [key, lb, prev] of queue) {
-      if (n >= max) {
+      const house = lb.kind === 'house';
+      if (house ? nh >= houseMax : n >= max) {
         if (prev && moving) hidden.set(key, prev);
         continue;
       }
       const fs = PLACE_LABEL_PX[lb.kind] * unit;
-      const w = [...lb.text].length * fs + 4;
+      // 門牌的數字比中文字窄（其他名稱照舊一個字一個字寬）
+      const w = (house ? [...lb.text].reduce((a, ch) => a + (/[0-9]/.test(ch) ? DIGIT_EM : 1), 0) : [...lb.text].length) * fs + 4;
       const h = fs + 4;
       // 縣市、鄉鎮市區、地標的點被蓋住（常常就是你所在的那一區、你旁邊的大巨蛋）：往上、往下挪一行，再往左右挪試試；路名、車站要寫在原地
       const area = lb.kind === 'county' || lb.kind === 'town' || lb.kind === 'poi';
@@ -3291,8 +3325,8 @@ export class Radar {
       for (const [ox, oy] of tries) {
         const bx = { l: x + ox - w / 2, r: x + ox + w / 2, t: y + oy - h / 2, b: y + oy + h / 2 };
         if (inView(bx.l, bx.t) && inView(bx.r, bx.t) && inView(bx.l, bx.b) && inView(bx.r, bx.b) && !taken.some((q) => !(prev && q.you) && q.l < bx.r && bx.l < q.r && q.t < bx.b && bx.t < q.b)) {
-          // 別的名稱要離這個遠一點（光點、你的位置那些不用）
-          const [gx, gy] = [PLACE_LABEL_GAP[0] * fs, PLACE_LABEL_GAP[1] * fs];
+          // 別的名稱要離這個遠一點（光點、你的位置那些不用）；門牌之間只留一點
+          const [gx, gy] = house ? [HOUSE_LABEL_GAP * fs, HOUSE_LABEL_GAP * fs] : [PLACE_LABEL_GAP[0] * fs, PLACE_LABEL_GAP[1] * fs];
           taken.push({ l: bx.l - gx, r: bx.r + gx, t: bx.t - gy, b: bx.b + gy });
           got = [ox, oy];
           break;
@@ -3303,12 +3337,13 @@ export class Radar {
         continue;
       }
       shown.set(key, got);
-      n++;
+      if (house) nh++;
+      else n++;
       let t = this.labelEls.get(key);
       if (!t) {
         t = el('text', { class: `place-label pl-${lb.kind}` }) as SVGTextElement;
         t.textContent = lb.text;
-        g.appendChild(t);
+        (house ? hg : g).appendChild(t);
         this.labelEls.set(key, t);
       }
       t.setAttribute('font-size', fs.toFixed(2));
@@ -3330,7 +3365,8 @@ export class Radar {
       }
       const lb = byKey.get(key);
       const off = this.labelShown.get(key) ?? this.labelHidden.get(key);
-      if (lb && off) place(t, lb, off, PLACE_LABEL_PX[lb.kind] * unit);
+      // 門牌整層平移中：淡出的也跟著那一層走，不用一個一個移
+      if (lb && off && !(houseSlide && lb.kind === 'house')) place(t, lb, off, PLACE_LABEL_PX[lb.kind] * unit);
     }
     this.labelShown = shown;
     this.labelHidden = moving ? hidden : new Map();

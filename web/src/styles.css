@@ -1396,6 +1396,8 @@ path.map-seam-walkers { --p: 15px; }
 .radar .pl-town { font-weight: 600; opacity: 0.5; }
 .radar .pl-road { opacity: 0.55; }
 .radar .pl-lane { opacity: 0.5; }
+/* 門牌（2026-12-02）：最淡、最小，不搶路名 */
+.radar .pl-house { opacity: 0.42; stroke: none; }
 .radar .pl-station { font-weight: 600; opacity: 0.6; }
 /* 地標（大巨蛋、公園…，v1.698）：跟車站一樣粗、淡一點 */
 .radar .pl-poi { font-weight: 600; opacity: 0.55; }
