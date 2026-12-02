@@ -4030,6 +4030,15 @@ const typePicks = new Set<string>();
 /** 只看沒寫營業時間的店家（類型按鈕後面的「沒寫營業時間」，2026-12-01 使用者說要過濾沒有營業時間的；跟類型一起用是兩個都要符合） */
 let noHoursPick = false;
 const noHours = (it: Item): boolean => it.ev.kind === 'store' && !storeSlots(it.ev);
+/**
+ * 只看營業中（「只看」那排的「營業中（N）」，景點寫「開放中」；2026-12-02 使用者說台派雷達加營業中的過濾，選了有營業時間的雷達都加、不記住）：
+ * 換雷達、重新整理就回到全部；跟「沒寫營業時間」一次只能選一個
+ */
+let onlyOpen = false;
+/** 有營業時間的雷達：台派、書店、景點，美食雷達（店家和出攤） */
+const hasOpenFilter = (): boolean => !!(mod.storeTypes || mod.shopTypes);
+/** 現在營業中：有寫營業時間、現在開著的店家（沒寫的景點不算，跟清單上面的「N 個開放中」一樣）；美食雷達的出攤正在擺的也算 */
+const openNow = (it: Item): boolean => it.phase === 'active' && (it.ev.kind === 'store' ? !!storeSlots(it.ev) : mod.id === 'food' && postingRole(it.ev) === null);
 /** 選了的類型寫成「市集、講座」 */
 const typePickText = (): string => [...typePicks].map(typeLabel).join('、');
 /** 最近一次畫面上抓到的全部（日期選單的月曆標哪幾天有東西） */
@@ -4138,7 +4147,7 @@ function render(): void {
   dayFetched = fetched;
   // 發放、活動、據點的開關是洋流的，其他模組不篩
   const byCategory = mod.current ? all.filter((it) => shown[categoryOf(it)]) : all;
-  const items = onlyActive && mod.current ? byCategory.filter((it) => activeNow(it, now)) : byCategory;
+  const items = onlyActive && mod.current ? byCategory.filter((it) => activeNow(it, now)) : onlyOpen && hasOpenFilter() ? byCategory.filter(openNow) : byCategory;
   // 雷達、地圖只畫時間範圍內的；清單照樣全部列，範圍外的放最下面
   const timed = items.filter((it) => inTime(it, now));
   // 雷達、地圖上畫的：車掃還沒出發的只畫起點（點開的那條整條畫）
@@ -4371,6 +4380,17 @@ function activeNow(it: Item, now: number): boolean {
 
 /** 「只看進行中」：括號寫現在有幾個（車掃一條算一個）；沒有進行中、也沒打開時不顯示 */
 function updateActiveToggle(items: Item[], now: number): void {
+  // 店家的雷達：「營業中（N）」，沒有營業中、也沒打開時不顯示
+  if (!mod.current) {
+    const open = items.filter(openNow).length;
+    const w = storeWords();
+    onlyGroup.hidden = !hasOpenFilter() || (open === 0 && !onlyOpen);
+    activeToggle.textContent = `${w.open}（${open}）`;
+    activeToggle.title = `只看現在${w.open}的${mod.sights ? '景點' : '店家'}（雷達、清單都是）`;
+    activeToggle.classList.toggle('on', onlyOpen);
+    activeToggle.setAttribute('aria-pressed', String(onlyOpen));
+    return;
+  }
   const seen = new Set<string>();
   let n = 0;
   for (const it of items) {
@@ -4382,6 +4402,7 @@ function updateActiveToggle(items: Item[], now: number): void {
   }
   onlyGroup.hidden = !mod.current || (n === 0 && !onlyActive);
   activeToggle.textContent = `進行中（${n}）`;
+  activeToggle.title = '只看現在進行中、開放中的（雷達、清單都是）';
   activeToggle.classList.toggle('on', onlyActive);
   activeToggle.setAttribute('aria-pressed', String(onlyActive));
 }
@@ -4507,6 +4528,8 @@ function renderList(items: Item[], now: number): void {
         ? `目前沒有「${typePickText()}」的發放、活動。再按一次選了的類型清除。`
       : noHoursPick
         ? `目前沒有${storeWords().noHours}的${mod.sights ? '景點' : '店家'}。再按一次「${storeWords().noHours}」清除。`
+      : onlyOpen
+        ? `現在沒有${storeWords().open}的${mod.sights ? '景點' : '店家'}。再按一次「${storeWords().open}」清除。`
       : dayPick
         ? `${dayPickLabel()}沒有發放、活動。可以換一天，或按「日期」清除。`
       : none
@@ -8335,6 +8358,8 @@ async function reveal(id: number, center = false): Promise<boolean> {
       onlyActive = false;
       lsSet(LS_ONLY_ACTIVE, '0');
     }
+    // 只看營業中、但這家現在沒開：關掉只看營業中
+    if (onlyOpen && !openNow(it)) onlyOpen = false;
     // 時間範圍外（還要很久才開始）的雷達不畫：改成「全部」
     if (!inTime(it, now)) setTime('all');
   }
@@ -9069,6 +9094,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   searchTerms = [];
   typePicks.clear();
   noHoursPick = false;
+  onlyOpen = false;
   applyModule();
   render();
   if (fetch) void refresh();
@@ -11564,6 +11590,7 @@ function wireControls(): void {
     if (ty) return pickType(ty.dataset.type ?? '');
     if ((e.target as Element).closest('[data-nohours]')) {
       noHoursPick = !noHoursPick;
+      if (noHoursPick) onlyOpen = false;
       return render();
     }
     const b = (e.target as Element).closest<HTMLButtonElement>('[data-tag]');
@@ -11678,6 +11705,12 @@ function wireControls(): void {
   reportBtn.addEventListener('click', () => openReportSheet(reportSheet.hidden));
   // 只看進行中跟發放、活動、據點開關各自獨立，一起用
   activeToggle.addEventListener('click', () => {
+    // 店家的雷達是「營業中」（不記住）
+    if (!mod.current) {
+      onlyOpen = !onlyOpen;
+      if (onlyOpen) noHoursPick = false;
+      return render();
+    }
     onlyActive = !onlyActive;
     lsSet(LS_ONLY_ACTIVE, onlyActive ? '1' : '0');
     render();
