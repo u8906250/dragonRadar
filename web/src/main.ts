@@ -9599,6 +9599,16 @@ function sourceLinkHref(ev: EventOut): string {
  * 店家在 Google 地圖：用店名＋地址搜尋（雷達不抓 Google 的資料）。2026-12-01 使用者說台派雷達有些店沒有 Google 地圖的按鈕、建議都放上：
  * 店家（台派、書店、美食品味）的卡片都有，原文按鈕已經是 Google 地圖的（市民之夜、沒填連結的手動新增）不重複
  */
+/**
+ * 回報的店家沒寫營業時間（或看不懂）：建議到 Google 地圖複製貼上（2026-12-02 使用者說的）。
+ * 連結用店名＋地址在 Google 地圖搜尋；補充資料的營業時間欄看得懂 Google 地圖複製的格式（hours.ts）
+ */
+function noHoursTipHtml(p: PreviewItem): string {
+  const w = storeWords();
+  const href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.title} ${p.placeText.replace(/\s+/g, ' ')}`)}`;
+  return `<small class="preview-warn">${storeOf(p).hours ? `看不懂這個${w.hours}` : `貼文沒寫${w.hours}`}：可以到 <a href="${esc(href)}" target="_blank" rel="noopener">Google 地圖</a> 找這${mod.sights ? '個景點' : '家店'}，把${w.hours}整段複製，按「補充資料」貼到「${w.hours}」欄</small>`;
+}
+
 function storeMapsHref(ev: EventOut): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleOf(ev)} ${ev.placeText}`)}`;
 }
@@ -10430,7 +10440,7 @@ function editCardHtml(it: EditItem | null): string {
   const storeTypes = editTypes();
   const when = storeTypes
     ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
-      <label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
+      <label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放；可以直接貼 Google 地圖的開放時間' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
       <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
     : editDays()
     ? `<div class="edit-row">
@@ -10927,6 +10937,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
           ${sessionPreviewHtml(p)}
           ${tagsOf(p).length > 0 ? `<small>關鍵字：${tagsHtml(tagsOf(p))}</small>` : ''}
           <small>${p.kind === 'store' ? storeWords().hours : '時間'}：${esc(previewWhen(p))}</small>
+          ${p.kind === 'store' && !storeSlots(p) ? noHoursTipHtml(p) : ''}
           <small>地點：${esc(shortAddress(p.placeText.replace(/\s*\n\s*/g, ' ')))}</small>
           <small>${previewWhere(p)}</small>
           ${p.profileHint ? (p.kind === 'store' ? `<small class="preview-warn">貼文沒寫的${esc(profileWords(storeOf(p)) || '資料')}，是從 ${esc(p.profileHint)} 的帳號簡介讀的，請確認是不是這家店的帳號、寫得對不對。</small>` : `<small class="preview-warn">📍 貼文沒寫地點，這是從 ${esc(p.profileHint)} 的帳號名稱、簡介推的，請確認是不是這裡。</small>`) : ''}
