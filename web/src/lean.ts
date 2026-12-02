@@ -4,9 +4,11 @@
  * 都只看綠、藍兩黨的票（綠占兩黨票的比例）：2024 柯文哲、2022 黃珊珊這種第三人分走的票不算，
  * 不然有第三人的那一次每一里看起來都比較不藍不綠。
  * 兩種看法（v1.912 使用者說三種不容易懂，選了減成兩種、說明改白話）：藍綠地圖（四次總統平均）、2026 轉向（2026 市長比 2022 市長）；
- * 每次都綠贏、都藍贏還是有時綠有時藍，點一里寫一句
+ * 每次都綠贏、都藍贏還是有時綠有時藍，點一里寫一句。
+ * 投票率（2026-12-02 使用者說加年齡＋投票率的分析，選了投票率地圖、點一里寫投票率和年齡、2026 市長跟 2022 比）：
+ * 中選會選舉概況表的選舉人數、投票數（LEAN_TURNOUT），年齡是 LEAN_WHY 的 2025 年底戶籍；只看各里的平均（相關，不說原因）
  */
-import { LEAN_CITIES, LEAN_ELECTIONS, LEAN_TOWNS, LEAN_VOTES, LEAN_WHY } from './election-lean';
+import { LEAN_CITIES, LEAN_CITY_TURNOUT, LEAN_ELECTIONS, LEAN_TOWNS, LEAN_TURNOUT, LEAN_VOTES, LEAN_WHY } from './election-lean';
 import type { LeanMode } from './election-years';
 
 export { LEAN_CITIES, LEAN_ELECTIONS, LEAN_TOWNS };
@@ -47,6 +49,8 @@ export interface LeanVillage {
   shift: number | null;
   /** 有效票太少，不列排行 */
   small: boolean;
+  /** 市長選舉的投票率 [2022, 2026]（投票數 ÷ 選舉人數；對不上是 null） */
+  turnout: [number | null, number | null];
 }
 
 export function leanVillage(code: string, row: number[]): LeanVillage {
@@ -58,11 +62,14 @@ export function leanVillage(code: string, row: number[]): LeanVillage {
   const core = coreIdx(city).map((i) => votes[i]);
   const steady = core.some((v) => !v) ? null : core.every((v) => v![0] > v![1]) ? 'green' : core.every((v) => v![1] > v![0]) ? 'blue' : 'swing';
   const shift = share[I2026] !== null && share[I2022] !== null ? share[I2026]! - share[I2022]! : null;
-  return { code, city, votes, share, deep, steady, shift, small: (votes[I2024]?.[2] ?? 0) < LEAN_MIN_VOTES };
+  const t = LEAN_TURNOUT[code];
+  const rate = (k: number): number | null => (t && t[k * 2] > 0 && t[k * 2 + 1] >= 0 ? t[k * 2 + 1] / t[k * 2] : null);
+  return { code, city, votes, share, deep, steady, shift, small: (votes[I2024]?.[2] ?? 0) < LEAN_MIN_VOTES, turnout: [rate(0), rate(1)] };
 }
 
 export interface LeanPaint {
-  side: 'green' | 'blue';
+  /** 綠、藍；投票率是比全市高（high）、低（low） */
+  side: 'green' | 'blue' | 'high' | 'low';
   /** 0～1：越大越深 */
   strength: number;
 }
@@ -70,9 +77,16 @@ export interface LeanPaint {
 export const DEEP_FULL = 0.25;
 /** 2026 轉向：變 15 個百分點以上最深 */
 export const SHIFT_FULL = 0.15;
+/** 投票率：比全市高或低 6 個百分點以上最深（九成的里在 ±6 個百分點內） */
+export const TURNOUT_FULL = 0.06;
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 /** 這一里在這一種看法塗什麼（沒有資料不塗） */
 export function leanPaint(v: LeanVillage, mode: LeanMode): LeanPaint | null {
+  if (mode === 'turnout') {
+    const c = cityTurnout(v.city)[1];
+    const t = v.turnout[1];
+    return t === null || c === null ? null : { side: t >= c ? 'high' : 'low', strength: clamp01(Math.abs(t - c) / TURNOUT_FULL) };
+  }
   if (mode === 'shift') return v.shift === null ? null : { side: v.shift >= 0 ? 'green' : 'blue', strength: clamp01(Math.abs(v.shift) / SHIFT_FULL) };
   return v.deep === null ? null : { side: v.deep >= 0.5 ? 'green' : 'blue', strength: clamp01(Math.abs(v.deep - 0.5) / DEEP_FULL) };
 }
@@ -280,4 +294,100 @@ export function shiftStory(city: string): ShiftStory | null {
       .sort((a, b) => b.after - b.before - (a.after - a.before)),
     incumbent: [incumbent(city, I22), incumbent(city, I2026)],
   };
+}
+
+// ---- 投票率跟年齡（2026-12-02 使用者說政黨雷達加年齡＋投票率的分析）----
+/** 全市市長選舉的投票率 [2022, 2026] */
+export function cityTurnout(city: string): [number | null, number | null] {
+  const t = LEAN_CITY_TURNOUT[city];
+  return t ? [t[0] > 0 ? t[1] / t[0] : null, t[2] > 0 ? t[3] / t[2] : null] : [null, null];
+}
+/** 「72.1%」 */
+export const rateText = (x: number): string => `${(x * 100).toFixed(1)}%`;
+/** 「多 4.4 個百分點」「少 1.2 個百分點」 */
+export const pointsText = (d: number): string => `${d >= 0 ? '多' : '少'} ${Math.abs(d * 100).toFixed(1)} 個百分點`;
+
+export interface AgeGroup {
+  /** 這一組里 65 歲以上（或 20～39 歲）占人口的平均 */
+  share: number;
+  /** 這一組里加起來的 2026 投票率 */
+  t26: number;
+  /** 比 2022 多了多少（只算兩次都對得上的里；0.05 是多 5 個百分點） */
+  change: number | null;
+}
+export interface AgeTurnout {
+  key: 'old' | 'young';
+  /** 照這個年齡層比例從少到多分五組 */
+  groups: AgeGroup[];
+  /** 比例跟 2026 投票率的相關係數（決定怎麼說：R_CLEAR 以上「比較」、R_WEAK 以上「稍微」，以下「差不多」） */
+  r: number;
+  /** 比例跟投票率增加（2026 減 2022）的相關係數 */
+  rChange: number;
+}
+export interface TurnoutStory {
+  city: [number | null, number | null];
+  /** 算進來的里（票數不太少、有投票率和年齡） */
+  n: number;
+  ages: AgeTurnout[];
+  /** 2026 投票率跟綠占兩黨票、投票率增加跟轉綠（2026 比 2022）的相關係數 */
+  rGreen: number;
+  rShift: number | null;
+}
+/** 一市各里的年齡跟投票率（只看各里的平均，看不出哪個年齡層自己去投了多少） */
+export function turnoutStory(city: string): TurnoutStory | null {
+  const vs = leanVillages().filter((v) => v.city === city && !v.small && v.turnout[1] !== null && whyOf(v.code));
+  if (vs.length < 25) return null;
+  const pooled = (list: LeanVillage[], k: 0 | 1): number | null => {
+    let e = 0;
+    let n = 0;
+    for (const v of list) {
+      const t = LEAN_TURNOUT[v.code];
+      if (!t || t[k * 2] <= 0 || (k === 0 && v.turnout[0] === null)) continue;
+      e += t[k * 2];
+      n += t[k * 2 + 1];
+    }
+    return e > 0 ? n / e : null;
+  };
+  const ages = (['old', 'young'] as const).map((key): AgeTurnout => {
+    const rows = vs.map((v) => ({ v, x: whyOf(v.code)![key] })).filter((p): p is { v: LeanVillage; x: number } => p.x !== null).sort((a, b) => a.x - b.x);
+    const groups: AgeGroup[] = [];
+    for (let g = 0; g < 5; g++) {
+      const part = rows.slice(Math.round((g * rows.length) / 5), Math.round(((g + 1) * rows.length) / 5));
+      const both = part.filter((p) => p.v.turnout[0] !== null).map((p) => p.v);
+      const a = pooled(both, 0);
+      const b = pooled(both, 1);
+      groups.push({ share: part.reduce((x, p) => x + p.x, 0) / part.length, t26: pooled(part.map((p) => p.v), 1)!, change: a === null || b === null ? null : b - a });
+    }
+    const ch = rows.filter((p) => p.v.turnout[0] !== null);
+    return {
+      key,
+      groups,
+      r: pearson(rows.map((p) => p.x), rows.map((p) => p.v.turnout[1]!)),
+      rChange: pearson(ch.map((p) => p.x), ch.map((p) => p.v.turnout[1]! - p.v.turnout[0]!)),
+    };
+  });
+  const g = vs.filter((v) => v.share[I2026] !== null);
+  const s = vs.filter((v) => v.shift !== null && v.turnout[0] !== null);
+  return {
+    city: cityTurnout(city),
+    n: vs.length,
+    ages,
+    rGreen: pearson(g.map((v) => v.turnout[1]!), g.map((v) => v.share[I2026]!)),
+    rShift: s.length >= 25 ? pearson(s.map((v) => v.turnout[1]! - v.turnout[0]!), s.map((v) => v.shift!)) : null,
+  };
+}
+/** 相關係數說成白話：「比較高」「稍微高一點」「差不多」（r 是正的時候 more，負的 less） */
+export function trendWord(r: number, more: string, less: string): string {
+  if (Math.abs(r) < R_WEAK) return '差不多';
+  const w = r > 0 ? more : less;
+  return Math.abs(r) >= R_CLEAR ? `比較${w}` : `稍微${w}一點`;
+}
+/**
+ * 年齡分組兩頭（最多、最少的五分之一）的差說成白話，跟寫出來的數字對得上：差 3 個百分點以上「比較」、1 個以上「稍微…一點」，
+ * 不到 1 個、或整體看不出同一個方向（相關係數不到 0.1、方向相反）是「差不多」
+ */
+export function gapWord(diff: number, r: number, more: string, less: string): string {
+  if (Math.abs(diff) < 0.01 || Math.abs(r) < 0.1 || Math.sign(diff) !== Math.sign(r)) return '差不多';
+  const w = diff > 0 ? more : less;
+  return Math.abs(diff) >= 0.03 ? `比較${w}` : `稍微${w}一點`;
 }

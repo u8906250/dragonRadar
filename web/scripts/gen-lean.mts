@@ -117,6 +117,54 @@ for (const file of ['income_112_taipei.csv', 'income_112_newtaipei.csv']) {
 }
 const permille = (x: number | null): number => (x === null ? -1 : Math.round(x * 1000));
 
+/**
+ * 各里的投票率（2026-12-02 使用者說加年齡＋投票率的分析，選了 2026 市長跟 2022 比）：中選會「選舉概況表」的選舉人數、投票數，
+ * 先用 scripts/fetch-turnout.py 下載到 .election/年/json/。中選會的里 → 內政部代碼照 gen-election.py：區代碼加里代碼後 3 碼，
+ * 有效票要跟那一次的得票加起來一樣；對不上的在同一區找有效票一樣的里
+ */
+const TURNOUT: Array<{ year: number; theme: string }> = [
+  { year: 2022, theme: '05cc7b904c7a30cc7c88d5b10898c98e' },
+  { year: 2026, theme: '30c6d409ffd4adbb8c006ce93b1527a1' },
+];
+const turnout: Record<string, number[]> = {};
+/** 全市 [2022 選舉人數, 2022 投票數, 2026 選舉人數, 2026 投票數]（全部的里，包括對不上現在里代碼的） */
+const cityTurnout: Record<string, number[]> = {};
+const missed: string[] = [];
+for (const [k, t] of TURNOUT.entries()) {
+  const i = ELECTIONS.findIndex((e) => e.year === t.year);
+  for (const city of Object.keys(CITIES)) {
+    const file = fileURLToPath(new URL(`./.election/${t.year}/json/${t.theme}-profiles-L-${city}.json`, import.meta.url));
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Array<{ dept_code: string; li_code: string; tbox_no: string; area_name: string; valid_ticket: number; vote_ticket: number; votable_population: number }>>;
+    const taken = new Set<string>();
+    const rows = Object.values(data)
+      .flat()
+      .filter((r) => r.li_code !== '0000' && r.tbox_no === '0000');
+    const total = (cityTurnout[city] ??= [0, 0, 0, 0]);
+    for (const r of rows) {
+      total[k * 2] += r.votable_population;
+      total[k * 2 + 1] += r.vote_ticket;
+    }
+    const valid = (code: string): number => villages[code]?.[i * 3 + 2] ?? -1;
+    const put = (code: string, r: (typeof rows)[number]): void => {
+      taken.add(code);
+      const row = (turnout[code] ??= TURNOUT.flatMap(() => [-1, -1]));
+      row.splice(k * 2, 2, r.votable_population, r.vote_ticket);
+    };
+    const later: typeof rows = [];
+    for (const r of rows) {
+      const code = `${city}${r.dept_code}${r.li_code.slice(-3)}`;
+      if (valid(code) === r.valid_ticket && !taken.has(code)) put(code, r);
+      else later.push(r);
+    }
+    for (const r of later) {
+      const town = `${city}${r.dept_code}`;
+      const hit = Object.keys(villages).filter((c) => c.startsWith(town) && !taken.has(c) && valid(c) === r.valid_ticket);
+      if (hit.length === 1) put(hit[0], r);
+      else missed.push(`${t.year} ${town} ${r.area_name}`);
+    }
+  }
+}
+
 const codes = Object.keys(villages).sort();
 writeFileSync(
   `${SRC}election-lean.ts`,
@@ -137,6 +185,13 @@ export const LEAN_CITIES: Record<string, { name: string; elections: Array<{ gree
 export const LEAN_TOWNS: Record<string, string> = ${JSON.stringify(towns)};
 /** 各里（內政部村里代碼）每一次的 [綠, 藍, 有效票] 接成一列；那一次對不上這一里（改名、合併）是 -1 */
 export const LEAN_VOTES: Record<string, number[]> = {${codes.map((c) => `"${c}":[${villages[c].join(',')}]`).join(',\n')}};
+/** 全市市長選舉的 [2022 選舉人數, 2022 投票數, 2026 選舉人數, 2026 投票數]（中選會選舉概況表各里加起來） */
+export const LEAN_CITY_TURNOUT: Record<string, number[]> = ${JSON.stringify(cityTurnout)};
+/** 各里的 [2022 選舉人數, 2022 投票數, 2026 選舉人數, 2026 投票數]（市長選舉，中選會選舉概況表）；對不上是 -1 */
+export const LEAN_TURNOUT: Record<string, number[]> = {${codes
+    .filter((c) => turnout[c])
+    .map((c) => `"${c}":[${turnout[c].join(',')}]`)
+    .join(',\n')}};
 /**
  * 各里的背景：[戶籍人口, 65 歲以上‰, 20～39 歲‰, 大學以上‰（15 歲以上）, 綜合所得中位數（千元，每個納稅單位）, 原住民‰]，沒有是 -1。
  * 人口、年齡、原住民是 2025 年 12 月底，教育程度是 2025 年底，所得是 112 年度（2023 年）
@@ -151,4 +206,5 @@ export const LEAN_WHY: Record<string, number[]> = {${codes
 `,
 );
 console.log('背景對到', codes.filter((c) => why[c]).length, '所得', codes.filter((c) => why[c]?.income !== null && why[c]).length, '教育', codes.filter((c) => why[c]?.uni !== null && why[c]).length, '沒對到', codes.filter((c) => !why[c]).join(' '));
+console.log('投票率對到', codes.filter((c) => turnout[c]).length, '沒對到', missed.length, missed.slice(0, 20).join('、'));
 console.log('里', codes.length, Object.values(cities).map((c) => `${c.name} ${c.elections.map((e) => (e ? (e.top2 ? 'Y' : 'n') : '-')).join('')}`).join('; '));

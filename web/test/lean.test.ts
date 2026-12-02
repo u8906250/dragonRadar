@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cityShare, cityWhyMedian, coreIdx, idx, incumbent, shiftStory, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, ranked, sideText, whyMeans, whyOf, whyPlain, whyStats, whyText } from '../src/lean';
+import { cityShare, cityTurnout, cityWhyMedian, coreIdx, gapWord, idx, incumbent, pointsText, rateText, shiftStory, turnoutStory, LEAN_CITIES, LEAN_ELECTIONS, leanPaint, leanVillage, leanVillages, pearson, ranked, sideText, whyMeans, whyOf, whyPlain, whyStats, whyText } from '../src/lean';
 
 /** 一里每一次的 [綠, 藍, 有效票]（-1 是對不上） */
 const row = (...xs: Array<[number, number, number] | null>): number[] => xs.flatMap((x) => x ?? [-1, -1, -1]);
@@ -118,3 +118,47 @@ describe('藍綠（2026-12-01）', () => {
     expect(incumbent('63000', idx(2024))).toBeNull();
   });
 });
+
+describe('投票率跟年齡（2026-12-02）', () => {
+  it('has the official city turnout and every village with 2026 votes', () => {
+    // 中選會選舉概況表：2026 臺北市長選舉人 2,031,431、投票 1,465,498；2022 新北市長 3,316,517、1,877,186
+    expect(cityTurnout('63000')[1]).toBeCloseTo(1465498 / 2031431, 6);
+    expect(cityTurnout('65000')[0]).toBeCloseTo(1877186 / 3316517, 6);
+    const vs = leanVillages();
+    expect(vs.filter((v) => v.votes[idx(2026)] && v.turnout[1] === null)).toHaveLength(0);
+    expect(vs.filter((v) => v.votes[idx(2022)] && v.turnout[0] === null)).toHaveLength(0);
+    for (const v of vs) for (const t of v.turnout) if (t !== null) expect(t).toBeGreaterThan(0.15), expect(t).toBeLessThan(1);
+  });
+  it('paints above the city purple-side (high), below orange-side (low)', () => {
+    const c = cityTurnout('63000')[1]!;
+    const v = { ...leanVillages().find((x) => x.city === '63000')!, turnout: [null, c + 0.03] as [number | null, number | null] };
+    expect(leanPaint(v, 'turnout')).toEqual({ side: 'high', strength: expect.closeTo(0.5, 5) });
+    expect(leanPaint({ ...v, turnout: [null, c - 0.09] }, 'turnout')).toEqual({ side: 'low', strength: 1 });
+    expect(leanPaint({ ...v, turnout: [null, null] }, 'turnout')).toBeNull();
+  });
+  it('splits villages into five age groups and compares turnout', () => {
+    const st = turnoutStory('63000')!;
+    expect(st.n).toBeGreaterThan(400);
+    for (const a of st.ages) {
+      expect(a.groups).toHaveLength(5);
+      // 照比例從少到多
+      for (let i = 1; i < 5; i++) expect(a.groups[i].share).toBeGreaterThanOrEqual(a.groups[i - 1].share);
+      for (const g of a.groups) expect(g.t26).toBeGreaterThan(0.5);
+    }
+    // 2026 臺北：65 歲以上多的里投票率比較低、增加得比較少（各里的平均）
+    const old = st.ages.find((a) => a.key === 'old')!;
+    expect(old.groups[4].t26).toBeLessThan(old.groups[0].t26);
+    expect(old.groups[4].change!).toBeLessThan(old.groups[0].change!);
+  });
+  it('words the gap so it matches the numbers', () => {
+    expect(gapWord(-0.032, -0.33, '高', '低')).toBe('比較低');
+    expect(gapWord(0.019, 0.19, '高', '低')).toBe('稍微高一點');
+    expect(gapWord(-0.008, -0.13, '高', '低')).toBe('差不多');
+    expect(gapWord(0.02, -0.3, '高', '低')).toBe('差不多');
+    expect(gapWord(0.05, 0.05, '高', '低')).toBe('差不多');
+    expect(rateText(0.72143)).toBe('72.1%');
+    expect(pointsText(0.0441)).toBe('多 4.4 個百分點');
+    expect(pointsText(-0.012)).toBe('少 1.2 個百分點');
+  });
+});
+

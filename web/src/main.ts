@@ -3182,7 +3182,7 @@ function buildYearSlider(): void {
   const tab = (k: ElectionKind, text: string): string => btn('data-kind', k, !leanMode && (k === kind || (k === 'legis' && kind === 'party')), text);
   const ballot = !leanMode && (kind === 'legis' || kind === 'party') ? `<div class="ey-kind ey-ballot" role="group" aria-label="立委選票">${btn('data-ballot', 'legis', kind === 'legis', '區域')}${btn('data-ballot', 'party', kind === 'party', '政黨票')}</div>` : '';
   // 藍綠（2026-12-01）：選舉種類下面一顆「藍綠」，按了卷軸換成三種看法
-  const lean = `<div class="ey-kind ey-lean"><button type="button" data-lean-toggle aria-pressed="${!!leanMode}"${leanMode ? ' class="on"' : ''} title="臺北市、新北市各里的藍綠">藍綠</button></div>`;
+  const lean = `<div class="ey-kind ey-lean"><button type="button" data-lean-toggle aria-pressed="${!!leanMode}"${leanMode ? ' class="on"' : ''} title="臺北市、新北市各里的藍綠、投票率">雙北藍綠</button></div>`;
   const body = leanMode
     ? `<div class="ey-modes" role="group" aria-label="藍綠的看法">${LEAN_MODES.map((x) => `<button type="button" data-lean="${x.key}" aria-pressed="${x.key === leanMode}"${x.key === leanMode ? ' class="on"' : ''}>${x.label}</button>`).join('')}</div>`
     : `<div class="ey-body"><div class="ey-labels">${[...yearStops]
@@ -3549,11 +3549,16 @@ function renderElectionList(): void {
 }
 
 // ---- 藍綠（2026-12-01；v1.912 使用者說三種看法不容易懂，選了減成兩種、說明改白話）----
-function leanColor(m: typeof import('./election'), side: 'green' | 'blue'): string {
+/** 投票率：比全市高紫色、低橘色（不用政黨的顏色） */
+const TURNOUT_HIGH = '#7b3fb0';
+const TURNOUT_LOW = '#e07b00';
+function leanColor(m: typeof import('./election'), side: 'green' | 'blue' | 'high' | 'low'): string {
+  if (side === 'high') return TURNOUT_HIGH;
+  if (side === 'low') return TURNOUT_LOW;
   return m.partyColor(side === 'green' ? '民主進步黨' : '中國國民黨');
 }
 /** 資料來源（清單最下面寫完整的，卡片上寫短的） */
-const LEAN_SOURCE = '只算民進黨（綠）、國民黨（藍）兩位候選人的票。選舉：中選會選舉資料庫；人口、年齡、教育程度：內政部 2025 年底的戶籍資料（大學畢業包括碩士、博士，算 15 歲以上的人）；所得：財政部 112 年度綜合所得（每個納稅單位的中位數）';
+const LEAN_SOURCE = '只算民進黨（綠）、國民黨（藍）兩位候選人的票。選舉：中選會選舉資料庫；人口、年齡、教育程度：內政部 2025 年底的戶籍資料（大學畢業包括碩士、博士，算 15 歲以上的人）；所得：財政部 112 年度綜合所得（每個納稅單位的中位數）；投票率：中選會選舉資料庫的選舉概況表（投票數 ÷ 選舉人數）';
 const LEAN_WHY_NOTE = '這是整個里的平均，不代表每個人，也不一定是原因。';
 /** 每次都綠贏、都藍贏（點一里寫一句；清單寫短的） */
 const LEAN_STEADY: Record<'green' | 'blue' | 'swing', string> = { green: '2012 年後每次都是綠贏', blue: '2012 年後每次都是藍贏', swing: '有時綠贏、有時藍贏' };
@@ -3574,12 +3579,20 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
   const blue = leanColor(m, 'blue');
   if (!it) {
     if (!electionLegendOpen) {
-      electionPanel.innerHTML = `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${mode === 'deep' ? '藍綠地圖' : '2026 轉向'} 圖例</button></div>`;
+      electionPanel.innerHTML = `<div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="false" title="打開圖例和說明">${LEAN_MODES.find((x) => x.key === mode)?.label ?? '藍綠'} 圖例</button></div>`;
       return;
     }
     let body: string;
     if (mode === 'deep') {
       body = `<b>藍綠地圖</b><span>每一里偏綠還是偏藍，越深越偏一邊。看的是 2012～2024 四次總統選舉的平均。</span>${swatch(green, '偏綠')}${swatch(blue, '偏藍')}`;
+    } else if (mode === 'turnout') {
+      const lines = Object.keys(lean.LEAN_CITIES)
+        .map((c) => {
+          const [a, b] = lean.cityTurnout(c);
+          return b === null ? '' : `${lean.LEAN_CITIES[c].name}：${lean.rateText(b)}${a === null ? '' : `（2022 ${lean.rateText(a)}）`}`;
+        })
+        .join('<br>');
+      body = `<b>投票率</b><span>2026 市長選舉每一里的投票率，跟全市比：紫色比全市高、橘色比全市低，越深差越多。</span>${swatch(TURNOUT_HIGH, '比全市高')}${swatch(TURNOUT_LOW, '比全市低')}<span class="el-dist">${lines}</span>`;
     } else {
       const lines = Object.keys(lean.LEAN_CITIES)
         .map((c) => {
@@ -3590,12 +3603,18 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
         .join('<br>');
       body = `<b>2026 轉向</b><span>這次（2026）市長選舉比上一屆（2022），每一里變綠還是變藍，越深變越多。</span>${swatch(green, '變綠')}${swatch(blue, '變藍')}<span class="el-dist">${lines}</span>`;
     }
-    electionPanel.innerHTML = `<div class="election-info">${body}<small>點一里看詳細，下面的清單有排行・只算民進黨、國民黨的票</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`;
+    electionPanel.innerHTML = `<div class="election-info">${body}<small>${mode === 'turnout' ? '點一里看詳細，下面的清單有年齡跟投票率的分析' : '點一里看詳細，下面的清單有排行・只算民進黨、國民黨的票'}</small></div><div class="hq-ctl"><button type="button" class="chip el-legend-toggle" aria-expanded="true">收起</button></div>`;
     return;
   }
   const v = it.v;
   const city = lean.LEAN_CITIES[v.city];
   const lines: string[] = [];
+  const [c22, c26] = lean.cityTurnout(v.city);
+  // 投票率地圖：最上面先寫這一里的投票率
+  if (mode === 'turnout' && v.turnout[1] !== null && c26 !== null) {
+    const hi = v.turnout[1] >= c26;
+    lines.push(`投票率：<b style="color:${hi ? TURNOUT_HIGH : TURNOUT_LOW}">${lean.rateText(v.turnout[1])}</b><small>全市 ${lean.rateText(c26)}${v.turnout[0] !== null ? `・2022 ${lean.rateText(v.turnout[0])}` : ''}</small>`);
+  }
   if (v.deep !== null) {
     // 前 30 名寫「臺北市第 3 綠」（第 1 名寫最綠）
     const isGreen = v.deep >= 0.5;
@@ -3620,17 +3639,20 @@ function renderLeanPanel(m: typeof import('./election'), mode: LeanMode): void {
   const turn = a !== null && b !== null ? `<span class="el-winner">2026 市長比上一屆：${Math.abs(b - a) < 0.01 ? '差不多' : b > a ? '變綠' : '變藍'}<small>${lean.sideText(a)} → ${lean.sideText(b)}</small></span>` : '';
   // 這裡的人（為什麼這麼藍或綠，使用者選的）：跟全市各里的中間值比；原住民 2% 以上才列
   const w = lean.whyOf(v.code);
-  const whyRows = w
+  // 投票率（2026-12-02 使用者說點一里多寫投票率、年齡；年齡本來就在下面）：全市是全市加起來的
+  const rateRow = (label: string, x: number | null, c: number | null): string => (x === null ? '' : `<tr><th>${label}</th><td>${lean.rateText(x)}</td><td>${c === null ? '—' : lean.rateText(c)}</td></tr>`);
+  const turnoutRows = rateRow('2026 投票率', v.turnout[1], c26) + rateRow('2022 投票率', v.turnout[0], c22);
+  const whyRows = turnoutRows + (w
     ? lean.WHY_FACTORS.filter((f) => w[f.key] !== null && (f.key !== 'indig' || w.indig! >= 0.02))
         .map((f) => {
           const c = lean.cityWhyMedian(v.city, f.key);
           return `<tr><th>${f.label}</th><td>${lean.whyText(f.key, w[f.key]!)}</td><td>${c === null ? '—' : lean.whyText(f.key, c)}</td></tr>`;
         })
         .join('')
-    : '';
+    : '');
   const why = whyRows ? `<table class="lean-why"><thead><tr><th>這裡的人</th><th>這一里</th><th>全市</th></tr></thead><tbody>${whyRows}</tbody></table>` : '';
   // 資料來源寫短的（手機上卡片才不會太長），詳細的在清單最下面、說明頁
-  electionPanel.innerHTML = `<div class="election-info lean-info"><b>${esc(lean.townName(v.code))}${esc(it.shape.name)}</b>${lines.map((x) => `<span class="lean-line">${x}</span>`).join('')}<ol class="lean-hist">${hist}</ol>${turn}${why}${v.small ? '<small>票數太少，不列排行</small>' : ''}<small>只算民進黨、國民黨的票${why ? '・全市是各里的中間值' : ''}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
+  electionPanel.innerHTML = `<div class="election-info lean-info"><b>${esc(lean.townName(v.code))}${esc(it.shape.name)}</b>${lines.map((x) => `<span class="lean-line">${x}</span>`).join('')}<ol class="lean-hist">${hist}</ol>${turn}${why}${v.small ? '<small>票數太少，不列排行</small>' : ''}<small>只算民進黨、國民黨的票${why ? `・全市${turnoutRows ? '的投票率是全市加起來，其他' : ''}是各里的中間值` : ''}</small></div><div class="hq-ctl"><button type="button" class="chip hq-close">✕ 關閉</button></div>`;
 }
 /** 清單：那一市的排行，點了把雷達拉到那一里、選它；最下面比較兩頭的里差在哪 */
 function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
@@ -3693,7 +3715,18 @@ function renderLeanList(m: typeof import('./election'), mode: LeanMode): void {
   const i26 = lean.idx(2026);
   const at = (v: LV, i: number): string => (v.share[i] === null ? '—' : lean.sideText(v.share[i]!));
   const steadyOf = (v: LV): string => (v.steady ? LEAN_STEADY_SHORT[v.steady] : '');
-  if (mode === 'deep') {
+  if (mode === 'turnout') {
+    const [t22, t26] = lean.cityTurnout(leanCity);
+    if (t26 !== null) note(`${city.name}：2026 投票率 ${lean.rateText(t26)}${t22 !== null ? `（2022 ${lean.rateText(t22)}，${lean.pointsText(t26 - t22)}）` : ''}`, '市長選舉');
+    const story = lean.turnoutStory(leanCity);
+    if (story) turnoutStoryNote(lean, story);
+    const r = lean.ranked(leanCity, (v) => v.turnout[1]);
+    const before = (v: LV): string => (v.turnout[0] === null ? '' : `2022 ${lean.rateText(v.turnout[0])}`);
+    section('投票率最高的 10 里', '2026 市長', r.slice(0, 10), (v) => lean.rateText(v.turnout[1]!), before, () => TURNOUT_HIGH);
+    section('投票率最低的 10 里', '2026 市長', r.slice(-10).reverse(), (v) => lean.rateText(v.turnout[1]!), before, () => TURNOUT_LOW);
+    const st = lean.whyStats(leanCity, (v) => v.turnout[1]);
+    whyTable('投票率高、低的里差在哪', lean.whyPlain(st, '投票率最高的里', '投票率最低的里'), ['投票率最高的里', '投票率最低的里'], factorRows(st));
+  } else if (mode === 'deep') {
     const r = lean.ranked(leanCity, (v) => v.deep);
     section('最綠的 10 里', '2012～2024 四次總統的平均', r.slice(0, 10), (v) => lean.sideText(v.deep!), steadyOf, () => green);
     section('最藍的 10 里', '2012～2024 四次總統的平均', r.slice(-10).reverse(), (v) => lean.sideText(v.deep!), steadyOf, () => blue);
@@ -3780,6 +3813,46 @@ function shiftStoryNote(lean: typeof import('./lean'), st: import('./lean').Shif
   const row = (label: string, k: number): string => `<tr><th>${label}</th><td>${wan(st.before[k])}</td><td>${wan(st.after[k])}</td><td>${st.after[k] >= st.before[k] ? '+' : '−'}${wan(st.after[k] - st.before[k])}</td></tr>`;
   const third = st.before[2] + st.after[2] > 0.01 * st.before[3] ? row(st.names.third ? `其他（${st.names.third}等）` : '其他', 2) : '';
   li.innerHTML = `<span><b>轉向是怎麼來的</b></span><small>只看得出每個里票數的增減，看不出誰換邊、誰沒去投；候選人、議題這些資料裡沒有</small><table class="lean-why"><thead><tr><th></th><th>2022</th><th>2026</th><th>差</th></tr></thead><tbody>${row(`綠（${g22 === g26 ? g26 : `${g22}→${g26}`}）`, 0)}${row(`藍（${b22 === b26 ? b26 : `${b22}→${b26}`}）`, 1)}${third}${row('投票數', 3)}</tbody></table><ul class="lean-story">${lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  listEl.appendChild(li);
+}
+/**
+ * 「投票率」清單：年齡跟投票率（2026-12-02 使用者說政黨雷達加年齡＋投票率的分析）。照 65 歲以上、20～39 歲的比例把里分五組，
+ * 比投票率、比 2022 多了多少；只說各里的平均看得出的相關，不說原因（中選會沒有分年齡的投票數）
+ */
+function turnoutStoryNote(lean: typeof import('./lean'), st: import('./lean').TurnoutStory): void {
+  const AGE_NAME = { old: '65 歲以上', young: '20～39 歲' } as const;
+  const lines: string[] = [];
+  for (const a of st.ages) {
+    const who = AGE_NAME[a.key];
+    const [lo, hi] = [a.groups[0], a.groups[a.groups.length - 1]];
+    const word = lean.gapWord(hi.t26 - lo.t26, a.r, '高', '低');
+    lines.push(
+      word === '差不多'
+        ? `${who}多的里跟少的里，投票率差不多（最多的五分之一 ${lean.rateText(hi.t26)}，最少的五分之一 ${lean.rateText(lo.t26)}）。`
+        : `${who}多的里，投票率${word}：最多的五分之一 ${lean.rateText(hi.t26)}，最少的五分之一 ${lean.rateText(lo.t26)}。`,
+    );
+    const w2 = hi.change !== null && lo.change !== null ? lean.gapWord(hi.change - lo.change, a.rChange, '多', '少') : '';
+    if (hi.change !== null && lo.change !== null)
+      lines.push(
+        w2 === '差不多'
+          ? `跟 2022 比，${who}多的里跟少的里，投票率增加的差不多。`
+          : `跟 2022 比，${who}多的里投票率增加得${w2}：最多的五分之一${lean.pointsText(hi.change)}，最少的五分之一${lean.pointsText(lo.change)}。`,
+      );
+  }
+  const g = lean.trendWord(st.rGreen, '綠', '藍');
+  lines.push(g === '差不多' ? '投票率高的里跟低的里，2026 藍綠差不多。' : `投票率高的里，2026 ${g}。`);
+  if (st.rShift !== null) {
+    const sh = lean.trendWord(st.rShift, '綠', '藍');
+    lines.push(sh === '差不多' ? '投票率增加多的里跟少的里，2026 比 2022 轉向差不多。' : `投票率增加多的里，2026 比 2022 ${st.rShift > 0 ? '轉綠' : '轉藍'}${Math.abs(st.rShift) >= lean.R_CLEAR ? '比較多' : '稍微多一點'}。`);
+  }
+  const table = (key: 'old' | 'young'): string => {
+    const a = st.ages.find((x) => x.key === key)!;
+    const rows = a.groups.map((x, i) => `<tr><th>${i === 0 ? '最少' : i === a.groups.length - 1 ? '最多' : ''}</th><td>${Math.round(x.share * 100)}%</td><td>${lean.rateText(x.t26)}</td><td>${x.change === null ? '—' : `${x.change >= 0 ? '+' : '−'}${Math.abs(x.change * 100).toFixed(1)}`}</td></tr>`).join('');
+    return `<table class="lean-why"><thead><tr><th></th><th>${AGE_NAME[key]}</th><th>2026 投票率</th><th>比 2022</th></tr></thead><tbody>${rows}</tbody></table>`;
+  };
+  const li = document.createElement('li');
+  li.className = 'lean-note';
+  li.innerHTML = `<span><b>年齡跟投票率</b></span><small>照 65 歲以上、20～39 歲占人口的比例，把 ${st.n} 個里從少到多分成五組，比每組的投票率（比 2022 是多了幾個百分點）</small><ul class="lean-story">${lines.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${table('old')}${table('young')}<small>這是各里的平均，看不出哪個年齡層自己投了多少（中選會沒有分年齡的投票數），也不一定是原因。選舉人是戶籍在這一里的人，住外地沒回來投的也算進去；年齡是 2025 年底的戶籍。</small>`;
   listEl.appendChild(li);
 }
 /** 清單點一里：雷達拉到那一里、選它（手機上捲回雷達） */
