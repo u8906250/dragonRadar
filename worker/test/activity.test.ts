@@ -213,6 +213,12 @@ describe('editSummary', () => {
     expect(editSummary(before, [{ title: '發飄帶', startAt: T18, endAt: null, place: 'PEG coffee', lat: null, lng: null }])).toBeNull();
     expect(editSummary(before, [{ title: '發飄帶', startAt: T18, endAt: T20, place: 'PEG coffee', lat: 25.03, lng: 121.54 }])).toBe('改了時間 10/26 18:00–20:00、在地圖上標了位置');
   });
+  it('does not count an unmoved position sent back as a pin (2026-12-02)', () => {
+    // 網頁沒動的那幾場也帶現在的位置：跟判讀結果一樣不算標了位置
+    expect(editSummary(before, [{ title: '發飄帶', startAt: T18, endAt: null, place: 'PEG coffee', lat: 25.02, lng: 121.53 }])).toBeNull();
+    expect(editSummary(before, [{ title: '發飄帶', startAt: T18, endAt: null, place: 'PEG coffee', lat: 25.020001, lng: 121.530001 }])).toBeNull();
+    expect(editSummary(before, [{ title: '發飄帶', startAt: T18, endAt: null, place: 'PEG coffee', lat: 25.021, lng: 121.53 }])).toBe('改了在地圖上標了位置');
+  });
   it('mentions changed keywords', () => {
     const judged = [{ ...before[0], tags: ['洋流'] }];
     expect(editSummary(judged, [{ ...judged[0], lat: null, lng: null }])).toBeNull();

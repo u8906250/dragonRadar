@@ -4392,7 +4392,7 @@ function render(): void {
           [{ lat: feedbackPin.lat, lng: feedbackPin.lng, label: '你標的位置', glyph: null, drag: false }]
         : shownReportPins();
   radar.setPreviews(
-    pins.map((p) => ({ bearing: bearingDeg(origin, p), distanceKm: haversineKm(origin, p), label: p.label, glyph: p.glyph, drag: p.drag, bottle: p.bottle, hint: p.hint })),
+    pins.map((p) => ({ bearing: bearingDeg(origin, p), distanceKm: haversineKm(origin, p), label: p.label, glyph: p.glyph, drag: p.drag, bottle: p.bottle, hint: p.hint, fan: p.fan })),
     pick ? { bearing: bearingDeg(origin, pick.from), distanceKm: haversineKm(origin, pick.from), radiusKm: PICK_RANGE_KM } : null,
   );
   if (!dragging) {
@@ -9933,6 +9933,10 @@ interface ReportPin {
   glyph: string | null;
   /** 地圖上可以拖（補充資料表單有這個位置的那一場） */
   drag?: boolean;
+  /** 判讀結果的標題（拖的時候只動位置一樣、標題也一樣的那幾場，同一個地方的別的活動不跟著動） */
+  title?: string;
+  /** 跟別的標記同一點：畫的時候往旁邊錯開（第幾個、共幾個），才按得到每一個 */
+  fan?: [number, number];
 }
 let reportPins: ReportPin[] = [];
 /** 確認用的代碼（拖了位置重新預覽用） */
@@ -9999,17 +10003,27 @@ function stopMark(): void {
   render();
 }
 
-/** 判讀結果裡定位到的：每一場、車掃每一站（同一個位置只標一次，名稱寫第一場的） */
+/**
+ * 判讀結果裡定位到的：每一場、車掃每一站（同一個位置、同一個標題只標一次，例如好幾天的同一場）。
+ * 不同的活動在同一點（判讀定到同一個地方、或拖到一起）各畫一個、往旁邊錯開，才能一個一個拖開
+ *（2026-12-02 使用者說判讀出兩筆活動時第二筆移不動：以前同一點只畫一個，拖了兩筆一起動）
+ */
 function previewPins(items: PreviewItem[], routes: RoutePreview[]): ReportPin[] {
   const pins = new Map<string, ReportPin>();
   const add = (lat: number | null, lng: number | null, label: string, glyph: string | null): void => {
     if (lat === null || lng === null) return;
-    const k = `${lat.toFixed(5)},${lng.toFixed(5)}`;
-    if (!pins.has(k)) pins.set(k, { lat, lng, label: [...label].length > 16 ? `${[...label].slice(0, 15).join('')}…` : label, glyph });
+    const k = `${lat.toFixed(5)},${lng.toFixed(5)}|${label}`;
+    if (!pins.has(k)) pins.set(k, { lat, lng, title: label, label: [...label].length > 16 ? `${[...label].slice(0, 15).join('')}…` : label, glyph });
   };
   for (const p of items) add(p.lat, p.lng, p.title, topicGlyph(p.kind === 'activity' ? topicOf(p) : p.kind === 'giveaway' ? '發放' : null));
   for (const rt of routes) for (const st of rt.stops) if (st.status === 'listed') add(st.lat, st.lng, st.name, 'rally');
-  return [...pins.values()];
+  const list = [...pins.values()];
+  const at = (p: ReportPin): string => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
+  for (const p of list) {
+    const same = list.filter((q) => at(q) === at(p));
+    if (same.length > 1) p.fan = [same.indexOf(p), same.length];
+  }
+  return list;
 }
 
 /**
@@ -10046,27 +10060,38 @@ function lookAtPin(lat: number, lng: number): void {
   if (cx > sheet.left && cx < sheet.right && cy + 40 > sheet.top) setReportPeek(true);
 }
 
-/** 補充資料表單裡位置是這個點的那幾場（同一個地方好幾天的一起） */
-function editCardsAt(p: { lat: number; lng: number }): HTMLElement[] {
+/** 補充資料表單裡位置是這個點的那幾場（同一個地方好幾天的一起）；有標題的只算判讀標題一樣的（同一點的別的活動不算） */
+function editCardsAt(p: { lat: number; lng: number; title?: string }): HTMLElement[] {
   const form = reportResult.querySelector<HTMLFormElement>('.edit-form');
   if (!form) return [];
-  return [...form.querySelectorAll<HTMLElement>('.edit-item')].filter((card) => {
+  const cards = [...form.querySelectorAll<HTMLElement>('.edit-item')].filter((card) => {
     const pin = editPins.get(card);
     const at = pin?.pinned ?? pin?.found;
     return !!at && Math.abs(at.lat - p.lat) < 1e-5 && Math.abs(at.lng - p.lng) < 1e-5;
   });
+  const titled = p.title === undefined ? cards : cards.filter((card) => editPins.get(card)?.title === p.title);
+  return titled.length > 0 ? titled : cards;
 }
 
 /**
  * 在地圖上把判讀結果的位置拖到別的地方：補充資料表單那幾場改成標在這裡，直接重新預覽（跟按「用這些資料預覽」一樣，不問 AI）。
  * 失敗、判讀中就放回原本的位置
  */
+/** 上一個標記還在更新位置時又拖了別的：先停在拖到的地方，等上一個好了再送（以前直接彈回去，看起來像拖不動） */
+let pinMoving = false;
+let pendingPinMove: { title?: string; from: LatLng; to: LatLng } | null = null;
 async function movePin(i: number, to: LatLng): Promise<void> {
   const pin = reportPins[i];
   const c = pinConfirm;
   const form = reportResult.querySelector<HTMLFormElement>('.edit-form');
   const cards = pin ? editCardsAt(pin) : [];
   const putBack = (): void => render();
+  if (pin && pinMoving && cards.length > 0) {
+    pendingPinMove = { title: pin.title, from: { lat: pin.lat, lng: pin.lng }, to };
+    reportPins = reportPins.map((p, k) => (k === i ? { ...p, lat: to.lat, lng: to.lng } : p));
+    render();
+    return;
+  }
   if (!pin || !c || !form || cards.length === 0 || reportBusy) {
     putBack();
     return;
@@ -10093,15 +10118,29 @@ async function movePin(i: number, to: LatLng): Promise<void> {
   render();
   const looking = reportSheet.classList.contains('looking');
   setReportBusy(true, '更新位置中…');
-  const res = await editReport(c, read).finally(() => setReportBusy(false));
+  pinMoving = true;
+  const res = await editReport(c, read).finally(() => {
+    setReportBusy(false);
+    pinMoving = false;
+  });
   if (!res.ok) {
+    pendingPinMove = null;
     showBanner(bannerEl, res.message, 3500);
+    render();
     return;
   }
   // 自己拖好的：雷達不要再飛到標記那裡（v1.844 使用者說拖虛線圈很容易跳走）
   if (hasPreview(res.data.outcome)) renderPreview(res.data, false);
   else await showReportResult(res.data);
   if (looking) reportSheet.classList.add('looking');
+  // 更新中又拖了別的：照新的判讀結果找到那一個再送
+  const next = pendingPinMove;
+  pendingPinMove = null;
+  if (next) {
+    const j = reportPins.findIndex((p) => p.title === next.title && Math.abs(p.lat - next.from.lat) < 1e-5 && Math.abs(p.lng - next.from.lng) < 1e-5);
+    if (j >= 0) await movePin(j, next.to);
+    else render();
+  }
 }
 
 /** label：收起來時標題列上按鈕寫什麼（「回到判讀結果」「回到補充資料」） */
@@ -10275,8 +10314,17 @@ interface EditPin {
   missed: string | null;
   /** 回報的人在雷達上標的（主畫面的地圖，v1.697） */
   pinned: LatLng | null;
+  /** 判讀結果的標題（雷達上的虛線圈照位置＋這個標題對到這一場；新加的是 null） */
+  title: string | null;
 }
 const editPins = new Map<HTMLElement, EditPin>();
+/** 這一場現在的確切位置：標的，或依地點查到的（地點沒改、不是約略位置） */
+function exactAt(card: HTMLElement): LatLng | null {
+  const pin = editPins.get(card);
+  if (!pin) return null;
+  const place = card.querySelector<HTMLInputElement>('[name="place"]')?.value.trim() ?? '';
+  return pin.pinned ?? (pin.found && !pin.approxArea && place === pin.foundPlace ? pin.found : null);
+}
 
 /**
  * 補充資料用一筆一筆修改的表單：洋流一律用；其他雷達有判讀出來的資料才用（v1.715），
@@ -10473,7 +10521,7 @@ function updatePinState(card: HTMLElement): void {
 
 function wireEditCard(c: { postId: string; token: string }, card: HTMLElement, it: EditItem | null, form: HTMLFormElement): void {
   const found = it && it.lat !== null && it.lng !== null ? { lat: it.lat, lng: it.lng } : null;
-  const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null };
+  const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null, title: it?.title ?? null };
   editPins.set(card, pin);
   // 關鍵字：判讀出來的；再加一場的先帶上一場的
   const prev = card.previousElementSibling instanceof HTMLElement && card.previousElementSibling.matches('.edit-item') ? card.previousElementSibling : null;
@@ -10581,7 +10629,9 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
       if (endAt !== null && endAt <= startAt) return `${at}結束要在開始之後`;
       if (endAt !== null && endAt - startAt > MAX_EDIT_SPAN_SEC) return `${at}一場活動最長 3 天，再長的請分成幾場`;
     }
-    const pinned = editPins.get(card)?.pinned ?? null;
+    // 位置：標的，沒標的帶現在查到的（地點沒改、不是約略位置），伺服器就不會照地點文字重查、跑到別的地方
+    //（2026-12-02 使用者說判讀出兩筆活動時第二筆移不動：拖了一筆，其他筆照文字重查會跳走、甚至疊到同一點）
+    const pinned = exactAt(card);
     // 關鍵字欄打了還沒按 Enter 的也算
     const typed = val('tag').split(/[\s,，、]+|(?=#)/).filter((p) => p.replace(/#/g, '') !== '');
     const tags = [...(editTags.get(card) ?? [])];

@@ -458,7 +458,11 @@ export interface RadarPreview {
   bottle?: boolean;
   /** 可以拖的時候名稱下面那一行（沒寫是「拖到正確的位置」） */
   hint?: string;
+  /** 跟別的標記同一點：[第幾個, 共幾個]，畫的時候繞著那一點錯開（2026-12-02 同一點的兩筆活動才拖得開） */
+  fan?: [number, number];
 }
+/** 同一點的標記錯開多遠（螢幕上的像素，跟著光點大小縮放） */
+const PREVIEW_FAN_PX = 18;
 
 /** 漂流瓶可以選的範圍：丟的地方（GPS）周圍的虛線圈 */
 export interface RadarPickRange {
@@ -1293,8 +1297,20 @@ export class Radar {
     this.placeLabelLayer = this.svg.querySelector('.place-labels') as SVGGElement;
     // 拖回報的位置：按在可以拖的標記上就不拖雷達（不往上傳），放開時換算成方位、距離
     this.previewLayer.addEventListener('pointerdown', (e) => {
-      const g = (e.target as Element).closest<SVGGElement>('.preview-pin.drag');
+      let g = (e.target as Element).closest<SVGGElement>('.preview-pin.drag');
       if (!g || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      // 抓離手指最近的那個：兩個標記靠得近時，後畫的那個的按鈕範圍、名稱會蓋住先畫的（2026-12-02 使用者說第二筆移不動）
+      const at = this.svgPoint(e.clientX, e.clientY);
+      if (at) {
+        let best = Infinity;
+        for (const c of this.previewLayer.querySelectorAll<SVGGElement>('.preview-pin.drag')) {
+          const d = Math.hypot(Number(c.dataset.x) - at.x, Number(c.dataset.y) - at.y);
+          if (d < best) {
+            best = d;
+            g = c;
+          }
+        }
+      }
       e.stopPropagation();
       e.preventDefault();
       g.setPointerCapture(e.pointerId);
@@ -2677,11 +2693,16 @@ export class Radar {
       const lim = this.edgeR(angle);
       const out = ratio * (R - 8) > lim;
       if ((this.inSpace || this.fill) && out) continue;
-      const p = polar(angle, Math.min(ratio * (R - 8), lim));
+      const p0 = polar(angle, Math.min(ratio * (R - 8), lim));
+      // 同一點的錯開（畫面外貼在外圈的不錯開）
+      const fa = pv.fan && !out ? (2 * Math.PI * pv.fan[0]) / pv.fan[1] - Math.PI / 2 : null;
+      const p = fa === null ? p0 : { x: p0.x + Math.cos(fa) * PREVIEW_FAN_PX * bs, y: p0.y + Math.sin(fa) * PREVIEW_FAN_PX * bs };
       const drag = !!pv.drag && !out;
       const g = el('g', { class: `preview-pin${out ? ' out' : ''}${drag ? ' drag' : ''}${pv.bottle ? ' bottle-pin' : ''}`, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})` });
       g.dataset.i = String(this.previews.indexOf(pv));
       g.dataset.s = bs.toFixed(4);
+      g.dataset.x = p.x.toFixed(1);
+      g.dataset.y = p.y.toFixed(1);
       // 手指比標記大：按得到的範圍大一點（v1.844 20 → 26）
       if (drag) g.appendChild(el('circle', { class: 'hit', r: 26 }));
       g.appendChild(el('circle', { class: 'pulse', r: 11 }));

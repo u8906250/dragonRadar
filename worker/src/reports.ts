@@ -1230,7 +1230,9 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
       else changes.push(`時間 ${whenText(a.startAt, tz)}${a.endAt === null ? ' 開始' : `–${whenText(a.endAt, tz).split(' ')[1]}`}${tz ? '（當地時間）' : ''}`);
     }
     if (!b || b.place !== a.place) changes.push(`地點「${a.place}」`);
-    if (a.lat !== null) changes.push('在地圖上標了位置');
+    // 網頁沒動的那幾場也會帶現在的位置（2026-12-02 起，免得照地點文字重查跳走）：跟判讀結果不一樣才算標了位置
+    const moved = a.lat !== null && a.lng !== null && (!b || b.lat === null || b.lng === null || Math.abs(b.lat - a.lat) > 1e-5 || Math.abs(b.lng - a.lng) > 1e-5);
+    if (moved) changes.push('在地圖上標了位置');
     if (a.tags && a.tags.join(' ') !== (b?.tags ?? []).join(' ')) changes.push(a.tags.length > 0 ? `關鍵字 ${a.tags.map((t) => `#${t}`).join(' ')}` : '關鍵字（全部拿掉）');
     return changes.length > 0 ? [`${shown > 1 ? `第 ${no} ${unit}` : ''}${changes.join('、')}`] : [];
   });
