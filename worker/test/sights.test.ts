@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reportModules } from '../src/reports';
 import { SIGHT_TYPES, SIGHTS_SPEC, normalizeSights } from '../src/sights';
 import { moduleSpec } from '../src/events';
@@ -8,7 +8,7 @@ import { STORE_TYPES } from '../src/taipai';
 import { BOOK_TYPES } from '../src/books';
 import { FOOD_SHOP_TYPES } from '../src/food';
 import { parseEmbedHtml, postImages } from '../src/sources/link';
-import { purgeSightPhotos, sightPhoto } from '../src/sightPhotos';
+import { captureSightPhoto, imageSize, photoSized, purgeSightPhotos, sightPhoto } from '../src/sightPhotos';
 
 describe('景點雷達的判讀（2026-12-02）', () => {
   it('reads each sight with its type and opening hours', () => {
@@ -68,7 +68,7 @@ describe('景點的照片', () => {
   it('serves stored photos and 404s the rest', async () => {
     const store = new Map<string, Uint8Array>([['sight/link-ABC.sights', new Uint8Array([1, 2, 3])]]);
     const bucket = {
-      get: async (k: string) => (store.has(k) ? { body: store.get(k), httpMetadata: { contentType: 'image/jpeg' } } : null),
+      get: async (k: string) => (store.has(k) ? { body: store.get(k), httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { w: '640', h: '480' } } : null),
       list: async () => ({ objects: [...store.keys()].map((key) => ({ key })) }),
       delete: async (keys: string[]) => keys.forEach((k) => store.delete(k)),
     };
@@ -85,5 +85,92 @@ describe('景點的照片', () => {
     expect(await purgeSightPhotos(env(['link-ABC.sights']))).toBe(0);
     expect(await purgeSightPhotos(env([]))).toBe(1);
     expect(store.size).toBe(0);
+  });
+});
+
+/** 最小的 JPEG（APP0 + SOF0 + SOS，寬 w 高 h） */
+const jpeg = (w: number, h: number): Uint8Array =>
+  new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0, ...new Array(600).fill(0), 0xff, 0xd9]);
+
+describe('景點的照片不要帳號的大頭貼（2026-12-02 使用者說的）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const photo = 'https://scontent-tpe1-1.cdninstagram.com/v/t51.82787-15/2_n.jpg?stp=dst-jpg_e35_s640x640_tt6&amp;oh=2';
+  const threadsAvatar = 'https://scontent-tpe1-1.cdninstagram.com/v/t51.82787-19/9_n.jpg?stp=dst-jpg_s150x150_tt6&amp;oh=9';
+  it('skips every kind of avatar in the embed page', () => {
+    const html =
+      `<div class="OuterContainer OuterContainerFull"><div class="HeaderContainer"><img class="AvatarImage" src="https://scontent.cdninstagram.com/v/t51.99999-15/a.jpg"><img src="${threadsAvatar}"><img src="https://scontent.cdninstagram.com/v/x/b.jpg?stp=dst-jpg_s150x150"><a class="HeaderLink"><span>jing_yu</span></a></div>` +
+      `<span class="BodyTextContainer"><span>景美人權園區</span></span><div class="MediaContainer"><img alt="" src="${photo}"></div></div>`;
+    expect(postImages(html)).toEqual([photo.replace('&amp;', '&')]);
+    // 只有大頭貼：沒有圖
+    expect(parseEmbedHtml(html.replace(/<div class="MediaContainer">.*?<\/div>/, ''))).not.toHaveProperty('images');
+  });
+  it('reads the image size of jpeg, png and webp', () => {
+    expect(imageSize(jpeg(1080, 1350))).toEqual({ w: 1080, h: 1350 });
+    const png = new Uint8Array(24);
+    png.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 2, 128, 0, 0, 1, 224]);
+    expect(imageSize(png)).toEqual({ w: 640, h: 480 });
+    const riff = (chunk: string, data: number[]): Uint8Array => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0], [...`WEBP${chunk}`].map((c) => c.charCodeAt(0)), [0, 0, 0, 0], data, new Array(20).fill(0)));
+    expect(imageSize(riff('VP8X', [0, 0, 0, 0, 0x7f, 2, 0, 0xdf, 1, 0]))).toEqual({ w: 640, h: 480 });
+    expect(imageSize(riff('VP8 ', [0, 0, 0, 0x9d, 1, 0x2a, 128, 2, 224, 1]))).toEqual({ w: 640, h: 480 });
+    // VP8L：(w-1) | (h-1) << 14
+    const bits = 639 | (479 << 14);
+    expect(imageSize(riff('VP8L', [0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >>> 24) & 255]))).toEqual({ w: 640, h: 480 });
+    expect(imageSize(new Uint8Array([1, 2, 3]))).toBeNull();
+    expect(photoSized({ w: 150, h: 150 })).toBe(false);
+    expect(photoSized({ w: 320, h: 320 })).toBe(false);
+    expect(photoSized({ w: 1080, h: 150 })).toBe(false);
+    expect(photoSized({ w: 640, h: 480 })).toBe(true);
+    expect(photoSized(null)).toBe(false);
+  });
+  const fakeBucket = () => {
+    const store = new Map<string, { bytes: Uint8Array; meta?: Record<string, string> }>();
+    return {
+      store,
+      head: async (k: string) => (store.has(k) ? {} : null),
+      get: async (k: string) => {
+        const o = store.get(k);
+        return o ? { body: new Response(o.bytes).body, httpMetadata: { contentType: 'image/jpeg' }, customMetadata: o.meta ?? {} } : null;
+      },
+      put: async (k: string, bytes: Uint8Array, opts: { customMetadata?: Record<string, string> }) => void store.set(k, { bytes, meta: opts.customMetadata }),
+      delete: async (k: string) => void store.delete(k),
+    };
+  };
+  const embed = (imgs: string[]) =>
+    `<div class="OuterContainer OuterContainerFull"><div class="HeaderContainer"><img src="${threadsAvatar}"><a class="HeaderLink"><span>hiker</span></a></div><span class="BodyTextContainer"><span>象山步道</span></span><div>${imgs.map((u) => `<img src="${u}">`).join('')}</div></div>`;
+  const stubFetch = (html: string, sizes: Record<string, [number, number]>) =>
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('threads.com')) return new Response(html, { status: 200 });
+      const hit = Object.entries(sizes).find(([k]) => url.includes(k));
+      return hit ? new Response(jpeg(...hit[1]), { headers: { 'content-type': 'image/jpeg' } }) : new Response('no', { status: 404 });
+    });
+  const post = { id: 'link-ABC', permalink: 'https://www.threads.com/@hiker/post/DgaODNNHzXO' };
+  it('stores the first big enough post image with its size', async () => {
+    const b = fakeBucket();
+    stubFetch(embed(['https://scontent.cdninstagram.com/v/t51.82787-15/small.jpg', 'https://scontent.cdninstagram.com/v/t51.82787-15/big.jpg']), { small: [120, 120], big: [1080, 1350] });
+    expect(await captureSightPhoto({ BOTTLE_PHOTOS: b } as never, post)).toBe(true);
+    expect(b.store.get('sight/link-ABC')?.meta).toEqual({ w: '1080', h: '1350' });
+  });
+  it('stores nothing when the post has no image (only the avatar)', async () => {
+    const b = fakeBucket();
+    stubFetch(embed([]), { '9_n': [150, 150] });
+    expect(await captureSightPhoto({ BOTTLE_PHOTOS: b } as never, post)).toBe(false);
+    expect(b.store.size).toBe(0);
+  });
+  it('drops an avatar stored by v1.930 and reads the post again', async () => {
+    const b = fakeBucket();
+    b.store.set('sight/link-ABC', { bytes: jpeg(150, 150) });
+    b.store.set('sight/link-OLD', { bytes: jpeg(1080, 720) });
+    const stmt = { bind: () => stmt, first: async () => post };
+    const env = { BOTTLE_PHOTOS: b, DB: { prepare: () => stmt } } as never;
+    stubFetch(embed(['https://scontent.cdninstagram.com/v/t51.82787-15/big.jpg']), { big: [1080, 1350] });
+    const works: Array<Promise<unknown>> = [];
+    expect((await sightPhoto(env, 'link-ABC', (w) => works.push(w))).status).toBe(404);
+    await Promise.all(works);
+    expect(b.store.get('sight/link-ABC')?.meta).toEqual({ w: '1080', h: '1350' });
+    expect((await sightPhoto(env, 'link-ABC')).status).toBe(200);
+    // 舊的但夠大：照樣給
+    const old = await sightPhoto(env, 'link-OLD');
+    expect(old.status).toBe(200);
+    expect(imageSize(new Uint8Array(await old.arrayBuffer()))).toEqual({ w: 1080, h: 720 });
   });
 });

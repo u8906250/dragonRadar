@@ -383,7 +383,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   }
 
   // 景點雷達的照片（回報貼文的第一張圖，2026-12-02）
-  if (req.method === 'GET' && path.startsWith('/api/sight-photo/')) return sightPhoto(env, decodeURIComponent(path.slice('/api/sight-photo/'.length)));
+  if (req.method === 'GET' && path.startsWith('/api/sight-photo/')) return sightPhoto(env, decodeURIComponent(path.slice('/api/sight-photo/'.length)), (work) => ctx.waitUntil(work));
 
   // ---- 漂流瓶（裝置代碼放在 x-device 標頭）----
   if (path === '/api/bottles' || path.startsWith('/api/bottles/')) {

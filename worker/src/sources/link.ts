@@ -82,17 +82,25 @@ export function parseEmbedHtml(html: string): EmbedResult {
 
 /**
  * 貼文附的圖（景點雷達的照片用，2026-12-02）：主貼文那一塊的 <img>，scontent（Instagram、Facebook 的圖片主機）的網址，
- * 不要大頭貼（t51.2885-19）；網址有簽章、過幾天就失效，要用就馬上抓下來
+ * 不要大頭貼（2026-12-02 使用者說不要用帳號的圖）：網址路徑 t51.xxxx-19 的都是大頭貼（Instagram 2885、Threads 82787 都是）、
+ * class 寫 Avatar／Profile 的、網址指定 320 以下小方圖（s150x150）的都跳過；網址有簽章、過幾天就失效，要用就馬上抓下來
  */
 export function postImages(main: string): string[] {
   const out: string[] = [];
-  for (const m of main.matchAll(/<img\b[^>]*?\ssrc="([^"]+)"/g)) {
-    const url = decodeEntities(m[1]);
-    if (!/^https:\/\/[a-z0-9.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//i.test(url) || /\/t51\.2885-19\//.test(url) || out.includes(url)) continue;
+  for (const m of main.matchAll(/<img\b[^>]*>/g)) {
+    const src = /\ssrc="([^"]+)"/.exec(m[0])?.[1];
+    if (!src || /\sclass="[^"]*(?:avatar|profile)/i.test(m[0])) continue;
+    const url = decodeEntities(src);
+    if (!/^https:\/\/[a-z0-9.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//i.test(url) || /\/t51\.\d+-19\//.test(url) || smallSquare(url) || out.includes(url)) continue;
     out.push(url);
   }
   return out.slice(0, 10);
 }
+/** 網址指定的尺寸（stp=dst-jpg_s150x150）是 320 以下：大頭貼、縮圖 */
+const smallSquare = (url: string): boolean => {
+  const m = /[_=]s(\d{2,4})x(\d{2,4})(?![0-9])/.exec(url);
+  return !!m && Number(m[1]) <= 320 && Number(m[2]) <= 320;
+};
 
 /** 內文接上地點標記給判讀用；內文已經寫了同一個地點就不重複 */
 export function withLocationTag(text: string, location: string | null | undefined): string {
