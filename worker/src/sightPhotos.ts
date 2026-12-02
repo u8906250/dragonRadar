@@ -59,12 +59,25 @@ export function imageSize(b: Uint8Array): { w: number; h: number } | null {
 /** 夠大才當景點照片（大頭貼 150×150、320×320 都不算） */
 export const photoSized = (s: { w: number; h: number } | null): s is { w: number; h: number } => !!s && Math.min(s.w, s.h) >= 200 && Math.max(s.w, s.h) >= 400;
 
-/** 存這則貼文的第一張圖（前面的太小就看下一張，最多看 3 張）；已經有了、沒有圖、抓不到就算了（回傳有沒有照片） */
+/** 拿掉的照片留一個空的記號（customMetadata removed），之後不會再讀回來；景點都不在雷達上了跟照片一起清掉 */
+const isRemoved = (o: { customMetadata?: Record<string, string> } | null): boolean => o?.customMetadata?.removed === '1';
+
+/**
+ * 照片不對（2026-12-02 使用者說安康接待室的圖是國家人權博物館，選了回報問題加「照片不對」）：拿掉這則貼文的照片
+ * （同一則貼文讀出的景點共用一張），留記號不再重讀
+ */
+export async function removeSightPhoto(env: Env, postId: string): Promise<void> {
+  if (!env.BOTTLE_PHOTOS || !POST_ID_RE.test(postId)) return;
+  await env.BOTTLE_PHOTOS.put(sightPhotoKey(postId), new Uint8Array(0), { customMetadata: { removed: '1' } });
+}
+
+/** 存這則貼文的第一張圖（前面的太小就看下一張，最多看 3 張）；已經有了、拿掉過、沒有圖、抓不到就算了（回傳有沒有照片） */
 export async function captureSightPhoto(env: Env, post: { id: string; permalink: string | null }): Promise<boolean> {
   const bucket = env.BOTTLE_PHOTOS;
   if (!bucket || !POST_ID_RE.test(post.id)) return false;
   const key = sightPhotoKey(post.id);
-  if (await bucket.head(key)) return true;
+  const had = await bucket.head(key);
+  if (had) return !isRemoved(had);
   const link = parseThreadsUrl(post.permalink ?? '');
   if (!link) return false;
   const embed = await fetchThreadsPost(link.code);
@@ -99,19 +112,25 @@ async function download(url: string): Promise<{ bytes: Uint8Array; type: string;
 
 /**
  * 卡片上的照片：GET /api/sight-photo/貼文代碼（公開的，跟貼文一樣）。
+ * 瀏覽器每次用 ETag 問一下有沒有變（304 不重傳），照片拿掉了馬上就不見（v1.932 是快取一天）。
  * v1.930 存的（沒記寬高）先看寬高：是大頭貼這種小圖就刪掉、回 404，背景照新的規則重讀一次貼文（later，ctx.waitUntil）
  */
-export async function sightPhoto(env: Env, postId: string, later: (work: Promise<unknown>) => void = () => {}): Promise<Response> {
+export async function sightPhoto(env: Env, postId: string, opts: { later?: (work: Promise<unknown>) => void; ifNoneMatch?: string | null } = {}): Promise<Response> {
   const notFound = new Response('not found', { status: 404, headers: { 'cache-control': 'no-store' } });
   if (!env.BOTTLE_PHOTOS || !POST_ID_RE.test(postId)) return notFound;
-  const obj = await env.BOTTLE_PHOTOS.get(sightPhotoKey(postId));
-  if (!obj) return notFound;
-  let body: ReadableStream | Uint8Array = obj.body;
-  if (!obj.customMetadata?.w) {
-    const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+  const etag = opts.ifNoneMatch?.replace(/^W\//, '').replace(/"/g, '').trim();
+  const key = sightPhotoKey(postId);
+  const obj: R2ObjectBody | R2Object | null = etag ? await env.BOTTLE_PHOTOS.get(key, { onlyIf: { etagDoesNotMatch: etag } }) : await env.BOTTLE_PHOTOS.get(key);
+  if (!obj || isRemoved(obj)) return notFound;
+  // 跟瀏覽器手上的一樣（onlyIf 不成立時沒有 body）
+  if (!('body' in obj)) return new Response(null, { status: 304, headers: { etag: obj.httpEtag, 'cache-control': 'public, no-cache' } });
+  const full = obj as R2ObjectBody;
+  let body: ReadableStream | Uint8Array = full.body;
+  if (!full.customMetadata?.w) {
+    const bytes = new Uint8Array(await new Response(full.body).arrayBuffer());
     if (!photoSized(imageSize(bytes))) {
-      await env.BOTTLE_PHOTOS.delete(sightPhotoKey(postId));
-      later(recapture(env, postId).catch((e) => console.warn('sight photo recapture failed', e)));
+      await env.BOTTLE_PHOTOS.delete(key);
+      opts.later?.(recapture(env, postId).catch((e) => console.warn('sight photo recapture failed', e)));
       return notFound;
     }
     body = bytes;
@@ -119,8 +138,9 @@ export async function sightPhoto(env: Env, postId: string, later: (work: Promise
   return new Response(body, {
     headers: {
       'content-type': obj.httpMetadata?.contentType ?? 'image/jpeg',
-      // 同一則貼文的圖不會變；下架了每天清掉，瀏覽器最多留一天
-      'cache-control': 'public, max-age=86400',
+      // 同一則貼文的圖不會變，但可能被拿掉（照片不對）：每次用 ETag 問
+      'cache-control': 'public, no-cache',
+      etag: obj.httpEtag,
       'x-content-type-options': 'nosniff',
     },
   });

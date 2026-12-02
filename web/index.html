@@ -240,6 +240,8 @@
             <label id="feedback-topic-kind" hidden><input type="radio" name="kind" value="topic" /> 類型錯誤</label>
             <!-- 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤；台派、書店、美食品味的店家） -->
             <label id="feedback-tags-kind" hidden><input type="radio" name="kind" value="tags" /> 關鍵字（標籤）</label>
+            <!-- 景點的照片不是這個景點（2026-12-02；有照片的景點才有）：回報的人、管理者直接拿掉，其他人送給管理者 -->
+            <label id="feedback-photo-kind" hidden><input type="radio" name="kind" value="photo" /> 照片不對（不是這個景點）</label>
             <label><input type="radio" name="kind" value="not_event" /> <span class="fb-label" data-store="不是台派店家、已經歇業" data-books="不是獨立書店、已經歇業" data-sights="不是景點、已經關閉" data-food="不是吃的、已經歇業">不是發放或活動</span></label>
             <label><input type="radio" name="kind" value="duplicate" /> 重複</label>
             <label id="feedback-remove-stop" hidden><input type="radio" name="kind" value="remove_stop" /> 刪除這一站（沒有這一站、取消了）</label>
@@ -289,6 +291,8 @@
           </div>
           <!-- 店家營業時間錯誤：自己回報的那家或管理者，說明欄寫新的營業時間直接改（v1.881） -->
           <p id="feedback-hours-why" class="muted small" hidden></p>
+          <!-- 景點的照片不對（2026-12-02）：回報的人、管理者直接拿掉，其他人送管理者 -->
+          <p id="feedback-photo-why" class="muted small" hidden></p>
           <textarea id="feedback-note" rows="3" maxlength="200" placeholder="補充說明（選填），例如：實際在 2 號出口、15:00 才開始" aria-label="補充說明"></textarea>
           <div class="sheet-actions"><button type="submit" class="btn primary" id="feedback-submit">送出</button></div>
         </form>

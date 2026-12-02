@@ -327,6 +327,9 @@ export const takeDownEvent = (id: number, adminToken: string): Promise<Result<{ 
 export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
   directFix(`/api/events/${id}/store-type`, { type }, adminToken);
 
+/** 景點的照片不對直接拿掉（2026-12-02）：自己回報的那個，或管理者（帶管理 token） */
+export const removeSightPhoto = (id: number, adminToken?: string): Promise<Result<{ ok: true }>> => directFix(`/api/events/${id}/no-photo`, {}, adminToken);
+
 /** 店家的關鍵字直接改（改好的整組，2026-11-30）：自己回報的那家，或管理者（帶管理 token） */
 export const fixStoreTags = (id: number, tags: string[], adminToken?: string): Promise<Result<{ ok: true; changed: number; tags: string[] }>> =>
   directFix(`/api/events/${id}/store-tags`, { tags }, adminToken);
@@ -351,9 +354,9 @@ export const dropBottle = (text: string, at: LatLng, photo: string | null = null
 const photoUrls = new Map<number, Promise<string | null>>();
 /**
  * 景點雷達的照片（回報貼文的第一張圖，伺服器存的，2026-12-02）：沒有照片的是 404。
- * ?v=2：v1.930 存到的是帳號的大頭貼，瀏覽器快取了一天；改了網址才會重抓（v1.932 起不用大頭貼）
+ * ?v=3：v1.930 存到的是帳號的大頭貼、v1.932 的快取一天，改了網址才會重抓；v1.933 起伺服器每次用 ETag 確認（照片不對拿掉了馬上不見）
  */
-export const sightPhotoUrl = (postId: string): string => `${API_BASE}/api/sight-photo/${encodeURIComponent(postId)}?v=2`;
+export const sightPhotoUrl = (postId: string): string => `${API_BASE}/api/sight-photo/${encodeURIComponent(postId)}?v=3`;
 
 export function fetchBottlePhoto(id: number, here?: BottleHere): Promise<string | null> {
   let p = photoUrls.get(id);
@@ -394,7 +397,7 @@ export const deleteBottle = (id: number): Promise<Result<{ ok: true }>> => devic
 /** 移出漂流瓶收藏（之後就看不到這封信了） */
 export const uncollectLetter = (id: number): Promise<Result<{ collected: boolean }>> => deviceJson<{ collected: boolean }>(`/api/bottles/${id}/uncollect`, 'POST', {});
 /** 回報問題（地點錯誤、時間錯誤…），只有管理者看得到；車掃可以指定哪一站（那一站的標題、預計經過時間） */
-export type FeedbackKind = 'location' | 'time' | 'content' | 'topic' | 'tags' | 'not_event' | 'duplicate' | 'remove_stop' | 'other';
+export type FeedbackKind = 'location' | 'time' | 'content' | 'topic' | 'tags' | 'photo' | 'not_event' | 'duplicate' | 'remove_stop' | 'other';
 /** pin：地點錯誤時在小地圖上標的正確位置；topic：類型錯誤時選的正確類型（「講座」）；tags：店家改好的整組關鍵字 */
 export const sendFeedback = (
   eventId: number,

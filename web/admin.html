@@ -27,6 +27,7 @@
     .fb .muted { color: #5d5850; font-size: 13px; overflow-wrap: anywhere; }
     .fb .note { margin: 8px 0; padding: 6px 10px; background: #fff8ec; border-left: 4px solid var(--orange); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
     .fb .note.none { color: #5d5850; font-style: italic; }
+    .fb .fb-photo { max-width: 100%; max-height: 200px; border-radius: 8px; border: 1px solid #d8d2c4; display: block; }
     .fb .row { margin-top: 10px; }
     .empty { color: #5d5850; text-align: center; padding: 24px 0; }
     .apply { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #b9b2a6; }
@@ -733,6 +734,13 @@
                   : ''
               }
               ${
+                f.kind === 'photo' && f.post_id
+                  ? `<div class="row"><img class="fb-photo" src="${API}/api/sight-photo/${encodeURIComponent(f.post_id)}?v=3" alt="現在的照片" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'muted',textContent:'現在沒有照片（已經拿掉了）'}))" /></div>
+              <div class="row"><button type="button" class="btn primary" data-apply="photo" data-id="${f.id}">拿掉照片</button></div>
+              <p class="hint">照片是回報貼文的第一張圖。拿掉後卡片不放照片，之後重新判讀也不會再放回來；同一則貼文讀出的景點共用這張照片，會一起拿掉。</p>`
+                  : ''
+              }
+              ${
                 f.kind === 'topic' && !f.stop
                   ? `<div class="row"><select class="title-input" data-topic="${f.id}" aria-label="類型">${typeOptions}</select><button type="button" class="btn primary" data-apply="topic" data-id="${f.id}">改類型</button></div>
               <p class="hint">改這個地點的${f.event_kind === 'store' ? '店家' : '活動'}類型（雷達的小圖示和類型按鈕照這個；同一則貼文同一個地點還沒結束的一起改），不經過 AI，之後重新判讀也會保留。</p>
@@ -978,6 +986,8 @@
         } else if (action === 'store_tags') {
           body.tags = (document.querySelector(`input[data-tags="${id}"]`)?.value ?? '').split(/[\s,，、#]+/).filter(Boolean);
           if (!body.tags.length && !confirm('關鍵字全部拿掉？')) return;
+        } else if (action === 'photo') {
+          if (!confirm('拿掉這個景點的照片？')) return;
         } else if (action === 'remove_stop') {
           if (!confirm('確定刪除這一站？車掃的時間表、路線、雷達上的點都會拿掉這一站。')) return;
         } else {
@@ -985,7 +995,7 @@
           if (!confirm(body.scope === 'post' ? '確定把這則貼文的發放、活動都從雷達下架？' : '確定把這一則從雷達下架？')) return;
         }
         for (const x of a.closest('.apply').querySelectorAll('button, textarea, input')) x.disabled = true;
-        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' || action === 'store_hours' || action === 'store_tags' ? '修改中…' : action === 'remove_stop' ? '刪除中…' : '下架中…';
+        a.textContent = action === 'supplement' ? '重新判讀中…' : action === 'title' || action === 'topic' || action === 'stop_place' || action === 'event_place' || action === 'event_time' || action === 'stop_time' || action === 'store_hours' || action === 'store_tags' ? '修改中…' : action === 'remove_stop' || action === 'photo' ? '刪除中…' : '下架中…';
         try {
           const r = await api(`/api/admin/feedback/${id}/apply`, { method: 'POST', body: JSON.stringify(body) });
           forget(id);
@@ -1010,6 +1020,8 @@
                   ? `已改關鍵字（${r.changed ?? 0} 筆）：${esc((r.tags || []).map((t) => `#${t}`).join(' ') || '全部拿掉')}，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
                   : action === 'stop_time'
                   ? `已修改這一站的時間，標成已處理。現在雷達上這則貼文的：<ul>${list}</ul>`
+                  : action === 'photo'
+                  ? '已拿掉照片，標成已處理。'
                   : action === 'remove_stop'
                   ? `已刪除這一站（時間表 ${r.removedStops ?? 0} 站、雷達上 ${r.removed ?? 0} 個點），標成已處理。${list ? `這則貼文還在雷達上的：<ul>${list}</ul>` : ''}`
                   : `已從雷達下架 ${r.removed ?? 0} 筆，標成已處理。${list ? `這則貼文還在雷達上的：<ul>${list}</ul>` : ''}`,

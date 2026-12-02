@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyFeedback, feedbackMessage, SELF_HOURS_NOTE, SELF_TAGS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
+import { applyFeedback, feedbackMessage, removeSightPhotoDirect, SELF_HOURS_NOTE, SELF_PHOTO_NOTE, SELF_TAGS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
 import { applyManualFixes, setStoreHours, type ManualFix } from '../src/events';
 import { PushError } from '../src/push';
 
@@ -209,5 +209,61 @@ describe('店家的關鍵字（2026-11-30 回報問題可以加標籤）', () =>
     const c = ex();
     applyManualFixes(c, [{ ...fix(['黑膠']), placeKey: '別的地方' }]);
     expect(c.extra?.tags).toEqual(['咖啡']);
+  });
+});
+
+describe('景點的照片不對（2026-12-02 回報問題加「照片不對」）', () => {
+  /** 假的 R2：記下放了什麼 */
+  const photos = () => {
+    const put: Array<{ key: string; size: number; meta?: Record<string, string> }> = [];
+    return { put, bucket: { put: async (key: string, b: Uint8Array, o?: { customMetadata?: Record<string, string> }) => void put.push({ key, size: b.byteLength, meta: o?.customMetadata }) } };
+  };
+  const withPhotos = (o: Parameters<typeof envWith>[0]) => {
+    const { env, writes } = envWith({ module: 'sights', ...o });
+    const p = photos();
+    return { env: { ...(env as object), BOTTLE_PHOTOS: p.bucket } as never, writes, put: p.put };
+  };
+  it('回報的人直接拿掉：留記號、記給管理者看；管理者拿掉不記', async () => {
+    const a = withPhotos({ status: 'active', owner: 'dev1' });
+    expect(await removeSightPhotoDirect(a.env, 7, false, 'dev1', 'ip', 1000)).toEqual({ ok: true });
+    expect(a.put).toEqual([{ key: 'sight/link-abc.taipai', size: 0, meta: { removed: '1' } }]);
+    const audit = a.writes.find((w) => /INSERT INTO event_feedback/.test(w.q));
+    expect(audit?.q).toContain("'photo'");
+    expect(audit?.b).toContain(SELF_PHOTO_NOTE);
+    const b = withPhotos({ status: 'active', owner: null });
+    await removeSightPhotoDirect(b.env, 7, true, null, 'ip', 1000);
+    expect(b.put).toHaveLength(1);
+    expect(b.writes.some((w) => /INSERT INTO event_feedback/.test(w.q))).toBe(false);
+  });
+  it('其他人、不是景點、下架的、改太多次都不行', async () => {
+    expect(await status(removeSightPhotoDirect(withPhotos({ status: 'active', owner: 'dev1' }).env, 7, false, 'dev2', 'ip', 1000))).toBe(403);
+    expect(await status(removeSightPhotoDirect(withPhotos({ status: 'active', owner: 'dev1', module: 'taipai' }).env, 7, false, 'dev1', 'ip', 1000))).toBe(400);
+    expect(await status(removeSightPhotoDirect(withPhotos({ status: 'ended', owner: 'dev1' }).env, 7, true, null, 'ip', 1000))).toBe(409);
+    expect(await status(removeSightPhotoDirect(withPhotos({ status: 'active', owner: 'dev1', fixes: 20 }).env, 7, false, 'dev1', 'ip', 1000))).toBe(429);
+  });
+  it('其他人送給管理者；只有景點收', async () => {
+    const { created } = await submitFeedback(withPhotos({ status: 'active' }).env, 7, { kind: 'photo', note: '這是國家人權博物館' }, 'dev2', 'ip', 1000);
+    expect(created?.kind).toBe('photo');
+    expect(feedbackMessage({ kind: 'photo', title: '安康接待室', note: null, topic: null, tags: null }, 1)).toMatchObject({ title: '新回報：照片不對', body: '安康接待室｜沒寫說明' });
+    expect(await status(submitFeedback(withPhotos({ status: 'active', module: 'taipai' }).env, 7, { kind: 'photo' }, 'dev2', 'ip', 1000))).toBe(400);
+  });
+  it('管理頁按「拿掉照片」', async () => {
+    const p = photos();
+    const stmt = (q: string, b: unknown[] = []): Record<string, unknown> => ({
+      bind: (...x: unknown[]) => stmt(q, x),
+      async first() {
+        if (/FROM event_feedback WHERE id/.test(q)) return { id: 3, event_id: 7, post_id: 'link-abc.sights', place_text: '新店區', kind: 'photo', note: null, stop: null, stop_at: null, topic: null, tags: null };
+        return null;
+      },
+      async all() {
+        return { results: [] };
+      },
+      async run() {
+        return { meta: { changes: 1 } };
+      },
+    });
+    const env = { DB: { prepare: (q: string) => stmt(q) }, BOTTLE_PHOTOS: p.bucket } as never;
+    expect(await applyFeedback(env, 3, { action: 'photo' }, 1000)).toMatchObject({ ok: true, action: 'photo' });
+    expect(p.put).toEqual([{ key: 'sight/link-abc.sights', size: 0, meta: { removed: '1' } }]);
   });
 });

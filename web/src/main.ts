@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -6304,7 +6304,7 @@ function renderDetail(items: Item[], now: number): void {
       <button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button>
     </div>
     <div class="sheet-body">
-      ${mod.sights ? `<img class="sight-photo" src="${esc(sightPhotoUrl(ev.post.id))}" alt="" hidden>` : ''}
+      ${mod.sights && sightPhotoSeen.get(ev.post.id) !== false ? `<img class="sight-photo" src="${esc(sightPhotoUrl(ev.post.id))}" alt="" hidden>` : ''}
       ${nearbyHtml(it, items)}
       ${routeBoxHtml(ev, items, now)}
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
@@ -6328,12 +6328,19 @@ function renderDetail(items: Item[], now: number): void {
     </div>`, true);
   if (!replaced) return;
   lockStepHeight(stepBtns !== '');
-  // 景點的照片：讀到才顯示，沒有照片（404）就拿掉
+  // 景點的照片：讀到才顯示，沒有照片（404）就拿掉；記下來（回報問題有照片才有「照片不對」）
   const photo = detailEl.querySelector<HTMLImageElement>('img.sight-photo');
   if (photo) {
-    photo.addEventListener('load', () => (photo.hidden = false));
-    photo.addEventListener('error', () => photo.remove());
-    if (photo.complete && photo.naturalWidth > 0) photo.hidden = false;
+    const shown = (): void => {
+      photo.hidden = false;
+      sightPhotoSeen.set(ev.post.id, true);
+    };
+    photo.addEventListener('load', shown);
+    photo.addEventListener('error', () => {
+      photo.remove();
+      sightPhotoSeen.set(ev.post.id, false);
+    });
+    if (photo.complete && photo.naturalWidth > 0) shown();
   }
   detailEl.querySelector('[data-act="close"]')?.addEventListener('click', () => select(null));
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-select]')) {
@@ -6465,6 +6472,9 @@ let feedbackStops: RouteStop[] | null = null;
  * 回報的車掃可以選哪一站（從某一站打開時預設那一站，從時間表打開時預設整條路線），多一個「刪除這一站」
  */
 /** fixStop：時間表上沒有確切位置的站按「我知道在哪」，先選好那一站、地點錯誤 */
+/** 景點的照片（貼文代碼）：true 有照片、false 沒有或拿掉了（不再放 img），沒有的是還沒讀 */
+const sightPhotoSeen = new Map<string, boolean>();
+
 function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): void {
   feedbackEventId = ev.id;
   feedbackEv = ev;
@@ -6499,6 +6509,8 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   $('#feedback-topics').hidden = true;
   // 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤）：先帶現在的，改好整組送出；美食品味的建議分組列出
   $('#feedback-tags-kind').hidden = ev.kind !== 'store';
+  // 景點的照片不對（2026-12-02 使用者說安康接待室的圖是國家人權博物館）：卡片上有照片才有
+  $('#feedback-photo-kind').hidden = !(mod.sights && ev.kind === 'store' && sightPhotoSeen.get(ev.post.id) === true);
   $('#feedback-tags').hidden = true;
   const tagCommon = feedbackTagBox.querySelector<HTMLElement>('.edit-tag-common');
   tagCommon?.toggleAttribute('data-groups', !!mod.shopTagGroups);
@@ -6724,13 +6736,22 @@ function syncFeedbackPin(): void {
         ? '這家店是你回報的，改好按「改關鍵字」直接改，不用等管理者確認。'
         : '你是管理者，改好按「改關鍵字」直接改。'
       : '改好按「送出」，管理者確認後就會改。';
+  // 景點的照片不對：自己回報的那個、管理者按「拿掉照片」直接拿掉（補充說明收起來），其他人送給管理者
+  const directPhoto = kind === 'photo' && !!feedbackEv && canMoveDirect(feedbackEv);
+  const photoWhy = $('#feedback-photo-why');
+  photoWhy.hidden = kind !== 'photo';
+  photoWhy.textContent = !directPhoto
+    ? '照片是回報貼文的第一張圖，不一定拍的是這個景點。按「送出」，管理者確認後拿掉。'
+    : myReportIds.has(feedbackEv!.post.id)
+      ? '這個景點是你回報的，按「拿掉照片」直接拿掉，不用等管理者確認。拿掉後不會再放回來；同一則貼文讀出的景點共用這張照片，會一起拿掉。'
+      : '你是管理者，按「拿掉照片」直接拿掉（同一則貼文讀出的景點共用這張，一起拿掉；之後不會再放回來）。';
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
   feedbackNote.maxLength = kind === 'time' ? 500 : 200;
   feedbackNote.placeholder = directHours ? `新的${storeWords().hours}，例如：週二至週日 ${mod.sights ? '09:00–17:00，週一休館' : '11:00–20:00，週一公休（可以直接貼 Google 地圖的營業時間）'}` : (feedbackNote.dataset.base ?? feedbackNote.placeholder);
-  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? `改${storeWords().hours}` : directTags ? '改關鍵字' : fix === 'title' ? `改${mod.sights ? '名稱' : store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
-  feedbackNote.hidden = direct || directType || directTags || !!fix;
+  feedbackSubmit.textContent = directType || fix === 'topic' ? '改類型' : directHours ? `改${storeWords().hours}` : directTags ? '改關鍵字' : directPhoto ? '拿掉照片' : fix === 'title' ? `改${mod.sights ? '名稱' : store ? '店名' : '標題'}` : fix === 'time' ? '改時間' : fix === 'down' ? '從雷達下架' : '送出';
+  feedbackNote.hidden = direct || directType || directTags || directPhoto || !!fix;
   feedbackSubmit.hidden = direct;
-  $('#feedback-foot').hidden = direct || directType || directHours || directTags || !!fix;
+  $('#feedback-foot').hidden = direct || directType || directHours || directTags || directPhoto || !!fix;
   const box = $('#feedback-pin');
   box.hidden = kind !== 'location' || !feedbackEv || direct;
   if (box.hidden || !feedbackEv) return;
@@ -6809,6 +6830,23 @@ async function submitFeedback(): Promise<void> {
     feedbackEventId = null;
     showBanner(bannerEl, r.data.changed === 0 ? '這家店已經不在雷達上了' : r.data.tags.length ? `關鍵字改成 ${r.data.tags.map((t) => `#${t}`).join(' ')}` : '關鍵字都拿掉了', 4000);
     await refresh();
+    return;
+  }
+  // 景點的照片不對，自己回報的那個、管理者：直接拿掉
+  if (kind === 'photo' && feedbackEv && canMoveDirect(feedbackEv)) {
+    const postId = feedbackEv.post.id;
+    feedbackSubmit.disabled = true;
+    const r = await removeSightPhoto(feedbackEventId, lsGet(LS_ADMIN_TOKEN) ?? undefined);
+    feedbackSubmit.disabled = false;
+    if (!r.ok) {
+      showBanner(bannerEl, r.message, 4000);
+      return;
+    }
+    sightPhotoSeen.set(postId, false);
+    for (const img of document.querySelectorAll('img.sight-photo')) img.remove();
+    feedbackSheet.hidden = true;
+    feedbackEventId = null;
+    showBanner(bannerEl, '照片拿掉了', 3000);
     return;
   }
   // 店家營業時間錯誤，自己回報的那家、管理者：說明欄寫的就是新的營業時間，直接改

@@ -8,7 +8,7 @@ import { STORE_TYPES } from '../src/taipai';
 import { BOOK_TYPES } from '../src/books';
 import { FOOD_SHOP_TYPES } from '../src/food';
 import { parseEmbedHtml, postImages } from '../src/sources/link';
-import { captureSightPhoto, imageSize, photoSized, purgeSightPhotos, sightPhoto } from '../src/sightPhotos';
+import { captureSightPhoto, imageSize, photoSized, purgeSightPhotos, removeSightPhoto, sightPhoto } from '../src/sightPhotos';
 
 describe('景點雷達的判讀（2026-12-02）', () => {
   it('reads each sight with its type and opening hours', () => {
@@ -126,10 +126,13 @@ describe('景點的照片不要帳號的大頭貼（2026-12-02 使用者說的�
     const store = new Map<string, { bytes: Uint8Array; meta?: Record<string, string> }>();
     return {
       store,
-      head: async (k: string) => (store.has(k) ? {} : null),
-      get: async (k: string) => {
+      head: async (k: string) => (store.has(k) ? { customMetadata: store.get(k)?.meta ?? {} } : null),
+      get: async (k: string, o2?: { onlyIf?: { etagDoesNotMatch?: string } }) => {
         const o = store.get(k);
-        return o ? { body: new Response(o.bytes).body, httpMetadata: { contentType: 'image/jpeg' }, customMetadata: o.meta ?? {} } : null;
+        if (!o) return null;
+        const etag = `e${o.bytes.byteLength}`;
+        const head = { httpEtag: `"${etag}"`, httpMetadata: { contentType: 'image/jpeg' }, customMetadata: o.meta ?? {} };
+        return o2?.onlyIf?.etagDoesNotMatch === etag ? head : { ...head, body: new Response(o.bytes).body };
       },
       put: async (k: string, bytes: Uint8Array, opts: { customMetadata?: Record<string, string> }) => void store.set(k, { bytes, meta: opts.customMetadata }),
       delete: async (k: string) => void store.delete(k),
@@ -164,7 +167,7 @@ describe('景點的照片不要帳號的大頭貼（2026-12-02 使用者說的�
     const env = { BOTTLE_PHOTOS: b, DB: { prepare: () => stmt } } as never;
     stubFetch(embed(['https://scontent.cdninstagram.com/v/t51.82787-15/big.jpg']), { big: [1080, 1350] });
     const works: Array<Promise<unknown>> = [];
-    expect((await sightPhoto(env, 'link-ABC', (w) => works.push(w))).status).toBe(404);
+    expect((await sightPhoto(env, 'link-ABC', { later: (w) => works.push(w) })).status).toBe(404);
     await Promise.all(works);
     expect(b.store.get('sight/link-ABC')?.meta).toEqual({ w: '1080', h: '1350' });
     expect((await sightPhoto(env, 'link-ABC')).status).toBe(200);
@@ -172,5 +175,40 @@ describe('景點的照片不要帳號的大頭貼（2026-12-02 使用者說的�
     const old = await sightPhoto(env, 'link-OLD');
     expect(old.status).toBe(200);
     expect(imageSize(new Uint8Array(await old.arrayBuffer()))).toEqual({ w: 1080, h: 720 });
+  });
+});
+
+describe('照片不對拿掉後（2026-12-02）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('removed photos 404, are never read back, and the browser revalidates with ETag', async () => {
+    const store = new Map<string, { bytes: Uint8Array; meta?: Record<string, string> }>();
+    const bucket = {
+      head: async (k: string) => (store.has(k) ? { customMetadata: store.get(k)?.meta ?? {} } : null),
+      get: async (k: string, o2?: { onlyIf?: { etagDoesNotMatch?: string } }) => {
+        const o = store.get(k);
+        if (!o) return null;
+        const etag = `e${o.bytes.byteLength}`;
+        const head = { httpEtag: `"${etag}"`, httpMetadata: { contentType: 'image/jpeg' }, customMetadata: o.meta ?? {} };
+        return o2?.onlyIf?.etagDoesNotMatch === etag ? head : { ...head, body: new Response(o.bytes).body };
+      },
+      put: async (k: string, bytes: Uint8Array, opts: { customMetadata?: Record<string, string> }) => void store.set(k, { bytes, meta: opts.customMetadata }),
+      delete: async (k: string) => void store.delete(k),
+    };
+    const env = { BOTTLE_PHOTOS: bucket } as never;
+    store.set('sight/link-AK', { bytes: jpeg(2040, 1536), meta: { w: '2040', h: '1536' } });
+    const ok = await sightPhoto(env, 'link-AK');
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('public, no-cache');
+    const tag = ok.headers.get('etag');
+    expect((await sightPhoto(env, 'link-AK', { ifNoneMatch: tag })).status).toBe(304);
+    await removeSightPhoto(env, 'link-AK');
+    expect((await sightPhoto(env, 'link-AK', { ifNoneMatch: tag })).status).toBe(404);
+    expect((await sightPhoto(env, 'link-AK')).status).toBe(404);
+    // 景點再放上雷達（重新判讀、重新確認）也不會再讀回來
+    vi.stubGlobal('fetch', async () => {
+      throw new Error('should not fetch');
+    });
+    expect(await captureSightPhoto(env, { id: 'link-AK', permalink: 'https://www.threads.com/@jing_yu_0718_/post/DgaODLYHyR0' })).toBe(false);
+    expect(store.get('sight/link-AK')?.meta).toEqual({ removed: '1' });
   });
 });

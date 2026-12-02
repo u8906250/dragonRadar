@@ -11,6 +11,7 @@ import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
 import { customTypes, loadCustomTypes } from './customTypes';
 import { isStoreTypeOf, storeTypeName, storeTypesOf } from './stores';
+import { removeSightPhoto } from './sightPhotos';
 
 export const FEEDBACK_KINDS = {
   location: '地點錯誤',
@@ -24,6 +25,8 @@ export const FEEDBACK_KINDS = {
   remove_stop: '刪除這一站',
   /** 店家的關鍵字（台派、書店、美食品味；回報時給改好的整組關鍵字 tags） */
   tags: '關鍵字',
+  /** 景點的照片不是這個景點（景點雷達；照片是回報貼文的第一張圖，不一定拍的是這個景點） */
+  photo: '照片不對',
   other: '其他',
 } as const;
 export type FeedbackKind = keyof typeof FEEDBACK_KINDS;
@@ -131,6 +134,7 @@ export async function submitFeedback(
     if (ev.kind !== 'store') throw new PushError(400, '只有店家可以回報關鍵字');
     if (sameTags(tags, tagsOf(ev.extra))) throw new PushError(400, '關鍵字沒有改');
   }
+  if (b.kind === 'photo' && (ev.kind !== 'store' || moduleOf(ev.module) !== 'sights')) throw new PushError(400, '只有景點的照片可以回報照片不對');
   const topic = b.kind === 'topic' ? (b.topic as string) : null;
   if (topic !== null) {
     if (ev.kind !== 'activity' && ev.kind !== 'store') throw new PushError(400, '這一則沒有類型');
@@ -186,6 +190,8 @@ export const SELF_TYPE_NOTE = '回報的人直接改了類型';
 export const SELF_HOURS_NOTE = '回報的人直接改了營業時間';
 /** 回報的人自己改的關鍵字記一筆已處理的關鍵字回報，後面接改成的關鍵字 */
 export const SELF_TAGS_NOTE = '回報的人直接改了關鍵字';
+/** 回報的人自己拿掉的景點照片記一筆已處理的照片不對 */
+export const SELF_PHOTO_NOTE = '回報的人直接拿掉了照片';
 
 /** 兩組關鍵字一樣（不管順序） */
 const sameTags = (a: string[], b: string[]): boolean => a.length === b.length && a.every((t) => b.includes(t));
@@ -332,6 +338,34 @@ export async function setStoreTagsDirect(env: Env, eventId: number, body: unknow
       .run();
   }
   return { ok: true, changed, tags };
+}
+
+/**
+ * 景點的照片不對直接拿掉（2026-12-02 使用者選「回報問題加照片不對」：回報的人、管理者直接拿掉，其他人送管理者）：
+ * 照片是這則貼文的（同一則讀出的景點共用一張），拿掉後不會再讀回來。回報的人拿掉的管理頁記一筆已處理的照片不對
+ */
+export async function removeSightPhotoDirect(env: Env, eventId: number, admin: boolean, device: string | null, ip: string, now: number): Promise<{ ok: true }> {
+  const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.status, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
+    .bind(eventId)
+    .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string; module: string | null }>();
+  if (!ev) throw new PushError(404, '找不到這個景點，可能已經下架了');
+  if (ev.kind !== 'store' || moduleOf(ev.module) !== 'sights') throw new PushError(400, '只有景點有照片');
+  if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這個景點已經下架了');
+  if (!admin) {
+    if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這個景點的人（同一個瀏覽器或帳號，30 天內）可以直接拿掉照片；請用「回報問題」送給管理者');
+    if ((await selfFixes(env, device, SELF_PHOTO_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
+  }
+  await removeSightPhoto(env, ev.post_id);
+  if (!admin) {
+    await env.DB.prepare(
+      `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at)
+       VALUES (?, ?, ?, ?, 'photo', ?, ?, ?, 'resolved', ?, ?)`,
+    )
+      .bind(ev.id, ev.post_id, ev.title, ev.place_text, SELF_PHOTO_NOTE, device, ip, now, now)
+      .run();
+  }
+  return { ok: true };
 }
 
 /** 新加的關鍵字記成手動加的候選（跟補充資料加的一樣，管理頁採用才會自動標到別的貼文）；記不了不影響改關鍵字 */
@@ -532,6 +566,7 @@ async function currentEvents(env: Env, postId: string): Promise<unknown[]> {
  * - { action: 'stop_time', start }：車掃指定的那一站改預計經過時間，時間表照時間重新排
  * - { action: 'topic', topic? }：不是車掃的，改回報那一則的活動類型、店家類型（店家是 key；同一則貼文同一個地點還沒結束的一起改；沒給 topic 用回報的人選的）
  * - { action: 'store_tags', tags? }：店家的關鍵字整組換掉（沒給 tags 用回報的人改好的）
+ * - { action: 'photo' }：景點的照片拿掉（照片不對；這則貼文的照片，之後不會再讀回來）
  * 手動改的地點、時間、類型記在 manual_fixes，之後重新判讀照樣用。套用完標成已處理，回傳現在雷達上這則貼文的事件
  */
 export async function applyFeedback(
@@ -639,6 +674,8 @@ export async function applyFeedback(
     changed = await setStoreTags(env, target, tags, now);
     if (changed > 0) await learnNewTags(env, ev.module, tags, tagsOf(ev.extra), postId, now);
     savedTags = tags;
+  } else if (b.action === 'photo') {
+    await removeSightPhoto(env, postId);
   } else if (b.action === 'stop_time') {
     if (!fb.stop) throw new PushError(400, '這筆回報沒有指定哪一站');
     const t = newTimes(b.start, null, now, ROUTE_KEEP_SEC);
@@ -651,7 +688,7 @@ export async function applyFeedback(
     removed = r.events;
     removedStops = r.stops;
   } else {
-    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time'、'topic'、'store_hours' 或 'store_tags'");
+    throw new PushError(400, "action 要是 'title'、'supplement'、'takedown'、'remove_stop'、'stop_place'、'event_place'、'event_time'、'stop_time'、'topic'、'store_hours'、'store_tags' 或 'photo'");
   }
   await env.DB.prepare("UPDATE event_feedback SET status = 'resolved', resolved_at = ? WHERE id = ?").bind(now, id).run();
   return {

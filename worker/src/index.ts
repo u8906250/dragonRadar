@@ -17,7 +17,7 @@ import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, pu
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
-import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
+import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
@@ -70,7 +70,7 @@ async function sha1Hex(s: string): Promise<string> {
 }
 
 /** 使用者回報會寫入的 API（管理者的不算） */
-const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags)|spot-requests|food\/shops)$/;
+const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags|no-photo)|spot-requests|food\/shops)$/;
 
 function isAdmin(req: Request, env: Env): boolean {
   if (!env.ADMIN_TOKEN) return false;
@@ -383,7 +383,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   }
 
   // 景點雷達的照片（回報貼文的第一張圖，2026-12-02）
-  if (req.method === 'GET' && path.startsWith('/api/sight-photo/')) return sightPhoto(env, decodeURIComponent(path.slice('/api/sight-photo/'.length)), (work) => ctx.waitUntil(work));
+  if (req.method === 'GET' && path.startsWith('/api/sight-photo/')) return sightPhoto(env, decodeURIComponent(path.slice('/api/sight-photo/'.length)), { later: (work) => ctx.waitUntil(work), ifNoneMatch: req.headers.get('if-none-match') });
 
   // ---- 漂流瓶（裝置代碼放在 x-device 標頭）----
   if (path === '/api/bottles' || path.startsWith('/api/bottles/')) {
@@ -482,6 +482,14 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const admin = isAdmin(req, env);
     if (!admin) await assertEventReportsOpen(env, Number(stagMatch[1]));
     return jsonResponse(await setStoreTagsDirect(env, Number(stagMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now));
+  }
+
+  // 景點的照片不對直接拿掉（2026-12-02），自己回報的那個或管理者才可以
+  const npMatch = /^\/api\/events\/(\d+)\/no-photo$/.exec(path);
+  if (req.method === 'POST' && npMatch) {
+    const admin = isAdmin(req, env);
+    if (!admin) await assertEventReportsOpen(env, Number(npMatch[1]));
+    return jsonResponse(await removeSightPhotoDirect(env, Number(npMatch[1]), admin, await deviceId(env, req), await ipHash(env, req), now));
   }
 
   // 回報地點錯誤的「查地點」：{ place }，查到的標在回報表單的小地圖上
