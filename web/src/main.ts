@@ -3182,7 +3182,7 @@ function buildYearSlider(): void {
   const btn = (attr: string, k: ElectionKind, on: boolean, text: string): string => `<button type="button" ${attr}="${k}" aria-pressed="${on}"${on ? ' class="on"' : ''}>${text}</button>`;
   const tab = (k: ElectionKind, text: string): string => btn('data-kind', k, k === kind || (k === 'legis' && kind === 'party'), text);
   const ballot = kind === 'legis' || kind === 'party' ? `<div class="ey-kind ey-ballot" role="group" aria-label="立委選票">${btn('data-ballot', 'legis', kind === 'legis', '區域')}${btn('data-ballot', 'party', kind === 'party', '政黨票')}</div>` : '';
-  const bg = `<div class="ey-kind ey-bg"><button type="button" data-bg aria-pressed="${bgOn}"${bgOn ? ' class="on"' : ''} title="2020 年以後全國的藍綠票數">藍綠分析</button></div>`;
+  const bg = `<div class="ey-kind ey-bg"><button type="button" data-bg aria-pressed="${bgOn}"${bgOn ? ' class="on"' : ''} title="2014 年以後全國的藍綠票數">藍綠分析</button></div>`;
   const body = `<div class="ey-body"><div class="ey-labels">${[...yearStops]
     .reverse()
     .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
@@ -3564,7 +3564,7 @@ function renderBlueGreenList(): void {
   const { m, rows } = bgData;
   const green = electionMod?.partyColor('民主進步黨') ?? '#1b9431';
   const blue = electionMod?.partyColor('中國國民黨') ?? '#000095';
-  countLabel.textContent = '藍綠分析・2020～2026 全國';
+  countLabel.textContent = '藍綠分析・2014～2026 全國';
   const add = (cls: string, html: string): void => {
     const li = document.createElement('li');
     li.className = cls;
@@ -3582,8 +3582,13 @@ function renderBlueGreenList(): void {
         `<div class="bg-nums"><span style="color:${green}">綠 ${r.green.toLocaleString()}（${pct(r.green, r.total)}）</span><span style="color:${blue}">藍 ${r.blue.toLocaleString()}（${pct(r.blue, r.total)}）</span></div>`,
     );
   }
-  const parties = m.GREEN_PARTIES.filter((p) => p !== '綠黨' && p !== '台聯黨')
-    .map((p) => (p === '台灣綠黨' ? '台灣綠黨（2020 年寫「綠黨」）' : p === '台灣團結聯盟' ? '台灣團結聯盟（2026 年寫「台聯黨」）' : p))
+  const alias: Record<string, string> = {
+    台灣綠黨: '台灣綠黨（2020 年寫「綠黨」）',
+    社會民主黨: '社會民主黨（2016 年跟綠黨合組「綠黨社會民主黨聯盟」）',
+    台灣團結聯盟: '台灣團結聯盟（2026 年寫「台聯黨」）',
+  };
+  const parties = m.GREEN_PARTIES.filter((p) => p !== '綠黨' && p !== '台聯黨' && p !== '綠黨社會民主黨聯盟')
+    .map((p) => alias[p] ?? p)
     .join('、');
   const people = m.GREEN_PEOPLE.map((p) => `<li>${esc(p.name)}（${m.BG_ELECTIONS.find((e) => e.key === p.election)?.label ?? ''} ${esc(p.county)}）：${esc(p.why)}</li>`).join('');
   add(
