@@ -202,7 +202,7 @@ export interface NewPost {
   keyword: string | null;
   /** night：市民之夜直播派對的店家觀看點（2026-11-29 放到台派雷達，night.ts importNightShops） */
   /** list：台派店家名單（2026-12-01 管理者整理、地址網路查的，storeList.ts importListStores） */
-  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop' | 'profile' | 'list';
+  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop' | 'profile' | 'list' | 'copy';
   /** 哪個模組，沒給就是洋流 */
   module?: ModuleId;
 }

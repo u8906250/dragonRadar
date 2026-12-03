@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -6439,7 +6439,9 @@ function renderDetail(items: Item[], now: number): void {
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         <button type="button" class="btn" data-act="feedback">回報問題</button>
+        ${copyWay(ev) ? '<button type="button" class="btn" data-act="copy" aria-expanded="false">複製到其他雷達</button>' : ''}
       </div>
+      <div class="copy-panel" hidden></div>
     </div>`, true);
   if (!replaced) return;
   lockStepHeight(stepBtns !== '');
@@ -6482,6 +6484,7 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector('[data-act="withdraw"]')?.addEventListener('click', () => void withdrawMine(ev.post.id));
   detailEl.querySelector('[data-act="feedback"]')?.addEventListener('click', () => openFeedback(ev));
   detailEl.querySelector('[data-act="share"]')?.addEventListener('click', () => void shareEvent(ev));
+  detailEl.querySelector<HTMLButtonElement>('[data-act="copy"]')?.addEventListener('click', (e) => toggleCopyPanel(ev, e.currentTarget as HTMLButtonElement));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
   detailEl.querySelector('[data-act="route"]')?.addEventListener('click', () => {
     const r = routeOf(ev);
@@ -6489,6 +6492,88 @@ function renderDetail(items: Item[], now: number): void {
   });
 }
 
+
+// ---- 複製到其他雷達（2026-12-03）----
+/**
+ * 管理者把台派雷達的店家、活動雷達的活動複製到其他雷達（使用者說的，例如寵物友善；選了只有管理者、台派和活動雷達）：
+ * 有原貼文連結的（Threads 貼文、YouTube、活動頁）切到那個雷達用回報那套照它的規則重新判讀，預覽確認了才放；
+ * 名單、市民之夜、手動新增、個人頁這些沒有可以重新判讀的貼文的店家，直接複製資料（伺服器 copyStore），類型由管理者選
+ */
+const COPY_FROM: ReadonlySet<ModuleId> = new Set(['taipai', 'current']);
+/** 可以照原貼文重新判讀的來源 */
+const REJUDGE_SOURCES: ReadonlySet<string> = new Set(['link', 'threads', 'spot', 'youtube', 'accupass', 'opentix', 'peatix', 'luma']);
+/** 店家可以直接複製過去的雷達（有店家類型的，跟伺服器 COPY_STORE_TARGETS 一樣） */
+const COPY_STORE_TO: ReadonlySet<ModuleId> = new Set(['taipai', 'dog', 'books', 'food', 'sights']);
+type CopyWay = { way: 'rejudge'; url: string; targets: ModuleDef[] } | { way: 'direct'; targets: ModuleDef[] };
+function copyWay(ev: EventOut): CopyWay | null {
+  if (!lsGet(LS_ADMIN_TOKEN) || !COPY_FROM.has(mod.id) || routeOf(ev)) return null;
+  const url = ev.post.permalink;
+  if (url && REJUDGE_SOURCES.has(ev.post.source ?? 'threads')) {
+    const targets = MODULES.filter((m) => m.id !== mod.id && !m.election && (!reportModules || reportModules.includes(m.id)));
+    return targets.length > 0 ? { way: 'rejudge', url, targets } : null;
+  }
+  if (ev.kind !== 'store') return null;
+  const targets = MODULES.filter((m) => m.id !== mod.id && COPY_STORE_TO.has(m.id));
+  return targets.length > 0 ? { way: 'direct', targets } : null;
+}
+/** 那個雷達的店家類型（台派、書店、景點是 storeTypes，美食、寵物友善是 shopTypes） */
+const typesOfModule = (m: ModuleDef): Array<{ key: string; label: string }> => m.storeTypes ?? m.shopTypes ?? [];
+
+function toggleCopyPanel(ev: EventOut, btn: HTMLButtonElement): void {
+  const panel = detailEl.querySelector<HTMLDivElement>('.copy-panel');
+  const w = copyWay(ev);
+  if (!panel || !w) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  // 打開的選項在卡片最下面：捲過去
+  requestAnimationFrame(() => panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  if (w.way === 'rejudge') {
+    panel.innerHTML = `<p class="muted small">用原貼文照那個雷達的規則重新判讀，判讀好按「對，放上雷達」才會放上去（例如寵物友善要寫出歡迎寵物）：</p><div class="copy-targets">${w.targets
+      .map((m) => `<button type="button" class="chip" data-copy-to="${m.id}">${esc(m.name)}</button>`)
+      .join('')}</div>`;
+    for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-copy-to]')) {
+      b.addEventListener('click', () => {
+        const target = getModule(b.dataset.copyTo ?? '');
+        if (!target) return;
+        select(null);
+        switchModule(target.id);
+        openReportSheet(true);
+        reportInput.value = w.url;
+        void submitReport();
+      });
+    }
+    return;
+  }
+  const own = storeOf(ev).type;
+  panel.innerHTML = `<p class="muted small">這家沒有可以重新判讀的原貼文：店名、地點、營業時間直接複製過去，選這家在那個雷達的類型：</p>${w.targets
+    .map((m) => {
+      const types = typesOfModule(m);
+      const pick = types.some((t) => t.key === own) ? own : 'other';
+      return `<div class="copy-row"><b>${esc(m.name)}</b><select data-copy-type="${m.id}" aria-label="${esc(m.name)}的類型">${types
+        .map((t) => `<option value="${esc(t.key)}"${t.key === pick ? ' selected' : ''}>${esc(t.label)}</option>`)
+        .join('')}</select><button type="button" class="btn" data-copy-store="${m.id}">複製</button></div>`;
+    })
+    .join('')}`;
+  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-copy-store]')) {
+    b.addEventListener('click', async () => {
+      const target = getModule(b.dataset.copyStore ?? '');
+      const type = panel.querySelector<HTMLSelectElement>(`[data-copy-type="${b.dataset.copyStore}"]`)?.value;
+      const token = lsGet(LS_ADMIN_TOKEN);
+      if (!target || !type || !token) return;
+      b.disabled = true;
+      const r = await copyStoreTo(ev.id, target.id, type, token).finally(() => (b.disabled = false));
+      if (!r.ok) {
+        showBanner(bannerEl, r.message, 4000);
+        return;
+      }
+      const name = target.name;
+      showBanner(bannerEl, r.data.result === 'added' ? `已經複製到${name}` : r.data.result === 'exists' ? `之前已經複製到${name}了` : `${name}上已經有同一家了，沒有再放`, 4000);
+      if (r.data.result === 'added') b.textContent = '已複製';
+    });
+  }
+}
 
 /** 屬於車掃路線的事件：這一站的時間、切到上一站下一站，和回到整條路線時間表的按鈕 */
 function routeBoxHtml(ev: EventOut, items: Item[], now: number): string {
@@ -9542,6 +9627,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'list') return `台派店家名單${ev.post.username ? `・@${ev.post.username}` : ''}（管理者整理，地址網路查的）`;
   // 貼 Threads 個人頁回報的店家（2026-11-30）
   if (ev.post.source === 'profile') return `Threads 個人頁${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
+  // 管理者從其他雷達直接複製過來的店家（2026-12-03）
+  if (ev.post.source === 'copy') return `管理者從其他雷達複製${ev.post.username ? `・@${ev.post.username}` : ''}`;
   // 美食品味手動新增的店家（2026-11-30）
   if (ev.post.source === 'shop') return `網友手動新增${shopSite(ev) ? `・附 ${shopSite(ev)} 連結` : ''}（未查證）`;
   if (ev.post.source === 'news') return `新聞・${ev.post.username ?? ''}`;

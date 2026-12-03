@@ -327,6 +327,13 @@ export const takeDownEvent = (id: number, adminToken: string): Promise<Result<{ 
 export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
   directFix(`/api/events/${id}/store-type`, { type }, adminToken);
 
+/**
+ * 管理者把沒有貼文連結的店家直接複製到其他雷達（2026-12-03 使用者說台派、活動雷達加「複製到其他雷達」）：
+ * added 放上去了、exists 之前複製過了、duplicate 那個雷達上已經有同一家
+ */
+export const copyStoreTo = (id: number, module: string, type: string, adminToken: string): Promise<Result<{ result: 'added' | 'exists' | 'duplicate'; eventId?: number; dupOf?: number }>> =>
+  directFix(`/api/admin/events/${id}/copy`, { module, type }, adminToken);
+
 /** 景點的照片不對直接拿掉（2026-12-02）：自己回報的那個，或管理者（帶管理 token） */
 export const removeSightPhoto = (id: number, adminToken?: string): Promise<Result<{ ok: true }>> => directFix(`/api/events/${id}/no-photo`, {}, adminToken);
 

@@ -16,6 +16,7 @@ import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfe
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
+import { copyStore } from './copyStore';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -572,6 +573,11 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 台派店家名單放到台派雷達（2026-12-01，地址是網路查的；{ stores: [{ key, name, handle, address, type, hours, hoursFrom }], dry }，storeList.ts）
   if (req.method === 'POST' && path === '/api/admin/stores/import') {
     return jsonResponse(await importListStores(await readJson<unknown>(req), listImportDeps(env, now)));
+  }
+  // 管理者把沒有貼文連結的店家直接複製到其他雷達（2026-12-03 使用者說台派、活動雷達加「複製到其他雷達」）
+  const copyMatch = /^\/api\/admin\/events\/(\d+)\/copy$/.exec(path);
+  if (req.method === 'POST' && copyMatch) {
+    return jsonResponse(await copyStore(env, Number(copyMatch[1]), await readJson<unknown>(req), now));
   }
   // 讀 Threads 帳號的公開名稱、簡介（確認伺服器抓得到）；raw: true 另外回帳號頁原本的標題（名稱讀不到時看格式）
   if (req.method === 'POST' && path === '/api/admin/profile') {

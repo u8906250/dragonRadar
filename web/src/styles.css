@@ -3108,3 +3108,11 @@ path.map-canal-flow { --p: 14px; }
 .bg-side button { padding: 2px 12px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .bg-side button + button { border-left: 1.5px solid #15171c; }
 .bg-side button.on { background: #15171c; color: #fff; font-weight: 700; }
+/* 複製到其他雷達（2026-12-03，管理者）：卡片下面展開，選雷達（重新判讀）或選類型直接複製 */
+.copy-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border: 1.5px dashed var(--muted); border-radius: 10px; }
+.copy-panel[hidden] { display: none; }
+.copy-panel p { margin: 0; }
+.copy-targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.copy-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.copy-row b { min-width: 5em; font-size: 13px; }
+.copy-row select { flex: 1; min-width: 8em; padding: 4px 6px; font: inherit; font-size: 13px; }
