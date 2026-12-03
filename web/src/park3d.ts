@@ -155,9 +155,13 @@ const BENCH_LEN = 1.6;
  * 照片裡沒有量得到大小的東西，照一般公園石凳估：長 1.8、深 0.45、板厚 0.1、座面高 0.45 公尺，腳厚 0.17、離兩頭 0.4 公尺
  */
 const SLAB = { len: 1.8, depth: 0.45, thick: 0.1, seat: 0.45, legW: 0.17, legDepth: 0.36, legIn: 0.4 };
-/** 長石板凳（2026-12-03 使用者說加長一點的，選了兩倍長、兩塊腳）：寬、高、顏色、圓角跟石板凳一樣，腳也離兩頭兩倍遠 */
-const SLAB_LONG = { ...SLAB, len: SLAB.len * 2, legIn: SLAB.legIn * 2 };
-const SLAB_SHORT = SLAB;
+/**
+ * 長石板凳（2026-12-03 使用者給照片：國館草地邊一張長的花崗石凳）：一整塊很厚的座面石板（約跟腳一樣高）、兩塊方正的石塊腳離兩頭約六分之一，
+ * 座面頂面平滑、正面和腳四周一圈平滑的邊框、中間粗粗的麻點；座面前緣底下一條暖黃色的燈，晚上把底下的地面照亮。
+ * 長度使用者說兩倍長再短一點：照片裡長大約是高的 7 倍，座面高 0.45 公尺 → 長 3.2 公尺。
+ * 照片裡底下墊著一塊水泥平台，試畫過但草地的草會從平台穿出來（草是另外整片長的），先不畫
+ */
+const SLAB_LONG = { len: 3.2, depth: 0.5, seat: 0.45, thick: 0.2, legW: 0.21, legIn: 0.54, pad: 0 };
 /**
  * 販賣機（v1.805 使用者給的照片：公園裡的飲料販賣機）：白色機身，上面一大片會亮的展示窗（最上面綠色橫條、三層飲料、每層底下一排藍色按鈕燈），
  * 右邊付款的面板（小螢幕），下面紅色廣告板、出貨口，最底下深色的底座。大小照一般飲料販賣機：高 1.83、寬 1.03、深 0.72 公尺；
@@ -2294,6 +2298,47 @@ export function openPark3D(o: Park3DOptions): () => void {
       return m;
     })(),
   };
+  // 長石板凳的石面（2026-12-03 照片）：一圈平滑的邊框、中間粗粗的麻點；照每一面的大小畫（邊框才不會被拉長），同一個大小畫一次
+  const framedCache = new Map<string, THREE.MeshLambertMaterial>();
+  const framedMat = (wM: number, hM: number): THREE.MeshLambertMaterial => {
+    const key = `${wM.toFixed(2)}x${hM.toFixed(2)}`;
+    const had = framedCache.get(key);
+    if (had) return had;
+    const PPM = 200;
+    const cv = document.createElement('canvas');
+    [cv.width, cv.height] = [Math.max(8, Math.round(wM * PPM)), Math.max(8, Math.round(hM * PPM))];
+    const g = cv.getContext('2d')!;
+    g.fillStyle = '#d2d0ca';
+    g.fillRect(0, 0, cv.width, cv.height);
+    const band = Math.round(0.028 * PPM);
+    g.fillStyle = '#bdbab3';
+    g.fillRect(band, band, cv.width - band * 2, cv.height - band * 2);
+    // 麻點：深一點、淺一點的小點（每次畫都一樣）
+    let seed = 7;
+    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const dots = Math.round(((cv.width - band * 2) * (cv.height - band * 2)) / 9);
+    for (let i = 0; i < dots; i++) {
+      g.fillStyle = rnd() < 0.5 ? 'rgba(120,116,108,0.35)' : 'rgba(235,233,228,0.45)';
+      g.fillRect(band + rnd() * (cv.width - band * 2), band + rnd() * (cv.height - band * 2), 1.6, 1.6);
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.MeshLambertMaterial({ map: t });
+    framedCache.set(key, m);
+    return m;
+  };
+  const slabLongMats = {
+    top: mat(0xd6d4ce),
+    // 座面底下的燈條：晚上變亮（跟路燈的燈箱一樣）
+    led: mat(0xfff3dc, { emissive: 0xffd9a0, emissiveIntensity: 0.3 }),
+    // 晚上底下地面一片暖黃色的光
+    glow: (() => {
+      const m = new THREE.MeshBasicMaterial({ map: glowTex('rgba(255,222,170,0.6)', 'rgba(255,205,140,0.28)'), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, visible: false });
+      m.userData.k = 0.85;
+      nightGlow.push(m);
+      return m;
+    })(),
+  };
   const ghostMat = new THREE.MeshLambertMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.55 });
   /** 一個標記的樣子（原點在地上，往北是 -z；長椅坐的人面向 -z） */
   function markModel(kind: ParkMarkKind, ghost: boolean): THREE.Group {
@@ -2337,9 +2382,33 @@ export function openPark3D(o: Park3DOptions): () => void {
       geo.rotateY(-Math.PI / 2);
       geo.translate((BENCH_LEN - 0.06) / 2, 0, 0);
       put(geo, markMats.granite, 0, 0, 0);
-    } else if (kind === 'slab' || kind === 'slablong') {
-      // 石板凳：座面是四個角圓圓的長方形石板（邊緣磨一點），底下兩塊石板腳；長石板凳兩倍長
-      const SLAB = kind === 'slablong' ? SLAB_LONG : SLAB_SHORT;
+    } else if (kind === 'slablong') {
+      // 長石板凳（照片）：兩塊方正的腳、很厚的座面（頂面平滑、四周邊框麻點），前緣底下一條燈；坐的人面向 -z
+      const L = SLAB_LONG;
+      /** 一塊石頭：上面平滑、四周照那一面的大小貼邊框麻點（BoxGeometry 的面：+x、-x、+y、-y、+z、-z） */
+      const stone = (w: number, h: number, d: number, x: number, y: number, z: number, top: THREE.Material): void => {
+        const side = framedMat(d, h);
+        const face = framedMat(w, h);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ghost ? ghostMat : [side, side, top, top, face, face]);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = mesh.receiveShadow = !ghost;
+        g.add(mesh);
+      };
+      const legH = L.seat - L.thick;
+      for (const s of [-1, 1]) stone(L.legW, legH, L.depth - 0.04, s * (L.len / 2 - L.legIn - L.legW / 2), L.pad + legH / 2, 0, slabLongMats.top);
+      // 座面：整塊厚石板，頂上一片稍微內縮、淺一點的面（看起來像邊緣磨過的倒角）
+      stone(L.len, L.thick - 0.02, L.depth, 0, L.pad + legH + (L.thick - 0.02) / 2, 0, slabLongMats.top);
+      put(new THREE.BoxGeometry(L.len - 0.03, 0.02, L.depth - 0.03), slabLongMats.top, 0, L.pad + L.seat - 0.01, 0);
+      // 前緣底下的燈條，和晚上地上的光（不擋點擊）
+      put(new THREE.BoxGeometry(L.len - 2 * L.legIn - 0.1, 0.012, 0.025), slabLongMats.led, 0, L.pad + legH - 0.006, -L.depth / 2 + 0.06);
+      if (!ghost) {
+        const glow = new THREE.Mesh(new THREE.PlaneGeometry(L.len + 0.6, 1.8).rotateX(-Math.PI / 2), slabLongMats.glow);
+        glow.position.set(0, L.pad + 0.02, -0.3);
+        glow.raycast = () => {};
+        g.add(glow);
+      }
+    } else if (kind === 'slab') {
+      // 石板凳：座面是四個角圓圓的長方形石板（邊緣磨一點），底下兩塊石板腳
       const r = 0.04;
       const [hw, hd] = [SLAB.len / 2, SLAB.depth / 2];
       const top = new THREE.Shape();
@@ -2784,6 +2853,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     nightTint.setRGB(1, 1, 1).lerp(new THREE.Color(0.36, 0.41, 0.58), look.night);
     for (const u of unlit) u.m.color.copy(u.base).multiply(nightTint);
     markMats.glass.emissiveIntensity = 0.45 + 1.3 * look.night;
+    slabLongMats.led.emissiveIntensity = 0.3 + 1.6 * look.night;
     for (const m of [lampGlow.halo, lampGlow.pool]) {
       m.opacity = look.night;
       m.visible = look.night > 0.02;
