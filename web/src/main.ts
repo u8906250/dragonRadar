@@ -874,7 +874,7 @@ function mergeSessions(list: Item[], pool: Item[]): Item[] {
 function sessionsLine(it: Item, now: number): string {
   const s = it.sessions ?? [];
   const day = (t: number): string => (taipeiDay(t) === taipeiDay(now) ? '今天' : dateFmt.format(new Date(t * 1000)));
-  const hours = (ev: EventOut): string => (ev.allDay ? '' : ev.endOpen ? `${fmtTime(ev.startAt)} 開始` : `${fmtTime(ev.startAt)}–${fmtTime(ev.endAt)}`);
+  const hours = (ev: EventOut): string => (ev.allDay ? '' : ev.endOpen ? `${fmtTime(ev.startAt)} 開始` : `${fmtTime(ev.startAt)}–${endText(ev.startAt, ev.endAt, null)}`);
   const same = s.every((ev) => hours(ev) === hours(s[0]));
   const days = s.map((ev) => taipeiDay(ev.startAt));
   const daily = same && s.length >= 3 && days.every((d, i) => i === 0 || d === days[i - 1] + 1);
@@ -890,7 +890,7 @@ function sessionsHtml(it: Item, now: number): string {
   const day = (t: number): string => (taipeiDay(t) === taipeiDay(now) ? '今天' : dateFmt.format(new Date(t * 1000)));
   const btns = s
     .map((ev) => {
-      const label = `${day(ev.startAt)}${ev.allDay ? '' : ` ${fmtTime(ev.startAt)}${ev.endOpen ? ' 開始' : `–${fmtTime(ev.endAt)}`}`}`;
+      const label = `${day(ev.startAt)}${ev.allDay ? '' : ` ${fmtTime(ev.startAt)}${ev.endOpen ? ' 開始' : `–${endText(ev.startAt, ev.endAt, null)}`}`}`;
       return ev.id === it.ev.id
         ? `<button type="button" class="chip small on" aria-pressed="true" disabled>${esc(label)}</button>`
         : `<button type="button" class="chip small" data-select="${ev.id}">${esc(label)}</button>`;
@@ -960,6 +960,13 @@ const localTz = (ev: { tz?: string | null }): string | null => (ev.tz && ev.tz !
 const fmtTimeTz = (unix: number, tz: string | null): string => (tz ? fmtsFor(tz).time.format(new Date(unix * 1000)) : fmtTime(unix));
 const fmtDateTz = (unix: number, tz: string | null): string => (tz ? fmtsFor(tz).date.format(new Date(unix * 1000)) : dateFmt.format(new Date(unix * 1000)));
 
+/**
+ * 結束時間：跟開始同一天只寫幾點，不同天連日期一起寫（2026-12-03 使用者看到「12/1（週二） 20:17 – 18:00」以為 12/1 就結束了，
+ * 其實是到 12/8 18:00）；結束在半夜 12 點整的算前一天
+ */
+const endText = (start: number, end: number, tz: string | null): string =>
+  fmtDateTz(start, tz) === fmtDateTz(end - 1, tz) ? fmtTimeTz(end, tz) : `${fmtDateTz(end, tz)} ${fmtTimeTz(end, tz)}`;
+
 /** 詳細資料的時間（單次的）：國外的寫當地日期時間，後面附台灣時間 */
 function eventTimeText(ev: EventOut): string {
   const rs = reportedStop(ev);
@@ -968,7 +975,7 @@ function eventTimeText(ev: EventOut): string {
     return rs.kind === 'start' ? `${day} ${fmtTime(rs.at)} 從這裡出發` : `${day} 約 ${fmtTime(rs.at)} 車隊${rs.kind === 'end' ? '抵達' : '經過'}`;
   }
   const tz = localTz(ev);
-  const span = (z: string | null): string => (ev.endOpen ? `${fmtTimeTz(ev.startAt, z)} 開始` : `${fmtTimeTz(ev.startAt, z)} – ${fmtTimeTz(ev.endAt, z)}`);
+  const span = (z: string | null): string => (ev.endOpen ? `${fmtTimeTz(ev.startAt, z)} 開始` : `${fmtTimeTz(ev.startAt, z)} – ${endText(ev.startAt, ev.endAt, z)}`);
   const open = ev.endOpen && openEndText(ev) ? `，${openEndText(ev)}` : '';
   // 不是今天的寫日期和星期幾
   if (!tz) return `${taipeiDay(ev.startAt) === taipeiDay(nowSec()) ? '' : `${dateFmt.format(new Date(ev.startAt * 1000))} `}${span(null)}${open}`;
@@ -10398,7 +10405,7 @@ function previewWhen(p: PreviewItem): string {
   if (slots) return `${day(p.startAt)} ${slots}`;
   // 國外的：寫當地時間
   const tz = localTz(p);
-  return `${fmtDateTz(p.startAt, tz)} ${fmtTimeTz(p.startAt, tz)}${p.endOpen ? ` 開始${open}` : `–${fmtTimeTz(p.endAt, tz)}`}${tz ? '（當地時間）' : ''}`;
+  return `${fmtDateTz(p.startAt, tz)} ${fmtTimeTz(p.startAt, tz)}${p.endOpen ? ` 開始${open}` : `–${endText(p.startAt, p.endAt, tz)}`}${tz ? '（當地時間）' : ''}`;
 }
 
 /** 在 Google 地圖上標出這個座標（新分頁；手機會開 Google 地圖 App） */
