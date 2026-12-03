@@ -50,21 +50,47 @@ export interface BlueGreen {
   total: number;
 }
 
-const presidentRows = (d: ElectionYear): Row[] => (d.national?.cands ?? []).map(([, name, party, votes]) => ({ county: '', name, party, votes }));
-const mayorRows = (d: ElectionYear): Row[] => d.counties.flatMap((c) => c.cands.map(([, name, party, votes]) => ({ county: c.name, name, party, votes })));
-const partyRows = (d: SeatYear): Row[] => (d.national ?? []).map(([, party, votes]) => ({ county: '', name: party, party, votes }));
+/** 一個縣市的綠票、全部有效票（縣市長、總統才有）；towns 給雷達拉到那個縣市用 */
+export interface CountyBlueGreen {
+  code: string;
+  name: string;
+  green: number;
+  total: number;
+  towns: Array<{ code: string }>;
+}
 
-export const BG_ELECTIONS: ReadonlyArray<{ key: string; label: string; load: () => Promise<Row[]> }> = [
-  { key: 'mayor-2014', label: '2014 縣市長', load: () => import('./election-2014').then((m) => mayorRows(m.ELECTION)) },
-  { key: 'president-2016', label: '2016 總統', load: () => import('./election-2016').then((m) => presidentRows(m.ELECTION)) },
-  { key: 'party-2016', label: '2016 立委政黨票', load: () => import('./election-party-2016').then((m) => partyRows(m.SEATS)) },
-  { key: 'mayor-2018', label: '2018 縣市長', load: () => import('./election-2018').then((m) => mayorRows(m.ELECTION)) },
-  { key: 'president-2020', label: '2020 總統', load: () => import('./election-2020').then((m) => presidentRows(m.ELECTION)) },
-  { key: 'party-2020', label: '2020 立委政黨票', load: () => import('./election-party-2020').then((m) => partyRows(m.SEATS)) },
-  { key: 'mayor-2022', label: '2022 縣市長', load: () => import('./election-2022').then((m) => mayorRows(m.ELECTION)) },
-  { key: 'president-2024', label: '2024 總統', load: () => import('./election-2024').then((m) => presidentRows(m.ELECTION)) },
-  { key: 'party-2024', label: '2024 立委政黨票', load: () => import('./election-party-2024').then((m) => partyRows(m.SEATS)) },
-  { key: 'mayor-2026', label: '2026 縣市長', load: () => import('./election-2026').then((m) => mayorRows(m.ELECTION)) },
+export type BgKind = 'president' | 'party' | 'mayor';
+export interface BgElection extends BlueGreen {
+  kind: BgKind;
+  year: number;
+  counties: CountyBlueGreen[] | null;
+}
+
+/** 全國的票（national）和各縣市的票（縣市長、總統才有） */
+interface Loaded {
+  national: Row[];
+  counties: Array<{ code: string; name: string; towns: Array<{ code: string }>; rows: Row[] }> | null;
+}
+const countyRows = (d: ElectionYear): NonNullable<Loaded['counties']> =>
+  d.counties.map((c) => ({ code: c.code, name: c.name, towns: c.towns.map((t) => ({ code: t.code })), rows: c.cands.map(([, name, party, votes]) => ({ county: c.name, name, party, votes })) }));
+const president = (d: ElectionYear): Loaded => ({ national: (d.national?.cands ?? []).map(([, name, party, votes]) => ({ county: '', name, party, votes })), counties: countyRows(d) });
+const mayor = (d: ElectionYear): Loaded => {
+  const counties = countyRows(d);
+  return { national: counties.flatMap((c) => c.rows), counties };
+};
+const party = (d: SeatYear): Loaded => ({ national: (d.national ?? []).map(([, name, votes]) => ({ county: '', name, party: name, votes })), counties: null });
+
+export const BG_ELECTIONS: ReadonlyArray<{ key: string; label: string; kind: BgKind; year: number; load: () => Promise<Loaded> }> = [
+  { key: 'mayor-2014', label: '2014 縣市長', kind: 'mayor', year: 2014, load: () => import('./election-2014').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2016', label: '2016 總統', kind: 'president', year: 2016, load: () => import('./election-2016').then((m) => president(m.ELECTION)) },
+  { key: 'party-2016', label: '2016 立委政黨票', kind: 'party', year: 2016, load: () => import('./election-party-2016').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2018', label: '2018 縣市長', kind: 'mayor', year: 2018, load: () => import('./election-2018').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2020', label: '2020 總統', kind: 'president', year: 2020, load: () => import('./election-2020').then((m) => president(m.ELECTION)) },
+  { key: 'party-2020', label: '2020 立委政黨票', kind: 'party', year: 2020, load: () => import('./election-party-2020').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2022', label: '2022 縣市長', kind: 'mayor', year: 2022, load: () => import('./election-2022').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2024', label: '2024 總統', kind: 'president', year: 2024, load: () => import('./election-2024').then((m) => president(m.ELECTION)) },
+  { key: 'party-2024', label: '2024 立委政黨票', kind: 'party', year: 2024, load: () => import('./election-party-2024').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2026', label: '2026 縣市長', kind: 'mayor', year: 2026, load: () => import('./election-2026').then((m) => mayor(m.ELECTION)) },
 ];
 
 export function isGreen(election: string, r: Row): boolean {
@@ -81,10 +107,44 @@ export function tally(key: string, label: string, rows: Row[]): BlueGreen {
   return { key, label, green, blue: total - green, total };
 }
 
-let loaded: Promise<BlueGreen[]> | null = null;
+/** 綠占有效票的比例 */
+export const greenShare = (x: { green: number; total: number }): number => (x.total > 0 ? x.green / x.total : 0);
+
+/** 下一次（2028 總統、政黨票，2030 縣市長）的範圍：同一種選舉兩屆之間綠的比例變動過的最大幅度，加減在最近一次上；不是預測 */
+export interface NextRange {
+  kind: BgKind;
+  year: number;
+  last: number;
+  swing: number;
+  lo: number;
+  hi: number;
+}
+export function nextRange(list: BgElection[], kind: BgKind): NextRange | null {
+  const xs = list.filter((e) => e.kind === kind).sort((a, b) => a.year - b.year);
+  if (xs.length < 2) return null;
+  let swing = 0;
+  for (let i = 1; i < xs.length; i++) swing = Math.max(swing, Math.abs(greenShare(xs[i]) - greenShare(xs[i - 1])));
+  const lastE = xs[xs.length - 1];
+  const last = greenShare(lastE);
+  return { kind, year: lastE.year + 4, last, swing, lo: Math.max(0, last - swing), hi: Math.min(1, last + swing) };
+}
+
+let loaded: Promise<BgElection[]> | null = null;
 /** 每次選舉的結果（第一次按「藍綠分析」才載入那幾年的資料） */
-export function loadBlueGreen(): Promise<BlueGreen[]> {
-  loaded ??= Promise.all(BG_ELECTIONS.map((e) => e.load().then((rows) => tally(e.key, e.label, rows))));
+export function loadBlueGreen(): Promise<BgElection[]> {
+  loaded ??= Promise.all(
+    BG_ELECTIONS.map((e) =>
+      e.load().then(({ national, counties }) => ({
+        ...tally(e.key, e.label, national),
+        kind: e.kind,
+        year: e.year,
+        counties: counties?.map((c) => {
+          const t = tally(e.key, c.name, c.rows);
+          return { code: c.code, name: c.name, green: t.green, total: t.total, towns: c.towns };
+        }) ?? null,
+      })),
+    ),
+  );
   loaded.catch(() => (loaded = null));
   return loaded;
 }
