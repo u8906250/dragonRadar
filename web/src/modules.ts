@@ -114,25 +114,6 @@ MODULES.push({
 });
 
 MODULES.push({
-  id: 'party',
-  name: '政黨雷達',
-  short: '政黨雷達',
-  tagline: '縣市長、議員、總統、立委選舉：各區得票最高的政黨',
-  emoji: '🗳️',
-  icon: BALLOT_BOX,
-  current: false,
-  election: true,
-  unit: '個縣市',
-  emptyText: '',
-  searchPlaceholder: '',
-  reportIntro: '',
-  reportTips: [],
-  notEventText: '',
-  noPlaceText: '',
-  helpPage: 'help-party.html',
-});
-
-MODULES.push({
   id: 'dog',
   // 2026-12-03 使用者說狗狗陪伴改成寵物友善：收寵物友善店家（和寵物服務）、寵物活動、照顧寵物、走失協尋與送養；代碼照舊是 dog，圖示照舊紅貴賓
   name: '寵物友善',
@@ -286,6 +267,26 @@ MODULES.push({
   notEventText: '這則看起來不是短期、兼職、工讀的徵人，也不是想找這類工作的貼文。要寫出在哪裡、做什麼，雷達才會收。',
   noPlaceText: '看得出是找工作的刊登，但貼文沒寫地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補充地點再判讀一次。',
   helpPage: 'help-work.html',
+});
+
+// 2026-12-03 使用者說政黨雷達放到最後一個
+MODULES.push({
+  id: 'party',
+  name: '政黨雷達',
+  short: '政黨雷達',
+  tagline: '縣市長、議員、總統、立委選舉：各區得票最高的政黨',
+  emoji: '🗳️',
+  icon: BALLOT_BOX,
+  current: false,
+  election: true,
+  unit: '個縣市',
+  emptyText: '',
+  searchPlaceholder: '',
+  reportIntro: '',
+  reportTips: [],
+  notEventText: '',
+  noPlaceText: '',
+  helpPage: 'help-party.html',
 });
 
 export const DEFAULT_MODULE: ModuleId = 'current';
