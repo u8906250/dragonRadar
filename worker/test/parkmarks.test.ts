@@ -14,6 +14,9 @@ describe('parseParkMark', () => {
     expect(parseParkMark({ kind: 'other', lat: 25.039, lng: 121.56, heading: 725, note: '   ' })).toMatchObject({ heading: 5, note: null });
     expect([...((parseParkMark({ kind: 'bin', lat: 25.039, lng: 121.56, note: '洋'.repeat(100) }) as { note: string }).note)]).toHaveLength(60);
   });
+  it('takes the long stone bench (2026-12-03)', () => {
+    expect(parseParkMark({ kind: 'slablong', lat: 25.039, lng: 121.56, heading: 90 })).toMatchObject({ kind: 'slablong', heading: 90 });
+  });
   it('refuses unknown kinds, missing or far-away spots and bad headings', () => {
     expect(parseParkMark({ kind: 'tree', lat: 25.039, lng: 121.56 })).toMatch(/kind/);
     expect(parseParkMark({ kind: 'lamp', lat: '25.039', lng: 121.56 })).toMatch(/lat/);

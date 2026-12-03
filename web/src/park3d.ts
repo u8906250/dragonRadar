@@ -155,6 +155,9 @@ const BENCH_LEN = 1.6;
  * 照片裡沒有量得到大小的東西，照一般公園石凳估：長 1.8、深 0.45、板厚 0.1、座面高 0.45 公尺，腳厚 0.17、離兩頭 0.4 公尺
  */
 const SLAB = { len: 1.8, depth: 0.45, thick: 0.1, seat: 0.45, legW: 0.17, legDepth: 0.36, legIn: 0.4 };
+/** 長石板凳（2026-12-03 使用者說加長一點的，選了兩倍長、兩塊腳）：寬、高、顏色、圓角跟石板凳一樣，腳也離兩頭兩倍遠 */
+const SLAB_LONG = { ...SLAB, len: SLAB.len * 2, legIn: SLAB.legIn * 2 };
+const SLAB_SHORT = SLAB;
 /**
  * 販賣機（v1.805 使用者給的照片：公園裡的飲料販賣機）：白色機身，上面一大片會亮的展示窗（最上面綠色橫條、三層飲料、每層底下一排藍色按鈕燈），
  * 右邊付款的面板（小螢幕），下面紅色廣告板、出貨口，最底下深色的底座。大小照一般飲料販賣機：高 1.83、寬 1.03、深 0.72 公尺；
@@ -180,7 +183,7 @@ const FAST = 2.5;
 const STICK_RUN_S = 0.5;
 const TAP_MAX_M = 150;
 
-const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', other: '其他' };
+const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', other: '其他' };
 const KINDS = Object.keys(KIND_NAME) as ParkMarkKind[];
 
 /** 一圈經緯度在不在裡面（公尺座標，射線法） */
@@ -2334,8 +2337,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       geo.rotateY(-Math.PI / 2);
       geo.translate((BENCH_LEN - 0.06) / 2, 0, 0);
       put(geo, markMats.granite, 0, 0, 0);
-    } else if (kind === 'slab') {
-      // 石板凳：座面是四個角圓圓的長方形石板（邊緣磨一點），底下兩塊石板腳
+    } else if (kind === 'slab' || kind === 'slablong') {
+      // 石板凳：座面是四個角圓圓的長方形石板（邊緣磨一點），底下兩塊石板腳；長石板凳兩倍長
+      const SLAB = kind === 'slablong' ? SLAB_LONG : SLAB_SHORT;
       const r = 0.04;
       const [hw, hd] = [SLAB.len / 2, SLAB.depth / 2];
       const top = new THREE.Shape();
