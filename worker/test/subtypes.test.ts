@@ -9,7 +9,7 @@ import { CUSTOM_ICONS } from '../src/customTypes';
 import { applyManualFixes, planEdited, setStoreType, type ManualFix, type PlanItem } from '../src/events';
 import { editItemsOf, editSummary, parseEditItems } from '../src/reports';
 import { applyFeedback, feedbackMessage, setStoreTypeDirect, submitFeedback } from '../src/feedback';
-import { classifyStoreSubs, excerptFor, SUB_CLASSIFY_PER_RUN, type AskJson } from '../src/storeSubs';
+import { classifyStoreSubs, excerptFor, fillStoreTags, SUB_CLASSIFY_PER_RUN, type AskJson } from '../src/storeSubs';
 import type { ExtractedEvent } from '../src/extract';
 
 describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）', () => {
@@ -318,6 +318,37 @@ describe('舊的店家自動分細類（排程）', () => {
     return { ask, asked };
   };
 
+  it('fills hashtags for stores that have none, keeping only clean ones (2026-12-03)', async () => {
+    const rows = [row(1, 'taipai', { type: 'eat', sub: 'c_other' }, '笑貓咖哩'), row(2, 'taipai', { type: 'beauty' }, 'DollyNails'), row(3, 'taipai', { type: 'shop' }, '某某')];
+    const { env, writes } = envWith(rows);
+    const asked: string[] = [];
+    const ask: AskJson = async (_env, system, user) => {
+      asked.push(user);
+      expect(system).toContain('看不出來的不要猜');
+      const name = /店名：(.+)/.exec(user)?.[1] ?? '';
+      const tags: Record<string, unknown[]> = { 笑貓咖哩: ['咖哩', '#咖哩', '笑貓咖哩', '台派', '選舉應援'], DollyNails: ['美甲', '凝膠'], 某某: [] };
+      return { value: { tags: tags[name] }, model: 'm' };
+    };
+    expect(await fillStoreTags(env, 1000, 20, ask, ['挺台灣'])).toEqual({ checked: 3, set: 2 });
+    // 細類「其他」不寫進問題
+    expect(asked[0]).toContain('類型：餐廳\n');
+    // 店名、台派、選舉的字拿掉；重複的只留一個
+    expect(writes[0].b).toEqual([1000, JSON.stringify(['咖哩']), 1000, 1]);
+    expect(writes[1].b).toEqual([1000, JSON.stringify(['美甲', '凝膠']), 1000, 2]);
+    // 看不出來的：只記問過了，不動關鍵字和 updated_at
+    expect(writes[2].q).not.toContain("'$.tags', json(?)");
+    expect(writes[2].b).toEqual([1000, 3]);
+  });
+  it('stops filling hashtags when the model fails, without marking the store', async () => {
+    const { env, writes } = envWith([row(1, 'taipai', { type: 'eat' }, '甲'), row(2, 'taipai', { type: 'eat' }, '乙')]);
+    const ask: AskJson = async () => {
+      throw new Error('network');
+    };
+    const r = await fillStoreTags(env, 1000, 20, ask);
+    expect(r.checked).toBe(0);
+    expect(r.failed).toContain('network');
+    expect(writes).toHaveLength(0);
+  });
   it('picks only stores whose type has sub-types and that were not looked at yet', async () => {
     const { env, limit } = envWith([]);
     expect(await classifyStoreSubs(env, 1000)).toEqual({ checked: 0, set: 0, moved: 0 });

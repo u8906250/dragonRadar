@@ -384,7 +384,7 @@ export function postTags(ai: unknown, text: string, common: string[] = COMMON_TA
 }
 
 /** 選舉、表態的字（台派雷達的標籤不放，AI 判讀說明也說不要寫；這裡再擋一次） */
-const ELECTION_TAG_RE = /選舉|投票|選票|拉票|罷免|應援|候選|競選|政黨|造勢|選前|台派/;
+export const ELECTION_TAG_RE = /選舉|投票|選票|拉票|罷免|應援|候選|競選|政黨|造勢|選前|台派/;
 /**
  * 台派雷達的標籤只放店家的特色（2026-12-01 使用者說的）：台派用詞清單裡的詞（words）、判成台派的依據、選舉表態的字拿掉；
  * 這個雷達的常見詞（common，例如「市民之夜」）照舊

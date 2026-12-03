@@ -469,7 +469,8 @@ const storeSubOf = (ev: { extra?: Record<string, unknown> | null }): string | nu
 const storeTypeLabel = (ev: { extra?: Record<string, unknown> | null }): string => {
   const type = ALL_STORE_TYPES.find((t) => t.key === storeOf(ev).type)?.label ?? '其他';
   const sub = subLabel(storeSubOf(ev));
-  return sub ? `${type}｜${sub}` : type;
+  // 細類「其他」不寫（「餐廳｜其他」沒有多說什麼）
+  return sub && sub !== '其他' ? `${type}｜${sub}` : type;
 };
 /** 讀出營業時段的店家才有；其他是 null（不知道現在有沒有開） */
 function storeSlots(ev: { kind: string; extra?: Record<string, unknown> | null }): Array<[number, number, number]> | null {
@@ -4772,7 +4773,7 @@ function itemCard(it: Item, now: number): HTMLLIElement {
   li.innerHTML = `
     <div class="ev-title"><span class="dot"></span><span class="kind-tag">${tagLabel(it)}</span>${esc(titleOf(it.ev))}${it.ev.item ? ` <span class="muted">· ${esc(it.ev.item)}</span>` : ''}${it.ev.kind === 'job' && jobRisky(it.ev) ? '<span class="risk-tag">⚠️ 注意</span>' : ''}${followed().length > 1 && it.ev.keyword ? `<span class="ev-kw">#${esc(it.ev.keyword)}</span>` : ''}</div>
     <div class="ev-meta">${esc(placeLine(it.ev))} · ${it.ev.approxArea ? '約 ' : ''}${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}</div>
-    <div class="ev-time">${it.spot ? `${esc(spotHours(it.spot.sessions))}・` : ''}${timeLineHtml(it, now)}</div>${it.sessions ? `<div class="ev-session-line">${esc(sessionsLine(it, now))}</div>` : ''}${tagsOf(it.ev).length > 0 ? `<div class="ev-tagline">${tagsHtml(tagsOf(it.ev))}</div>` : ''}`;
+    <div class="ev-time">${it.spot ? `${esc(spotHours(it.spot.sessions))}・` : ''}${timeLineHtml(it, now)}</div>${it.sessions ? `<div class="ev-session-line">${esc(sessionsLine(it, now))}</div>` : ''}${shownTags(it.ev).length > 0 ? `<div class="ev-tagline">${tagsHtml(shownTags(it.ev))}</div>` : ''}`;
   li.addEventListener('click', () => {
     beginSteps();
     select(it.ev.id);
@@ -6507,7 +6508,7 @@ function renderDetail(items: Item[], now: number): void {
       ${routeBoxHtml(ev, items, now)}
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'notice' ? noticeDetailHtml(it) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
       ${sessionsHtml(it, now)}
-      ${tagsOf(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(tagsOf(ev), true)}</p>` : ''}
+      ${shownTags(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(shownTags(ev), true)}</p>` : ''}
       ${ev.post.source === 'shop' ? '' : `<blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.source === 'profile' ? ev.post.text.split('\n').slice(1).join('\n') : ev.post.text)}</blockquote>`}
       ${ev.post.supplement ? `<p class="muted supplement-line">回報的人補充：${esc(ev.post.supplement)}</p>` : ''}
       <p class="muted source-line">來源：${esc(sourceLabel(ev))}</p>
@@ -9857,6 +9858,15 @@ function tagsOf(ev: { extra?: Record<string, unknown> | null; post?: { text: str
   tagCache.set(ev, tags);
   return tags;
 }
+/**
+ * 畫面上顯示的關鍵字：店家有細類的，細類放最前面（#義式 #美甲；2026-12-03 使用者說細類也當 hashtag，點了跟其他關鍵字一樣搜尋）。
+ * 只是顯示：改關鍵字的表單照記的（tagsOf），細類不會變成關鍵字存起來；細類「其他」不寫
+ */
+function shownTags(ev: { kind?: string; extra?: Record<string, unknown> | null; post?: { text: string; supplement?: string | null } }): string[] {
+  const tags = tagsOf(ev);
+  const sub = ev.kind === 'store' ? subLabel(storeSubOf(ev)) : null;
+  return sub && sub !== '其他' && !tags.includes(sub) ? [sub, ...tags] : tags;
+}
 /** 關鍵字標籤（#洋流 #飄帶）；asButtons 是點了就搜尋 */
 const tagsHtml = (tags: string[], asButtons = false): string =>
   tags.length === 0 ? '' : `<span class="ev-tags">${tags.map((t) => (asButtons ? `<button type="button" class="tag" data-tag="${esc(t)}">#${esc(t)}</button>` : `<span class="tag">#${esc(t)}</span>`)).join('')}</span>`;
@@ -11223,7 +11233,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
           ${p.kind === 'job' && (jobOf(p).risks ?? []).some((r) => r !== 'no_employer') ? `<small class="preview-warn">⚠️ ${esc((jobOf(p).risks ?? []).map((r) => JOB_RISK_TEXT[r]).filter(Boolean).join('；'))}</small>` : ''}
           ${p.item ? `<small>${esc(p.item)}</small>` : ''}
           ${sessionPreviewHtml(p)}
-          ${tagsOf(p).length > 0 ? `<small>關鍵字：${tagsHtml(tagsOf(p))}</small>` : ''}
+          ${shownTags(p).length > 0 ? `<small>關鍵字：${tagsHtml(shownTags(p))}</small>` : ''}
           <small>${p.kind === 'store' ? storeWords().hours : p.kind === 'notice' ? '刊登' : '時間'}：${esc(previewWhen(p))}</small>
           ${p.kind === 'store' && !storeSlots(p) ? noHoursTipHtml(p) : ''}
           <small>地點：${esc(shortAddress(p.placeText.replace(/\s*\n\s*/g, ' ')))}</small>

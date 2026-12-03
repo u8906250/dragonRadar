@@ -17,7 +17,7 @@ import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, pu
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
-import { classifyStoreSubs } from './storeSubs';
+import { classifyStoreSubs, fillStoreTags } from './storeSubs';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -31,7 +31,7 @@ import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejec
 import { approveSpotRequest, autoReview, cancelSpotRequest, listSpotRequests, locatePlace, rejectSpotRequest, SPOT_MAX_AGE_SEC, spotRequestStatus, type ApproveBody, type SpotRequestRow } from './spots';
 import { addUserKeyword, listActiveKeywords, listAllKeywords, MAX_ACTIVE_KEYWORDS, normalizeKeyword, parseKeywordList, toKeywordOut, touchKeywords } from './keywords';
 import { listLearnedTags, setLearnedTag } from './learnedTags';
-import { cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
+import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
@@ -1192,8 +1192,13 @@ async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<voi
   // 店家的細類（2026-12-03 使用者說餐廳、美容分細類，舊的店家用 AI 分）：一輪最多 20 家，只問細類、其他不動
   const storeSubs =
     hourly || storeSubsBusy
-      ? await step('store-subs', () => classifyStoreSubs(env, now)).then(
-          (r) => ((storeSubsBusy = r.checked > 0 || !!r.failed), r),
+      ? await step('store-subs', async () => {
+          const subs = await classifyStoreSubs(env, now);
+          // 沒有關鍵字的店家補 hashtag（2026-12-03 使用者說的）：台派用詞不當關鍵字
+          const tags = await fillStoreTags(env, now, undefined, undefined, await allTaipaiWords(env).catch(() => []));
+          return { ...subs, tags };
+        }).then(
+          (r) => ((storeSubsBusy = r.checked > 0 || !!r.failed || r.tags.checked > 0 || !!r.tags.failed), r),
           (e) => ({ error: String(e) }),
         )
       : null;

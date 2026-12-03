@@ -1,4 +1,6 @@
 /**
+ * 另外也補店家的關鍵字（fillStoreTags，2026-12-03 使用者說幫店家補 hashtag）：沒有關鍵字的店家問 AI 補看得出來的。
+ *
  * 已經在雷達上的店家自動分細類（2026-12-03 使用者說餐廳、美容分細類，舊的店家選了「用 AI 分」）：
  * 不重新判讀整則貼文（店名、地點、營業時間可能會變），另外問 AI 一個小問題，只分細類（subtypes.ts），其他都不動。
  * - 排程每 10 分鐘挑最多 SUB_CLASSIFY_PER_RUN 家：台派雷達的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳，
@@ -11,7 +13,7 @@
  * 人改了類型、細類（events.ts setStoreType）也會記 sub_checked，這裡不再動
  */
 import type { Env } from './env';
-import { askModelJson, conf } from './extract';
+import { askModelJson, cleanTags, conf, ELECTION_TAG_RE } from './extract';
 import { parseExtra, placeKeyOf } from './events';
 import { moduleOf, type ModuleId } from './modules';
 import { storeTypesOf } from './stores';
@@ -153,6 +155,87 @@ export async function classifyStoreSubs(env: Env, now: number, limit = SUB_CLASS
     out.checked++;
     if (sub) out.set++;
     if (newType !== type) out.moved++;
+  }
+  return out;
+}
+
+// ---- 店家的關鍵字（hashtag）補上（2026-12-03 使用者說幫店家補 hashtag，選了 AI 補特色關鍵字）----
+/** 每一輪最多補幾家 */
+export const TAGS_FILL_PER_RUN = 20;
+/** 補幾個 */
+const TAGS_FILL_MAX = 5;
+
+const TAGS_SYSTEM = `你是店家關鍵字助手。你會收到一家實體店家的店名、類型、細類和介紹這家店的貼文節錄，幫它挑 0～${TAGS_FILL_MAX} 個關鍵字（像 hashtag），讓人搜尋得到。
+規則：
+- 只寫從店名、貼文看得出來的：賣什麼、做什麼、主打什麼、有什麼服務，例如店名「笑貓咖哩」寫「咖哩」、「DollyNails」寫「美甲」，貼文寫了「手沖」「不限時」「可以帶狗」就寫「手沖」「不限時」「寵物友善」
+- 看不出來的不要猜（不要自己編氣氛、裝潢、價位、有沒有插座）；什麼都看不出來就給空陣列
+- 每個 2～4 個字、不含 #；不要寫店名、地名、路名、人名、日期、電話；不要寫「台派」「選舉」、政黨、政治人物這類的字
+只輸出 JSON：{"tags": [關鍵字…]}`;
+
+export interface TagFillResult {
+  /** 問了幾家（寫了 tags_checked 的） */
+  checked: number;
+  /** 補上關鍵字的 */
+  set: number;
+  failed?: string;
+}
+
+/** 店家雷達（台派、書店、景點、寵物友善、美食）還沒有關鍵字、也還沒問過（extra.tags_checked）的店家 */
+async function pickUntagged(env: Env, limit: number): Promise<Row[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT e.id, e.post_id, e.title, e.place_text, e.extra, p.module, p.text FROM events e JOIN posts p ON p.id = e.post_id
+      WHERE e.kind = 'store' AND e.status IN ('upcoming', 'active') AND json_valid(e.extra)
+        AND p.module IN ('taipai', 'books', 'sights', 'dog', 'food')
+        AND COALESCE(json_array_length(json_extract(e.extra, '$.tags')), 0) = 0 AND json_extract(e.extra, '$.tags_checked') IS NULL
+      ORDER BY e.id LIMIT ?`,
+  )
+    .bind(limit)
+    .all<Row>();
+  return results;
+}
+
+/** 問 AI 的內容 */
+export function tagsQuestion(row: Pick<Row, 'title' | 'text'>, typeName: string, subName: string | null): string {
+  return `店名：${row.title}
+類型：${typeName}${subName ? `｜${subName}` : ''}
+
+貼文節錄：
+"""
+${excerptFor(row.text, row.title)}
+"""`;
+}
+
+/**
+ * 排程的一輪：沒有關鍵字的店家（多半是名單上只有店名、地址的）問 AI 補 0～5 個看得出來的關鍵字；
+ * 不管有沒有補到都記 extra.tags_checked（不會一直重問）；模型連不上這一家不記、這一輪停下來。台派用詞、選舉字照判讀的規則拿掉
+ */
+export async function fillStoreTags(env: Env, now: number, limit = TAGS_FILL_PER_RUN, ask: AskJson = askModelJson, banned: string[] = []): Promise<TagFillResult> {
+  const out: TagFillResult = { checked: 0, set: 0 };
+  const rows = await pickUntagged(env, limit);
+  for (const row of rows) {
+    const extra = parseExtra(row.extra) ?? {};
+    const module = moduleOf(row.module);
+    const type = typeof extra.type === 'string' ? extra.type : 'other';
+    const sub = typeof extra.sub === 'string' ? extra.sub : null;
+    const subName = sub ? (subTypesOf(module, type)?.[sub] ?? null) : null;
+    let tags: string[] = [];
+    try {
+      const { value } = await ask(env, TAGS_SYSTEM, tagsQuestion(row, storeTypesOf(module)[type] ?? type, subName && !/^其他$/.test(subName) ? subName : null), { type: 'object', properties: { tags: { type: 'array', items: { type: 'string' }, maxItems: TAGS_FILL_MAX } }, required: ['tags'] }, 120);
+      const raw = Array.isArray(value.tags) ? value.tags : [];
+      tags = cleanTags(raw)
+        .filter((t) => t !== row.title && !t.includes(row.title) && !ELECTION_TAG_RE.test(t) && !banned.some((w) => t === w || (w.length >= 2 && t.includes(w))))
+        .slice(0, TAGS_FILL_MAX);
+    } catch (e) {
+      out.failed = String(e).slice(0, 200);
+      break;
+    }
+    await env.DB.prepare(
+      `UPDATE events SET extra = json_set(extra, '$.tags_checked', ?${tags.length > 0 ? `, '$.tags', json(?)` : ''})${tags.length > 0 ? ', updated_at = ?' : ''} WHERE id = ? AND json_valid(extra)`,
+    )
+      .bind(now, ...(tags.length > 0 ? [JSON.stringify(tags), now] : []), row.id)
+      .run();
+    out.checked++;
+    if (tags.length > 0) out.set++;
   }
   return out;
 }
