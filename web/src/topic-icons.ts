@@ -15,7 +15,8 @@ const TOPIC_GROUPS: Array<{ key: string; words: RegExp }> = [
   { key: 'craft', words: /工作坊|塗鴉|手作|體驗|課程|繪|畫/ },
   { key: 'parade', words: /遊行|踩街|健走|路跑|騎/ },
   { key: 'exhibit', words: /展/ },
-  { key: 'care', words: /淨灘|志工|清潔|捐|愛心/ },
+  // 2026-12-03 使用者說狗狗陪伴改成寵物友善，收寵物活動：義診、送養會、認養會也算志工這一類
+  { key: 'care', words: /淨灘|志工|清潔|捐|愛心|義診|送養|認養/ },
   // v1.677 使用者說加聯誼、用愛心（志工改成小樹苗）
   { key: 'social', words: /聯誼|交友|相親|派對|聚會|約會/ },
 ];
@@ -101,8 +102,33 @@ export const SIGHT_TYPES: Array<{ key: string; label: string }> = [
   { key: 'rail', label: '鐵道車站' },
   { key: 'other', label: '其他' },
 ];
+/**
+ * 寵物友善的店家類型（2026-12-03 使用者說狗狗陪伴改成寵物友善，收寵物友善店家和寵物服務；跟伺服器 worker/src/pets.ts 的 PET_TYPES 一樣）：
+ * 餐廳、咖啡、住宿跟台派雷達共用 key（名稱、圖示、顏色一樣），其他的 key 不跟別的雷達的類型、活動主題、新增類型的圖示重複，「其他」共用
+ */
+export const PET_TYPES: Array<{ key: string; label: string }> = [
+  { key: 'eat', label: '餐廳' },
+  { key: 'cafe', label: '咖啡' },
+  { key: 'stay', label: '住宿' },
+  { key: 'goods', label: '商店' },
+  { key: 'outdoor', label: '戶外場地' },
+  { key: 'vet', label: '寵物醫院' },
+  { key: 'groom', label: '寵物美容' },
+  { key: 'pethotel', label: '寵物旅館' },
+  { key: 'petsupply', label: '寵物用品' },
+  { key: 'other', label: '其他' },
+];
+/**
+ * 寵物友善的走失協尋、撿到、送養（2026-12-03 使用者說的；伺服器 kind 'notice'，extra.role）：
+ * 不是店家，類型按鈕、雷達的小圖示照這個 key（DIRECT_GLYPHS）
+ */
+export const NOTICE_TYPES: Array<{ key: string; label: string }> = [
+  { key: 'lost', label: '走失' },
+  { key: 'found', label: '撿到' },
+  { key: 'adopt', label: '送養' },
+];
 /** 所有雷達的店家類型（查名稱用；名稱一樣共用 key 的只列一次） */
-export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
+export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...PET_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
 const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
 export const isStoreType = (v: unknown): v is string => typeof v === 'string' && STORE_KEYS.has(v);
 
@@ -113,7 +139,7 @@ export const isStoreType = (v: unknown): v is string => typeof v === 'string' &&
 export interface CustomType {
   key: string;
   label: string;
-  scope: 'activity' | 'taipai' | 'books' | 'food' | 'sights';
+  scope: 'activity' | 'taipai' | 'books' | 'food' | 'sights' | 'dog';
   icon: string;
   color: string;
 }
@@ -168,7 +194,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
   for (const [key, t] of customs) {
     const n = next.get(key);
     if (n && n.label === t.label && n.icon === t.icon && n.color === t.color && n.scope === t.scope) continue;
-    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
+    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, PET_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
     STORE_KEYS.delete(key);
     customs.delete(key);
     changed = true;
@@ -178,7 +204,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
     const item = { key: t.key, label: t.label };
     if (t.scope === 'activity') TOPIC_TYPES.push(item);
     else {
-      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'sights' ? SIGHT_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : STORE_TYPES, item);
+      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'sights' ? SIGHT_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : t.scope === 'dog' ? PET_TYPES : STORE_TYPES, item);
       ALL_STORE_TYPES.push(item);
       STORE_KEYS.add(t.key);
     }
@@ -236,6 +262,13 @@ const STORE_COLORS: Record<string, string> = {
   street: '#c98a00',
   farm: '#7a8a12',
   rail: '#2f6fd6',
+  // 寵物友善（2026-12-03；餐廳、咖啡、住宿照台派的）
+  goods: '#2f6fd6',
+  outdoor: '#14a093',
+  vet: '#d93a48',
+  groom: '#b54bc4',
+  pethotel: '#7a4fcf',
+  petsupply: '#c98a00',
 };
 /** 店家類型的顏色；不是店家類型的（活動主題）是 null */
 export const storeColor = (key: string | null | undefined): string | null => (key && STORE_KEYS.has(key) ? (STORE_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
@@ -256,6 +289,10 @@ const TOPIC_COLORS: Record<string, string> = {
   care: '#3d9c46',
   social: '#e0458e',
   contest: '#b54bc4',
+  // 寵物友善的走失協尋、撿到、送養（2026-12-03）
+  lost: '#f0503c',
+  found: '#1e8fd6',
+  adopt: '#ef6fa8',
 };
 /** 類型的顏色：店家類型、活動類型；都不是（羽球、沒分類）是 null，照主題的顏色 */
 export const typeColor = (key: string | null | undefined): string | null => storeColor(key) ?? (key ? (TOPIC_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
@@ -273,8 +310,8 @@ const STORE_MIN_SCALE = 0.5;
 /** 縮到這個倍數以下圖示太小看不清楚：只畫有顏色的圓點（雷達大約 25 km 以上） */
 export const STORE_GLYPH_MIN_SCALE = 0.65;
 
-/** 直接用代碼的小圖示（不照字分）：羽球臨打的羽球、場地出讓的球場（v1.848） */
-const DIRECT_GLYPHS = new Set(['shuttle', 'court']);
+/** 直接用代碼的小圖示（不照字分）：羽球臨打的羽球、場地出讓的球場（v1.848）；寵物友善的走失、撿到、送養（2026-12-03） */
+const DIRECT_GLYPHS = new Set(['shuttle', 'court', 'lost', 'found', 'adopt']);
 
 export function topicGlyph(topic: string | null | undefined): string | null {
   if (!topic) return null;
@@ -380,6 +417,25 @@ export function glyphSvg(key: string, c: string): string {
       return `<g transform="translate(-1.6 1.6) rotate(30)"><path d="M-2.6 2.2 L-6 -7 Q0 -8.6 6 -7 L2.6 2.2 Z" fill="${c}"/><path d="M-1.3 1.8 L-3 -7.6 M1.3 1.8 L3 -7.6 M0 1.8 V-7.9 M-4.4 -2.6 Q0 -3.6 4.4 -2.6" stroke="#00000055" stroke-width="0.9" fill="none"/><path d="M-3 2 h6 v1 a3 3 0 0 1 -6 0 z" fill="${c}"/></g>`;
     case 'court': // 羽球場（從上面看，場地出讓）：外框、中間的網、發球線
       return `<rect x="-7.5" y="-5.5" width="15" height="11" rx="0.8" fill="${c}"/><path d="M0 -5.5 V5.5" stroke="#00000077" stroke-width="1.6"/><path d="M-2.6 -5.5 V5.5 M2.6 -5.5 V5.5 M-7.5 0 H-2.6 M2.6 0 H7.5 M-7.5 -4 H7.5 M-7.5 4 H7.5" stroke="#00000055" stroke-width="0.8" fill="none"/>`;
+    // ---- 寵物友善的店家類型、走失協尋（2026-12-03）----
+    case 'goods': // 提籃（商店）
+      return `<path d="M-7 -1.4 H7 L5.2 6.6 H-5.2 Z" fill="${c}"/><path d="M-4.2 -1.4 L-1.6 -6.6 M4.2 -1.4 L1.6 -6.6" ${s} stroke-width="1.6"/><path d="M-2.4 1 V4.6 M0 1 V4.6 M2.4 1 V4.6" stroke="#00000055" stroke-width="1.1"/>`;
+    case 'outdoor': // 兩棵松樹和草地（戶外場地：公園、步道）
+      return `<path d="M-3.4 -7.2 L-7.8 2 H1 Z" fill="${c}"/><path d="M3.6 -3.6 L-0.4 4.2 H7.6 Z" fill="${c}"/><path d="M-3.4 2 V6 M3.6 4.2 V6.4 M-8 7 H8" ${s} stroke-width="1.6"/>`;
+    case 'vet': // 愛心裡一個十字（寵物醫院）
+      return `<path d="M0 6.6 C-4.2 3.4 -7.4 0.8 -7.4 -2.4 a3.6 3.6 0 0 1 7.4 -1.3 a3.6 3.6 0 0 1 7.4 1.3 C7.4 0.8 4.2 3.4 0 6.6 z" fill="${c}"/><path d="M0 -3.2 V2.6 M-2.9 -0.3 H2.9" stroke="#00000066" stroke-width="1.9" stroke-linecap="round"/>`;
+    case 'groom': // 梳子（寵物美容）
+      return `<rect x="-7" y="-5.6" width="14" height="4.2" rx="1.4" fill="${c}"/><path d="M-5.8 -1.4 V5.4 M-3.5 -1.4 V5.4 M-1.2 -1.4 V5.4 M1.2 -1.4 V5.4 M3.5 -1.4 V5.4 M5.8 -1.4 V5.4" ${s} stroke-width="1.4"/>`;
+    case 'pethotel': // 狗屋（寵物旅館）：屋頂、拱形的門
+      return `<path d="M-7.6 -0.4 L0 -7 L7.6 -0.4" ${s} stroke-width="1.9"/><path d="M-5.6 -1.6 L0 -6.3 L5.6 -1.6 V6.6 H-5.6 Z" fill="${c}"/><path d="M-2.3 6.6 V3.2 a2.3 2.3 0 0 1 4.6 0 V6.6 Z" fill="#00000066"/>`;
+    case 'petsupply': // 骨頭（寵物用品）
+      return `<g transform="rotate(-30)"><rect x="-4.6" y="-1.6" width="9.2" height="3.2" fill="${c}"/><circle cx="-5.2" cy="-1.9" r="2.3" fill="${c}"/><circle cx="-5.2" cy="1.9" r="2.3" fill="${c}"/><circle cx="5.2" cy="-1.9" r="2.3" fill="${c}"/><circle cx="5.2" cy="1.9" r="2.3" fill="${c}"/></g>`;
+    case 'lost': // 放大鏡裡一個腳印（走失協尋）
+      return `<circle cx="-1.6" cy="-1.6" r="4.9" ${s} stroke-width="2"/><path d="M1.9 1.9 L6.6 6.6" ${s} stroke-width="2.6"/><ellipse cx="-1.6" cy="-0.5" rx="1.7" ry="1.4" fill="${c}"/><circle cx="-3.5" cy="-2.6" r="0.8" fill="${c}"/><circle cx="-1.6" cy="-3.6" r="0.8" fill="${c}"/><circle cx="0.3" cy="-2.6" r="0.8" fill="${c}"/>`;
+    case 'found': // 腳印（撿到待認領）
+      return glyphSvg('paw', c);
+    case 'adopt': // 房子裡一顆愛心（送養：找新家）
+      return `<path d="M-7.6 -0.4 L0 -7 L7.6 -0.4" ${s} stroke-width="1.9"/><path d="M-5.6 -1.6 L0 -6.3 L5.6 -1.6 V6.6 H-5.6 Z" fill="${c}"/><path d="M0 4.6 C-1.9 3.3 -2.9 2.3 -2.9 1.1 a1.45 1.45 0 0 1 2.9 -0.5 a1.45 1.45 0 0 1 2.9 0.5 C2.9 2.3 1.9 3.3 0 4.6 z" fill="#00000066"/>`;
     case 'other': // 小店面（遮雨棚加門）
       return `<path d="M-7 -2 L-5.5 -6.5 H5.5 L7 -2 Z" fill="${c}"/><rect x="-5.5" y="-1" width="11" height="7.5" fill="${c}"/><rect x="-1.6" y="1.8" width="3.2" height="4.7" fill="#00000055"/>`;
     // 新增類型可以選的圖示（CUSTOM_ICONS）

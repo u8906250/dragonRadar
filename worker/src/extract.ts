@@ -4,10 +4,14 @@ import { customTypes } from './customTypes';
 import { isAdminOnly } from './geocode';
 import { formatTaipei, parseIsoToUnix } from './util';
 
-/** giveaway 發放、activity 活動（洋流）；job 職缺（狗狗陪伴）；session 臨打（羽球臨打）；food 吃的（美食品味）；store 店家（台派雷達、書店雷達） */
-export type EventKind = 'giveaway' | 'activity' | 'job' | 'session' | 'food' | 'store';
+/**
+ * giveaway 發放、activity 活動（洋流，寵物友善的寵物活動也是）；job 職缺（找工作、寵物友善的照顧寵物）；session 臨打（羽球臨打）；
+ * food 吃的（美食品味）；store 店家（台派雷達、書店雷達、景點雷達、寵物友善店家）；
+ * notice 走失協尋、撿到、送養（寵物友善，2026-12-03 使用者說狗狗陪伴改成寵物友善時加的；extra.role 是 lost、found、adopt，位置只到區）
+ */
+export type EventKind = 'giveaway' | 'activity' | 'job' | 'session' | 'food' | 'store' | 'notice';
 
-/** 職缺（狗狗陪伴模組）：工作期間、每天時段、薪資、雇主、怎麼應徵 */
+/** 職缺（找工作、寵物友善的照顧寵物）：工作期間、每天時段、薪資、雇主、怎麼應徵 */
 export interface JobInfo {
   /** hire 徵人（飼主、店家找人照顧）；offer 可照顧（個人說可以幫忙照顧、寄宿、遛狗，免費或收費） */
   role: 'hire' | 'offer';
@@ -349,11 +353,12 @@ export function cleanTags(v: unknown[]): string[] {
   }
   return out;
 }
-/** 其他雷達的常見詞（內文寫到就標上）：找工作、狗狗陪伴、羽球臨打、吃什麼；洋流是 COMMON_TAGS */
+/** 其他雷達的常見詞（內文寫到就標上）：找工作、寵物友善、羽球臨打、吃什麼；洋流是 COMMON_TAGS */
 export const MODULE_TAGS: Record<string, string[]> = {
   current: COMMON_TAGS,
   work: ['工讀', '兼職', '臨時工', '發文宣', '發傳單', '選舉', '展場', '餐飲', '日薪', '時薪', '週末'],
-  dog: ['遛狗', '寄宿', '到府', '陪伴', '免費', '短期'],
+  // 2026-12-03 使用者說狗狗陪伴改成寵物友善：多收寵物友善店家、寵物活動、走失協尋與送養
+  dog: ['寵物友善', '遛狗', '寄宿', '到府', '陪伴', '走失', '協尋', '送養', '認養', '市集', '義診', '戶外', '免費', '短期'],
   badminton: ['臨打', '場地出讓', '新手', '雙打', '平日', '週末'],
   food: ['餐車', '市集', '咖啡', '甜點', '便當', '素食', '宵夜', '早午餐'],
   taipai: ['咖啡', '甜點', '早午餐', '素食', '書店', '酒吧', '選物', '寵物友善', '市民之夜'],
@@ -391,30 +396,33 @@ export function storeFeatureTags(tags: string[], words: string[], common: string
 /** 洋流的活動的主題，存在 events.extra（{ topic }） */
 export const topicExtra = (topic: string | null | undefined): Record<string, unknown> | null => (topic ? { topic } : null);
 
+/** 判讀結果的一場活動（洋流；寵物友善的寵物活動也用，2026-12-03） */
+export function activityEvent(e: Record<string, unknown>): ExtractedEvent {
+  return {
+    kind: 'activity',
+    title: str(e.title) ?? '',
+    item: null,
+    start_at: str(e.start_at),
+    end_at: str(e.end_at),
+    place_text: placeFromBio(str(e.place_text), str(e.place_query)),
+    place_query: str(e.place_query),
+    confidence: conf(e.confidence),
+    spot: false,
+    until: null,
+    weekdays: null,
+    country: normalizeCountry(e.country),
+    timezone: validTimeZone(str(e.timezone)),
+    extra: topicExtra(cleanTopic(e.topic)),
+  };
+}
+
 export function normalizeActivities(raw: unknown): Extraction | null {
   const obj = parseLoose(raw);
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
   const isEvent = o.is_event === true || o.is_event === 'true';
   const list = Array.isArray(o.events) ? o.events.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && !Array.isArray(e)) : [];
-  const events = list.slice(0, MAX_ACTIVITY_EVENTS).map(
-    (e): ExtractedEvent => ({
-      kind: 'activity',
-      title: str(e.title) ?? '',
-      item: null,
-      start_at: str(e.start_at),
-      end_at: str(e.end_at),
-      place_text: placeFromBio(str(e.place_text), str(e.place_query)),
-      place_query: str(e.place_query),
-      confidence: conf(e.confidence),
-      spot: false,
-      until: null,
-      weekdays: null,
-      country: normalizeCountry(e.country),
-      timezone: validTimeZone(str(e.timezone)),
-      extra: topicExtra(cleanTopic(e.topic)),
-    }),
-  );
+  const events = list.slice(0, MAX_ACTIVITY_EVENTS).map(activityEvent);
   return {
     is_event: isEvent,
     events: isEvent ? events : [],

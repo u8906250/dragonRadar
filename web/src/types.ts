@@ -1,5 +1,8 @@
-/** giveaway 發放、activity 活動（洋流）；job 職缺（狗狗陪伴）；session 臨打（羽球臨打）；food 吃的（美食品味） */
-export type EventKind = 'giveaway' | 'activity' | 'job' | 'session' | 'food' | 'store';
+/**
+ * giveaway 發放、activity 活動（洋流）；job 職缺（工作雷達、寵物友善的照顧寵物）；session 臨打（羽球臨打）；food 吃的（美食品味）；store 店家；
+ * notice 寵物友善的走失協尋、撿到、送養（2026-12-03，只標到區，extra.role 是 lost、found、adopt）
+ */
+export type EventKind = 'giveaway' | 'activity' | 'job' | 'session' | 'food' | 'store' | 'notice';
 
 export interface RelatedPost {
   id: string;
@@ -346,11 +349,15 @@ export interface EditItem {
   tz?: string | null;
   /** 判讀結果的第幾筆（洋流以外的雷達送回去，伺服器照那一筆的種類、費用、薪資這些欄位排） */
   ref?: number;
-  /** 狗狗陪伴、找工作：時間是工作期間的第一天、最後一天（endAt 是最後一天，同一天是 null） */
+  /** 照顧寵物、找工作：時間是工作期間的第一天、最後一天（endAt 是最後一天，同一天是 null） */
   days?: boolean;
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型（topic-icons.ts 的 STORE_TYPES）；沒有時間 */
   hours?: string | null;
   storeType?: string;
+  /** 這一筆是哪一種（寵物友善一則貼文可以有店家、活動、照顧寵物、走失協尋，2026-12-03）；沒有的照雷達 */
+  kind?: EventKind;
+  /** 寵物友善的走失協尋、撿到、送養：沒有時間（startAt、endAt 是 null），地點只到區、不能在雷達上標 */
+  notice?: boolean;
 }
 
 /** 修改資料送出的一場：lat、lng 是在地圖上標的位置，沒標是 null（照地點查） */
@@ -370,6 +377,8 @@ export interface EditInput {
   /** 台派雷達的店家：營業時間（沒填是 null）、店家類型 */
   hours?: string | null;
   storeType?: string;
+  /** 寵物友善：這一筆是哪一種（店家 store、活動 activity、照顧寵物 job、走失協尋 notice；2026-12-03） */
+  kind?: EventKind;
 }
 
 /** 修改表單按「查地點」的結果 */

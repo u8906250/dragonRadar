@@ -1,6 +1,6 @@
 /**
- * 職缺的判讀：狗狗陪伴（JOB_SPEC）和找工作（WORK_SPEC）用同一套欄位（JobInfo）。
- * 狗狗陪伴模組：判讀兩種刊登：徵人（飼主、店家找人照顧、陪伴、遛狗）、可照顧（個人說可以幫忙照顧、寄宿、遛狗），
+ * 職缺的判讀：狗狗陪伴（JOB_SPEC，2026-12-03 起改成寵物友善，照顧寵物那部分用 jobEvent，pets.ts）和找工作（WORK_SPEC）用同一套欄位（JobInfo）。
+ * 狗狗陪伴：判讀兩種刊登：徵人（飼主、店家找人照顧、陪伴、遛狗）、可照顧（個人說可以幫忙照顧、寄宿、遛狗），
  * 抽出地點、期間、每天時段、薪資或費用、雇主、怎麼聯絡。
  * 這類徵才常有假職缺（只留表單、要加 LINE、要先付錢），判讀時順便標出風險，畫面上提醒。
  */
@@ -38,33 +38,32 @@ jobs 每筆的欄位：
 - offer 只寫到城市或區（例如「台中市區」）也可以：place_query 填「台中市」這種最具體的地名。
 - 不要編造貼文裡沒有的資訊。`;
 
+/** 一筆職缺的欄位（寵物友善的照顧寵物也用，pets.ts） */
+export const JOB_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    role: { type: 'string', enum: ['hire', 'offer'] },
+    title: { type: 'string' },
+    place_text: { type: ['string', 'null'] },
+    place_query: { type: ['string', 'null'] },
+    work_from: { type: ['string', 'null'] },
+    work_to: { type: ['string', 'null'] },
+    slots: { type: 'array', items: { type: 'string' } },
+    pay: { type: ['string', 'null'] },
+    employer: { type: ['string', 'null'] },
+    contact: { type: ['string', 'null'] },
+    requirements: { type: ['string', 'null'] },
+    confidence: { type: 'number' },
+  },
+  required: ['role', 'title', 'place_text', 'place_query', 'work_from', 'work_to', 'slots', 'pay', 'employer', 'contact', 'requirements', 'confidence'],
+};
+
 const JOB_SCHEMA = {
   type: 'object',
   properties: {
     is_job: { type: 'boolean' },
     tags: TAGS_SCHEMA,
-    jobs: {
-      type: 'array',
-      maxItems: MAX_JOBS,
-      items: {
-        type: 'object',
-        properties: {
-          role: { type: 'string', enum: ['hire', 'offer'] },
-          title: { type: 'string' },
-          place_text: { type: ['string', 'null'] },
-          place_query: { type: ['string', 'null'] },
-          work_from: { type: ['string', 'null'] },
-          work_to: { type: ['string', 'null'] },
-          slots: { type: 'array', items: { type: 'string' } },
-          pay: { type: ['string', 'null'] },
-          employer: { type: ['string', 'null'] },
-          contact: { type: ['string', 'null'] },
-          requirements: { type: ['string', 'null'] },
-          confidence: { type: 'number' },
-        },
-        required: ['role', 'title', 'place_text', 'place_query', 'work_from', 'work_to', 'slots', 'pay', 'employer', 'contact', 'requirements', 'confidence'],
-      },
-    },
+    jobs: { type: 'array', maxItems: MAX_JOBS, items: JOB_ITEM_SCHEMA },
   },
   required: ['is_job', 'tags', 'jobs'],
 };
@@ -87,49 +86,56 @@ export function normalizeSlot(v: unknown): string | null {
 }
 
 /** 模型沒給標題時用的：徵人、可照顧（找工作是求職） */
-interface JobTitles {
+export interface JobTitles {
   hire: string;
   offer: string;
 }
-const DOG_TITLES: JobTitles = { hire: '狗狗陪伴員', offer: '可幫忙照顧狗狗' };
+/** 寵物友善的照顧寵物（2026-12-03 使用者說狗狗陪伴改成寵物友善；舊的判讀結果照舊是狗狗的標題） */
+export const DOG_TITLES: JobTitles = { hire: '狗狗陪伴員', offer: '可幫忙照顧狗狗' };
 const WORK_TITLES: JobTitles = { hire: '工讀', offer: '找工作' };
+
+/** 判讀結果的一筆職缺（找工作、寵物友善的照顧寵物共用） */
+export function jobEvent(j: Record<string, unknown>, titles: JobTitles = DOG_TITLES): ExtractedEvent {
+  const contact = (str(j.contact) ?? '').toLowerCase();
+  const job: JobInfo = {
+    role: str(j.role)?.toLowerCase() === 'offer' ? 'offer' : 'hire',
+    work_from: day(j.work_from),
+    work_to: day(j.work_to),
+    slots: Array.isArray(j.slots) ? j.slots.map(normalizeSlot).filter((s): s is string => !!s) : [],
+    pay: str(j.pay),
+    employer: employerName(j.employer),
+    contact: CONTACTS.has(contact) ? contact : null,
+    requirements: str(j.requirements),
+  };
+  return {
+    kind: 'job',
+    title: str(j.title) ?? (job.role === 'offer' ? titles.offer : titles.hire),
+    item: job.pay,
+    start_at: null,
+    end_at: null,
+    place_text: str(j.place_text),
+    place_query: str(j.place_query),
+    confidence: conf(j.confidence),
+    spot: false,
+    until: null,
+    job,
+  };
+}
+
+/** 一則貼文的職缺（list 是模型給的 jobs） */
+export const jobList = (v: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(v) ? v.filter((j): j is Record<string, unknown> => !!j && typeof j === 'object' && !Array.isArray(j)).slice(0, MAX_JOBS) : [];
 
 export function normalizeJobs(raw: unknown, titles: JobTitles = DOG_TITLES): Extraction | null {
   const obj = parseLoose(raw);
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
   const isJob = o.is_job === true || o.is_job === 'true';
-  const list = Array.isArray(o.jobs) ? o.jobs.filter((j): j is Record<string, unknown> => !!j && typeof j === 'object' && !Array.isArray(j)).slice(0, MAX_JOBS) : [];
-  const events: ExtractedEvent[] = list.map((j) => {
-    const contact = (str(j.contact) ?? '').toLowerCase();
-    const job: JobInfo = {
-      role: str(j.role)?.toLowerCase() === 'offer' ? 'offer' : 'hire',
-      work_from: day(j.work_from),
-      work_to: day(j.work_to),
-      slots: Array.isArray(j.slots) ? j.slots.map(normalizeSlot).filter((s): s is string => !!s) : [],
-      pay: str(j.pay),
-      employer: employerName(j.employer),
-      contact: CONTACTS.has(contact) ? contact : null,
-      requirements: str(j.requirements),
-    };
-    return {
-      kind: 'job',
-      title: str(j.title) ?? (job.role === 'offer' ? titles.offer : titles.hire),
-      item: job.pay,
-      start_at: null,
-      end_at: null,
-      place_text: str(j.place_text),
-      place_query: str(j.place_query),
-      confidence: conf(j.confidence),
-      spot: false,
-      until: null,
-      job,
-    };
-  });
+  const events = jobList(o.jobs).map((j) => jobEvent(j, titles));
   return { is_event: isJob, events: isJob ? events : [], tags: aiTags(o, isJob) };
 }
 
-/** 狗狗陪伴的判讀 */
+/** 舊的狗狗陪伴的判讀（2026-12-03 起寵物友善改用 pets.ts 的 PET_SPEC；這裡留著給測試、舊資料對照） */
 export const JOB_SPEC: ExtractSpec = { system: JOB_PROMPT, schema: JOB_SCHEMA, normalize: (raw) => normalizeJobs(raw) };
 
 const WORK_PROMPT = `你是「找工作雷達」的資料抽取器。你會收到一則台灣 Threads 貼文，判斷它是不是下面兩種刊登之一，並抽出資訊：

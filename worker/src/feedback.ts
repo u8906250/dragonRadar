@@ -217,11 +217,13 @@ export async function moveEventPlace(env: Env, eventId: number, body: unknown, a
   const b = (body ?? {}) as { lat?: unknown; lng?: unknown };
   const pin = pinOf(b.lat, b.lng);
   if (!pin) throw new PushError(400, '請在雷達上標出正確的位置');
-  const ev = await env.DB.prepare('SELECT id, post_id, title, place_text, status FROM events WHERE id = ?')
+  const ev = await env.DB.prepare('SELECT id, post_id, title, place_text, status, kind FROM events WHERE id = ?')
     .bind(eventId)
-    .first<{ id: number; post_id: string; title: string; place_text: string; status: string }>();
+    .first<{ id: number; post_id: string; title: string; place_text: string; status: string; kind: string | null }>();
   if (!ev) throw new PushError(404, '找不到這個發放或活動，可能已經下架了');
   if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這一場已經結束或下架了');
+  // 寵物友善的走失協尋、送養只標到區（2026-12-03，保護隱私）：不能拖到確切位置，區不對請回報問題
+  if (ev.kind === 'notice') throw new PushError(400, '走失協尋、送養只標到區（保護隱私），不能移到確切位置；區不對請用「回報問題」');
   const route = await env.DB.prepare('SELECT 1 AS ok FROM routes WHERE post_id = ? LIMIT 1').bind(ev.post_id).first<{ ok: number }>();
   if (route) throw new PushError(400, '車掃路線的站請用「回報問題」選地點錯誤，送給管理者');
   if (!admin) {

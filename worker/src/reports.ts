@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -34,7 +34,13 @@ import { adoptTaipaiWord, cleanTaipaiWord, recordTaipaiWord, taipaiWordStatuses,
 export const MAX_LINK_AGE_SEC = 30 * 86400;
 /** 台派雷達、書店雷達的店家不是活動：一年內的貼文都收 */
 export const STORE_LINK_AGE_SEC = 365 * 86400;
-const linkAgeOf = (module: ModuleId): number => (isStoreModule(module) ? STORE_LINK_AGE_SEC : MAX_LINK_AGE_SEC);
+/** 寵物友善（2026-12-03 起收寵物友善店家）也收一年內的：店家以外的（活動、照顧寵物、協尋送養）太舊的排的時候自己會說已經結束 */
+const linkAgeOf = (module: ModuleId): number => (isStoreModule(module) || module === 'dog' ? STORE_LINK_AGE_SEC : MAX_LINK_AGE_SEC);
+/** 貼文太舊的說明 */
+const tooOldText = (module: ModuleId): string =>
+  linkAgeOf(module) === STORE_LINK_AGE_SEC
+    ? `這則貼文發布超過 ${STORE_LINK_AGE_SEC / 86400} 天，請找最近的介紹（店家可能已經搬家或歇業）`
+    : `這則貼文發布超過 ${MAX_LINK_AGE_SEC / 86400} 天，雷達只收最近的發放和活動`;
 /** 同一個瀏覽器（裝置代碼）每小時最多回報幾則；補充資料不算 */
 const SUBMIT_PER_DEVICE_PER_HOUR = 20;
 /** 管理者（回報時帶管理 token）每小時最多回報幾則（v1.833 使用者說管理員的回報上限調高到 50） */
@@ -304,16 +310,18 @@ export interface EditItem {
   tz?: string | null;
   /** 判讀結果的第幾筆（送回來時照這一筆的種類、費用、薪資這些欄位排；洋流用不到） */
   ref?: number;
-  /** 狗狗陪伴、找工作：時間是工作期間的第一天、最後一天（只有日期，endAt 是最後一天，同一天是 null） */
+  /** 找工作、寵物友善的照顧寵物：時間是工作期間的第一天、最後一天（只有日期，endAt 是最後一天，同一天是 null） */
   days?: boolean;
+  /** 寵物友善的走失協尋、撿到、送養（2026-12-03）：沒有時間（startAt、endAt 是 null），地點只填到區、不標位置 */
+  notice?: boolean;
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型；沒有時間（startAt、endAt 是 null） */
   hours?: string | null;
   storeType?: string;
 }
 
 /**
- * 洋流以外的雷達：判讀出來、有資料的每一筆（v1.715 比照洋流直接修改）。狗狗陪伴、找工作是工作日期；
- * 約好時間的找臨打、揪團吃飯是約的時段（不是刊登的時間）
+ * 洋流以外的雷達：判讀出來、有資料的每一筆（v1.715 比照洋流直接修改）。找工作、寵物友善的照顧寵物是工作日期；
+ * 約好時間的找臨打、揪團吃飯是約的時段（不是刊登的時間）；店家、寵物友善的走失協尋送養沒有時間
  */
 function otherEditItems(items: PlanItem[], module: ModuleId): EditItem[] {
   return items.flatMap((it, ref): EditItem[] => {
@@ -323,6 +331,7 @@ function otherEditItems(items: PlanItem[], module: ModuleId): EditItem[] {
     const saved = savedTagsOf(p.extra);
     const common = { ref, title: p.title, ...(saved && saved.length > 0 ? { tags: saved } : {}), place: p.place_text, lat: p.lat, lng: p.lng, approxArea: p.approx_area };
     if (p.kind === 'store') return [{ ...common, startAt: null, endAt: null, hours: typeof ex.hours === 'string' ? ex.hours : null, storeType: isStoreTypeOf(module, ex.type) ? ex.type : 'other' }];
+    if (p.kind === 'notice') return [{ ...common, startAt: null, endAt: null, notice: true }];
     if (p.kind === 'job') {
       const from = taipeiDayOf(typeof ex.work_from === 'string' ? ex.work_from : null) ?? p.start_at;
       const to = taipeiDayOf(typeof ex.work_to === 'string' ? ex.work_to : null);
@@ -435,7 +444,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 44：店名用帳號簡介、個人頁的時候先用帳號的名稱（顯示名稱），不要用 @ 後面的英文帳號（2026-12-01 使用者說的）
 // 45：Threads 中文的帳號頁標題改用全形括號，帳號的名稱一直讀不到（店名只好用帳號）：修好了，還沒確認的回報再貼一次重新讀（2026-12-01）
 // 46：新增景點雷達（sights）的判讀（2026-12-02）
-export const PLAN_VERSION = 46;
+// 47：狗狗陪伴改成寵物友善：收寵物友善店家、寵物活動、照顧寵物、走失協尋與送養（2026-12-03）
+export const PLAN_VERSION = 47;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -509,7 +519,8 @@ export function previewOf(items: PlanItem[], now: number): PreviewItem[] {
 function mergeSlots(items: PreviewItem[]): PreviewItem[] {
   const merged: PreviewItem[] = [];
   for (const p of items) {
-    const same = merged.find((q) => q.placeText === p.placeText && q.spot === p.spot && q.kind === p.kind && (p.spot || sameDay(q.startAt, p.startAt)));
+    // 寵物友善的走失協尋、送養（2026-12-03）只標到區：同一區的兩隻是兩筆，不合在一起
+    const same = p.kind === 'notice' ? undefined : merged.find((q) => q.placeText === p.placeText && q.spot === p.spot && q.kind === p.kind && (p.spot || sameDay(q.startAt, p.startAt)));
     if (!same) {
       merged.push(p);
       continue;
@@ -750,9 +761,7 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
 
   const postedAt = shortcodeToUnix(link.code, now);
   if (postedAt === null) throw new ReportError(400, '這個連結看起來不是 Threads 貼文');
-  if (now - postedAt > linkAgeOf(module)) {
-    throw new ReportError(400, isStoreModule(module) ? `這則貼文發布超過 ${STORE_LINK_AGE_SEC / 86400} 天，請找最近的介紹（店家可能已經搬家或歇業）` : `這則貼文發布超過 ${MAX_LINK_AGE_SEC / 86400} 天，雷達只收最近的發放和活動`);
-  }
+  if (now - postedAt > linkAgeOf(module)) throw new ReportError(400, tooOldText(module));
 
   await checkSubmitLimits(env, ip, now, device, admin);
 
@@ -793,7 +802,7 @@ async function submitYoutube(env: Env, yt: YoutubeLink, ip: string, now: number,
     throw new ReportError(502, '暫時讀不到這則 YouTube 貼文，請稍後再試');
   }
   const postedAt = fetched.postedAt !== null && fetched.postedAt <= now + 3600 ? fetched.postedAt : now;
-  if (now - postedAt > linkAgeOf(module)) throw new ReportError(400, `這則貼文發布超過 ${MAX_LINK_AGE_SEC / 86400} 天，雷達只收最近的發放和活動`);
+  if (now - postedAt > linkAgeOf(module)) throw new ReportError(400, tooOldText(module));
   return judgeReported(env, { id: postId, username: fetched.username, text: fetched.text, permalink: youtubePermalink(yt.id), postedAt, source: 'youtube', t0 }, earlier.existing, ip, device, module, now);
 }
 
@@ -1173,42 +1182,60 @@ export const MAX_EDIT_SPAN_SEC = 3 * 86400;
 export const sameJudgedSpan = (startAt: number, endAt: number, judged: ReadonlyArray<{ startAt: number | null; endAt: number | null }>): boolean =>
   judged.some((j) => j.startAt !== null && j.endAt !== null && j.endAt - j.startAt === endAt - startAt && Math.abs(j.startAt - startAt) < 86400);
 
-/** 表單送來的每一場：標題、地點、開始時間一定要有；結束可以不填；有標地圖位置才帶座標。judged 是判讀結果（時間沒改的不檢查最長幾天） */
-export function parseEditItems(raw: unknown, module: ModuleId = 'current', store = isStoreModule(module), judged: ReadonlyArray<{ startAt: number | null; endAt: number | null }> = []): ManualActivity[] {
-  // 狗狗陪伴、找工作：時間是工作期間的第一天、最後一天，最多連續 7 天（跟判讀一樣只收單次的）
+/** 判讀結果的一筆（修改表單比對用）：時間；寵物友善再看是哪一種（ref、店家類型、工作日期、協尋送養） */
+type JudgedItem = Pick<EditItem, 'startAt' | 'endAt'> & Partial<Pick<EditItem, 'ref' | 'storeType' | 'days' | 'notice'>>;
+/** 寵物友善表單上每一筆可以是哪一種（2026-12-03） */
+const DOG_EDIT_KINDS: readonly EventKind[] = ['store', 'activity', 'job', 'notice'];
+
+/**
+ * 表單送來的每一場：標題、地點、開始時間一定要有；結束可以不填；有標地圖位置才帶座標。judged 是判讀結果（時間沒改的不檢查最長幾天）。
+ * 寵物友善（2026-12-03 起一個雷達有店家、活動、照顧寵物、協尋送養）每一筆照自己的種類：有判讀結果的（ref）照那一筆，
+ * 新加的照表單送的 kind，都沒有當成照顧寵物（工作日期）
+ */
+export function parseEditItems(raw: unknown, module: ModuleId = 'current', store = isStoreModule(module), judged: ReadonlyArray<JudgedItem> = []): ManualActivity[] {
+  // 找工作、寵物友善的照顧寵物：時間是工作期間的第一天、最後一天，最多連續 7 天（跟判讀一樣只收單次的）
   const days = module === 'dog' || module === 'work';
   // 台派雷達、書店雷達（還有貼個人頁的）：一家店一筆，填名稱、地點、營業時間、類型，沒有時間
   if (!Array.isArray(raw) || raw.length === 0) throw new ReportError(400, store ? '至少要填一家店' : '至少要填一場活動');
   if (raw.length > MAX_EDIT_ITEMS) throw new ReportError(400, `一則最多 ${MAX_EDIT_ITEMS} 場`);
   const text = (v: unknown, max: number): string => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : '');
   const coord = (v: unknown, max: number): number | null => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= max ? v : null);
+  /** 寵物友善這一筆是哪一種（其他雷達是 undefined，照整個雷達的） */
+  const dogKind = (o: Record<string, unknown>, ref: number | null): EventKind | undefined => {
+    if (module !== 'dog' || store) return undefined;
+    const j = ref !== null ? judged.find((x) => x.ref === ref) : undefined;
+    if (j) return j.storeType !== undefined ? 'store' : j.notice ? 'notice' : j.days ? 'job' : 'activity';
+    return DOG_EDIT_KINDS.includes(o.kind as EventKind) ? (o.kind as EventKind) : 'job';
+  };
   return raw.map((r, i): ManualActivity => {
     const o = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
+    const ref = Number.isSafeInteger(o.ref) && (o.ref as number) >= 0 && (o.ref as number) < 1000 ? (o.ref as number) : null;
+    const kind = dogKind(o, ref);
+    const isStore = store || kind === 'store';
     const at = raw.length > 1 ? `第 ${i + 1} ${store ? '家' : '場'}：` : '';
-    const title = text(o.title, store ? 40 : 60);
+    const title = text(o.title, isStore ? 40 : 60);
     const place = text(o.place, PLACE_MAX);
-    if (!title) throw new ReportError(400, store ? `${at}請填店名` : `${at}請填活動內容`);
+    if (!title) throw new ReportError(400, isStore ? `${at}請填店名` : `${at}請填活動內容`);
     if (!place) throw new ReportError(400, `${at}請填地點`);
     const lat0 = coord(o.lat, 90);
     const lng0 = coord(o.lng, 180);
     const pinned = lat0 !== null && lng0 !== null;
-    if (store) {
-      const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
-      const ref = Number.isSafeInteger(o.ref) && (o.ref as number) >= 0 && (o.ref as number) < 1000 ? (o.ref as number) : null;
-      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours, HOURS_TEXT_MAX), storeType: isStoreTypeOf(module, o.storeType) ? o.storeType : 'other', ...(ref !== null ? { ref } : {}) };
+    // 關鍵字：新版網頁一定送（全部拿掉是空的），舊版沒送就沿用判讀出來的
+    const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
+    const own = { ...(ref !== null ? { ref } : {}), ...(kind ? { kind } : {}) };
+    if (isStore) {
+      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours, HOURS_TEXT_MAX), storeType: isStoreTypeOf(module, o.storeType) ? o.storeType : 'other', ...own };
     }
-    if (!Number.isSafeInteger(o.startAt)) throw new ReportError(400, days ? `${at}請填哪天開始做` : `${at}請填哪天幾點開始`);
+    // 走失協尋、送養：沒有時間，地點只到區，標的位置不收（保護隱私）
+    if (kind === 'notice') return { title, ...tags, startAt: 0, endAt: null, place, lat: null, lng: null, ...own };
+    const workDays = days && (kind === undefined || kind === 'job');
+    if (!Number.isSafeInteger(o.startAt)) throw new ReportError(400, workDays ? `${at}請填哪天開始做` : `${at}請填哪天幾點開始`);
     const startAt = o.startAt as number;
     const endAt = o.endAt === null || o.endAt === undefined ? null : Number.isSafeInteger(o.endAt) ? (o.endAt as number) : NaN;
     const asJudged = endAt !== null && Number.isSafeInteger(endAt) && endAt > startAt && sameJudgedSpan(startAt, endAt, judged);
-    if (days && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
-    if (!days && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 3 天內`);
-    const lat = coord(o.lat, 90);
-    const lng = coord(o.lng, 180);
-    // 關鍵字：新版網頁一定送（全部拿掉是空的），舊版沒送就沿用判讀出來的
-    const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
-    const ref = Number.isSafeInteger(o.ref) && (o.ref as number) >= 0 && (o.ref as number) < 1000 ? (o.ref as number) : null;
-    return { title, topic: cleanTopic(text(o.topic, 12)), ...tags, startAt, endAt, place, lat: lat !== null && lng !== null ? lat : null, lng: lat !== null && lng !== null ? lng : null, ...(ref !== null ? { ref } : {}) };
+    if (workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
+    if (!workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 3 天內`);
+    return { title, topic: cleanTopic(text(o.topic, 12)), ...tags, startAt, endAt, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, ...own };
   });
 }
 
@@ -1223,8 +1250,8 @@ function whenText(t: number, tz: string | null = null): string {
  * 回報的人改了哪些（跟判讀結果比），寫在雷達詳細資料的「回報的人補充」，看的人知道哪些不是原貼文寫的。
  * listed 是每一場有沒有排上雷達：沒排上的不寫；unit 是「場」，車掃的是「站」
  */
-/** hoursWord：店家寫「營業時間」，景點雷達寫「開放時間」 */
-export function editSummary(before: EditItem[], after: ManualActivity[], listed: boolean[] = after.map(() => true), unit = '場', tzs: Array<string | null> = [], days = false, hoursWord = '營業時間'): string | null {
+/** hoursWord：店家寫「營業時間」，景點雷達寫「開放時間」；days 是時間寫工作日期（寵物友善每一筆各自給，2026-12-03） */
+export function editSummary(before: EditItem[], after: ManualActivity[], listed: boolean[] = after.map(() => true), unit = '場', tzs: Array<string | null> = [], days: boolean | boolean[] = false, hoursWord = '營業時間'): string | null {
   const shown = after.filter((_, i) => listed[i]).length;
   let no = 0;
   const parts = after.flatMap((a, i) => {
@@ -1238,10 +1265,12 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
     if (store) {
       if (!b || (b.storeType ?? 'other') !== a.storeType) changes.push(`類型「${storeTypeName(a.storeType ?? 'other') ?? '其他'}」`);
       if (!b || (b.hours ?? null) !== (a.hours ?? null)) changes.push(a.hours ? `${hoursWord}「${a.hours}」` : `${hoursWord}（拿掉）`);
+    } else if (a.kind === 'notice') {
+      // 走失協尋、送養沒有時間
     } else if (!b || b.dateOnly || b.startAt !== a.startAt || b.endAt !== a.endAt) {
       const tz = tzs[i] ?? null;
-      // 狗狗陪伴、找工作：工作日期
-      if (days) changes.push(`工作日期 ${whenText(a.startAt).split(' ')[0]}${a.endAt === null ? '' : `–${whenText(a.endAt).split(' ')[0]}`}`);
+      // 找工作、寵物友善的照顧寵物：工作日期
+      if (Array.isArray(days) ? days[i] : days) changes.push(`工作日期 ${whenText(a.startAt).split(' ')[0]}${a.endAt === null ? '' : `–${whenText(a.endAt).split(' ')[0]}`}`);
       else changes.push(`時間 ${whenText(a.startAt, tz)}${a.endAt === null ? ' 開始' : `–${whenText(a.endAt, tz).split(' ')[1]}`}${tz ? '（當地時間）' : ''}`);
     }
     if (!b || b.place !== a.place) changes.push(`地點「${a.place}」`);
@@ -1278,7 +1307,9 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   const items = module === 'current' ? await planManual(env, keepLocated(acts, stored?.items ?? []), now, post.text, routeTitle, tags) : await planEdited(env, post, acts, stored?.items ?? [], now);
   const tzs = items.map((it) => it.plan?.tz ?? it.fail?.tz ?? null);
   const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : module === 'sights' ? '個' : isStorePost(post) ? '家' : '場';
-  const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, module === 'dog' || module === 'work', module === 'sights' ? '開放時間' : '營業時間') ?? post.supplement ?? null;
+  // 寵物友善每一筆的種類不一樣（2026-12-03）：照顧寵物才寫工作日期
+  const days = module === 'dog' ? acts.map((a) => a.kind === 'job') : module === 'work';
+  const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, days, module === 'sights' ? '開放時間' : '營業時間') ?? post.supplement ?? null;
   // 台派雷達：AI 沒判讀出台派店家的（看不出是台派、不是店家），自己填的也要管理者判斷才放上雷達
   const unsure = module === 'taipai' && (!stored || stored.early !== null);
   // 判讀出來的關鍵字：改過好幾次的，照第一次改之前的
@@ -1626,14 +1657,16 @@ const PEATIX_DELAY_MS = 1100;
  * 審核通過的固定據點（spot-）只看有沒有刪文：內容以審核時填的為準，貼文常寫「送完為止」不能當成發完。
  */
 export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksResult> {
+  // 寵物友善（2026-12-03 起也收店家）：還在雷達上的都是店家時跟台派一樣一天看一次，有活動、照顧寵物、協尋送養的照舊 30 分鐘
   const rows = await env.DB.prepare(
-    `SELECT DISTINCT p.id, p.text FROM posts p JOIN events e ON e.post_id = p.id
+    `SELECT DISTINCT p.id, p.text, p.module FROM posts p JOIN events e ON e.post_id = p.id
      WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'profile') AND e.status IN ('upcoming', 'active')
-       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) OR p.source = 'profile' THEN ? ELSE ? END)
+       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) OR p.source = 'profile'
+         OR (p.module = 'dog' AND NOT EXISTS (SELECT 1 FROM events x WHERE x.post_id = p.id AND x.status IN ('upcoming', 'active') AND x.kind != 'store')) THEN ? ELSE ? END)
      ORDER BY p.checked_at ASC LIMIT ?`,
   )
     .bind(now - RECHECK_STORE_SEC, now - RECHECK_LINK_SEC, RECHECK_LINK_BATCH)
-    .all<{ id: string; text: string }>();
+    .all<{ id: string; text: string; module?: string | null }>();
   const out: RecheckLinksResult = { checked: 0, deleted: 0, ended: 0, edited: 0 };
   const endAll = (postId: string, reason: string) =>
     env.DB.prepare("UPDATE events SET status = 'ended', ended_reason = ?, updated_at = ? WHERE post_id = ? AND status IN ('upcoming', 'active', 'unlocated')")
@@ -1675,7 +1708,19 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
     } else if (r.status === 'ok' && changed && row.id.startsWith('spot-')) {
       await env.DB.prepare('UPDATE posts SET text = ? WHERE id = ?').bind(r.text, row.id).run();
     } else if (r.status === 'ok' && changed) {
-      if (detectEnded(r.text)) {
+      const module = moduleOf(row.module);
+      // 寵物友善（2026-12-03 使用者說原貼文改成已找到、已送養就下架）：同一則可能還有店家，
+      // 找到了、送出去了只結束走失協尋、送養；其他結束的說法（已徵到、活動結束）結束店家以外的。內文記下來，不用一直重看
+      if (module === 'dog' && detectEnded(r.text, module)) {
+        const only = PET_ENDED_RE.test(r.text) ? "kind = 'notice'" : "kind != 'store'";
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE events SET status = 'ended', ended_reason = 'author', updated_at = ? WHERE post_id = ? AND ${only} AND status IN ('upcoming', 'active', 'unlocated')`).bind(now, row.id),
+          env.DB.prepare('UPDATE posts SET text = ? WHERE id = ?').bind(withLocationTag(r.text, r.location), row.id),
+        ]);
+        out.ended++;
+        continue;
+      }
+      if (detectEnded(r.text, module)) {
         await endAll(row.id, 'author');
         out.ended++;
         continue;

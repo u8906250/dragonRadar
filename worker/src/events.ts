@@ -5,7 +5,8 @@ import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteS
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
-import { JOB_SPEC, jobRisks, WORK_SPEC } from './jobs';
+import { jobRisks, WORK_SPEC } from './jobs';
+import { PET_SPEC } from './pets';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
@@ -46,7 +47,7 @@ export interface PostRow {
   confirm_note?: string | null;
   review_note?: string | null;
   reviewed_at?: number | null;
-  /** 哪個模組：current 洋流、dog 狗狗陪伴 */
+  /** 哪個模組：current 洋流、dog 寵物友善（原本叫狗狗陪伴）… */
   module?: string;
 }
 
@@ -177,9 +178,19 @@ export const ENDED_WORDS = [
 ];
 const ENDED_RE = new RegExp(ENDED_WORDS.join('|'));
 
-/** 作者後續貼文或回覆是否宣告發完 */
-export function detectEnded(text: string): boolean {
-  return ENDED_RE.test(text);
+/**
+ * 寵物友善的走失協尋、撿到、送養：作者改成找到了、送出去了（2026-12-03 使用者說狗狗陪伴改成寵物友善，原貼文改成已找到、已送養就下架）。
+ * 單獨的「尋獲」「找到主人」不收：協尋文本來就會寫「如有尋獲請聯絡」「幫牠找到主人」
+ */
+export const PET_ENDED_WORDS = [
+  '已尋獲', '尋獲了', '已找回', '找回了', '已領回', '平安回家', '已回家', '回到家了', '已找到主人', '主人找到了',
+  '已送養', '送養成功', '已被領養', '已領養', '已被認養', '已認養', '已找到家', '找到新家了',
+];
+export const PET_ENDED_RE = new RegExp(PET_ENDED_WORDS.join('|'));
+
+/** 作者後續貼文或回覆是否宣告發完；寵物友善（dog）的再看找到了、送養了 */
+export function detectEnded(text: string, module?: ModuleId): boolean {
+  return ENDED_RE.test(text) || (module === 'dog' && PET_ENDED_RE.test(text));
 }
 
 export interface NewPost {
@@ -429,12 +440,13 @@ const RELOCATE_EVERY_SEC = 3 * 3600;
 /**
  * 有寫門牌卻只定位到路或鄉鎮區的事件（當時 Overpass 不通、OSM 沒有那個門牌）定時重查，
  * 查到更準的位置（門牌，或從鄉鎮區變成路）就把同一則貼文、同一個地點還沒結束的時段都改過去。
+ * 寵物友善的走失協尋、送養（kind notice）故意只標到區（保護隱私，2026-12-03），不重查。
  * 門牌查不到會快取一天（geocodeAddress），所以 OSM 沒有的門牌一天只真的查一次。
  */
 export async function relocateApprox(env: Env, now: number): Promise<{ checked: number; improved: number }> {
   const { results } = await env.DB.prepare(
     `SELECT post_id, place_query, place_text, MAX(approx_area) AS approx_area FROM events
-      WHERE status IN ('upcoming', 'active') AND approx_area IS NOT NULL AND lat IS NOT NULL
+      WHERE status IN ('upcoming', 'active') AND approx_area IS NOT NULL AND lat IS NOT NULL AND kind != 'notice'
         AND (locate_checked_at IS NULL OR locate_checked_at < ?)
       GROUP BY post_id, place_query, place_text ORDER BY MIN(start_at) LIMIT 20`,
   )
@@ -578,13 +590,18 @@ export interface PlanItem {
   tz?: string | null;
 }
 
-/** 同一場可能被多篇貼文找到：同類型、同地點（約 150 m 內）、開始時間差 30 分鐘內就視為重複。excludePost 的事件不算（要被取代的據點） */
-async function findDuplicate(env: Env, kind: EventKind, start: number, lat: number, lng: number, excludePost?: string): Promise<number | null> {
+/**
+ * 同一場可能被多篇貼文找到：同類型、同地點（約 150 m 內）、開始時間差 30 分鐘內就視為重複。excludePost 的事件不算（要被取代的據點）。
+ * scope 給了只比同一個雷達的（2026-12-03 寵物友善也收活動：活動雷達上已經有的寵物市集，寵物友善照樣放）：
+ * module 是那個雷達，postId 是照這則貼文的雷達（貼文已經寫進去了）
+ */
+async function findDuplicate(env: Env, kind: EventKind, start: number, lat: number, lng: number, excludePost?: string, scope?: { module: ModuleId } | { postId: string }): Promise<number | null> {
+  const inModule = scope ? ` AND post_id IN (SELECT id FROM posts WHERE module = ${'module' in scope ? '?' : '(SELECT module FROM posts WHERE id = ?)'})` : '';
   const dup = await env.DB.prepare(
     `SELECT id FROM events WHERE status IN ('upcoming', 'active') AND kind = ?
-       AND ABS(start_at - ?) <= ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? AND post_id != ? LIMIT 1`,
+       AND ABS(start_at - ?) <= ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ? AND post_id != ?${inModule} LIMIT 1`,
   )
-    .bind(kind, start, DUP_WINDOW_SEC, lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, excludePost ?? '')
+    .bind(kind, start, DUP_WINDOW_SEC, lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, excludePost ?? '', ...(scope ? ['module' in scope ? scope.module : scope.postId] : []))
     .first<{ id: number }>();
   return dup?.id ?? null;
 }
@@ -615,6 +632,8 @@ async function planEvent(
   located?: { point: GeoPoint | null; approxArea: string | null },
   excludePost?: string,
   openEndSec = DEFAULT_DURATION_SEC,
+  /** 哪個雷達：查重複只比同一個雷達的 */
+  module?: ModuleId,
 ): Promise<{ plan: PlannedEvent | null; reason: string; start?: number; end?: number; tz?: string | null }> {
   if (ex.confidence < MIN_CONFIDENCE) return { plan: null, reason: 'low_confidence' };
   const start = session ? session.start : parseIsoToUnix(ex.start_at);
@@ -632,7 +651,7 @@ async function planEvent(
 
   const { point, approxArea } = located ?? (await locatePlaceForEvent(env, placeQuery, ex.place_text, deadline, ex.country));
   if (point && !approxArea) {
-    const dup = await findDuplicate(env, ex.kind, start, point.lat, point.lng, excludePost);
+    const dup = await findDuplicate(env, ex.kind, start, point.lat, point.lng, excludePost, module ? { module } : undefined);
     if (dup !== null) return { plan: null, reason: `duplicate_of_${dup}` };
   }
   return {
@@ -669,7 +688,7 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
   if (p.lat !== null && p.lng !== null && !p.approx_area) {
     // 車掃的站只比別的貼文和同一站：同一則的各站時間常常一樣、又離不到 150 m（莒光路、西藏路），不然後面那站會被當成重複
     const dup = routeStop
-      ? ((await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng, postId)) ??
+      ? ((await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng, postId, { postId })) ??
         (
           await env.DB.prepare("SELECT id FROM events WHERE post_id = ? AND title = ? AND status IN ('upcoming', 'active') AND ABS(start_at - ?) <= ? LIMIT 1")
             .bind(postId, p.title, p.start_at, DUP_WINDOW_SEC)
@@ -679,7 +698,7 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
       : p.kind === 'store'
         ? // 店家沒有時間：同一家店（附近、店名一樣）才算重複，同一棟樓的別家店不算
           await findSameStore(env, p.title, p.lat, p.lng, postId)
-        : await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng);
+        : await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng, undefined, { postId });
     if (dup !== null) return { event: null, reason: `duplicate_of_${dup}` };
   }
   // 車掃後來才放上去的站（重查到位置、改了時間）：主題跟同一則已經放上去的站一樣
@@ -818,7 +837,7 @@ export interface PlanResult {
 
 /** 每個模組用哪一套判讀（洋流改版後只判斷活動） */
 export function moduleSpec(module: ModuleId): ExtractSpec {
-  return module === 'dog' ? JOB_SPEC : module === 'work' ? WORK_SPEC : module === 'badminton' ? SESSION_SPEC : module === 'food' ? FOOD_SPEC : module === 'taipai' ? TAIPAI_SPEC : module === 'books' ? BOOKS_SPEC : module === 'sights' ? SIGHTS_SPEC : ACTIVITY_SPEC;
+  return module === 'dog' ? PET_SPEC : module === 'work' ? WORK_SPEC : module === 'badminton' ? SESSION_SPEC : module === 'food' ? FOOD_SPEC : module === 'taipai' ? TAIPAI_SPEC : module === 'books' ? BOOKS_SPEC : module === 'sights' ? SIGHTS_SPEC : ACTIVITY_SPEC;
 }
 
 /**
@@ -853,7 +872,9 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     tags = storeFeatureTags(tags, words, common);
   }
   if (tags.length > 0) for (const e of extraction.events) e.extra = { ...(e.extra ?? {}), tags };
-  if (module === 'dog' || module === 'work') return { items: await planJobs(env, post, extraction.events, now, JOB_DAYS[module]), early: null };
+  // 寵物友善（2026-12-03 使用者說狗狗陪伴改成寵物友善）：店家、活動、照顧寵物、走失協尋送養各照各的排
+  if (module === 'dog') return { items: await planPets(env, post, extraction.events, text, now, profileHint), early: null };
+  if (module === 'work') return { items: await planJobs(env, post, extraction.events, now, JOB_DAYS.work), early: null };
   // 台派雷達、書店雷達的店家（美食品味的個人頁也是）不是單次的：放上雷達後一直顯示。沒給帳號簡介時，判讀說「從簡介讀的」不算
   if (isStoreModule(module) || foodShop) {
     if (!profileHint) for (const e of extraction.events) delete e.extra?.from_profile;
@@ -871,33 +892,44 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
   if (module === 'current') {
     return { items: await planActivities(env, post, extraction.events, text, now, extraction.route_title ?? null), early: null };
   }
+  return { items: await planOneOffs(env, post, extraction.events, text, now, 0, module), early: null };
+}
+
+/**
+ * 單次的場次、刊登（羽球臨打、美食品味，寵物友善的寵物活動）：每週固定的、沒約時間的刊登不收（long_term），
+ * 約好時間的刊登照 planPostings，其他一場一場照 planEvent。groupFrom 是 PlanItem 的 group 從幾號開始編
+ * （寵物友善同一則還有店家、照顧寵物、協尋送養，各用各的號碼，預覽才不會合在一起）
+ */
+async function planOneOffs(env: Env, post: PostRow, events: ExtractedEvent[], text: string, now: number, groupFrom: number, module: ModuleId): Promise<PlanItem[]> {
+  let list = events;
   // 模型常把付款的 Line Pay 當成用 LINE 聯絡：貼文只有 Line Pay 的不算
-  if (!/(?:line|賴)(?!\s*pay)/i.test(text)) for (const e of extraction.events) if (e.extra?.contact === 'line') e.extra.contact = null;
+  if (!/(?:line|賴)(?!\s*pay)/i.test(text)) for (const e of list) if (e.extra?.contact === 'line') e.extra.contact = null;
   // 其他雷達也只收單次的（v1.617 使用者說「其他雷達一樣只接受單次活動，不接受長期的放在雷達上」）：
   // 每週固定場、固定攤位（spot），和沒約時間的刊登（找臨打、網友推薦的店、沒約時間的揪團）都不放上雷達
   // 寫了這次是哪一天的「每週固定」：當成那一天的單場（v1.845）
-  datedSpotsToSingle(extraction.events, text);
+  datedSpotsToSingle(list, text);
   const longTerm = (e: ExtractedEvent): boolean => e.spot || (POSTING_DAYS[String(e.extra?.role)] !== undefined && !e.start_at);
-  const longItems: PlanItem[] = extraction.events.filter(longTerm).map((_, i) => ({ group: LONG_TERM_GROUP + i, plan: null, reason: 'long_term' }));
-  extraction.events = extraction.events.filter((e) => !longTerm(e));
+  const longItems: PlanItem[] = list.filter(longTerm).map((_, i) => ({ group: LONG_TERM_GROUP + i, plan: null, reason: 'long_term' }));
+  list = list.filter((e) => !longTerm(e));
   // 刊登（約好時間的找臨打、揪團吃飯）不是場次：從發文起顯示到約的時段結束；招臨打、出攤照場次排
-  const postings = extraction.events.filter((e) => POSTING_DAYS[String(e.extra?.role)] !== undefined);
-  if (postings.length > 0) extraction.events = extraction.events.filter((e) => POSTING_DAYS[String(e.extra?.role)] === undefined);
+  const postings = list.filter((e) => POSTING_DAYS[String(e.extra?.role)] !== undefined);
+  if (postings.length > 0) list = list.filter((e) => POSTING_DAYS[String(e.extra?.role)] === undefined);
 
   const items: PlanItem[] = [...longItems];
-  if (postings.length > 0) items.push(...(await planPostings(env, post, postings, now, extraction.events.length)));
+  if (postings.length > 0) items.push(...(await planPostings(env, post, postings, now, groupFrom + list.length)));
   const deadline = Date.now() + ADDRESS_BUDGET_MS;
   // 「13:00｜10 個、15:00｜10 個」被合成一段的，拆回每個時間點各一筆
-  extraction.events = splitDropTimes(extraction.events, text);
+  list = splitDropTimes(list, text);
   // 「平日 0930-2030 假日 1000-1800」只給一筆的，拆成平日、假日兩筆
-  extraction.events = extraction.events.flatMap((ex) => splitWeekdayWeekend(ex, spotScope(text, ex, extraction.events) ?? ''));
-  for (const [group, ex] of extraction.events.entries()) {
+  list = list.flatMap((ex) => splitWeekdayWeekend(ex, spotScope(text, ex, list) ?? ''));
+  for (const [i, ex] of list.entries()) {
+    const group = groupFrom + i;
     // 國外的活動：時間換成當地時區的時間點、地點在那個國家查；固定據點的每天時段是照台灣時間排的，國外的先當單次
     if (ex.country) {
       localizeTimes(ex);
       ex.spot = false;
       dropBroughtItem(ex, text);
-      items.push({ group, ...(await planEvent(env, ex, now, deadline)) });
+      items.push({ group, ...(await planEvent(env, ex, now, deadline, undefined, undefined, undefined, undefined, module)) });
       continue;
     }
     // 貼文沒寫哪天、補充寫了：用補充的日期（模型有時會忽略補充）
@@ -911,13 +943,13 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     if (!ex.spot) {
       // 「今天14:45前我都在」：從現在開始，不用模型猜的開始時間
       startNowForDeadline(ex, text, now);
-      items.push({ group, ...(await planEvent(env, ex, now, deadline)) });
+      items.push({ group, ...(await planEvent(env, ex, now, deadline, undefined, undefined, undefined, undefined, module)) });
       continue;
     }
     // 模型自己編的每週幾不算；貼文寫的「每週二、四」「週一公休」「上班日」照貼文（模型常漏掉或算錯）。
     // 只看這個地點的那一段，免得套到別的地點；平日、假日分兩筆的照模型
     ex.weekdays = weekdaysInText(ex.weekdays, text);
-    const scope = spotScope(text, ex, extraction.events);
+    const scope = spotScope(text, ex, list);
     const open = scope ? openWeekdaysFromText(scope) : undefined;
     // 時段自己寫了星期幾（「平日晚上 18:30–21:00」）：照那個時段的
     const own = scope ? slotWeekdays(scope, ex.start_at) : undefined;
@@ -931,7 +963,7 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     }
     // 時段照貼文校正：開始時間是貼文某段的開始就用那段的結束；貼文沒寫的開始時間換成貼文寫的；
     // 還是沒結束就找「下午7點30結束」
-    const slots = extraction.events.filter((e) => e.spot && (e.place_query ?? e.place_text) === (ex.place_query ?? ex.place_text)).length;
+    const slots = list.filter((e) => e.spot && (e.place_query ?? e.place_text) === (ex.place_query ?? ex.place_text)).length;
     spotHoursFromText(ex, scope ?? text, { endPhrase: !!scope, single: !!scope && slots === 1 });
     // 最後一天要是貼文（或補充）寫的，模型自己猜的不算
     ex.until = untilInText(ex.until, text);
@@ -945,9 +977,9 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     const merge: SpotMerge | undefined = old
       ? { mode: spotMergeMode(post.username, old.username), postId: old.post_id, placeText: old.place_text, eventId: old.id, title: old.title }
       : undefined;
-    for (const session of sessions) items.push({ group, ...(await planEvent(env, ex, now, deadline, session, located, old?.post_id)), ...(merge ? { merge } : {}) });
+    for (const session of sessions) items.push({ group, ...(await planEvent(env, ex, now, deadline, session, located, old?.post_id, undefined, module)), ...(merge ? { merge } : {}) });
   }
-  return { items, early: null };
+  return items;
 }
 
 /**
@@ -1003,7 +1035,7 @@ async function planActivities(env: Env, post: PostRow, extracted: ExtractedEvent
       items.push({ group, plan: null, reason: `incomplete:${missing.join(',')}`, fail });
       continue;
     }
-    const r = await planEvent(env, ex, now, deadline, undefined, fix.point ? { point: fix.point, approxArea: null } : undefined, undefined, OPEN_END_SEC);
+    const r = await planEvent(env, ex, now, deadline, undefined, fix.point ? { point: fix.point, approxArea: null } : undefined, undefined, OPEN_END_SEC, 'current');
     if (r.plan && r.plan.lat === null) {
       items.push({ group, plan: null, reason: 'unlocated', fail: { ...which, reason: 'unlocated', ...planWhen(r.plan) } });
       continue;
@@ -1065,6 +1097,11 @@ export interface ManualActivity {
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型；startAt、endAt 用不到 */
   hours?: string | null;
   storeType?: string;
+  /**
+   * 寵物友善（2026-12-03 起一個雷達有店家、活動、照顧寵物、協尋送養）：這一筆是哪一種（表單每一筆自己的種類）；
+   * 有判讀結果（ref）的照那一筆的，其他雷達不用
+   */
+  kind?: EventKind;
 }
 
 /**
@@ -1137,7 +1174,7 @@ export async function planManual(env: Env, acts: ManualActivity[], now: number, 
       extra: a.tags !== undefined || tags.length > 0 ? { ...(topicExtra(a.topic) ?? {}), tags: a.tags ?? tags } : topicExtra(a.topic),
     };
     const located = { point: found.point, approxArea: found.approxArea };
-    const r = await planEvent(env, ex, now, deadline, undefined, located, undefined, OPEN_END_SEC);
+    const r = await planEvent(env, ex, now, deadline, undefined, located, undefined, OPEN_END_SEC, 'current');
     const kept = a.tags ?? tags;
     const which = { title: a.title, place: a.place, topic: a.topic ?? null, ...(kept.length > 0 ? { tags: kept } : {}) };
     if (r.plan && r.plan.lat === null) {
@@ -1162,6 +1199,9 @@ export const placeKey = (s: string): string => [...s.replace(/[\r\n]/g, '').repl
 /** 修改表單、planJobs、planPostings 用的「已經知道的位置」（標的、地點沒改沿用的） */
 type Located = { point: GeoPoint | null; approxArea: string | null };
 
+/** 寵物友善（2026-12-03）：表單上新加的那一筆照它自己的種類（ManualActivity.kind）排，沒給是照顧寵物 */
+const DOG_EDIT_EXTRA: Partial<Record<EventKind, Record<string, unknown>>> = { store: { type: 'other' }, notice: { role: 'lost' }, activity: {}, job: { role: 'hire' } };
+
 /** 洋流以外的雷達：表單上新加、沒有對應判讀結果的那一場，照這個種類排 */
 const EDIT_BASE: Record<Exclude<ModuleId, 'current'>, { kind: EventKind; extra: Record<string, unknown> }> = {
   dog: { kind: 'job', extra: { role: 'hire' } },
@@ -1176,7 +1216,7 @@ const EDIT_BASE: Record<Exclude<ModuleId, 'current'>, { kind: EventKind; extra: 
 /**
  * 洋流以外的雷達，回報的人直接修改的（v1.715 使用者說其他雷達的補充資料也比照洋流）：不再問 AI。
  * 內容、時間、地點、位置、關鍵字照填的；費用、程度、薪資、雇主、怎麼聯絡這些照判讀出來的那一筆（ref），表單上不改。
- * 排法跟判讀時一樣：狗狗陪伴、找工作照工作日期（planJobs，時間是第一天、最後一天），約好時間的找臨打、揪團吃飯
+ * 排法跟判讀時一樣：寵物友善的照顧寵物、找工作照工作日期（planJobs，時間是第一天、最後一天），寵物友善的走失協尋送養只標到區（planNotices），約好時間的找臨打、揪團吃飯
  * 從發文算到約的時段結束（planPostings），其他照場次（planEvent）。地點沒改、沒標的沿用判讀時的位置
  */
 export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[], before: PlanItem[], now: number): Promise<PlanItem[]> {
@@ -1186,8 +1226,9 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
   const items: PlanItem[] = [];
   for (const [group, a] of acts.entries()) {
     const p = a.ref !== null && a.ref !== undefined ? (before[a.ref]?.plan ?? null) : null;
-    // 個人頁的回報都是店家（美食品味的也是）
-    const base = module === 'current' ? null : post.source === 'profile' ? EDIT_BASE.taipai : EDIT_BASE[module];
+    // 個人頁的回報都是店家（美食品味的也是）；寵物友善照表單那一筆的種類
+    const dogKind = module === 'dog' && a.kind && DOG_EDIT_EXTRA[a.kind] ? a.kind : null;
+    const base = module === 'current' ? null : post.source === 'profile' ? EDIT_BASE.taipai : dogKind ? { kind: dogKind, extra: DOG_EDIT_EXTRA[dogKind] ?? {} } : EDIT_BASE[module];
     const kind = p?.kind ?? base?.kind ?? 'activity';
     // 約的時段、防詐提醒重新算
     const { play_at: _at, play_end: _end, risks: _risks, ...extra } = parseExtra(p?.extra) ?? base?.extra ?? {};
@@ -1210,7 +1251,8 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
       confidence: 1,
       spot: false,
       until: null,
-      extra: { ...extra, tags },
+      // 寵物友善的活動：表單填的主題照用（2026-12-03）
+      extra: { ...extra, ...(module === 'dog' && kind === 'activity' && a.topic ? { topic: a.topic } : {}), tags },
     };
     if (kind === 'store') {
       // 店家：名稱、地點、營業時間、類型照填的（營業時間重新讀成每週的時段）
@@ -1229,10 +1271,13 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
       };
       const [it] = await planJobs(env, post, [{ ...ex, start_at: null, end_at: null, job, extra: { tags } }], now, JOB_DAYS[module === 'dog' ? 'dog' : 'work'], [located]);
       items.push({ ...it, group });
+    } else if (kind === 'notice') {
+      // 走失協尋、送養：只標到區，標的位置、沿用的位置都不用（不能走 planPostings：沒有約的時段，play_at 會把結束算成 3 小時後）
+      items.push(...(await planNotices(env, post, [{ ...ex, start_at: null, end_at: null, extra: { ...extra, tags } }], now, group)));
     } else if (POSTING_DAYS[String(extra.role)] !== undefined) {
       items.push(...(await planPostings(env, post, [ex], now, group, [located])));
     } else {
-      items.push({ group, ...(await planEvent(env, ex, now, deadline, undefined, located)) });
+      items.push({ group, ...(await planEvent(env, ex, now, deadline, undefined, located, undefined, undefined, module)) });
     }
   }
   return items;
@@ -1516,12 +1561,13 @@ export async function setRouteStopPlace(
  * 約略位置拿掉，原本找不到地點的放上雷達；placeText 有給就連地點名稱一起改。記在 manual_fixes，重新判讀這則貼文照樣用
  */
 export async function setEventPlace(env: Env, eventId: number, point: { lat: number; lng: number }, placeText: string | null, now: number): Promise<number> {
-  const ev = await env.DB.prepare('SELECT post_id, place_text FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string }>();
+  const ev = await env.DB.prepare('SELECT post_id, place_text, kind FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string; kind: string | null }>();
   if (!ev) return 0;
+  // 寵物友善的走失協尋、送養（只標到區）跟同一則其他種類的分開改：地點文字一樣也不會被一起移到確切位置
   const r = await env.DB.prepare(
     `UPDATE events SET lat = ?, lng = ?, place_text = COALESCE(?, place_text), place_query = COALESCE(?, place_query), approx_area = NULL,
        status = CASE WHEN status = 'unlocated' THEN (CASE WHEN start_at <= ? THEN 'active' ELSE 'upcoming' END) ELSE status END, updated_at = ?
-     WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated')`,
+     WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated') AND kind ${ev.kind === 'notice' ? "= 'notice'" : "IS NOT 'notice'"}`,
   )
     .bind(point.lat, point.lng, placeText, placeText, now, now, ev.post_id, ev.place_text)
     .run();
@@ -2024,7 +2070,7 @@ export async function takeDown(env: Env, eventId: number, scope: 'event' | 'post
 }
 
 /** 職缺沒寫工作期間時，在雷達上留幾天；有寫也最多留到發文後幾天（貼文最多存 30 天） */
-/** 職缺沒寫工作期間時留幾天、最多留幾天：狗狗陪伴 14、30 天，找工作 30、60 天（使用者定的） */
+/** 職缺沒寫工作期間時留幾天、最多留幾天：狗狗陪伴（寵物友善的照顧寵物）14、30 天，找工作 30、60 天（使用者定的） */
 const JOB_DAYS: Record<'dog' | 'work', { default: number; max: number }> = { dog: { default: 14, max: 30 }, work: { default: 30, max: 60 } };
 /** 單次的職缺最多連續幾天（v1.617：其他雷達只收單次的，沒寫哪天、超過這麼多天的算長期，不放上雷達） */
 const ONE_OFF_DAYS = 7;
@@ -2035,13 +2081,14 @@ const LONG_TERM_GROUP = 1000;
 export const taipeiDayOf = (d: string | null | undefined): number | null => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(`${d}T00:00:00+08:00`) / 1000 : null);
 
 /**
- * 狗狗陪伴、找工作：每個工作地點一筆。從發文開始就算「徵才中」，到工作期間最後一天結束（沒寫就留 days.default 天，最多 days.max 天），
+ * 寵物友善的照顧寵物（原本的狗狗陪伴）、找工作：每個工作地點一筆。從發文開始就算「徵才中」，到工作期間最後一天結束（沒寫就留 days.default 天，最多 days.max 天），
  * 工作期間、每天時段、薪資、雇主、怎麼應徵、防詐提醒放在 extra
  */
-async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: number, days: { default: number; max: number }, located: Array<Located | undefined> = []): Promise<PlanItem[]> {
+async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: number, days: { default: number; max: number }, located: Array<Located | undefined> = [], groupFrom = 0): Promise<PlanItem[]> {
   const items: PlanItem[] = [];
   const deadline = Date.now() + ADDRESS_BUDGET_MS;
-  for (const [group, ex] of jobs.entries()) {
+  for (const [i, ex] of jobs.entries()) {
+    const group = groupFrom + i;
     if (ex.confidence < MIN_CONFIDENCE) {
       items.push({ group, plan: null, reason: 'low_confidence' });
       continue;
@@ -2068,7 +2115,7 @@ async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: nu
       continue;
     }
     // 修改表單：標了位置、地點沒改的照那個位置
-    const { point, approxArea } = located[group] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
+    const { point, approxArea } = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
     items.push({
       group,
       reason: 'planned',
@@ -2207,6 +2254,103 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
         spot: false,
         approx_area: approxArea,
         end_open: true,
+        until_open: false,
+        weekdays: null,
+        tz: null,
+        extra: JSON.stringify(ex.extra ?? {}),
+      },
+    });
+  }
+  return items;
+}
+
+/**
+ * 寵物友善（2026-12-03 使用者說狗狗陪伴改成寵物友善）：同一則貼文可能有店家、活動、照顧寵物、協尋送養，各照各的排。
+ * 每一種的 group 各從不同的號碼開始（店家 0、照顧寵物 100、活動 200、協尋送養 300），預覽合併同一個地點的時段時不會混在一起
+ */
+async function planPets(env: Env, post: PostRow, events: ExtractedEvent[], text: string, now: number, profileHint: string | null): Promise<PlanItem[]> {
+  const of = (kind: EventKind): ExtractedEvent[] => events.filter((e) => e.kind === kind);
+  const stores = of('store');
+  const items: PlanItem[] = [];
+  if (stores.length > 0) {
+    // 跟台派、書店雷達一樣：沒給帳號簡介時，判讀說「從簡介讀的」不算；回報的人、管理者改過的位置、類型、關鍵字重新判讀照樣用
+    if (!profileHint) for (const e of stores) delete e.extra?.from_profile;
+    const fixes = await manualFixesOf(env, post.id);
+    const located = stores.map((ex) => {
+      const fix = applyManualFixes(ex, fixes);
+      return fix.point ? { point: fix.point, approxArea: null } : undefined;
+    });
+    items.push(...(await planStores(env, stores, now, 0, located)));
+  }
+  const jobs = of('job');
+  if (jobs.length > 0) items.push(...(await planJobs(env, post, jobs, now, JOB_DAYS.dog, [], 100)));
+  const acts = of('activity');
+  if (acts.length > 0) items.push(...(await planOneOffs(env, post, acts, text, now, 200, 'dog')));
+  const notices = of('notice');
+  // 模型常把付款的 Line Pay 當成用 LINE 聯絡：貼文只有 Line Pay 的不算
+  if (!/(?:line|賴)(?!\s*pay)/i.test(text)) for (const e of notices) if (e.extra?.contact === 'line') e.extra.contact = null;
+  if (notices.length > 0) items.push(...(await planNotices(env, post, notices, now, 300)));
+  return items;
+}
+
+/** 走失協尋、撿到留 14 天，送養留 30 天（2026-12-03 使用者說的） */
+export const NOTICE_DAYS: Record<string, number> = { lost: 14, found: 14, adopt: 30 };
+const DISTRICT_RE = /([\u4e00-\u9fff]{1,2}[區鄉鎮])/;
+
+/** 走失協尋、送養標在哪一區：「臺北市大安區」；只看得出縣市的是縣市，都看不出是 null。只寫區沒寫縣市的，全台只有一個同名區才補上縣市 */
+export async function noticeArea(env: Env, placeQuery: string | null, placeText: string | null): Promise<string | null> {
+  const area = adminArea(placeQuery, placeText);
+  if (area) return area;
+  for (const s of [placeQuery, placeText]) {
+    const d = DISTRICT_RE.exec(s ?? '')?.[1];
+    const city = d ? await cityOfDistrict(env, d).catch(() => null) : null;
+    if (d && city) return `${city}${d}`;
+  }
+  return cityLevel(placeQuery) ?? cityLevel(placeText);
+}
+
+/**
+ * 寵物友善的走失協尋、撿到、送養（2026-12-03）：位置只標到區（保護隱私，不管貼文、表單寫了多詳細、標了哪裡），地點文字也只寫區。
+ * 從發文開始顯示，走失、撿到留 14 天，送養留 30 天；貼文已經寫找到了、送出去了的不收（already_over）
+ */
+export async function planNotices(env: Env, post: PostRow, list: ExtractedEvent[], now: number, groupFrom: number): Promise<PlanItem[]> {
+  const items: PlanItem[] = [];
+  for (const [i, ex] of list.entries()) {
+    const group = groupFrom + i;
+    if (ex.confidence < MIN_CONFIDENCE) {
+      items.push({ group, plan: null, reason: 'low_confidence' });
+      continue;
+    }
+    const start = Math.min(post.posted_at, now);
+    const end = post.posted_at + (NOTICE_DAYS[String(ex.extra?.role)] ?? NOTICE_DAYS.lost) * DAY_SEC;
+    if (end <= now || PET_ENDED_RE.test(post.text)) {
+      items.push({ group, plan: null, reason: 'already_over', start, end });
+      continue;
+    }
+    const area = await noticeArea(env, ex.place_query, ex.place_text);
+    if (!area) {
+      items.push({ group, plan: null, reason: 'no_place' });
+      continue;
+    }
+    const point = await geocode(env, area);
+    items.push({
+      group,
+      reason: 'planned',
+      plan: {
+        kind: 'notice',
+        title: ex.title,
+        item: ex.item,
+        start_at: start,
+        end_at: end,
+        place_text: area,
+        place_query: area,
+        lat: point?.lat ?? null,
+        lng: point?.lng ?? null,
+        confidence: ex.confidence,
+        all_day: false,
+        spot: false,
+        approx_area: area,
+        end_open: false,
         until_open: false,
         weekdays: null,
         tz: null,
@@ -2469,7 +2613,7 @@ export async function updateLifecycle(env: Env, client: ThreadsClient, now = now
         }
       }
     }
-    if (texts.some(detectEnded)) {
+    if (texts.some((t) => detectEnded(t))) {
       await env.DB.prepare("UPDATE events SET status = 'ended', ended_reason = 'author', last_checked_at = ?, updated_at = ? WHERE id = ?")
         .bind(now, now, r.id)
         .run();
@@ -2526,7 +2670,8 @@ export function toEventOut(r: JoinedRow, now: number): EventOut {
     manualTitle: r.title_manual === 1,
     extra: parseExtra(r.extra),
     // 只給摘錄（著作權：只做必要的引用），完整內容請人看原文
-    post: { id: r.post_id, source: r.source, username: r.username, permalink: r.permalink, postedAt: r.posted_at, text: postExcerpt(r.text, r.source), supplement: r.supplement ?? null },
+    // 走失協尋、送養只標到區：摘錄也不留門牌、巷弄、電話（noticeExcerpt）
+    post: { id: r.post_id, source: r.source, username: r.username, permalink: r.permalink, postedAt: r.posted_at, text: r.kind === 'notice' ? noticeExcerpt(r.text) : postExcerpt(r.text, r.source), supplement: r.supplement ?? null },
     ...(r.has_route ? { route: true as const } : {}),
   };
 }
@@ -2566,6 +2711,22 @@ export function postExcerpt(text: string, source: string): string {
   }
   const whole = out.join('\n');
   return out.length < lines.length || whole !== lines.join('\n') ? `${whole}\n…` : whole;
+}
+
+/** 門牌、巷弄、電話（走失協尋、送養的摘錄不留這幾行） */
+const NOTICE_PRIVATE_RE = /[\d０-９一二三四五六七八九十百]+\s*[號巷弄]|0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{3,4}|09\d{2}[-\s]?\d{3}[-\s]?\d{3}/;
+
+/**
+ * 寵物友善的走失協尋、撿到、送養（2026-12-03）：位置只標到區，摘錄也拿掉寫門牌、巷弄、電話的行
+ * （postExcerpt 會優先留寫地址的行），完整內容請人看原文
+ */
+export function noticeExcerpt(text: string): string {
+  const lines = text.split('\n');
+  const kept = lines.filter((l) => !NOTICE_PRIVATE_RE.test(l));
+  const out = postExcerpt(kept.join('\n'), 'link');
+  // 拿掉了幾行：照樣寫「…」，看的人知道還有沒引用的
+  if (kept.length === lines.length || out.endsWith('…')) return out;
+  return out ? `${out}\n…` : '…';
 }
 
 /**

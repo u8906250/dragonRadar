@@ -145,3 +145,16 @@ describe('tags on the other radars', () => {
     expect(postTags([], '今天發放洋流飄帶')).toEqual(['洋流', '飄帶', '發放']);
   });
 });
+
+import { DOG_TITLES, jobEvent } from '../src/jobs';
+
+describe('一筆職缺（2026-12-03 寵物友善的照顧寵物也用）', () => {
+  it('is the same as normalizeJobs and falls back to the dog titles', () => {
+    const j = { role: 'hire', place_text: '大安區', work_from: '2026-12-05', slots: ['9:00-11:00'], employer: '飼主', contact: 'LINE', confidence: 0.8 };
+    expect(jobEvent(j)).toEqual(normalizeJobs({ is_job: true, jobs: [j] })?.events[0]);
+    expect(jobEvent(j)).toMatchObject({ kind: 'job', title: DOG_TITLES.hire, job: { employer: null, contact: 'line', slots: ['09:00-11:00'] } });
+  });
+  it('tags pet words for the dog radar', () => {
+    expect(postTags([], '週六華山寵物友善市集，也有義診', MODULE_TAGS.dog)).toEqual(['寵物友善', '市集', '義診']);
+  });
+});

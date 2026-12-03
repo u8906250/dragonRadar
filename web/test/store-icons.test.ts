@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_STORE_TYPES, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, registerCustomTypes, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
+import { ALL_STORE_TYPES, BOOK_TYPES, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, NOTICE_TYPES, PET_TYPES, registerCustomTypes, SIGHT_TYPES, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
 
 describe('店家圖示（v1.776）', () => {
   it('gives every store type a colour and activities none', () => {
@@ -82,5 +82,52 @@ describe('美食品味手動新增的店家類型（2026-11-30）', () => {
     expect(storeColor('u_hotpo')).toBe('#4f46e5');
     registerCustomTypes([]);
     expect(FOOD_SHOP_TYPES.some((t) => t.key === 'u_hotpo')).toBe(false);
+  });
+});
+
+describe('寵物友善的店家類型、走失協尋（2026-12-03）', () => {
+  afterEach(() => registerCustomTypes([]));
+  it('每個店家類型都有圖示、顏色，餐廳、咖啡、住宿跟台派共用', () => {
+    for (const t of PET_TYPES) {
+      expect(topicGlyph(t.key)).toBe(t.key);
+      expect(glyphSvg(t.key, '#fff')).not.toBe('');
+      expect(storeColor(t.key)).toMatch(/^#[0-9a-f]{6}$/);
+    }
+    const colors = PET_TYPES.map((t) => storeColor(t.key));
+    expect(new Set(colors).size).toBe(colors.length);
+    for (const k of ['eat', 'cafe', 'stay']) expect(PET_TYPES.find((t) => t.key === k)?.label).toBe(STORE_TYPES.find((t) => t.key === k)?.label);
+    expect(ALL_STORE_TYPES.filter((t) => t.key === 'eat')).toHaveLength(1);
+    expect(ALL_STORE_TYPES.find((t) => t.key === 'vet')?.label).toBe('寵物醫院');
+  });
+  it('新的 key 不跟別的雷達、活動類型、新增類型的圖示重複', () => {
+    const shared = new Set(['eat', 'cafe', 'stay', 'other']);
+    const others = new Set([...STORE_TYPES, ...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...TOPIC_TYPES, ...CUSTOM_ICONS].map((t) => t.key));
+    for (const t of [...PET_TYPES.filter((x) => !shared.has(x.key)), ...NOTICE_TYPES]) expect(others.has(t.key)).toBe(false);
+  });
+  it('走失、撿到、送養有自己的圖示和顏色，不算店家', () => {
+    for (const t of NOTICE_TYPES) {
+      expect(topicGlyph(t.key)).toBe(t.key);
+      expect(glyphSvg(t.key, '#fff')).not.toBe('');
+      expect(storeColor(t.key)).toBeNull();
+      expect(typeColor(t.key)).toMatch(/^#[0-9a-f]{6}$/);
+      expect(topicChipSvg(t.key)).toContain(`fill="${typeColor(t.key)}"`);
+    }
+    const colors = NOTICE_TYPES.map((t) => typeColor(t.key));
+    expect(new Set(colors).size).toBe(colors.length);
+  });
+  it('寵物活動：義診、送養會算志工這一類', () => {
+    expect(topicGlyph('義診')).toBe('care');
+    expect(topicGlyph('送養會')).toBe('care');
+    expect(topicGlyph('寵物市集')).toBe('market');
+  });
+  it('管理者新增的寵物友善類型排在「其他」前面', () => {
+    registerCustomTypes([{ key: 'u_petpk', label: '狗公園', scope: 'dog', icon: 'paw', color: '#4f46e5' }]);
+    expect(PET_TYPES.map((t) => t.key).slice(-2)).toEqual(['u_petpk', 'other']);
+    expect(STORE_TYPES.some((t) => t.key === 'u_petpk')).toBe(false);
+    expect(storeColor('u_petpk')).toBe('#4f46e5');
+    expect(glyphSvg('u_petpk', '#fff')).toBe(glyphSvg('paw', '#fff'));
+    registerCustomTypes([]);
+    expect(PET_TYPES.some((t) => t.key === 'u_petpk')).toBe(false);
+    expect(PET_TYPES.at(-1)!.key).toBe('other');
   });
 });
