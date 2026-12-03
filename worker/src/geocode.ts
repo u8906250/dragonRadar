@@ -207,7 +207,7 @@ export function sharesName(query: string, displayName: string | null | undefined
 
 /** 查的路名：「新北市關新路」→「關新路」、「臺北市大安區忠孝東路四段」→「忠孝東路四段」 */
 function roadOf(query: string): string | null {
-  return /([^\s市縣區鄉鎮]+?(?:路|街|大道)(?:[一二三四五六七八九十]段)?(?:\d+巷)?)$/.exec(query.trim())?.[1] ?? null;
+  return /([^\s市縣區鄉鎮]+?(?:路|街|大道)(?:[東西南北]?[一二三四五六七八九十]段)?(?:\d+巷)?)$/.exec(query.trim())?.[1] ?? null;
 }
 
 const foldName = (s: string): string => s.replace(/臺/g, '台').replace(/\s+/g, '');
@@ -533,7 +533,7 @@ export async function geocodeWorld(
 export function streetFallbacks(street: string): string[] {
   const lane = street.replace(/\d+弄$/, '');
   const road = street.replace(/\d+巷.*$/, '');
-  return [...new Set([lane, road])].filter((x) => /(?:路|街|大道)(?:[一二三四五六七八九十]段)?(?:\d+巷)?$/.test(x));
+  return [...new Set([lane, road])].filter((x) => /(?:路|街|大道)(?:[東西南北]?[一二三四五六七八九十]段)?(?:\d+巷)?$/.test(x));
 }
 
 /**
@@ -556,7 +556,7 @@ export async function geocodeStreet(env: Env, city: string, district: string | n
 
 /** 地址拆成路名和門牌（「民權東路六段423號」→ 民權東路六段、423）；「133-1號」另外給「133」當退路 */
 export function splitHouse(addr: string): { road: string; numbers: string[] } | null {
-  const m = /^(?:臺北市|台北市)?(?:\S{1,3}區)?(.*?(?:路|街|大道)(?:[一二三四五六七八九十]段)?(?:\d+巷)?(?:\d+弄)?)(\d+)(?:[-之](\d+))?號/.exec(addr.trim());
+  const m = /^(?:臺北市|台北市)?(?:\S{1,3}區)?(.*?(?:路|街|大道)(?:[東西南北]?[一二三四五六七八九十]段)?(?:\d+巷)?(?:\d+弄)?)(\d+)(?:[-之](\d+))?號/.exec(addr.trim());
   if (!m) return null;
   return { road: m[1], numbers: m[3] ? [`${m[2]}-${m[3]}`, m[2]] : [m[2]] };
 }

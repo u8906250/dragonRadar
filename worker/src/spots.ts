@@ -157,7 +157,7 @@ export async function locatePlace(env: Env, place: string): Promise<{ lat: numbe
   if (addr) return { lat: addr.lat, lng: addr.lng, how: addr.how === 'exact' ? '門牌' : '門牌推算' };
   // 有寫門牌但找不到：不拿店名去猜，可能查到別家分店
   if (parseTwAddress(place)) return null;
-  const candidates = placeCandidates(place, place).filter((c) => !isAdminOnly(c) && !/^[\u4e00-\u9fff]{1,6}(路|街|大道)([一二三四五六七八九十]段)?$/.test(c.replace(/^\S+[市縣]\s*/, '')));
+  const candidates = placeCandidates(place, place).filter((c) => !isAdminOnly(c) && !/^[\u4e00-\u9fff]{1,6}(路|街|大道)([東西南北]?[一二三四五六七八九十]段)?$/.test(c.replace(/^\S+[市縣]\s*/, '')));
   const p = await geocodeFirst(env, candidates);
   return p ? { lat: p.lat, lng: p.lng, how: '地名' } : null;
 }

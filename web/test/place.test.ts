@@ -9,6 +9,7 @@ describe('splitPlace', () => {
   it('handles an address in brackets and an address without a city', () => {
     expect(splitPlace('張文潔服務處（中坡南路277號）')).toEqual({ name: '張文潔服務處', address: '中坡南路277號' });
     expect(splitPlace('小日子咖啡 永康街12號1樓')).toEqual({ name: '小日子咖啡', address: '永康街12號1樓' });
+    expect(splitPlace('新竹特教學校（光明六路東二段201號）')).toEqual({ name: '新竹特教學校', address: '光明六路東二段201號' });
   });
   it('takes the shop name after the address', () => {
     expect(splitPlace('台北市中正區青島東路25-2號 蘭鄉排骨飯')).toEqual({ name: '蘭鄉排骨飯', address: '台北市中正區青島東路25-2號' });
@@ -44,6 +45,7 @@ describe('shortAddress', () => {
     expect(shortAddress('242新北市新莊區光華里民安西路319號')).toBe('新北市新莊區民安西路319號');
     expect(shortAddress('Thebirdscafe鳥咖啡 110臺北市信義區中興里信義路四段399號')).toBe('Thebirdscafe鳥咖啡 臺北市信義區信義路四段399號');
     expect(shortAddress('台中市大里區大明里5鄰大明路1號')).toBe('台中市大里區大明路1號');
+    expect(shortAddress('新竹縣竹北市東興里光明六路東二段201號')).toBe('新竹縣竹北市光明六路東二段201號');
   });
   it('keeps districts and roads named with 里 and plain place names', () => {
     expect(shortAddress('新北市萬里區萬里路1號')).toBe('新北市萬里區萬里路1號');

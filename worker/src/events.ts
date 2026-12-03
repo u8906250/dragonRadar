@@ -344,7 +344,7 @@ export function addressOf(placeQuery: string, placeText: string | null): { addre
  * 回傳當成門牌的文字（前面的縣市、區照原文）和那條巷子（門牌查不到時先退到巷子）
  */
 export function laneMouth(s: string | null | undefined): { asAddress: string; lane: string } | null {
-  const m = /^(.*?)([^\s\d區縣鄉鎮里村鄰巷弄號（）()「」、,，:：]{1,5}?(?:路|街|大道)(?:[一二三四五六七八九十]段)?)\s*(\d+)\s*巷\s*口/.exec(s ?? '');
+  const m = /^(.*?)([^\s\d區縣鄉鎮里村鄰巷弄號（）()「」、,，:：]{1,5}?(?:路|街|大道)(?:[東西南北]?[一二三四五六七八九十]段)?)\s*(\d+)\s*巷\s*口/.exec(s ?? '');
   return m ? { asAddress: `${m[1]}${m[2]}${m[3]}號`, lane: `${m[2]}${m[3]}巷` } : null;
 }
 

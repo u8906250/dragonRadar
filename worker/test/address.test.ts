@@ -23,6 +23,15 @@ describe('parseTwAddress', () => {
   it('is null for landmarks', () => {
     expect(parseTwAddress('捷運市政府站 2號出口')).toBeNull();
   });
+  it('keeps a direction between the road and its section', () => {
+    expect(parseTwAddress('新竹縣竹北市東興里光明六路東二段201號')).toMatchObject({ city: '新竹縣', district: '竹北市', street: '光明六路東二段', number: 201 });
+    expect(parseTwAddress('新竹縣竹北市光明六路東1段100巷5號')).toMatchObject({ district: '竹北市', street: '光明六路東一段100巷', number: 5 });
+  });
+  it('knows a county city without its county', () => {
+    expect(parseTwAddress('竹北市光明六路東二段201號')).toMatchObject({ city: '新竹縣', district: '竹北市', street: '光明六路東二段', number: 201 });
+    expect(parseTwAddress('台東市中華路一段10號')).toMatchObject({ city: '臺東縣', district: '臺東市', street: '中華路一段', number: 10 });
+    expect(parseTwAddress('中正區北平東路30號')).toMatchObject({ city: null, district: '中正區' });
+  });
 });
 
 describe('locateOnStreet', () => {

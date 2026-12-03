@@ -28,6 +28,8 @@ const PHOTON_URL = 'https://photon.komoot.io/api/';
 const TW_BBOX = '118.1,21.8,122.1,26.4';
 export const MAX_HITS = 6;
 export const QUERY_MAX = 60;
+/** 快取鍵的版本：認得的門牌寫法變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的） */
+const CACHE_VERSION = 'v2';
 /** 查到的快取 7 天，查不到的 1 天 */
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
@@ -273,7 +275,7 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
   const q = cleanQuery(rawQuery);
   if (!q) throw new ReportError(400, '請輸入地址或地名');
   const near = nearCell(lat, lng);
-  const key = `${q}|${near ? `${near.lat},${near.lng}` : ''}`;
+  const key = `${CACHE_VERSION}|${q}|${near ? `${near.lat},${near.lng}` : ''}`;
   const cached = await env.DB.prepare('SELECT results, resolved_at FROM geo_search WHERE query = ?').bind(key).first<{ results: string; resolved_at: number }>();
   if (cached) {
     const hits = JSON.parse(cached.results) as PlaceHit[];
