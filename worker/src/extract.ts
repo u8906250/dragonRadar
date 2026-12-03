@@ -1090,13 +1090,13 @@ export function modelLabel(model: string): string {
  * （各雷達的 schema 有 maxItems 這些 Claude 的結構化輸出不一定收）；說明很長、每則都一樣，標成可以快取（太短不夠快取的話不會快取，也不多收錢）。
  * Claude 不收溫度（Haiku 4.5 送了回 400）；Haiku 4.5 也不收努力程度，Sonnet、Opus 這些新模型預設會先想一想，努力程度設低（只是抽資料）
  */
-async function runClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>): Promise<string> {
+async function runClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens = 4000): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 60_000 });
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const res = await client.messages.create({
     model,
-    max_tokens: 4000,
+    max_tokens: maxTokens,
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages: messages.filter((m) => m.role === 'user').map((m) => ({ role: 'user' as const, content: m.content })),
     ...(model.startsWith('claude-haiku-') ? {} : { output_config: { effort: 'low' as const } }),
@@ -1149,6 +1149,43 @@ export async function runModel(env: Env, model: string, text: string, postedAt: 
   const extraction = error ? null : spec.normalize(content);
   const fidelity = extraction ? placeFidelity(extraction, text) : 0;
   return { model, ms: Date.now() - t0, extraction, raw, fidelity, ok: !!extraction && fidelity >= MIN_FIDELITY, error };
+}
+
+/**
+ * 問一個小問題、回一個小 JSON 物件（2026-12-03 店家自動分細類用，storeSubs.ts）：跟判讀一樣照 AI_MODEL、AI_MODEL_FALLBACK 的順序問，
+ * 第一個回得出 JSON 物件的就用。說明、回答都短（maxTokens 是 Claude 的上限；Workers AI 的 gpt-oss 會先想一下，給多一點）。
+ * 都失敗（連線、模型壞掉、回的不是 JSON）丟錯
+ */
+export async function askModelJson(env: Env, system: string, user: string, schema: object, maxTokens = 200): Promise<{ value: Record<string, unknown>; model: string }> {
+  const models = [env.AI_MODEL, env.AI_MODEL_FALLBACK].filter((m, i, a): m is string => !!m && a.indexOf(m) === i);
+  const messages: Array<{ role: 'system' | 'user'; content: string }> = [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+  const errors: string[] = [];
+  for (const m of models) {
+    try {
+      let raw: unknown;
+      if (isClaude(m)) raw = await runClaude(env, m, messages, maxTokens);
+      else {
+        const ai = env.AI as unknown as AiRunner;
+        const max = Math.max(maxTokens, 1200);
+        let result: unknown;
+        try {
+          result = await ai.run(m, { messages, response_format: { type: 'json_schema', json_schema: schema }, max_tokens: max, temperature: 0.1 });
+        } catch {
+          result = await ai.run(m, { messages, max_tokens: max, temperature: 0.1 });
+        }
+        raw = responseContent(result);
+      }
+      const value = parseLoose(raw);
+      if (value && typeof value === 'object' && !Array.isArray(value)) return { value: value as Record<string, unknown>, model: m };
+      errors.push(`${m}: not a JSON object`);
+    } catch (e) {
+      errors.push(`${m}: ${String(e)}`);
+    }
+  }
+  throw new Error(`no model answered: ${errors.join(' / ') || 'no model configured'}`);
 }
 
 /**

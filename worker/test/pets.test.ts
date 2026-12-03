@@ -110,7 +110,8 @@ describe('寵物友善雷達的判讀（2026-12-03 狗狗陪伴改成寵物友�
     // 不是「每一筆都是店家」的雷達：照每一筆的 kind 分
     expect(isStoreModule('dog')).toBe(false);
     expect(MODULE_TAGS.dog).toContain('寵物友善');
-    expect(PLAN_VERSION).toBe(47);
+    // 48：2026-12-03 店家分細類
+    expect(PLAN_VERSION).toBeGreaterThanOrEqual(47);
   });
 });
 

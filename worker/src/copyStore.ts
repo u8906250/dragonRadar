@@ -96,9 +96,10 @@ export async function copyStore(env: Env, eventId: number, body: unknown, now: n
       until_open: false,
       weekdays: null,
       tz: null,
-      // 營業時間照原本的（讀好的時段重讀一次）；資料來源、關鍵字也帶過去
+      // 營業時間照原本的（讀好的時段重讀一次）；資料來源、關鍵字也帶過去；
+      // 細類（2026-12-03 使用者說餐廳、美容分細類）是那個雷達、選的類型也有的才帶（台派的義式餐廳複製到寵物友善的餐廳）
       extra: JSON.stringify({
-        ...storeExtra(o.type, hours, { [o.type as string]: '' }),
+        ...storeExtra(o.type, hours, { [o.type as string]: '' }, old.sub, module),
         ...(typeof old.hours_from === 'string' && hours ? { hours_from: old.hours_from } : {}),
         ...(Array.isArray(old.tags) ? { tags: old.tags } : {}),
       }),

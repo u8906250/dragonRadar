@@ -13,6 +13,7 @@ import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { storeTypesOf } from './stores';
+import { isSubOf } from './subtypes';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
 import { adminArea, cityLevel, cityOfDistrict, cityOfRoad, countryOfPlace, geocode, geocodeFirst, geocodeStreet, geocodeWorld, isAreaOnly, placeCandidates, placeCity, regionOfPlace, type GeoPoint } from './geocode';
 import { noteCountry } from './countries';
@@ -881,7 +882,7 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     // 回報的人、管理者改過的位置、類型、關鍵字（manual_fixes）：重新判讀照樣用
     const fixes = await manualFixesOf(env, post.id);
     const located = extraction.events.map((ex) => {
-      const fix = applyManualFixes(ex, fixes);
+      const fix = applyManualFixes(ex, fixes, module);
       return fix.point ? { point: fix.point, approxArea: null } : undefined;
     });
     const items = await planStores(env, extraction.events, now, 0, located);
@@ -1097,6 +1098,8 @@ export interface ManualActivity {
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型；startAt、endAt 用不到 */
   hours?: string | null;
   storeType?: string;
+  /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類）：null 是不分；舊版網頁沒送是 undefined（沿用判讀出來的） */
+  storeSub?: string | null;
   /**
    * 寵物友善（2026-12-03 起一個雷達有店家、活動、照顧寵物、協尋送養）：這一筆是哪一種（表單每一筆自己的種類）；
    * 有判讀結果（ref）的照那一筆的，其他雷達不用
@@ -1255,8 +1258,9 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
       extra: { ...extra, ...(module === 'dog' && kind === 'activity' && a.topic ? { topic: a.topic } : {}), tags },
     };
     if (kind === 'store') {
-      // 店家：名稱、地點、營業時間、類型照填的（營業時間重新讀成每週的時段）
-      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module)), tags } };
+      // 店家：名稱、地點、營業時間、類型、細類照填的（營業時間重新讀成每週的時段；舊版網頁沒送細類就沿用判讀出來的，不是新類型的細類不收）
+      const sub = a.storeSub !== undefined ? a.storeSub : extra.sub;
+      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags } };
       items.push(...(await planStores(env, [store], now, group, [located])));
     } else if (kind === 'job') {
       const job: JobInfo = {
@@ -1668,8 +1672,10 @@ export interface ManualFix {
   placeText: string | null;
   startAt: number | null;
   endAt: number | null;
-  /** 改類型：這個地點的活動類型（「講座」） */
+  /** 改類型：這個地點的活動類型（「講座」）；店家是類型的 key */
   topic?: string | null;
+  /** 改店家類型時一起選的細類（2026-12-03）：key；空字串是拿掉；null 是沒選（照判讀出來的，不是那個類型的細類就拿掉） */
+  sub?: string | null;
   /** 改關鍵字：這個地點的整組關鍵字（全部拿掉是空的） */
   tags?: string[] | null;
 }
@@ -1678,9 +1684,9 @@ export interface ManualFix {
 export const placeKeyOf = (s: string): string => s.replace(/\s+/g, '');
 
 async function manualFixesOf(env: Env, postId: string): Promise<ManualFix[]> {
-  const { results } = await env.DB.prepare('SELECT kind, place_key, at_key, lat, lng, place_text, start_at, end_at, topic, tags FROM manual_fixes WHERE post_id = ?')
+  const { results } = await env.DB.prepare('SELECT kind, place_key, at_key, lat, lng, place_text, start_at, end_at, topic, sub, tags FROM manual_fixes WHERE post_id = ?')
     .bind(postId)
-    .all<{ kind: string; place_key: string; at_key: number; lat: number | null; lng: number | null; place_text: string | null; start_at: number | null; end_at: number | null; topic: string | null; tags: string | null }>();
+    .all<{ kind: string; place_key: string; at_key: number; lat: number | null; lng: number | null; place_text: string | null; start_at: number | null; end_at: number | null; topic: string | null; sub?: string | null; tags: string | null }>();
   return results.map((r) => ({
     kind: r.kind === 'time' || r.kind === 'topic' || r.kind === 'tags' ? r.kind : 'place',
     placeKey: r.place_key,
@@ -1691,6 +1697,7 @@ async function manualFixesOf(env: Env, postId: string): Promise<ManualFix[]> {
     startAt: r.start_at,
     endAt: r.end_at,
     topic: r.topic,
+    sub: r.sub ?? null,
     tags: r.kind === 'tags' ? savedTagsOf({ tags: parseJson(r.tags) }) : null,
   }));
 }
@@ -1706,9 +1713,9 @@ const parseJson = (s: string | null): unknown => {
 /**
  * 判讀出來的一筆套用手動改過的：地點（地點文字或查詢文字一樣的）改成管理者標的位置，有改地點名稱就連名稱一起改；
  * 時間（同一個地點、開始時間一樣的）改成管理者給的；類型（同一個地點的）改成管理者選的；店家的關鍵字（同一個地點的）整組換成改過的。ex 直接改；回傳標的位置（沒改過是 null，照常查地圖）、
- * 地點名稱改了時原本判讀出來的地點文字、時間有沒有改
+ * 地點名稱改了時原本判讀出來的地點文字、時間有沒有改。module 是哪個雷達：店家的細類（2026-12-03）照這個雷達、改過的類型檢查
  */
-export function applyManualFixes(ex: ExtractedEvent, fixes: ManualFix[]): { point: GeoPoint | null; placeFrom: string | null; timeFixed: boolean } {
+export function applyManualFixes(ex: ExtractedEvent, fixes: ManualFix[], module?: ModuleId): { point: GeoPoint | null; placeFrom: string | null; timeFixed: boolean } {
   if (fixes.length === 0) return { point: null, placeFrom: null, timeFixed: false };
   const before = [ex.place_text, ex.place_query].filter((v): v is string => !!v).map(placeKeyOf);
   const place = fixes.find((f) => f.kind === 'place' && f.lat !== null && f.lng !== null && before.includes(f.placeKey));
@@ -1728,6 +1735,12 @@ export function applyManualFixes(ex: ExtractedEvent, fixes: ManualFix[]): { poin
   const topic = fixes.find((f) => f.kind === 'topic' && f.topic && keys.includes(f.placeKey));
   // 店家的類型存在 extra.type（v1.795 管理者改店家類型）
   if (topic?.topic) ex.extra = { ...(ex.extra ?? {}), [ex.kind === 'store' ? 'type' : 'topic']: topic.topic };
+  // 店家的細類（2026-12-03）：改類型時選了細類就用選的、選了拿掉就拿掉；沒選照判讀出來的，不是改過的類型的細類就拿掉
+  if (topic?.topic && ex.kind === 'store' && ex.extra) {
+    const { sub: judged, ...rest } = ex.extra;
+    const sub = topic.sub === '' ? null : module && isSubOf(module, topic.topic, topic.sub) ? topic.sub : judged;
+    ex.extra = { ...rest, ...(module && isSubOf(module, topic.topic, sub) ? { sub } : {}) };
+  }
   const tags = fixes.find((f) => f.kind === 'tags' && f.tags && keys.includes(f.placeKey));
   if (tags?.tags) ex.extra = { ...(ex.extra ?? {}), tags: tags.tags };
   return {
@@ -1986,19 +1999,39 @@ export async function setTopic(env: Env, eventId: number, topic: string, now: nu
 
 /**
  * 管理者改店家類型（v1.795 使用者說樂樂桌遊休閒館改成桌遊、且未豆花改成咖啡甜點）：存在 extra.type（雷達、地圖的小圖示、類型按鈕照這個），
- * 同一則貼文、同一個地點還沒下架的一起改；記在 manual_fixes（kind 'topic'，applyManualFixes 對店家改 type），重新判讀照樣用
+ * 同一則貼文、同一個地點還沒下架的一起改；記在 manual_fixes（kind 'topic'，applyManualFixes 對店家改 type），重新判讀照樣用。
+ * 細類（2026-12-03 使用者說餐廳、美容分細類，存在 extra.sub）：sub 給了細類的 key 就改成那個（不是這個雷達新類型的細類不收，當成沒給）；
+ * 給 null 或空字串是拿掉；沒給（undefined）照舊，但原本的細類不是新類型的就拿掉。
+ * 有給細類（包括拿掉）記下 sub_checked：人看過了，背景自動分細類（storeSubs.ts）不再動它
  */
-export async function setStoreType(env: Env, eventId: number, type: string, now: number): Promise<number> {
-  const ev = await env.DB.prepare('SELECT post_id, place_text, kind FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string; kind: string }>();
+export async function setStoreType(env: Env, eventId: number, type: string, now: number, sub?: string | null): Promise<number> {
+  const ev = await env.DB.prepare('SELECT e.post_id, e.place_text, e.kind, e.extra, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
+    .bind(eventId)
+    .first<{ post_id: string; place_text: string; kind: string; extra?: string | null; module?: string | null }>();
   if (!ev || ev.kind !== 'store') return 0;
+  const module = moduleOf(ev.module);
+  const given = sub === undefined ? undefined : typeof sub === 'string' && isSubOf(module, type, sub) ? sub : sub === null || sub === '' ? null : undefined;
+  const old = parseExtra(ev.extra ?? null)?.sub;
+  // 最後的細類：給了照給的；沒給留原本的（還是新類型的細類才留）
+  const next = given !== undefined ? given : isSubOf(module, type, old) ? old : null;
+  const set = next ? ", '$.sub', ?" : '';
+  const checked = given !== undefined ? ", '$.sub_checked', ?" : '';
+  const base = "COALESCE(NULLIF(extra, ''), '{}')";
+  const extraSql = `json_set(${next ? base : `json_remove(${base}, '$.sub')`}, '$.type', ?${set}${checked})`;
   const [r] = await env.DB.batch([
+    env.DB.prepare(`UPDATE events SET extra = ${extraSql}, updated_at = ? WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated')`).bind(
+      type,
+      ...(next ? [next] : []),
+      ...(given !== undefined ? [now] : []),
+      now,
+      ev.post_id,
+      ev.place_text,
+    ),
+    // 細類：選了記 key、選了拿掉記空字串、沒選記 null（之前選過的留著；重新判讀時不是那個類型的細類就照判讀出來的）
     env.DB.prepare(
-      "UPDATE events SET extra = json_set(COALESCE(NULLIF(extra, ''), '{}'), '$.type', ?), updated_at = ? WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated')",
-    ).bind(type, now, ev.post_id, ev.place_text),
-    env.DB.prepare(
-      `INSERT INTO manual_fixes (post_id, kind, place_key, at_key, topic, created_at) VALUES (?, 'topic', ?, 0, ?, ?)
-       ON CONFLICT(post_id, kind, place_key, at_key) DO UPDATE SET topic = excluded.topic, created_at = excluded.created_at`,
-    ).bind(ev.post_id, placeKeyOf(ev.place_text), type, now),
+      `INSERT INTO manual_fixes (post_id, kind, place_key, at_key, topic, sub, created_at) VALUES (?, 'topic', ?, 0, ?, ?, ?)
+       ON CONFLICT(post_id, kind, place_key, at_key) DO UPDATE SET topic = excluded.topic, sub = COALESCE(excluded.sub, manual_fixes.sub), created_at = excluded.created_at`,
+    ).bind(ev.post_id, placeKeyOf(ev.place_text), type, given === undefined ? null : (given ?? ''), now),
   ]);
   return r.meta.changes ?? 0;
 }
@@ -2277,7 +2310,7 @@ async function planPets(env: Env, post: PostRow, events: ExtractedEvent[], text:
     if (!profileHint) for (const e of stores) delete e.extra?.from_profile;
     const fixes = await manualFixesOf(env, post.id);
     const located = stores.map((ex) => {
-      const fix = applyManualFixes(ex, fixes);
+      const fix = applyManualFixes(ex, fixes, 'dog');
       return fix.point ? { point: fix.point, approxArea: null } : undefined;
     });
     items.push(...(await planStores(env, stores, now, 0, located)));

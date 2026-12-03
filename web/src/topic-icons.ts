@@ -127,6 +127,54 @@ export const NOTICE_TYPES: Array<{ key: string; label: string }> = [
   { key: 'found', label: '撿到' },
   { key: 'adopt', label: '送養' },
 ];
+/**
+ * 店家的細類（2026-12-03 使用者說餐廳、美容分細類：卡片寫「餐廳｜義式」「美容｜美甲」，類型照舊、類型按鈕不變多；
+ * 選了有細類的類型按鈕，下面多一排細類按鈕；雷達的小圖示換成細類的，顏色照類型）。跟伺服器 worker/src/subtypes.ts 一樣（存在 extra.sub）。
+ * key 前面加 c_、b_，不跟類型、活動主題、新增類型的圖示重複；hint 是按鈕、選單上的補充說明；「其他」沒有自己的圖示，畫類型的
+ */
+export interface SubType {
+  key: string;
+  label: string;
+  hint?: string;
+}
+/** 料理（台派雷達、寵物友善的餐廳；美食雷達的餐廳少早午餐、冰品、台式小吃，modules.ts 的 subTypes） */
+export const CUISINE_SUBS: SubType[] = [
+  { key: 'c_italian', label: '義式', hint: '義大利麵、披薩' },
+  { key: 'c_american', label: '美式', hint: '漢堡、炸雞、美式餐廳' },
+  { key: 'c_japanese', label: '日式' },
+  { key: 'c_korean', label: '韓式' },
+  { key: 'c_thai', label: '泰式東南亞', hint: '泰式、越南、印尼、南洋料理' },
+  { key: 'c_chinese', label: '中式港式', hint: '中式合菜、港式、點心、川菜' },
+  { key: 'c_taiwanese', label: '台式小吃', hint: '台式小吃、便當、滷肉飯、麵線' },
+  { key: 'c_stirfry', label: '熱炒' },
+  { key: 'c_hotpot', label: '火鍋' },
+  { key: 'c_grill', label: '燒烤' },
+  { key: 'c_noodle', label: '拉麵麵食', hint: '拉麵、牛肉麵、麵館' },
+  { key: 'c_veg', label: '素食' },
+  { key: 'c_brunch', label: '早午餐' },
+  { key: 'c_ice', label: '冰品' },
+  { key: 'c_other', label: '其他' },
+];
+/** 美食雷達的餐廳沒有的料理細類：美食雷達本來就有早午餐、甜點、小吃這幾個類型 */
+export const FOOD_RESTAURANT_EXCLUDES = ['c_brunch', 'c_ice', 'c_taiwanese'];
+/** 美容（台派雷達的美容） */
+export const BEAUTY_SUBS: SubType[] = [
+  { key: 'b_hair', label: '理髮', hint: '美髮、剪髮、理容' },
+  { key: 'b_nail', label: '美甲' },
+  { key: 'b_lash', label: '美睫' },
+  { key: 'b_skin', label: '美容護膚', hint: '臉部保養、除毛' },
+  { key: 'b_massage', label: '按摩', hint: '推拿、SPA' },
+  { key: 'b_tattoo', label: '刺青' },
+  { key: 'b_other', label: '其他' },
+];
+const ALL_SUBS = [...CUISINE_SUBS, ...BEAUTY_SUBS];
+/** 細類的名稱（「義式」）；不是細類是 null */
+export const subLabel = (key: string | null | undefined): string | null => (key ? (ALL_SUBS.find((s) => s.key === key)?.label ?? null) : null);
+/** 有自己圖示的細類（「其他」沒有，畫類型的） */
+const SUB_GLYPHS = new Set(ALL_SUBS.map((s) => s.key).filter((k) => !k.endsWith('_other')));
+/** 細類的圖示 key（glyphSvg 畫得出來的）；沒有自己圖示的是 null（照類型的圖示） */
+export const subGlyph = (key: string | null | undefined): string | null => (key && SUB_GLYPHS.has(key) ? key : null);
+
 /** 所有雷達的店家類型（查名稱用；名稱一樣共用 key 的只列一次） */
 export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...PET_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
 const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
@@ -436,6 +484,47 @@ export function glyphSvg(key: string, c: string): string {
       return glyphSvg('paw', c);
     case 'adopt': // 房子裡一顆愛心（送養：找新家）
       return `<path d="M-7.6 -0.4 L0 -7 L7.6 -0.4" ${s} stroke-width="1.9"/><path d="M-5.6 -1.6 L0 -6.3 L5.6 -1.6 V6.6 H-5.6 Z" fill="${c}"/><path d="M0 4.6 C-1.9 3.3 -2.9 2.3 -2.9 1.1 a1.45 1.45 0 0 1 2.9 -0.5 a1.45 1.45 0 0 1 2.9 0.5 C2.9 2.3 1.9 3.3 0 4.6 z" fill="#00000066"/>`;
+    // ---- 店家的細類：料理、美容（2026-12-03 使用者說餐廳、美容分細類；「其他」畫類型的）----
+    case 'c_italian': // 一片披薩（餅皮、三片臘腸）
+      return `<path d="M-6.8 -4.4 Q0 -7.8 6.8 -4.4 L0 7.4 Z" fill="${c}"/><path d="M-5.8 -2.6 Q0 -5.6 5.8 -2.6" stroke="#00000044" stroke-width="1.1" fill="none"/><circle cx="-1.9" cy="-0.6" r="1.25" fill="#00000055"/><circle cx="2" cy="0.2" r="1.15" fill="#00000055"/><circle cx="-0.1" cy="3.6" r="1" fill="#00000055"/>`;
+    case 'c_american': // 漢堡（上面的麵包有芝麻、肉排、下面的麵包）
+      return `<path d="M-7 -1.4 C-7 -5.4 -3.6 -7.2 0 -7.2 C3.6 -7.2 7 -5.4 7 -1.4 Z" fill="${c}"/><rect x="-7.6" y="0" width="15.2" height="2.8" rx="1.4" fill="${c}"/><path d="M-7 4.2 H7 V4.8 a2.2 2.2 0 0 1 -2.2 2.2 H-4.8 a2.2 2.2 0 0 1 -2.2 -2.2 Z" fill="${c}"/><path d="M-3 -4.4 l0.8 -0.5 M0 -5.4 l0.8 -0.3 M2.8 -4.2 l0.8 0.3" stroke="#00000055" stroke-width="1" stroke-linecap="round"/>`;
+    case 'c_japanese': // 飯糰（三角形、下面一片海苔）
+      return `<path d="M0 -7.2 C1.6 -7.2 7.6 2.6 7.4 4.8 C7.2 6.8 5.4 7.2 0 7.2 C-5.4 7.2 -7.2 6.8 -7.4 4.8 C-7.6 2.6 -1.6 -7.2 0 -7.2 Z" fill="${c}"/><rect x="-3.1" y="1.4" width="6.2" height="5.8" rx="0.6" fill="#00000066"/>`;
+    case 'c_korean': // 石鍋拌飯（碗、堆起來的飯菜上一顆蛋、長湯匙）
+      return `<path d="M-7.4 -0.4 H7.4 C7.4 4.4 4.2 7 0 7 C-4.2 7 -7.4 4.4 -7.4 -0.4 Z" fill="${c}"/><path d="M-6 -1.4 C-5 -5.4 5 -5.4 6 -1.4 Z" fill="${c}"/><circle cx="-0.6" cy="-3.2" r="1.5" fill="#00000055"/><path d="M-7.4 -0.4 H7.4" stroke="#00000044" stroke-width="1"/><path d="M3.4 -2.6 L6.4 -7" ${s} stroke-width="1.2"/><ellipse cx="6.8" cy="-7.4" rx="1.1" ry="1.5" transform="rotate(34 6.8 -7.4)" fill="${c}"/>`;
+    case 'c_thai': // 辣椒（泰式、南洋）
+      return `<path d="M-6.6 5.8 C-1.6 6.6 3.6 3.2 4.8 -2.4 C5.2 -4.2 3.4 -5.2 2.4 -3.8 C0.6 -0.8 -2.6 2.2 -6.6 3.2 C-7.8 3.6 -7.8 5.6 -6.6 5.8 Z" fill="${c}"/><path d="M1.6 -3 C2 -5.2 4.8 -5.8 5.8 -3.6" ${s} stroke-width="1.5"/><path d="M3.8 -4.6 C3.8 -6.2 4.8 -7.4 6.6 -7.6" ${s} stroke-width="1.5"/>`;
+    case 'c_chinese': // 包子（上面的摺）
+      return `<path d="M-7.4 4.2 C-7.6 -0.8 -4 -5.6 0 -6.8 C4 -5.6 7.6 -0.8 7.4 4.2 C7.4 6 6 6.8 0 6.8 C-6 6.8 -7.4 6 -7.4 4.2 Z" fill="${c}"/><path d="M0 -6.2 L-3.6 -0.8 M0 -6.2 L0 -0.2 M0 -6.2 L3.6 -0.8" stroke="#00000044" stroke-width="1.2" stroke-linecap="round"/>`;
+    case 'c_taiwanese': // 竹籤串（台式小吃，跟美食雷達的小吃一樣）
+      return glyphSvg('snack', c);
+    case 'c_stirfry': // 炒鍋（拋起來的菜、長柄）
+      return `<path d="M-7.6 -0.2 H4.4 C4.4 4 1.4 6.4 -1.6 6.4 C-4.6 6.4 -7.6 4 -7.6 -0.2 Z" fill="${c}"/><path d="M4.2 0.6 L7.8 -1.8" ${s} stroke-width="2"/><circle cx="-4.6" cy="-3" r="1.3" fill="${c}"/><circle cx="-1.6" cy="-5.4" r="1.3" fill="${c}"/><circle cx="1.6" cy="-3.4" r="1.3" fill="${c}"/><path d="M-5.2 -5.6 q0.6 -1.4 2 -1.8 M0.8 -6.6 q1.4 -0.4 2.6 0.6" ${s} stroke-width="1"/>`;
+    case 'c_hotpot': // 鴛鴦鍋（兩邊的把手、中間一道 S、冒煙）
+      return `<rect x="-7.6" y="-2.4" width="15.2" height="2" rx="1" fill="${c}"/><path d="M-6.4 0 H6.4 V2.8 C6.4 5.4 4.6 6.8 2 6.8 H-2 C-4.6 6.8 -6.4 5.4 -6.4 2.8 Z" fill="${c}"/><path d="M-6.4 1.4 H-8.2 M6.4 1.4 H8.2" ${s} stroke-width="1.8"/><path d="M0.6 0 C-1.8 1.8 2 3.8 -0.4 6.6" stroke="#00000055" stroke-width="1.1" fill="none" stroke-linecap="round"/><path d="M-3 -4 q-1 -1.4 0 -2.8 M0.4 -4 q-1 -1.4 0 -2.8 M3.8 -4 q-1 -1.4 0 -2.8" ${s} stroke-width="1.2"/>`;
+    case 'c_grill': // 烤肉爐（爐上兩塊肉、三隻腳、冒煙）
+      return `<path d="M-7 -0.6 H7 C7 3.4 3.8 5.4 0 5.4 C-3.8 5.4 -7 3.4 -7 -0.6 Z" fill="${c}"/><path d="M-3.2 4.8 L-4.8 7.6 M3.2 4.8 L4.8 7.6 M0 5.4 V7.6" ${s} stroke-width="1.5"/><rect x="-5.6" y="-3.8" width="5" height="2.4" rx="1.2" fill="${c}"/><rect x="0.6" y="-3.8" width="5" height="2.4" rx="1.2" fill="${c}"/><path d="M-4 -3.4 l1 1.6 M-2.4 -3.4 l1 1.6 M2.2 -3.4 l1 1.6 M3.8 -3.4 l1 1.6" stroke="#00000044" stroke-width="0.8" stroke-linecap="round"/><path d="M-3 -5.2 q-0.9 -1.2 0 -2.4 M3.2 -5.2 q-0.9 -1.2 0 -2.4" ${s} stroke-width="1.2"/>`;
+    case 'c_noodle': // 一碗麵，筷子夾起麵條
+      return `<path d="M-7.4 -0.4 H7.4 C7.4 4.2 4 6.8 0 6.8 C-4 6.8 -7.4 4.2 -7.4 -0.4 Z" fill="${c}"/><path d="M-1.8 -0.4 q-0.9 -1.5 0 -3 q0.9 -1.5 0 -3 M0.8 -0.4 q-0.9 -1.5 0 -3 q0.9 -1.5 0 -3" ${s} stroke-width="1.2"/><path d="M-4.6 -6.8 L7 -7.8 M-4.6 -5.2 L7 -5.6" ${s} stroke-width="1.2"/><circle cx="4" cy="2.2" r="1.5" fill="#00000044"/>`;
+    case 'c_veg': // 葉子（素食）
+      return glyphSvg('leaf', c);
+    case 'c_brunch': // 吐司上一顆荷包蛋（早午餐）
+      return `<path d="M-6 7 V-1.4 C-8 -2 -8.2 -7.2 -3.8 -7.2 H3.8 C8.2 -7.2 8 -2 6 -1.4 V7 Z" fill="${c}"/><path d="M-4.4 5.6 V-2.4 C-6.2 -3 -6 -5.8 -3.4 -5.8 H3.4 C6 -5.8 6.2 -3 4.4 -2.4 V5.6 Z" stroke="#00000044" stroke-width="1" fill="none"/><circle cx="0" cy="0.6" r="2.5" fill="#00000055"/>`;
+    case 'c_ice': // 一碗剉冰（尖尖的冰山、淋上的糖水、紅豆、碗）
+      return `<path d="M-7 0.6 H7 C7 4.2 4.2 6 0 6 C-4.2 6 -7 4.2 -7 0.6 Z" fill="${c}"/><rect x="-2.6" y="6.4" width="5.2" height="1.4" rx="0.6" fill="${c}"/><path d="M-6.4 -0.4 C-5.4 -3 -2.4 -7.4 0 -7.4 C2.4 -7.4 5.4 -3 6.4 -0.4 Z" fill="${c}"/><path d="M-3.6 -4 C-2 -2.8 -0.6 -5 1 -3.8 C2.2 -3 3 -4.4 3.8 -3.8" stroke="#00000055" stroke-width="1.2" fill="none" stroke-linecap="round"/><circle cx="-2.4" cy="-1.6" r="0.9" fill="#00000055"/><circle cx="1" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="3.4" cy="-1.9" r="0.8" fill="#00000055"/>`;
+    case 'b_hair': // 吹風機（美髮、剪髮、理容；剪刀是美容這個類型的圖示）
+      return `<circle cx="-3" cy="-3.4" r="4.2" fill="${c}"/><path d="M-3 -7.2 H5.2 L7.6 -6.2 V-0.6 L5.2 0.4 H-3 Z" fill="${c}"/><circle cx="-3" cy="-3.4" r="1.6" fill="#00000055"/><path d="M-3.6 0.4 L-1.4 0.4 L0 7.2 L-3 7.2 Z" fill="${c}"/>`;
+    case 'b_nail': // 指甲油（蓋子、瓶子、一道反光）
+      return `<rect x="-1.9" y="-7.6" width="3.8" height="5.6" rx="0.9" fill="${c}"/><rect x="-5.4" y="-1.2" width="10.8" height="8.6" rx="2.8" fill="${c}"/><path d="M-3 1.4 V4.6" stroke="#00000044" stroke-width="1.3" stroke-linecap="round"/>`;
+    case 'b_lash': // 眼睛和長睫毛
+      return `<path d="M-7.4 2 C-3.8 -3 3.8 -3 7.4 2 C3.8 6.6 -3.8 6.6 -7.4 2 Z" fill="${c}"/><circle cx="0" cy="2" r="2.3" fill="#00000066"/><path d="M-4.6 -0.8 L-6.2 -3.6 M-1.6 -1.8 L-2.2 -5.2 M1.6 -1.8 L2.2 -5.2 M4.6 -0.8 L6.2 -3.6" ${s} stroke-width="1.5"/>`;
+    case 'b_skin': // 一罐乳霜（蓋子、罐子）旁邊一顆閃光（臉部保養）
+      return `<rect x="-6.6" y="-3.2" width="13.2" height="3" rx="1" fill="${c}"/><path d="M-5.8 0.6 H5.8 V4.8 a2.4 2.4 0 0 1 -2.4 2.4 H-3.4 a2.4 2.4 0 0 1 -2.4 -2.4 Z" fill="${c}"/><path d="M-3 3.8 H3" stroke="#00000044" stroke-width="1.2" stroke-linecap="round"/><path d="M3.4 -8.6 L4 -6.9 L5.7 -6.3 L4 -5.7 L3.4 -4 L2.8 -5.7 L1.1 -6.3 L2.8 -6.9 Z" fill="${c}"/>`;
+    case 'b_massage': // 疊起來的熱石，上面一片葉子（按摩、SPA）
+      return `<ellipse cx="0" cy="5.2" rx="7.2" ry="2.2" fill="${c}"/><ellipse cx="0" cy="0.8" rx="5.4" ry="1.9" fill="${c}"/><ellipse cx="0" cy="-3" rx="3.8" ry="1.6" fill="${c}"/><path d="M0.2 -4.8 C0 -7 2 -8.4 4.2 -8.2 C4 -6.2 2.4 -4.9 0.2 -4.8 Z" fill="${c}"/>`;
+    case 'b_tattoo': // 刺青機（斜斜的握把、針、後面的電線，針尖滴一滴墨）
+      return `<g transform="rotate(40)"><rect x="-2.6" y="-6.6" width="5.2" height="8" rx="2" fill="${c}"/><path d="M-2.6 -3.6 H2.6 M-2.6 -1.6 H2.6" stroke="#00000044" stroke-width="0.9"/><path d="M-1.6 1.4 H1.6 L0.5 4.4 H-0.5 Z" fill="${c}"/><path d="M0 4.4 V5.8" ${s} stroke-width="1.1"/><path d="M0 -6.6 C0 -8.6 2.6 -8.4 2.4 -10" ${s} stroke-width="1.2"/></g><path d="M-3.4 4.8 C-4.4 6.2 -4.8 6.9 -4.8 7.5 a1.4 1.4 0 0 0 2.8 0 C-2 6.9 -2.4 6.2 -3.4 4.8 Z" fill="${c}"/>`;
     case 'other': // 小店面（遮雨棚加門）
       return `<path d="M-7 -2 L-5.5 -6.5 H5.5 L7 -2 Z" fill="${c}"/><rect x="-5.5" y="-1" width="11" height="7.5" fill="${c}"/><rect x="-1.6" y="1.8" width="3.2" height="4.7" fill="#00000055"/>`;
     // 新增類型可以選的圖示（CUSTOM_ICONS）
@@ -498,6 +587,9 @@ export function glyphSvg(key: string, c: string): string {
   }
 }
 
-/** 類型按鈕上的小圖示：跟地圖、雷達一樣的圓點加白色圖示（店家照類型的顏色） */
-export const topicChipSvg = (key: string): string =>
-  `<svg class="type-ic" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="${typeColor(key) ?? 'var(--blip-activity)'}"/>${glyphSvg(key, '#ffffff')}</svg>`;
+/**
+ * 類型按鈕上的小圖示：跟地圖、雷達一樣的圓點加白色圖示（店家照類型的顏色）；
+ * sub 是細類（2026-12-03）：圖示畫細類的、顏色照類型，細類沒有自己的圖示（其他）畫類型的
+ */
+export const topicChipSvg = (key: string, sub?: string | null): string =>
+  `<svg class="type-ic" viewBox="-12 -12 24 24" aria-hidden="true"><circle r="11.5" fill="${typeColor(key) ?? 'var(--blip-activity)'}"/>${glyphSvg(subGlyph(sub) ?? key, '#ffffff')}</svg>`;

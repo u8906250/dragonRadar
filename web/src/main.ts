@@ -9,7 +9,7 @@ import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
 import { slotsOn, storeWindow } from './open-days';
-import { getModule, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, type ModuleDef, type ModuleId } from './modules';
+import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
@@ -18,7 +18,7 @@ import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, ope
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
-import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
+import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
 import type { BottleOut, BottleProof, EventKind, EventOut, Item, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
 // 主程式跑起來了：index.html 的檢查（主程式載不起來就不用快取重抓一次）看這個（v1.919）
@@ -456,9 +456,21 @@ interface StoreExtra {
   open?: Array<[number, number, number]> | null;
   /** 營業時間是管理者從別的地方補的（例如 OpenStreetMap，市民之夜的店家）：卡片上寫來源 */
   hours_from?: string | null;
+  /** 細類（2026-12-03 使用者說餐廳、美容分細類：「義式」「美甲」的 key，modules.ts 的 subTypes）；還沒分的沒有 */
+  sub?: string;
 }
 const storeOf = (ev: { extra?: Record<string, unknown> | null }): StoreExtra => (ev.extra ?? {}) as StoreExtra;
-const storeTypeLabel = (ev: { extra?: Record<string, unknown> | null }): string => ALL_STORE_TYPES.find((t) => t.key === storeOf(ev).type)?.label ?? '其他';
+/** 這家店的細類：是這個雷達、這個類型的才算（類型改了、從別的雷達複製來的，不合的不寫）；沒有是 null */
+const storeSubOf = (ev: { extra?: Record<string, unknown> | null }): string | null => {
+  const x = storeOf(ev);
+  return isSubOf(mod.id, x.type ?? 'other', x.sub) ? x.sub : null;
+};
+/** 店家類型的名稱；有細類的寫成「餐廳｜義式」「美容｜美甲」（2026-12-03 使用者說的） */
+const storeTypeLabel = (ev: { extra?: Record<string, unknown> | null }): string => {
+  const type = ALL_STORE_TYPES.find((t) => t.key === storeOf(ev).type)?.label ?? '其他';
+  const sub = subLabel(storeSubOf(ev));
+  return sub ? `${type}｜${sub}` : type;
+};
 /** 讀出營業時段的店家才有；其他是 null（不知道現在有沒有開） */
 function storeSlots(ev: { kind: string; extra?: Record<string, unknown> | null }): Array<[number, number, number]> | null {
   if (ev.kind !== 'store') return null;
@@ -4178,6 +4190,19 @@ function itemDays(it: Item): Set<number> {
 let dayPick: { weekdays: Set<number> } | { date: number } | null = null;
 /** 選了哪幾類（搜尋框下面的類型按鈕，topic-icons.ts 的 key）：雷達、清單只留這幾類（v1.676；v1.847 使用者說可以多選，符合其中一類就留） */
 const typePicks = new Set<string>();
+/**
+ * 選了哪幾個細類（2026-12-03 使用者說餐廳、美容分細類：選了有細類的類型按鈕，下面多一排細類按鈕再篩）：
+ * 可以多選，符合其中一個就留；只篩它的類型（同時選了別的類型，那一類照舊全部留著）。類型按鈕取消、換雷達就清掉
+ */
+const subPicks = new Set<string>();
+/** 細類的篩選：這家店的類型有選細類的話，要是選了的其中一個；沒選這個類型的細類就整類都留 */
+function matchesSub(it: Item): boolean {
+  if (subPicks.size === 0 || it.ev.kind !== 'store') return true;
+  const subs = subTypesFor(mod.id, storeOf(it.ev).type ?? 'other');
+  if (!subs || !subs.some((x) => subPicks.has(x.key))) return true;
+  const sub = storeSubOf(it.ev);
+  return !!sub && subPicks.has(sub);
+}
 /** 只看沒寫營業時間的店家（類型按鈕後面的「沒寫營業時間」，2026-12-01 使用者說要過濾沒有營業時間的；跟類型一起用是兩個都要符合） */
 let noHoursPick = false;
 const noHours = (it: Item): boolean => it.ev.kind === 'store' && !storeSlots(it.ev);
@@ -4190,8 +4215,14 @@ let onlyOpen = false;
 const hasOpenFilter = (): boolean => !!(mod.storeTypes || mod.shopTypes);
 /** 現在營業中：有寫營業時間、現在開著的店家（沒寫的景點不算，跟清單上面的「N 個開放中」一樣）；美食雷達的出攤正在擺的也算 */
 const openNow = (it: Item): boolean => it.phase === 'active' && (it.ev.kind === 'store' ? !!storeSlots(it.ev) : mod.id === 'food' && postingRole(it.ev) === null);
-/** 選了的類型寫成「市集、講座」 */
-const typePickText = (): string => [...typePicks].map(typeLabel).join('、');
+/** 選了的類型寫成「市集、講座」；選了細類的寫「餐廳（義式、日式）」 */
+const typePickText = (): string =>
+  [...typePicks]
+    .map((key) => {
+      const subs = (subTypesFor(mod.id, key) ?? []).filter((x) => subPicks.has(x.key)).map((x) => x.label);
+      return subs.length > 0 ? `${typeLabel(key)}（${subs.join('、')}）` : typeLabel(key);
+    })
+    .join('、');
 /** 最近一次畫面上抓到的全部（日期選單的月曆標哪幾天有東西） */
 let dayFetched: Item[] = [];
 const matchesDay = (it: Item): boolean => {
@@ -4239,7 +4270,8 @@ function searchable(it: Item): string {
     const ev = it.ev;
     t = foldText(
       // 寵物友善的走失協尋（2026-12-03）：「走失協尋」「撿到待認領」和特徵也找得到
-      [ev.title, titleOf(ev), ev.item, ev.placeText, ev.approxArea, ev.keyword, ev.post.username, ev.post.text, ev.post.supplement, kindLabel(ev), it.spot ? '固定據點' : '', routeOf(ev)?.title, tagsOf(ev).join(' '), weekdayWords(it), ...(ev.kind === 'notice' ? [NOTICE_TYPE_TEXT[noticeRole(ev) ?? 'lost'], noticeOf(ev).features, noticeOf(ev).animal] : [])]
+      // 店家的細類（2026-12-03）：「餐廳｜義式」在 kindLabel，再加細類的補充說明（義大利麵、披薩），搜「披薩」也找得到
+      [ev.title, titleOf(ev), ev.item, ev.placeText, ev.approxArea, ev.keyword, ev.post.username, ev.post.text, ev.post.supplement, kindLabel(ev), ev.kind === 'store' ? subHint(ev) : '', it.spot ? '固定據點' : '', routeOf(ev)?.title, tagsOf(ev).join(' '), weekdayWords(it), ...(ev.kind === 'notice' ? [NOTICE_TYPE_TEXT[noticeRole(ev) ?? 'lost'], noticeOf(ev).features, noticeOf(ev).animal] : [])]
         .filter(Boolean)
         .join(' '),
     );
@@ -4294,7 +4326,7 @@ function render(): void {
   // 只有日期不同的好幾場合成一張卡片（篩選完再合，符合的那一場當代表）
   const merged = mergeSessions(dayed, fetched);
   // 選了類型：只留這一類
-  const typed = typePicks.size > 0 ? merged.filter((it) => typePicks.has(typeOf(it.ev) ?? '')) : merged;
+  const typed = typePicks.size > 0 ? merged.filter((it) => typePicks.has(typeOf(it.ev) ?? '') && matchesSub(it)) : merged;
   const all = noHoursPick ? typed.filter(noHours) : typed;
   dayFetched = fetched;
   // 發放、活動、據點的開關是洋流的，其他模組不篩
@@ -4350,6 +4382,8 @@ function render(): void {
       flag: flagOf(it.ev),
       // 圓點裡的小圖示照活動的主題（跟地圖一樣，v1.672 全螢幕、v1.674 一般雷達也有）
       topic: topicFor(it.ev),
+      // 店家的細類（2026-12-03）：圖示換成細類的，顏色照類型
+      sub: it.ev.kind === 'store' ? storeSubOf(it.ev) : null,
       // 名稱：選取的寫全名；全螢幕拉近到外圈 TITLE_KM 內每個都寫（v1.917 使用者說放大到某個程度顯示標題，選了 2 km、只有全螢幕、標題優先：
       // 雷達寫前 8 個字、不重疊，擠不下的不寫，路名、地標讓開）；一般雷達、拉遠只寫選取的，光點一多標題會蓋成一片
       showLabel: it.ev.id === selectedId || (radar.filling && scaleKm <= TITLE_KM),
@@ -4472,7 +4506,7 @@ function render(): void {
   const pins: Array<ReportPin & { bottle?: boolean; hint?: string }> = pick
     ? [{ lat: pick.at.lat, lng: pick.at.lng, label: '瓶子落在這裡', glyph: null, drag: true, bottle: true, hint: '拖到想丟的地方' }]
     : evMove
-      ? [{ lat: evMove.at.lat, lng: evMove.at.lng, label: evMove.mark?.label ?? shortLabel(titleOf(evMove.ev)), glyph: typeOf(evMove.ev), drag: true, hint: '拖到正確的位置' }]
+      ? [{ lat: evMove.at.lat, lng: evMove.at.lng, label: evMove.mark?.label ?? shortLabel(titleOf(evMove.ev)), glyph: (evMove.ev.kind === 'store' ? subGlyph(storeSubOf(evMove.ev)) : null) ?? typeOf(evMove.ev), drag: true, hint: '拖到正確的位置' }]
       : feedbackPin && !feedbackSheet.hidden
         ? // 回報地點錯誤標好的位置（回報問題開著時畫出來，v1.834 小地圖拿掉後在雷達上看）
           [{ lat: feedbackPin.lat, lng: feedbackPin.lng, label: '你標的位置', glyph: null, drag: false }]
@@ -6749,7 +6783,7 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   const store = ev.kind === 'store' && !!modStoreTypes();
   const types = store || (mod.current && ev.kind === 'activity' && !route);
   $('#feedback-topic-kind').hidden = !types;
-  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'sights' ? 'sights' : mod.id === 'food' ? 'food' : mod.id === 'dog' ? 'dog' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev) };
+  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'sights' ? 'sights' : mod.id === 'food' ? 'food' : mod.id === 'dog' ? 'dog' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev), sub: store ? storeSubOf(ev) : null };
   renderFeedbackTypes();
   // 管理者可以新增類型（2026-11-30 使用者說的）
   const newType = $<HTMLDetailsElement>('#feedback-newtype');
@@ -7046,6 +7080,12 @@ async function submitFeedback(): Promise<void> {
     showBanner(bannerEl, '請選正確的類型', 3000);
     return;
   }
+  // 店家的細類（2026-12-03）：選了現在的類型（有細類的才選得到）要換一個細類
+  const sub = kind === 'topic' ? feedbackSubPick(topic) : undefined;
+  if (kind === 'topic' && feedbackTypeCtx?.store && topic === feedbackTypeCtx.cur && (sub === undefined || sub === feedbackTypeCtx.sub)) {
+    showBanner(bannerEl, '類型、細類都沒有改：請選正確的類型或細類', 3500);
+    return;
+  }
   // 店家的關鍵字：改好的整組（打了還沒按 Enter 的也算），沒改不送
   let tags: string[] | undefined;
   if (kind === 'tags') {
@@ -7120,9 +7160,11 @@ async function submitFeedback(): Promise<void> {
   }
   // 店家類型錯誤，自己回報的那家、管理者：直接改
   if (kind === 'topic' && feedbackEv?.kind === 'store' && canMoveDirect(feedbackEv)) {
-    const label = feedbackForm.querySelector<HTMLInputElement>('input[name="topic"]:checked')?.dataset.label ?? '';
+    // 細類（2026-12-03）：寫成「餐廳｜義式」
+    const typeName = feedbackForm.querySelector<HTMLInputElement>('input[name="topic"]:checked')?.dataset.label ?? '';
+    const label = sub ? `${typeName}｜${subLabel(sub) ?? ''}` : typeName;
     feedbackSubmit.disabled = true;
-    const r = await fixStoreType(feedbackEventId, topic, lsGet(LS_ADMIN_TOKEN) ?? undefined);
+    const r = await fixStoreType(feedbackEventId, topic, lsGet(LS_ADMIN_TOKEN) ?? undefined, sub);
     feedbackSubmit.disabled = false;
     if (!r.ok) {
       showBanner(bannerEl, r.message, 4000);
@@ -7186,7 +7228,7 @@ async function submitFeedback(): Promise<void> {
     return;
   }
   feedbackSubmit.disabled = true;
-  const r = await sendFeedback(feedbackEventId, kind, note, stop ? { title: stop.title, at: stop.at } : undefined, pin, topic || null, tags);
+  const r = await sendFeedback(feedbackEventId, kind, note, stop ? { title: stop.title, at: stop.at } : undefined, pin, topic || null, tags, sub);
   feedbackSubmit.disabled = false;
   if (!r.ok) {
     showBanner(bannerEl, r.message, 4000);
@@ -9385,6 +9427,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   searchClear.hidden = true;
   searchTerms = [];
   typePicks.clear();
+  subPicks.clear();
   noHoursPick = false;
   onlyOpen = false;
   applyModule();
@@ -9854,18 +9897,53 @@ function topicFor(ev: EventOut): string | null {
 function typeOf(ev: EventOut): string | null {
   return topicGlyph(topicFor(ev));
 }
-/** 回報問題「類型錯誤」：店家選這個雷達的店家類型（送 key），活動選活動類型（送名稱）；cur 是現在的類型 */
-let feedbackTypeCtx: { store: boolean; scope: CustomType['scope']; cur: string | null } | null = null;
-/** 類型錯誤的選項（跟搜尋框下面的類型按鈕一樣，現在的類型不能選）；pick 是要先選好的（剛新增的類型） */
+/** 回報問題「類型錯誤」：店家選這個雷達的店家類型（送 key），活動選活動類型（送名稱）；cur 是現在的類型，sub 是店家現在的細類（2026-12-03） */
+let feedbackTypeCtx: { store: boolean; scope: CustomType['scope']; cur: string | null; sub: string | null } | null = null;
+/**
+ * 類型錯誤的選項（跟搜尋框下面的類型按鈕一樣，現在的類型不能選）；pick 是要先選好的（剛新增的類型）。
+ * 有細類的類型（2026-12-03 使用者說餐廳、美容分細類）現在的也可以選：只改細類
+ */
 function renderFeedbackTypes(pick?: string): void {
   const c = feedbackTypeCtx;
   const types = !c ? [] : c.store ? (modStoreTypes() ?? []) : TOPIC_TYPES;
+  const locked = (key: string): boolean => key === c!.cur && !(c!.store && subTypesFor(mod.id, key));
+  const curSub = c?.store ? subLabel(c.sub) : null;
+  // 換了一則：細類選單重新列
+  $('#feedback-sub').dataset.type = '';
   $('#feedback-topic-list').innerHTML = types
     .map(
       (t) =>
-        `<label${t.key === c!.cur ? ' class="now"' : ''}><input type="radio" name="topic" value="${esc(c!.store ? t.key : t.label)}" data-label="${esc(t.label)}"${t.key === c!.cur ? ' disabled' : t.key === pick ? ' checked' : ''} />${topicChipSvg(t.key)}${esc(t.label)}${t.key === c!.cur ? '<small>現在</small>' : ''}</label>`,
+        `<label${t.key === c!.cur ? ' class="now"' : ''}><input type="radio" name="topic" value="${esc(c!.store ? t.key : t.label)}" data-label="${esc(t.label)}"${locked(t.key) ? ' disabled' : t.key === pick ? ' checked' : ''} />${topicChipSvg(t.key, t.key === c!.cur ? c!.sub : null)}${esc(t.label)}${t.key === c!.cur ? `<small>現在${curSub ? `・${esc(curSub)}` : ''}</small>` : ''}</label>`,
     )
     .join('');
+  syncFeedbackSub();
+}
+/**
+ * 類型錯誤選了有細類的店家類型（2026-12-03）：下面多一個「細類」選單；現在的類型先選好現在的細類，換了類型從「不確定」開始
+ */
+function syncFeedbackSub(): void {
+  const c = feedbackTypeCtx;
+  const row = $<HTMLElement>('#feedback-sub-row');
+  const type = feedbackForm.querySelector<HTMLInputElement>('input[name="topic"]:checked')?.value ?? '';
+  const subs = c?.store ? subTypesFor(mod.id, type) : null;
+  row.hidden = !subs;
+  if (!subs) return;
+  const sel = $<HTMLSelectElement>('#feedback-sub');
+  if (sel.dataset.type === type) return;
+  sel.dataset.type = type;
+  const cur = type === c!.cur ? c!.sub : null;
+  sel.innerHTML = `<option value="">不確定</option>${subs.map((x) => `<option value="${x.key}"${x.key === cur ? ' selected' : ''}>${esc(x.label)}${x.hint ? `（${esc(x.hint)}）` : ''}</option>`).join('')}`;
+}
+/**
+ * 送出的細類：選了的 key；選「不確定」的，原本有細類、類型沒換是拿掉（null），其他不送（undefined，伺服器留著合的、之後自動分）；
+ * 這個類型沒有細類是 undefined
+ */
+function feedbackSubPick(type: string): string | null | undefined {
+  const c = feedbackTypeCtx;
+  if (!c?.store || $<HTMLElement>('#feedback-sub-row').hidden) return undefined;
+  const v = $<HTMLSelectElement>('#feedback-sub').value;
+  if (v) return v;
+  return type === c.cur && c.sub ? null : undefined;
 }
 /** 新增類型的圖示選項（白色圖示畫在灰色圓點上，新增後才配顏色） */
 function renderNewTypeIcons(): void {
@@ -9911,9 +9989,49 @@ function typeLabel(key: string): string {
 }
 /** 點類型按鈕：加進選了的類型（可以選好幾類，符合其中一類就留；v1.847），再點一次拿掉 */
 function pickType(key: string): void {
-  if (typePicks.has(key)) typePicks.delete(key);
-  else typePicks.add(key);
+  if (typePicks.has(key)) {
+    typePicks.delete(key);
+    // 類型取消了，它的細類也一起清掉（2026-12-03）
+    for (const x of subTypesFor(mod.id, key) ?? []) subPicks.delete(x.key);
+  } else typePicks.add(key);
   render();
+}
+/** 點細類按鈕（2026-12-03）：加進選了的細類（可以選好幾個），再點一次拿掉 */
+function pickSub(key: string): void {
+  if (subPicks.has(key)) subPicks.delete(key);
+  else subPicks.add(key);
+  render();
+}
+/** 細類的補充說明（「義大利麵、披薩」），搜尋用；沒有是空字串 */
+function subHint(ev: EventOut): string {
+  const sub = storeSubOf(ev);
+  return (sub && subTypesFor(mod.id, storeOf(ev).type ?? 'other')?.find((x) => x.key === sub)?.hint) || '';
+}
+/**
+ * 搜尋框下面的第二排：選了有細類的類型（台派的餐廳、美容，美食雷達的餐廳，寵物友善的餐廳）才有，列那個類型目前抓到的店家有的細類
+ * （選了的就算這一刻沒有也留著，才拿得掉）；選了好幾個有細類的類型，照類型分開排、中間一條線。圖示照細類、顏色照類型
+ */
+function renderSubTags(items: Item[]): void {
+  const box = $<HTMLElement>('#search-subtags');
+  const groups: string[] = [];
+  for (const type of typePicks) {
+    const subs = subTypesFor(mod.id, type);
+    if (!subs) continue;
+    const has = new Set(items.filter((it) => it.ev.kind === 'store' && (storeOf(it.ev).type ?? 'other') === type).map((it) => storeSubOf(it.ev)));
+    const shown = subs.filter((x) => has.has(x.key) || subPicks.has(x.key));
+    if (shown.length > 0)
+      groups.push(
+        shown
+          .map((x) => `<button type="button" class="chip small type-chip${subPicks.has(x.key) ? ' on' : ''}" data-sub="${x.key}" aria-pressed="${subPicks.has(x.key)}"${x.hint ? ` title="${esc(x.hint)}"` : ''}>${topicChipSvg(type, x.key)}${esc(x.label)}</button>`)
+          .join(''),
+      );
+  }
+  const html = groups.join('<span class="tags-sep" aria-hidden="true"></span>');
+  if (box.dataset.html !== html) {
+    box.innerHTML = html;
+    box.dataset.html = html;
+  }
+  box.hidden = html === '';
 }
 
 /**
@@ -9932,6 +10050,8 @@ function renderSearchTags(items: Item[]): void {
   const types = [...TOPIC_TYPES, ...(modStoreTypes() ?? []), ...(mod.id === 'dog' ? NOTICE_TYPES : [])].filter((t) => has.has(t.key) || typePicks.has(t.key));
   // 有沒寫營業時間的店家才放「沒寫營業時間」（選了的照樣留著才拿得掉）
   const hoursChip = noHoursPick || items.some(noHours);
+  // 第二排：選了的類型的細類（2026-12-03）
+  renderSubTags(items);
   if (count.size === 0 && types.length === 0 && !hoursChip) {
     box.hidden = true;
     return;
@@ -10574,6 +10694,16 @@ const DOG_TITLE_EG: Record<EditMode, string> = { store: '毛孩友善咖啡', da
 const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', sights: '象山步道', party: '' };
 
 /**
+ * 補充資料的店家細類（2026-12-03 使用者說餐廳、美容分細類）：類型下面一個「細類」選單，選的類型有細類才顯示（換類型時 wireEdit 跟著換）
+ */
+function editSubOptions(type: string, cur: string | null): string {
+  const subs = subTypesFor(mod.id, type) ?? [];
+  return `<option value="">不確定</option>${subs.map((x) => `<option value="${x.key}"${x.key === cur ? ' selected' : ''}>${esc(x.label)}${x.hint ? `（${esc(x.hint)}）` : ''}</option>`).join('')}`;
+}
+const editSubHtml = (type: string, cur: string | null): string =>
+  `<label class="edit-sub"${subTypesFor(mod.id, type) ? '' : ' hidden'}>細類<select name="storeSub">${editSubOptions(type, cur)}</select></label>`;
+
+/**
  * 補充資料：每一場直接改標題、時間、地點，位置不對可以在雷達上標。洋流多一個主題；
  * 其他雷達（v1.715 使用者說比照洋流）沒有主題，狗狗陪伴、找工作的時間是工作期間的第一天、最後一天
  */
@@ -10593,6 +10723,7 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
     ? '<small class="muted">走失協尋、撿到、送養沒有時間：走失、撿到顯示 14 天，送養顯示 30 天。</small>'
     : storeTypes
     ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
+      ${editSubHtml(it?.storeType ?? 'other', it?.storeSub ?? null)}
       <label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放；可以直接貼 Google 地圖的開放時間' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
       <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
     : mode === 'days'
@@ -10883,7 +11014,10 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     }
     // 判讀結果的第幾筆（新加的沒有）
     const ref = card.dataset.ref ? Number(card.dataset.ref) : NaN;
-    const storeFields = store ? { hours: val('hours') || null, storeType: card.querySelector<HTMLSelectElement>('[name="storeType"]')?.value ?? 'other' } : {};
+    // 細類（2026-12-03）：選的類型有細類才送選的，選「不確定」、沒有細類送 null
+    const storeType = card.querySelector<HTMLSelectElement>('[name="storeType"]')?.value ?? 'other';
+    const storeSub = (subTypesFor(mod.id, storeType) && card.querySelector<HTMLSelectElement>('[name="storeSub"]')?.value) || null;
+    const storeFields = store ? { hours: val('hours') || null, storeType, storeSub } : {};
     // 寵物友善：這一筆是哪一種（伺服器照這個排店家、活動、照顧寵物、走失協尋）
     const kindField = mod.id === 'dog' ? { kind: MODE_KIND[mode] } : {};
     out.push({ title, topic, tags, startAt, endAt, place, lat: pinned?.lat ?? null, lng: pinned?.lng ?? null, ref: Number.isSafeInteger(ref) ? ref : null, ...storeFields, ...kindField });
@@ -10902,6 +11036,15 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
   const list = form.querySelector<HTMLElement>('.edit-items');
   [...form.querySelectorAll<HTMLElement>('.edit-item')].forEach((card, i) => wireEditCard(c, card, items[i] ?? null, form));
   renumberEdit(form);
+  // 店家換了類型：細類選單跟著換（2026-12-03；有細類的才顯示，原本選的還是新類型的細類就留著）
+  form.addEventListener('change', (e) => {
+    const sel = e.target instanceof HTMLSelectElement && e.target.name === 'storeType' ? e.target : null;
+    const sub = sel?.closest('.edit-item')?.querySelector<HTMLSelectElement>('[name="storeSub"]');
+    if (!sel || !sub) return;
+    const keep = sub.value;
+    sub.innerHTML = editSubOptions(sel.value, keep);
+    (sub.closest('label') as HTMLElement).hidden = !subTypesFor(mod.id, sel.value);
+  });
   // 「再加一場」2026-12-03 使用者說拿掉（判讀結果的補充資料不再加場次）
   // 洋流以外的雷達：下面的文字補充跟著一起打開、收起
   const text = reportResult.querySelector<HTMLElement>('.edit-text');
@@ -11977,6 +12120,11 @@ function wireControls(): void {
     searchInput.focus();
   });
   // 常見關鍵字：點了搜尋（再點一次清掉）
+  // 細類（2026-12-03）：點了只看這幾個細類，再點一次拿掉
+  $('#search-subtags').addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('[data-sub]');
+    if (b) pickSub(b.dataset.sub ?? '');
+  });
   $('#search-tags').addEventListener('click', (e) => {
     const ty = (e.target as Element).closest<HTMLButtonElement>('[data-type]');
     if (ty) return pickType(ty.dataset.type ?? '');
@@ -12005,6 +12153,8 @@ function wireControls(): void {
       $('#feedback-topics').hidden = kind !== 'topic';
       $('#feedback-tags').hidden = kind !== 'tags';
     }
+    // 類型錯誤選了有細類的類型：下面的細類選單跟著換（2026-12-03）
+    if (t.matches('input[name="topic"]')) syncFeedbackSub();
   });
   $('#feedback-move-btn').addEventListener('click', () => {
     if (feedbackEv) startEvMove(feedbackEv);

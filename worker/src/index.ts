@@ -17,6 +17,7 @@ import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, pu
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
+import { classifyStoreSubs } from './storeSubs';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -778,12 +779,14 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     return jsonResponse({ changed: await setTopic(env, Number(topicMatch[1]), topic, now) });
   }
 
-  // 管理者改店家類型（台派雷達、書店雷達的 key，例如 cafe、game；同一則貼文、同一個地點的一起改）：{ type }
+  // 管理者改店家類型（台派雷達、書店雷達的 key，例如 cafe、game；同一則貼文、同一個地點的一起改）：{ type, sub? }
+  // sub 是細類（2026-12-03 使用者說餐廳、美容分細類，例如 c_italian）：null 或空字串是拿掉、沒給照舊，不是那個雷達新類型的細類不收
   const storeTypeMatch = /^\/api\/admin\/events\/(\d+)\/store-type$/.exec(path);
   if (req.method === 'POST' && storeTypeMatch) {
-    const type = (await readJson<{ type?: unknown }>(req)).type;
+    const { type, sub } = await readJson<{ type?: unknown; sub?: unknown }>(req);
     if (typeof type !== 'string' || storeTypeName(type) === undefined) throw new HttpError(400, 'type 要是店家類型的 key');
-    return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now) });
+    if (sub !== undefined && sub !== null && typeof sub !== 'string') throw new HttpError(400, 'sub 要是細類的 key');
+    return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now, sub === '' ? null : (sub as string | null | undefined)) });
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
@@ -974,6 +977,12 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     return jsonResponse(await relocateRouteStops(env, now));
   }
 
+  // 馬上分一輪店家的細類（排程每 10 分鐘也會分，storeSubs.ts）：{ limit? }，最多 50 家
+  if (req.method === 'POST' && path === '/api/admin/store-subs') {
+    const limit = Number(((await req.json().catch(() => ({}))) as { limit?: unknown }).limit);
+    return jsonResponse(await classifyStoreSubs(env, now, Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 50) : undefined));
+  }
+
   if (req.method === 'POST' && path === '/api/admin/geocode') {
     const body = await readJson<{ q?: string; refresh?: boolean }>(req);
     const q = (body.q ?? '').trim();
@@ -1137,6 +1146,9 @@ async function refreshTokenJob(env: Env): Promise<void> {
   console.log(`threads token refreshed, expires in ${r.expires_in}s`);
 }
 
+/** 店家自動分細類（storeSubs.ts）上一輪還有在分：這個 isolate 每 10 分鐘跑；分完了改成每小時看一次（少讀一點資料庫） */
+let storeSubsBusy = true;
+
 async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<void> {
   await loadCustomTypes(env);
   if (cron === REFRESH_CRON) {
@@ -1177,9 +1189,17 @@ async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<voi
   // 市民之夜的直播派對地點：到晚上 10 點前每 30 分鐘讀一次（night.ts）
   const night = await step('night', () => syncNightVenues(env, now)).catch((e) => ({ error: String(e) }));
   const drift = bottlesEnabled(env) ? await step('drift', () => driftBottles(env, now)).catch((e) => ({ error: String(e) })) : null;
+  // 店家的細類（2026-12-03 使用者說餐廳、美容分細類，舊的店家用 AI 分）：一輪最多 20 家，只問細類、其他不動
+  const storeSubs =
+    hourly || storeSubsBusy
+      ? await step('store-subs', () => classifyStoreSubs(env, now)).then(
+          (r) => ((storeSubsBusy = r.checked > 0 || !!r.failed), r),
+          (e) => ({ error: String(e) }),
+        )
+      : null;
   const purged = hourly ? await step('purge', () => purgeOldData(env, now)) : null;
   meter.label = '';
-  console.log(JSON.stringify({ cron, mode: client.mode, ingest, backlog, copies, voyage, news, lifecycle, pushed, extended, relocated, routeStops, links, merge, night, drift, purged, rowsRead: meter.rowsRead }));
+  console.log(JSON.stringify({ cron, mode: client.mode, ingest, backlog, copies, voyage, news, lifecycle, pushed, extended, relocated, routeStops, links, merge, night, drift, storeSubs, purged, rowsRead: meter.rowsRead }));
 }
 
 /** 這個 isolate 累積、還沒寫進 d1_usage 的 API 讀取量；最多每 2 分鐘寫一次 */

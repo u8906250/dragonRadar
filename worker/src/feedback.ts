@@ -11,6 +11,7 @@ import { moduleOf } from './modules';
 import { parseSubscription, PushError, sendPush, type PushMessage } from './push';
 import { customTypes, loadCustomTypes } from './customTypes';
 import { isStoreTypeOf, storeTypeName, storeTypesOf } from './stores';
+import { isSubOf, subTypeName } from './subtypes';
 import { removeSightPhoto } from './sightPhotos';
 
 export const FEEDBACK_KINDS = {
@@ -104,8 +105,9 @@ async function countSince(env: Env, col: 'device' | 'ip', value: string, since: 
 }
 
 /**
- * 回報一則事件的問題：{ kind, note, stop?, stopAt?, topic? }；回傳要推給管理者的那一筆（重複的不推）。
- * 類型錯誤要選正確的類型（topic）：活動選活動類型，台派、書店雷達的店家選那個雷達的店家類型 key。
+ * 回報一則事件的問題：{ kind, note, stop?, stopAt?, topic?, sub? }；回傳要推給管理者的那一筆（重複的不推）。
+ * 類型錯誤要選正確的類型（topic）：活動選活動類型，台派、書店雷達的店家選那個雷達的店家類型 key；
+ * 店家可以一起選細類（sub，2026-12-03 使用者說餐廳、美容分細類），不是那個類型的細類不收。
  * 車掃可以指定哪一站（stop 是那一站的標題、stopAt 預計經過時間）：記在 stop、stop_at，
  * 標題、地點寫那一站的；那一站在雷達上有點就掛在那個點，沒有（只有約略位置、已經經過）就掛在回報的那一則
  */
@@ -117,7 +119,7 @@ export async function submitFeedback(
   ip: string,
   now: number,
 ): Promise<{ result: FeedbackResult; created: FeedbackRow | null }> {
-  const b = (body ?? {}) as { kind?: unknown; note?: unknown; stop?: unknown; stopAt?: unknown; lat?: unknown; lng?: unknown; topic?: unknown; tags?: unknown };
+  const b = (body ?? {}) as { kind?: unknown; note?: unknown; stop?: unknown; stopAt?: unknown; lat?: unknown; lng?: unknown; topic?: unknown; sub?: unknown; tags?: unknown };
   if (!isKind(b.kind)) throw new PushError(400, '請選擇問題類型');
   if (b.kind === 'tags' && !Array.isArray(b.tags)) throw new PushError(400, '請給改好的關鍵字');
   // 時間錯誤常貼整週的營業時間（Google 地圖中文版一週兩段的超過 200 字）
@@ -140,6 +142,8 @@ export async function submitFeedback(
     if (ev.kind !== 'activity' && ev.kind !== 'store') throw new PushError(400, '這一則沒有類型');
     if (!(await freshType(env, () => (ev.kind === 'store' ? isStoreTypeOf(moduleOf(ev.module), topic) : isTopic(topic))))) throw new PushError(400, '請選正確的類型');
   }
+  // 店家一起選的細類（2026-12-03）：要是這個雷達、選的類型的細類
+  const sub = topic !== null && ev.kind === 'store' && isSubOf(moduleOf(ev.module), topic, b.sub) ? b.sub : null;
   const stopTitle = typeof b.stop === 'string' ? [...b.stop.trim()].slice(0, 120).join('') : '';
   const stopAt = Number.isSafeInteger(b.stopAt) ? (b.stopAt as number) : null;
   const stop = stopTitle ? await findRouteStop(env, ev.post_id, stopTitle, stopAt) : null;
@@ -172,10 +176,10 @@ export async function submitFeedback(
   if (dup) return { result: { ok: true, duplicate: true }, created: null };
 
   const row = await env.DB.prepare(
-    `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, stop, stop_at, pin_lat, pin_lng, topic, tags)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?) RETURNING id, event_id, post_id, title, place_text, kind, note, status, created_at, resolved_at, stop, stop_at, pin_lat, pin_lng, topic, tags`,
+    `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, stop, stop_at, pin_lat, pin_lng, topic, tags, sub)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, event_id, post_id, title, place_text, kind, note, status, created_at, resolved_at, stop, stop_at, pin_lat, pin_lng, topic, tags, sub`,
   )
-    .bind(targetId, ev.post_id, stop?.title ?? ev.title, stop ? (stop.place ?? stop.name) : ev.place_text, b.kind, note, device, ip, now, stop?.title ?? null, stop?.at ?? null, pin?.lat ?? null, pin?.lng ?? null, topic, tags ? JSON.stringify(tags) : null)
+    .bind(targetId, ev.post_id, stop?.title ?? ev.title, stop ? (stop.place ?? stop.name) : ev.place_text, b.kind, note, device, ip, now, stop?.title ?? null, stop?.at ?? null, pin?.lat ?? null, pin?.lng ?? null, topic, tags ? JSON.stringify(tags) : null, sub)
     .first<FeedbackRow>();
   return { result: { ok: true, duplicate: false }, created: row };
 }
@@ -245,11 +249,12 @@ export async function moveEventPlace(env: Env, eventId: number, body: unknown, a
 
 /**
  * 店家類型錯誤直接改（2026-11-27 使用者說台派雷達回報類型錯誤可以直接更正，選「回報的人和管理者」，跟地點錯誤直接移位置一樣）：
- * 這家是自己回報的（同一個瀏覽器或帳號，回報紀錄 30 天內）或管理者，直接改成 { type }（這個雷達的店家類型 key），
+ * 這家是自己回報的（同一個瀏覽器或帳號，回報紀錄 30 天內）或管理者，直接改成 { type, sub? }（這個雷達的店家類型 key；
+ * sub 是細類的 key，2026-12-03 使用者說餐廳、美容分細類：null 或空字串是拿掉、沒給照舊，不是新類型的細類就拿掉；events.ts setStoreType），
  * 同一則同一個地點還沒下架的一起改、之後重新判讀照樣用；其他人照舊用「回報問題」送給管理者確認
  */
 export async function setStoreTypeDirect(env: Env, eventId: number, body: unknown, admin: boolean, device: string | null, ip: string, now: number): Promise<{ ok: true; changed: number }> {
-  const type = ((body ?? {}) as { type?: unknown }).type;
+  const { type, sub: rawSub } = (body ?? {}) as { type?: unknown; sub?: unknown };
   const ev = await env.DB.prepare('SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.status, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
     .bind(eventId)
     .first<{ id: number; post_id: string; kind: string; title: string; place_text: string; status: string; module: string | null }>();
@@ -262,13 +267,15 @@ export async function setStoreTypeDirect(env: Env, eventId: number, body: unknow
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改類型；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_TYPE_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
   }
-  const changed = await setStoreType(env, ev.id, type as string, now);
+  // 細類：給了才算（null、空字串是拿掉）；不是新類型的細類當成沒給
+  const sub = rawSub === undefined ? undefined : typeof rawSub === 'string' && rawSub ? (isSubOf(moduleOf(ev.module), type, rawSub) ? rawSub : undefined) : null;
+  const changed = await setStoreType(env, ev.id, type as string, now, sub);
   if (!admin && changed > 0) {
     await env.DB.prepare(
-      `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at, topic)
-       VALUES (?, ?, ?, ?, 'topic', ?, ?, ?, 'resolved', ?, ?, ?)`,
+      `INSERT INTO event_feedback (event_id, post_id, title, place_text, kind, note, device, ip, status, created_at, resolved_at, topic, sub)
+       VALUES (?, ?, ?, ?, 'topic', ?, ?, ?, 'resolved', ?, ?, ?, ?)`,
     )
-      .bind(ev.id, ev.post_id, ev.title, ev.place_text, SELF_TYPE_NOTE, device, ip, now, now, type)
+      .bind(ev.id, ev.post_id, ev.title, ev.place_text, SELF_TYPE_NOTE, device, ip, now, now, type, sub ?? null)
       .run();
   }
   return { ok: true, changed };
@@ -395,6 +402,8 @@ export interface FeedbackRow {
   pin_lng?: number | null;
   /** 類型錯誤時選的正確類型 */
   topic?: string | null;
+  /** 店家類型錯誤時一起選的細類（2026-12-03） */
+  sub?: string | null;
   /** 關鍵字：回報的人改好的整組（JSON 陣列） */
   tags?: string | null;
 }
@@ -409,10 +418,11 @@ const parseTags = (s: string | null | undefined): unknown => {
 };
 
 /** 推給管理者的通知：同一個 tag，新的取代舊的，但會再響一次 */
-export function feedbackMessage(row: Pick<FeedbackRow, 'kind' | 'title' | 'note' | 'pin_lat' | 'topic' | 'tags'>, open: number): PushMessage {
+export function feedbackMessage(row: Pick<FeedbackRow, 'kind' | 'title' | 'note' | 'pin_lat' | 'topic' | 'tags' | 'sub'>, open: number): PushMessage {
   const pinned = row.pin_lat !== null && row.pin_lat !== undefined;
-  // 店家的類型存 key（cafe、venue…），寫名稱；關鍵字寫改成的整組
-  const topic = row.topic ? `應該是「${storeTypeName(row.topic) ?? row.topic}」` : row.tags ? `關鍵字改成 ${tagsText(tagsOf({ tags: parseTags(row.tags) }))}` : '';
+  // 店家的類型存 key（cafe、venue…），寫名稱（有選細類寫「餐廳｜義式」）；關鍵字寫改成的整組
+  const subName = subTypeName(row.sub);
+  const topic = row.topic ? `應該是「${storeTypeName(row.topic) ?? row.topic}${subName ? `｜${subName}` : ''}」` : row.tags ? `關鍵字改成 ${tagsText(tagsOf({ tags: parseTags(row.tags) }))}` : '';
   return {
     title: `新回報：${FEEDBACK_KINDS[row.kind]}${open > 1 ? `（未處理 ${open} 則）` : ''}`,
     body: `${row.title}｜${[topic, row.note ?? (pinned || topic ? '' : '沒寫說明'), pinned ? '在地圖上標了位置' : ''].filter(Boolean).join('，')}`,
@@ -443,7 +453,7 @@ export async function notifyAdmins(env: Env, row: FeedbackRow, now: number): Pro
 export async function listFeedback(env: Env, status: string | null): Promise<unknown[]> {
   const st = status === 'resolved' ? 'resolved' : 'open';
   const { results } = await env.DB.prepare(
-    `SELECT f.id, f.event_id, f.post_id, f.title, f.place_text, f.kind, f.note, f.status, f.created_at, f.resolved_at, f.stop, f.stop_at, f.pin_lat, f.pin_lng, f.topic, f.tags,
+    `SELECT f.id, f.event_id, f.post_id, f.title, f.place_text, f.kind, f.note, f.status, f.created_at, f.resolved_at, f.stop, f.stop_at, f.pin_lat, f.pin_lng, f.topic, f.tags, f.sub,
             e.extra AS event_extra, e.kind AS event_kind, CASE WHEN json_valid(e.extra) THEN json_extract(e.extra, CASE e.kind WHEN 'store' THEN '$.type' ELSE '$.topic' END) END AS event_topic,
             e.status AS event_status, e.start_at, e.end_at, e.end_open, e.lat, e.lng, e.approx_area, e.title AS event_title, e.place_text AS event_place,
             p.permalink, p.username, p.supplement, p.source, p.module,
@@ -566,7 +576,8 @@ async function currentEvents(env: Env, postId: string): Promise<unknown[]> {
  * - { action: 'event_place', place, lat?, lng? }：不是車掃的，改回報那一則的位置（同一則貼文同一個地點還沒結束的一起改），位置的給法同上
  * - { action: 'event_time', start, end? }：不是車掃的，改回報那一則的開始、結束時間（unix 秒，沒有 end 是沒寫結束）
  * - { action: 'stop_time', start }：車掃指定的那一站改預計經過時間，時間表照時間重新排
- * - { action: 'topic', topic? }：不是車掃的，改回報那一則的活動類型、店家類型（店家是 key；同一則貼文同一個地點還沒結束的一起改；沒給 topic 用回報的人選的）
+ * - { action: 'topic', topic?, sub? }：不是車掃的，改回報那一則的活動類型、店家類型（店家是 key；同一則貼文同一個地點還沒結束的一起改；沒給 topic 用回報的人選的）；
+ *   店家的細類 sub（2026-12-03）：沒給用回報的人選的，null 或空字串是拿掉
  * - { action: 'store_tags', tags? }：店家的關鍵字整組換掉（沒給 tags 用回報的人改好的）
  * - { action: 'photo' }：景點的照片拿掉（照片不對；這則貼文的照片，之後不會再讀回來）
  * 手動改的地點、時間、類型記在 manual_fixes，之後重新判讀照樣用。套用完標成已處理，回傳現在雷達上這則貼文的事件
@@ -577,11 +588,11 @@ export async function applyFeedback(
   body: unknown,
   now: number,
 ): Promise<{ ok: true; action: string; removed?: number; removedStops?: number; changed?: number; lostPlaces?: string[]; events: unknown[] }> {
-  const fb = await env.DB.prepare('SELECT id, event_id, post_id, place_text, kind, note, stop, stop_at, topic, tags FROM event_feedback WHERE id = ?')
+  const fb = await env.DB.prepare('SELECT id, event_id, post_id, place_text, kind, note, stop, stop_at, topic, tags, sub FROM event_feedback WHERE id = ?')
     .bind(id)
-    .first<{ id: number; event_id: number; post_id: string | null; place_text: string | null; kind: FeedbackKind; note: string | null; stop: string | null; stop_at: number | null; topic: string | null; tags?: string | null }>();
+    .first<{ id: number; event_id: number; post_id: string | null; place_text: string | null; kind: FeedbackKind; note: string | null; stop: string | null; stop_at: number | null; topic: string | null; tags?: string | null; sub?: string | null }>();
   if (!fb) throw new PushError(404, '找不到這筆回報');
-  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown; hours?: unknown; tags?: unknown };
+  const b = (body ?? {}) as { action?: unknown; note?: unknown; scope?: unknown; title?: unknown; place?: unknown; lat?: unknown; lng?: unknown; start?: unknown; end?: unknown; topic?: unknown; sub?: unknown; hours?: unknown; tags?: unknown };
   const postId = fb.post_id;
   if (!postId) throw new PushError(400, '這筆回報沒有對應的貼文');
   let removed: number | undefined;
@@ -649,7 +660,10 @@ export async function applyFeedback(
     const ev = await env.DB.prepare('SELECT e.kind, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?').bind(target).first<{ kind: string; module: string | null }>();
     if (ev?.kind === 'store') {
       if (!(await freshType(env, () => isStoreTypeOf(moduleOf(ev.module), topic)))) throw new PushError(400, `類型要是 ${Object.values(storeTypesOf(moduleOf(ev.module))).join('、')} 其中一個`);
-      changed = await setStoreType(env, target, topic as string, now);
+      // 細類（2026-12-03）：管理頁給了照給的（null、空字串是拿掉），沒給用回報的人選的；都沒有照舊（不是新類型的細類就拿掉）
+      const raw = b.sub !== undefined ? b.sub : (fb.sub ?? undefined);
+      const sub = raw === undefined ? undefined : typeof raw === 'string' && raw ? (isSubOf(moduleOf(ev.module), topic, raw) ? raw : undefined) : null;
+      changed = await setStoreType(env, target, topic as string, now, sub);
     } else {
       if (!(await freshType(env, () => isTopic(topic)))) throw new PushError(400, `類型要是 ${feedbackTopics().join('、')} 其中一個`);
       changed = await setTopic(env, target, topic as string, now);

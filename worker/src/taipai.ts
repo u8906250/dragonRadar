@@ -8,6 +8,8 @@
 import { aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { joinDayLines, parseHours } from './hours';
+import type { ModuleId } from './modules';
+import { BEAUTY_SUBS, CUISINE_SUBS, isSubOf, subPromptList, subSchema } from './subtypes';
 import { cleanTaipaiWord, SEED_TAIPAI_WORDS, type TaipaiWordLists } from './taipaiWords';
 
 /** 一則貼文最多幾家（「台派店家推薦」這種清單） */
@@ -22,6 +24,7 @@ export const NOT_TAIPAI = 'not_taipai';
 /** 店家類型（雷達、地圖的小圖示和類型按鈕照這個分；跟網頁的 topic-icons.ts STORE_TYPES 一樣） */
 export const STORE_TYPES: Record<string, string> = {
   // 2026-12-01 使用者說「餐廳小吃」改「餐廳」、「咖啡甜點」改「咖啡」：代碼照舊，小吃、甜點店照舊判成這兩類
+  // 2026-12-03 使用者說餐廳、美容分細類（subtypes.ts）：冰品、早午餐改算餐廳（原本算咖啡）
   eat: '餐廳',
   cafe: '咖啡',
   drink: '飲料',
@@ -77,7 +80,10 @@ export function taipaiPrompt(words: TaipaiWordLists): string {
 
 events 每筆的欄位：
 - name: 店名，照貼文寫的（不要加地點）。貼文沒寫店名、要用【帳號簡介】或個人頁的時候：先用那個帳號的「名稱」（帳號取的顯示名稱，多半就是店名），去掉表情符號和「｜」後面的介紹；名稱看不出是店名（只是人名、口號）或跟 @ 後面的帳號一樣時，才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
-- type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店）、cafe（咖啡廳、甜點、豆花、冰品、麵包、早午餐）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）${customTypeOptions('taipai')}、other（其他）
+- type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店、早午餐、冰品）、cafe（咖啡廳、甜點、豆花、麵包）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）${customTypeOptions('taipai')}、other（其他）
+- sub: 細類，只有 type 是 eat 或 beauty 才填，其他類型填 null；照店名、貼文、簡介看得出來的選一個，看不出來填 null，不要猜：
+  - eat 的料理：${subPromptList(CUISINE_SUBS)}
+  - beauty：${subPromptList(BEAUTY_SUBS)}
 - hours: 營業時間，照貼文（或店家帳號的簡介）寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」「平日 09:30–20:30，假日 10:00–18:00」；沒寫則 null，不要自己猜
 - place_text: 貼文原文中的店址、地點
 - place_query: 給地圖搜尋用：有門牌就用門牌；貼文寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」），不要只填路名；只寫店名就只填店名，不要自己猜縣市；沒寫則 null
@@ -115,13 +121,15 @@ const taipaiSchema = (): Record<string, unknown> => ({
         properties: {
           name: { type: 'string' },
           type: { type: 'string', enum: Object.keys(storeTypes()) },
+          // 2026-12-03 使用者說餐廳、美容分細類（subtypes.ts）
+          sub: subSchema([...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS)]),
           hours: { type: ['string', 'null'] },
           from_profile: { type: 'array', items: { type: 'string', enum: ['taipai', 'name', 'hours', 'place'] } },
           place_text: { type: ['string', 'null'] },
           place_query: { type: ['string', 'null'] },
           confidence: { type: 'number' },
         },
-        required: ['name', 'type', 'hours', 'place_text', 'place_query', 'from_profile', 'confidence'],
+        required: ['name', 'type', 'sub', 'hours', 'place_text', 'place_query', 'from_profile', 'confidence'],
       },
     },
   },
@@ -135,11 +143,16 @@ export const cleanHours = (v: unknown, max = HOURS_MAX): string | null => {
   return t ? [...t].slice(0, max).join('') : null;
 };
 
-/** 一家店存在 events.extra 的欄位：類型（types 是這個雷達的店家類型）、營業時間（原文和讀出來的每週時段） */
-export function storeExtra(type: unknown, hours: string | null, types: Record<string, string> = storeTypes()): Record<string, unknown> {
+/**
+ * 一家店存在 events.extra 的欄位：類型（types 是這個雷達的店家類型）、營業時間（原文和讀出來的每週時段）、
+ * 細類（2026-12-03 使用者說餐廳、美容分細類；module 是哪個雷達，不是這個雷達這個類型的細類就不帶）
+ */
+export function storeExtra(type: unknown, hours: string | null, types: Record<string, string> = storeTypes(), sub: unknown = null, module: ModuleId = 'taipai'): Record<string, unknown> {
   // Google 地圖複製的「星期一 休息 星期二 …」先整理成「週一公休，…」（v1.880），卡片上好讀
   const h = hours ? joinDayLines(hours) : hours;
-  return { type: typeof type === 'string' && Object.prototype.hasOwnProperty.call(types, type) ? type : 'other', hours: h, open: parseHours(h) };
+  const t = typeof type === 'string' && Object.prototype.hasOwnProperty.call(types, type) ? type : 'other';
+  const s = typeof sub === 'string' ? sub.trim().toLowerCase() : null;
+  return { type: t, ...(isSubOf(module, t, s) ? { sub: s } : {}), hours: h, open: parseHours(h) };
 }
 
 /** 從帳號簡介讀的是哪幾項（預覽、詳細資料寫明「店家帳號簡介寫的」）：沒有就不帶 */
@@ -151,9 +164,10 @@ export function profileFields(v: unknown): { from_profile?: string[] } {
 
 /**
  * 判讀結果的每一家店（台派雷達、書店雷達共用）：沒寫店名也沒寫地點的不列，只有店名的拿店名去查；
- * types 是這個雷達的店家類型，fallback 是沒寫店名時的名稱，fromProfile 是這一家哪些資料是從帳號簡介讀的
+ * types 是這個雷達的店家類型，fallback 是沒寫店名時的名稱，fromProfile 是這一家哪些資料是從帳號簡介讀的；
+ * module 有給的雷達讀細類（sub，2026-12-03 台派、美食、寵物友善的餐廳、美容），不是那個類型的細類不收
  */
-export function storeEvents(raw: unknown, types: Record<string, string>, fallback: string, fromProfile: (e: Record<string, unknown>) => unknown): ExtractedEvent[] {
+export function storeEvents(raw: unknown, types: Record<string, string>, fallback: string, fromProfile: (e: Record<string, unknown>) => unknown, module?: ModuleId): ExtractedEvent[] {
   const list = Array.isArray(raw) ? raw.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && !Array.isArray(e)).slice(0, MAX_STORES) : [];
   return list.flatMap((e): ExtractedEvent[] => {
     const name = str(e.name);
@@ -175,7 +189,7 @@ export function storeEvents(raw: unknown, types: Record<string, string>, fallbac
         spot: false,
         until: null,
         // 沒寫店名（標題是地點或「台派店家」）：記著，回報的貼文會再去讀店家帳號的簡介找店名（v1.796 使用者說沒寫店名可以到簡介看）
-        extra: { ...storeExtra(type, cleanHours(e.hours), types), ...profileFields(fromProfile(e)), ...(name ? {} : { no_name: true }) },
+        extra: { ...storeExtra(type, cleanHours(e.hours), types, module ? e.sub : null, module), ...profileFields(fromProfile(e)), ...(name ? {} : { no_name: true }) },
       },
     ];
   });
@@ -203,7 +217,7 @@ export function normalizeTaipai(raw: unknown, rejected: string[] = []): Extracti
   // 沒說是台派（漏了這一欄也算）、依據是管理者決定不算的：等管理者判斷
   const taipai = (o.taipai === true || o.taipai === 'true') && !refused;
   // 看不出是台派：「台派是從簡介讀的」不成立
-  const events = storeEvents(o.events, storeTypes(), '台派店家', (e) => (taipai ? e.from_profile : Array.isArray(e.from_profile) ? e.from_profile.filter((f) => f !== 'taipai') : null));
+  const events = storeEvents(o.events, storeTypes(), '台派店家', (e) => (taipai ? e.from_profile : Array.isArray(e.from_profile) ? e.from_profile.filter((f) => f !== 'taipai') : null), 'taipai');
   const sure = isEvent && taipai;
   // 看不出是台派：AI 抓的可能是台派的說法，管理者判斷時看（管理者決定不算的不列）
   const hints = isEvent && !taipai ? taipaiHints(o.taipai_hints, rejected) : [];

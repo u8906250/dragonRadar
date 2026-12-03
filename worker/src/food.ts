@@ -8,6 +8,7 @@
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { aiTags, conf, normalizeWeekdays, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { storeEvents } from './taipai';
+import { subPromptList, subSchema, subTypesOf } from './subtypes';
 
 const MAX_FOOD = 6;
 
@@ -147,6 +148,9 @@ export const FOOD_SHOP_TYPES: Record<string, string> = {
 /** 美食品味的店家類型加上管理者新增的（排在「其他」前面） */
 export const foodShopTypes = (): Record<string, string> => withCustomTypes(FOOD_SHOP_TYPES, 'food');
 
+/** 美食雷達餐廳的料理（細類） */
+const RESTAURANT_SUBS: Record<string, string> = subTypesOf('food', 'restaurant') ?? {};
+
 /**
  * 美食品味收 Threads 個人頁（2026-11-30 使用者說個人頁台派雷達開放、美食品味也開放）：帳號的名稱、簡介判斷是不是吃的、喝的店家，
  * 是的話跟手動新增的店家一樣放上雷達（kind store、FOOD_SHOP_TYPES），一直顯示、照營業時間標營業中
@@ -164,6 +168,7 @@ const foodShopPrompt = (): string => `你是「美食品味」雷達的資料抽
 events 每筆的欄位：
 - name: 店名（不要加地點）：先用「名稱」那一行（帳號取的顯示名稱，多半就是店名），去掉表情符號和「｜」後面的介紹；名稱看不出是店名（只是人名、口號）或跟 @ 後面的帳號一樣時，才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
 - type: 店家類型，只能選一個：restaurant（餐廳、合菜、套餐、火鍋、燒肉）、snack（小吃、便當、麵食、滷味、炸物）、coffee（咖啡廳）、dessert（甜點、蛋糕、冰品、豆花、麵包）、brunch（早午餐、早餐店）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、truck（餐車）${customTypeOptions('food')}、other（其他）
+- sub: 料理（細類），只有 type 是 restaurant 才填，其他類型填 null；照名稱、簡介看得出來的選一個，看不出來填 null，不要猜：${subPromptList(RESTAURANT_SUBS)}
 - hours: 營業時間，照簡介寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」；沒寫則 null，不要自己猜
 - place_text: 簡介寫的地址、地點；沒寫則 null
 - place_query: 給地圖搜尋用：有門牌就用門牌；簡介寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」）；都沒寫就只填店名，不要自己猜縣市
@@ -188,12 +193,14 @@ const foodShopSchema = (): Record<string, unknown> => ({
         properties: {
           name: { type: 'string' },
           type: { type: 'string', enum: Object.keys(foodShopTypes()) },
+          // 2026-12-03 使用者說餐廳分細類（subtypes.ts；美食雷達的餐廳不分早午餐、冰品、台式小吃）
+          sub: subSchema(Object.keys(RESTAURANT_SUBS)),
           hours: { type: ['string', 'null'] },
           place_text: { type: ['string', 'null'] },
           place_query: { type: ['string', 'null'] },
           confidence: { type: 'number' },
         },
-        required: ['name', 'type', 'hours', 'place_text', 'place_query', 'confidence'],
+        required: ['name', 'type', 'sub', 'hours', 'place_text', 'place_query', 'confidence'],
       },
     },
   },
@@ -205,7 +212,7 @@ export function normalizeFoodShop(raw: unknown): Extraction | null {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const o = obj as Record<string, unknown>;
   const isEvent = o.is_event === true || o.is_event === 'true';
-  const events = storeEvents(o.events, foodShopTypes(), '美食店家', () => null).slice(0, 1);
+  const events = storeEvents(o.events, foodShopTypes(), '美食店家', () => null, 'food').slice(0, 1);
   return { is_event: isEvent, reason: isEvent ? null : (str(o.reason)?.slice(0, 60) ?? null), events: isEvent ? events : [], tags: aiTags(o, isEvent) };
 }
 

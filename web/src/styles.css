@@ -2079,6 +2079,7 @@ path.map-seam-walkers { --p: 15px; }
 .edit-item legend { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-weight: 700; font-size: 14px; }
 .edit-item legend .chip { padding: 2px 10px; font-size: 12px; font-weight: 400; }
 .edit-item label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); min-width: 0; }
+.edit-item label[hidden] { display: none; }
 .edit-item input, .edit-item select, .edit-item textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; }
 .edit-item input:focus, .edit-item select:focus, .edit-item textarea:focus { outline: 2px solid var(--highlight); outline-offset: 1px; }
 .edit-item textarea { resize: vertical; }
@@ -2616,9 +2617,15 @@ body.letters-open { overflow: hidden; }
 .feedback-topics { display: block; margin: 2px 0 8px; }
 .feedback-topics legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; padding: 0; }
 .feedback-topic-list { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 類型錯誤選了有細類的店家類型（2026-12-03）：細類選單（不是選項按鈕的樣子） */
+.feedback-kinds label.feedback-sub { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; margin-top: 8px; padding: 0; min-height: 0; border: 0; background: none; box-shadow: none; font-size: 13px; color: var(--muted); cursor: default; }
+.feedback-kinds label.feedback-sub[hidden] { display: none; }
+.feedback-sub select { font: inherit; font-size: 16px; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; max-width: 100%; }
 .feedback-topics label { gap: 4px; padding: 6px 10px; min-height: 36px; }
 .feedback-topics .type-ic { width: 18px; height: 18px; flex: none; }
 .feedback-topics label.now { opacity: 0.55; cursor: default; }
+/* 有細類的類型現在的也可以選（只改細類，2026-12-03） */
+.feedback-topics label.now:has(input:not(:disabled)) { opacity: 1; cursor: pointer; }
 .feedback-topics label small { font-size: 11px; color: var(--muted); }
 /* 管理者新增類型（2026-11-30）：名稱、圖示、新增 */
 .feedback-newtype[hidden] { display: none; }
@@ -2720,6 +2727,8 @@ body.letters-open { overflow: hidden; }
 /* 電腦（滑鼠拉不動橫的捲動）：排不下就換行，全部看得到 */
 @media (hover: hover) and (pointer: fine) { .search-tags { flex-wrap: wrap; overflow: visible; margin-inline: 10px; } }
 .search-tags .chip { flex: none; min-height: 30px; padding: 4px 10px; font-size: 13px; box-shadow: none; }
+/* 細類（2026-12-03 使用者說餐廳、美容分細類）：選了有細類的類型按鈕才出現的第二排，緊貼在類型按鈕下面 */
+.search-tags.sub-tags { min-height: 34px; padding-top: 0; margin-top: -4px; }
 
 /* 活動卡片的上一個、下一個（標題右邊、關閉的左邊） */
 .sheet-steps { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }

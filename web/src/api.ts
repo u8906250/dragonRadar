@@ -324,8 +324,12 @@ export const fixEventTime = (id: number, start: number, end: number | null, admi
   directFix(`/api/admin/events/${id}/time`, { start, end }, adminToken);
 export const takeDownEvent = (id: number, adminToken: string): Promise<Result<{ removed: number }>> => directFix(`/api/admin/events/${id}/takedown`, { scope: 'event' }, adminToken);
 
-export const fixStoreType = (id: number, type: string, adminToken?: string): Promise<Result<{ ok: true; changed: number }>> =>
-  directFix(`/api/events/${id}/store-type`, { type }, adminToken);
+/**
+ * 店家類型錯誤直接改：自己回報的那家，或管理者（帶管理 token）。sub 是細類（2026-12-03 使用者說餐廳、美容分細類）：
+ * 細類的 key 是改成那個，null 是拿掉，沒給（undefined）伺服器留著原本的（不是新類型的細類就拿掉）
+ */
+export const fixStoreType = (id: number, type: string, adminToken?: string, sub?: string | null): Promise<Result<{ ok: true; changed: number }>> =>
+  directFix(`/api/events/${id}/store-type`, { type, ...(sub !== undefined ? { sub } : {}) }, adminToken);
 
 /**
  * 管理者把沒有貼文連結的店家直接複製到其他雷達（2026-12-03 使用者說台派、活動雷達加「複製到其他雷達」）：
@@ -414,6 +418,8 @@ export const sendFeedback = (
   pin?: { lat: number; lng: number } | null,
   topic?: string | null,
   tags?: string[],
+  /** 店家類型錯誤的細類（2026-12-03）：key 是應該是那個、null 是應該拿掉、沒給是不改 */
+  sub?: string | null,
 ): Promise<Result<{ ok: true; duplicate: boolean }>> =>
   deviceJson<{ ok: true; duplicate: boolean }>(`/api/events/${eventId}/feedback`, 'POST', {
     kind,
@@ -421,6 +427,7 @@ export const sendFeedback = (
     ...(stop ? { stop: stop.title, stopAt: stop.at } : {}),
     ...(pin ? { lat: pin.lat, lng: pin.lng } : {}),
     ...(topic ? { topic } : {}),
+    ...(topic && sub !== undefined ? { sub } : {}),
     ...(tags ? { tags } : {}),
   });
 /** 回報地點錯誤的「查地點」：查到的標在表單的小地圖上 */

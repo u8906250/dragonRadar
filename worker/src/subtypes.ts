@@ -1,0 +1,104 @@
+/**
+ * 店家的細類（2026-12-03 使用者說餐廳、美容分細類）：類型不變（類型按鈕不會變多），類型下面多一層「細類」，
+ * 卡片寫「餐廳｜義式」「美容｜美甲」，選了有細類的類型按鈕，下面多一排細類按鈕；圖示照細類換（顏色照類型）。
+ * - 台派雷達：餐廳（eat）分料理、美容（beauty）分美容細類
+ * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、台式小吃
+ * - 寵物友善：餐廳（eat）分料理（全部）
+ * 存在 events.extra.sub（細類的 key）；代碼前面加 c_（料理）、b_（美容），不跟店家類型、活動主題、新增類型的圖示重複。
+ * 跟網頁的 topic-icons.ts 一樣（名稱、順序都要一樣）。
+ */
+import type { ModuleId } from './modules';
+
+/** 料理（餐廳的細類） */
+export const CUISINE_SUBS: Record<string, string> = {
+  c_italian: '義式',
+  c_american: '美式',
+  c_japanese: '日式',
+  c_korean: '韓式',
+  c_thai: '泰式東南亞',
+  c_chinese: '中式港式',
+  c_taiwanese: '台式小吃',
+  c_stirfry: '熱炒',
+  c_hotpot: '火鍋',
+  c_grill: '燒烤',
+  c_noodle: '拉麵麵食',
+  c_veg: '素食',
+  c_brunch: '早午餐',
+  c_ice: '冰品',
+  c_other: '其他',
+};
+
+/** 美容的細類 */
+export const BEAUTY_SUBS: Record<string, string> = {
+  b_hair: '理髮',
+  b_nail: '美甲',
+  b_lash: '美睫',
+  b_skin: '美容護膚',
+  b_massage: '按摩',
+  b_tattoo: '刺青',
+  b_other: '其他',
+};
+
+/** 美食雷達的餐廳不分的料理：美食雷達本來就有早午餐（brunch）、甜點（dessert，冰品算這裡）、小吃（snack）類型 */
+export const FOOD_RESTAURANT_EXCLUDES: readonly string[] = ['c_brunch', 'c_ice', 'c_taiwanese'];
+const FOOD_RESTAURANT_SUBS: Record<string, string> = Object.fromEntries(Object.entries(CUISINE_SUBS).filter(([k]) => !FOOD_RESTAURANT_EXCLUDES.includes(k)));
+
+/** 判讀說明裡細類後面的補充（使用者給的例子），名稱看不出來的才加 */
+const SUB_HINTS: Record<string, string> = {
+  c_italian: '義大利麵、披薩、燉飯',
+  c_american: '漢堡、炸雞、美式餐廳',
+  c_japanese: '壽司、丼飯、定食、日本料理',
+  c_korean: '韓式炸雞、拌飯、部隊鍋',
+  c_thai: '泰式、越南、印尼、馬來、南洋料理',
+  c_chinese: '中式合菜、港式茶餐廳、點心、川菜、湘菜',
+  c_taiwanese: '台式小吃、便當、滷肉飯、麵線、自助餐',
+  c_stirfry: '熱炒、快炒、海產店',
+  c_hotpot: '火鍋、涮涮鍋、麻辣鍋、薑母鴨',
+  c_grill: '燒肉、燒烤、串燒、烤肉',
+  c_noodle: '拉麵、牛肉麵、麵館、餃子館',
+  c_veg: '素食、蔬食、純素',
+  c_brunch: '早午餐、早餐店',
+  c_ice: '冰店、刨冰、豆花冰、霜淇淋',
+  c_other: '上面都不是的料理，例如印度、墨西哥、中東、法式',
+  b_hair: '美髮、剪髮、染燙、理容、男士理髮',
+  b_nail: '美甲、手足保養',
+  b_lash: '美睫、接睫毛、霧眉',
+  b_skin: '臉部保養、做臉、除毛',
+  b_massage: '按摩、推拿、腳底按摩、SPA',
+  b_tattoo: '刺青、紋身',
+  b_other: '上面都不是的美容',
+};
+
+/**
+ * 這個雷達這個類型的細類（沒有細類是 null）。key 各雷達不重複，但同一個 key 在不同雷達可以不一樣（美食雷達的餐廳少三種），
+ * 所以照雷達加類型查
+ */
+export function subTypesOf(module: ModuleId | string | null | undefined, type: unknown): Record<string, string> | null {
+  if (typeof type !== 'string') return null;
+  if (module === 'taipai') return type === 'eat' ? CUISINE_SUBS : type === 'beauty' ? BEAUTY_SUBS : null;
+  if (module === 'dog') return type === 'eat' ? CUISINE_SUBS : null;
+  if (module === 'food') return type === 'restaurant' ? FOOD_RESTAURANT_SUBS : null;
+  return null;
+}
+
+/** 是這個雷達這個類型的細類 */
+export const isSubOf = (module: ModuleId | string | null | undefined, type: unknown, v: unknown): v is string => {
+  const subs = subTypesOf(module, type);
+  return !!subs && typeof v === 'string' && Object.prototype.hasOwnProperty.call(subs, v);
+};
+
+/** 細類的名稱（所有雷達；key 不重複）；不是細類的是 undefined */
+export const subTypeName = (key: unknown): string | undefined =>
+  typeof key !== 'string' ? undefined : Object.prototype.hasOwnProperty.call(CUISINE_SUBS, key) ? CUISINE_SUBS[key] : Object.prototype.hasOwnProperty.call(BEAUTY_SUBS, key) ? BEAUTY_SUBS[key] : undefined;
+
+/** 所有細類的 key（判讀的 schema 用） */
+export const ALL_SUB_KEYS: readonly string[] = [...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS)];
+
+/** 判讀說明裡列細類：「c_italian（義式：義大利麵、披薩、燉飯）、c_american（美式：…）…」 */
+export const subPromptList = (subs: Record<string, string>): string =>
+  Object.entries(subs)
+    .map(([k, label]) => `${k}（${label}${SUB_HINTS[k] ? `：${SUB_HINTS[k]}` : ''}）`)
+    .join('、');
+
+/** 判讀的 schema：細類（key 或 null） */
+export const subSchema = (subs: readonly string[] = ALL_SUB_KEYS): Record<string, unknown> => ({ type: ['string', 'null'], enum: [...subs, null] });

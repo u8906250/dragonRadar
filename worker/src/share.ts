@@ -1,6 +1,7 @@
 import type { Env } from './env';
 import { DEFAULT_MODULE } from './modules';
 import { storeTypeName } from './stores';
+import { subTypeName } from './subtypes';
 
 /**
  * 分享活動的連結（current-radar.pages.dev/e/編號，網站的 Pages Functions 拿這個做 LINE、Threads 的預覽卡片；v1.688 使用者說的）。
@@ -67,10 +68,12 @@ const extraOf = (extra: string | null): Record<string, unknown> => {
     return {};
   }
 };
-/** 店家類型的名稱（「咖啡」） */
+/** 店家類型的名稱（「咖啡」）；有細類寫「餐廳｜義式」（2026-12-03 使用者說餐廳、美容分細類；細類是「其他」不寫） */
 const storeTypeOf = (extra: string | null): string => {
-  const t = extraOf(extra).type;
-  return (typeof t === 'string' && storeTypeName(t)) || '其他';
+  const { type: t, sub } = extraOf(extra);
+  const name = (typeof t === 'string' && storeTypeName(t)) || '其他';
+  const subName = typeof sub === 'string' && !sub.endsWith('_other') ? subTypeName(sub) : undefined;
+  return subName ? `${name}｜${subName}` : name;
 };
 const storeHoursOf = (extra: string | null): string | null => {
   const h = extraOf(extra).hours;

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_STORE_TYPES, BOOK_TYPES, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, NOTICE_TYPES, PET_TYPES, registerCustomTypes, SIGHT_TYPES, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
+import { isSubOf, subTypesFor } from '../src/modules';
+import { ALL_STORE_TYPES, BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, NOTICE_TYPES, PET_TYPES, registerCustomTypes, SIGHT_TYPES, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
 
 describe('店家圖示（v1.776）', () => {
   it('gives every store type a colour and activities none', () => {
@@ -129,5 +130,74 @@ describe('寵物友善的店家類型、走失協尋（2026-12-03）', () => {
     registerCustomTypes([]);
     expect(PET_TYPES.some((t) => t.key === 'u_petpk')).toBe(false);
     expect(PET_TYPES.at(-1)!.key).toBe('other');
+  });
+});
+
+describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）', () => {
+  const ALL = [...CUISINE_SUBS, ...BEAUTY_SUBS];
+  it('每個細類都有名稱和圖示（其他畫類型的），key 不跟類型、主題、圖示重複', () => {
+    const keys = ALL.map((x) => x.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    const taken = new Set([...ALL_STORE_TYPES, ...TOPIC_TYPES, ...CUSTOM_ICONS, ...NOTICE_TYPES, { key: 'shuttle' }, { key: 'court' }, { key: 'other' }].map((t) => t.key));
+    for (const x of ALL) {
+      expect(taken.has(x.key)).toBe(false);
+      expect(subLabel(x.key)).toBe(x.label);
+      if (x.key.endsWith('_other')) expect(subGlyph(x.key)).toBeNull();
+      else {
+        expect(subGlyph(x.key)).toBe(x.key);
+        expect(glyphSvg(x.key, '#fff')).not.toBe('');
+      }
+      // 細類不是類型：不會變成類型按鈕、不會有自己的顏色
+      expect(topicGlyph(x.key)).toBeNull();
+      expect(storeColor(x.key)).toBeNull();
+    }
+    // 圖示大多不一樣（台式小吃跟美食雷達的小吃、素食跟葉子圖示共用）
+    const drawn = ALL.filter((x) => subGlyph(x.key)).map((x) => glyphSvg(x.key, '#fff'));
+    expect(new Set(drawn).size).toBe(drawn.length);
+    expect(glyphSvg('c_taiwanese', '#fff')).toBe(glyphSvg('snack', '#fff'));
+    expect(subLabel('eat')).toBeNull();
+    expect(subGlyph(null)).toBeNull();
+  });
+  it('類型按鈕的圖示：畫細類的、顏色照類型；其他畫類型的', () => {
+    const chip = topicChipSvg('eat', 'c_italian');
+    expect(chip).toContain(`fill="${storeColor('eat')}"`);
+    expect(chip).toContain(glyphSvg('c_italian', '#ffffff'));
+    expect(topicChipSvg('beauty', 'b_other')).toBe(topicChipSvg('beauty'));
+    expect(topicChipSvg('eat', null)).toBe(topicChipSvg('eat'));
+  });
+  it('哪個雷達、哪個類型有細類：台派的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳（少早午餐、冰品、台式小吃）', () => {
+    expect(subTypesFor('taipai', 'eat')).toBe(CUISINE_SUBS);
+    expect(subTypesFor('taipai', 'beauty')).toBe(BEAUTY_SUBS);
+    expect(subTypesFor('taipai', 'cafe')).toBeNull();
+    expect(subTypesFor('dog', 'eat')).toBe(CUISINE_SUBS);
+    expect(subTypesFor('dog', 'groom')).toBeNull();
+    expect(subTypesFor('food', 'restaurant')?.map((x) => x.key)).toEqual(CUISINE_SUBS.map((x) => x.key).filter((k) => !['c_brunch', 'c_ice', 'c_taiwanese'].includes(k)));
+    expect(subTypesFor('food', 'brunch')).toBeNull();
+    for (const m of ['current', 'books', 'sights', 'work', 'badminton', 'party']) expect(subTypesFor(m, 'eat')).toBeNull();
+    expect(subTypesFor('taipai', null)).toBeNull();
+    expect(isSubOf('taipai', 'eat', 'c_ice')).toBe(true);
+    expect(isSubOf('food', 'restaurant', 'c_ice')).toBe(false);
+    expect(isSubOf('taipai', 'beauty', 'c_ice')).toBe(false);
+    expect(isSubOf('taipai', 'eat', 'b_nail')).toBe(false);
+    expect(isSubOf('taipai', 'eat', undefined)).toBe(false);
+  });
+  it('管理頁的細類名稱也一樣', async () => {
+    const html = (await import('../admin.html?raw')).default;
+    const m = /const SUB_NAMES = (\{[^}]*\});/.exec(html);
+    expect(m).not.toBeNull();
+    const names = Object.fromEntries([...m![1].matchAll(/(\w+): '([^']*)'/g)].map((x) => [x[1], x[2]]));
+    expect(names).toEqual(Object.fromEntries([...CUISINE_SUBS, ...BEAUTY_SUBS].map((x) => [x.key, x.label])));
+  });
+  it('跟伺服器 worker/src/subtypes.ts 一樣（key、名稱、順序、哪個雷達哪個類型）', async () => {
+    const w = await import('../../worker/src/subtypes');
+    expect(CUISINE_SUBS.map((x) => [x.key, x.label])).toEqual(Object.entries(w.CUISINE_SUBS));
+    expect(BEAUTY_SUBS.map((x) => [x.key, x.label])).toEqual(Object.entries(w.BEAUTY_SUBS));
+    const types = [...new Set([...ALL_STORE_TYPES, ...PET_TYPES, ...FOOD_SHOP_TYPES].map((t) => t.key))];
+    for (const m of ['current', 'taipai', 'dog', 'food', 'books', 'sights', 'work', 'badminton', 'party'])
+      for (const t of types) {
+        const mine = subTypesFor(m, t);
+        const theirs = w.subTypesOf(m, t);
+        expect(mine === null ? null : mine.map((x) => [x.key, x.label])).toEqual(theirs === null ? null : Object.entries(theirs));
+      }
   });
 });

@@ -1,6 +1,6 @@
 import type { BlipStyle, EventKind, Phase, SweepStyle } from './types';
 import { bottleSize } from './geo';
-import { glyphSvg, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, topicGlyph, typeColor } from './topic-icons';
+import { glyphSvg, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, subGlyph, topicGlyph, typeColor } from './topic-icons';
 import { DOME_SVG, idlePhase, isSceneKind, PATROL_SVG, sceneSvg, SCOOTER_SVG, SOCCER_SVG, TRUCK_SVG, WALKER_SVG, windSvg, type SceneKind } from './hq-scenes';
 import { alongLine, BOAT_SVG, crackSvg, FITBUS_BODY, FITBUS_SVG, hqMotionKm, HQ_NET_LABEL_KM, BIKE_SVG, HIKER_SVG, PETWALK_SVG, FISH_SVG, WETLAND_BIRDS, MUSIC_NOTES, bikePhase, fitbusPhase, fitbusStopSvg, cultureSvg, regrowSvg, serviceSvg, stitchSvg, BOAT_TITLE, boatPhase, fireworksSvg, FIREWORKS_MS, flowOut, HQ_VOYAGE_MS, RAINBOW_FLOW_TOTAL, RAINBOW_STAGGER_MS, riverHalfWidth, surge, SURGE_TOTAL, voyagePhase, voyageTimeOf } from './flow';
 
@@ -28,6 +28,8 @@ export interface RadarItem {
   flag?: string;
   /** 活動的主題（「講座」「市集」）：圓點畫大一點、裡面畫這一類的小圖示（topic-icons.ts） */
   topic?: string | null;
+  /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類，「義式」「美甲」）：小圖示換成細類的，顏色、大小照類型；沒有自己圖示的照類型畫 */
+  sub?: string | null;
   label: string;
   showLabel: boolean;
   selected: boolean;
@@ -1030,7 +1032,8 @@ function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
       x.approx !== y.approx ||
       x.outside !== y.outside ||
       x.flag !== y.flag ||
-      x.topic !== y.topic
+      x.topic !== y.topic ||
+      x.sub !== y.sub
     )
       return false;
   }
@@ -4566,9 +4569,11 @@ export class Radar {
     const big = (it.phase === 'active' && !out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
     // 小圖示的顏色（跟 CSS 的 .glyph 一樣：快開始的據點深色，其他白色）
     const ink = it.phase === 'soon' && it.kind !== 'activity' ? '#4a3a00' : '#ffffff';
-    const img = glyph && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(glyph, ink, () => this.draw()) : null;
-    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, out, it.selected, it.flag ?? '', glyph ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
-    return { glyph, tint, shrink, big, img, look };
+    // 店家的細類（2026-12-03）：圖示畫細類的，顏色、大小照上面類型的
+    const icon = glyph && storeColor(glyph) ? (subGlyph(it.sub) ?? glyph) : glyph;
+    const img = icon && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(icon, ink, () => this.draw()) : null;
+    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, out, it.selected, it.flag ?? '', icon ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+    return { glyph: icon, tint, shrink, big, img, look };
   }
 
   /** 光點的大小（進行中大一點、店家拉遠跟著縮小）：變了才改，縮放中也跟著範圍慢慢變（v1.925） */

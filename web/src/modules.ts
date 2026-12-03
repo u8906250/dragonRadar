@@ -2,7 +2,7 @@
  * 模組：同一套雷達、地圖、清單、回報，換不同主題的資料（跟伺服器的 worker/src/modules.ts 對應）。
  * 洋流有自己的官方航線、車掃、漂流瓶、地標、搜尋關鍵字；其他模組只有大家回報的貼文。
  */
-import { BOOK_TYPES, FOOD_SHOP_TYPES, PET_TYPES, SIGHT_TYPES, STORE_TYPES } from './topic-icons';
+import { BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, FOOD_SHOP_TYPES, PET_TYPES, SIGHT_TYPES, STORE_TYPES, type SubType } from './topic-icons';
 
 export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'sights' | 'party';
 
@@ -36,6 +36,11 @@ export interface ModuleDef {
    * 寵物友善（2026-12-03）也一樣：店家、活動、照顧寵物、走失協尋混在一起，只有店家照這個類型
    */
   shopTypes?: Array<{ key: string; label: string }>;
+  /**
+   * 有細類的店家類型（2026-12-03 使用者說餐廳、美容分細類）：類型 key → 細類（topic-icons.ts）；
+   * 跟伺服器 worker/src/subtypes.ts 的 subTypesOf 一樣（台派的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳）
+   */
+  subTypes?: Record<string, SubType[]>;
   /** 可以「手動新增店家」（不用貼文直接填）：只有美食雷達（2026-12-03 寵物友善也有 shopTypes，但不開放手動新增） */
   manualShops?: boolean;
   /** 手動新增店家的關鍵字建議（2026-11-30 使用者說 hashtag 手動加入，例如甜點、輕食、早午餐，其他我想的），分組列出 */
@@ -98,6 +103,8 @@ MODULES.push({
   current: false,
   unit: '家',
   storeTypes: STORE_TYPES,
+  // 2026-12-03 使用者說餐廳、美容分細類（以前在咖啡的冰品、早午餐改成餐廳的細類）
+  subTypes: { eat: CUISINE_SUBS, beauty: BEAUTY_SUBS },
   tagSuggest: ['咖啡', '甜點', '早午餐', '素食', '書店', '酒吧', '選物', '寵物友善', '市民之夜'],
   emptyText: '附近還沒有台派店家',
   searchPlaceholder: '搜尋店名、地點、咖啡、週一…',
@@ -124,6 +131,8 @@ MODULES.push({
   current: false,
   unit: '個',
   shopTypes: PET_TYPES,
+  // 2026-12-03 使用者說餐廳分細類：寵物友善的餐廳跟台派一樣分料理
+  subTypes: { eat: CUISINE_SUBS },
   tagSuggest: ['寵物友善', '遛狗', '寄宿', '到府', '走失', '協尋', '送養', '認養', '市集', '義診', '戶外', '免費'],
   emptyText: '附近還沒有寵物友善的資料',
   searchPlaceholder: '搜尋店名、地點、走失、送養、週六…',
@@ -187,6 +196,8 @@ MODULES.push({
   notEventText: '這則看起來不是出攤、推薦或揪團吃飯的貼文。要寫出店名、攤位或地點，雷達才會收。',
   noPlaceText: '看得出是吃的，但貼文沒寫店名、地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補充地點再判讀一次。',
   shopTypes: FOOD_SHOP_TYPES,
+  // 2026-12-03 使用者說餐廳分細類：美食雷達本來就有早午餐、甜點、小吃這幾個類型，餐廳的料理不列早午餐、冰品、台式小吃
+  subTypes: { restaurant: CUISINE_SUBS.filter((s) => !FOOD_RESTAURANT_EXCLUDES.includes(s.key)) },
   manualShops: true,
   shopTagGroups: [
     { title: '吃什麼', tags: ['甜點', '輕食', '早午餐', '早餐', '下午茶', '宵夜', '咖啡', '手搖飲', '麵包', '蛋糕', '冰品', '豆花', '小吃', '便當', '麵食', '牛肉麵', '火鍋', '燒肉', '拉麵', '丼飯', '壽司', '炸物', '滷味', '熱炒', '調酒', '精釀啤酒'] },
@@ -292,6 +303,10 @@ MODULES.push({
 
 export const DEFAULT_MODULE: ModuleId = 'current';
 export const getModule = (id: string | null | undefined): ModuleDef => MODULES.find((m) => m.id === id) ?? (MODULES[0] as ModuleDef);
+/** 這個雷達、這個店家類型的細類（2026-12-03）；沒有細類是 null */
+export const subTypesFor = (moduleId: string, type: string | null | undefined): SubType[] | null => (type ? (getModule(moduleId).subTypes?.[type] ?? null) : null);
+/** 細類是不是這個雷達、這個類型的（類型改了、複製到別的雷達，不合的細類不算） */
+export const isSubOf = (moduleId: string, type: string | null | undefined, sub: unknown): sub is string => typeof sub === 'string' && !!subTypesFor(moduleId, type)?.some((s) => s.key === sub);
 
 /** 職缺的防詐提醒（伺服器判讀時標的） */
 export const JOB_RISK_TEXT: Record<string, string> = {

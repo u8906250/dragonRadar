@@ -26,6 +26,7 @@ import { cleanHours, NOT_TAIPAI } from './taipai';
 import { HOURS_TEXT_MAX } from './hours';
 import { customTypesSig } from './customTypes';
 import { isStoreTypeOf, storeTypeName } from './stores';
+import { isSubOf, subTypeName } from './subtypes';
 import { pushAdmins } from './push';
 import { learnTags, manualTags } from './learnedTags';
 import { adoptTaipaiWord, cleanTaipaiWord, recordTaipaiWord, taipaiWordStatuses, type TaipaiWordStatus } from './taipaiWords';
@@ -317,6 +318,8 @@ export interface EditItem {
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型；沒有時間（startAt、endAt 是 null） */
   hours?: string | null;
   storeType?: string;
+  /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類，例如 c_italian）；沒有細類、不分是 null */
+  storeSub?: string | null;
 }
 
 /**
@@ -330,7 +333,10 @@ function otherEditItems(items: PlanItem[], module: ModuleId): EditItem[] {
     const ex = parseExtra(p.extra) ?? {};
     const saved = savedTagsOf(p.extra);
     const common = { ref, title: p.title, ...(saved && saved.length > 0 ? { tags: saved } : {}), place: p.place_text, lat: p.lat, lng: p.lng, approxArea: p.approx_area };
-    if (p.kind === 'store') return [{ ...common, startAt: null, endAt: null, hours: typeof ex.hours === 'string' ? ex.hours : null, storeType: isStoreTypeOf(module, ex.type) ? ex.type : 'other' }];
+    if (p.kind === 'store') {
+      const type = isStoreTypeOf(module, ex.type) ? ex.type : 'other';
+      return [{ ...common, startAt: null, endAt: null, hours: typeof ex.hours === 'string' ? ex.hours : null, storeType: type, storeSub: isSubOf(module, type, ex.sub) ? ex.sub : null }];
+    }
     if (p.kind === 'notice') return [{ ...common, startAt: null, endAt: null, notice: true }];
     if (p.kind === 'job') {
       const from = taipeiDayOf(typeof ex.work_from === 'string' ? ex.work_from : null) ?? p.start_at;
@@ -445,7 +451,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 45：Threads 中文的帳號頁標題改用全形括號，帳號的名稱一直讀不到（店名只好用帳號）：修好了，還沒確認的回報再貼一次重新讀（2026-12-01）
 // 46：新增景點雷達（sights）的判讀（2026-12-02）
 // 47：狗狗陪伴改成寵物友善：收寵物友善店家、寵物活動、照顧寵物、走失協尋與送養（2026-12-03）
-export const PLAN_VERSION = 47;
+// 48：店家的餐廳、美容分細類（extra.sub，例如義式、美甲），台派雷達的冰品、早午餐改算餐廳（2026-12-03 使用者說餐廳、美容分細類）
+export const PLAN_VERSION = 48;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -1224,7 +1231,10 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
     const own = { ...(ref !== null ? { ref } : {}), ...(kind ? { kind } : {}) };
     if (isStore) {
-      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours, HOURS_TEXT_MAX), storeType: isStoreTypeOf(module, o.storeType) ? o.storeType : 'other', ...own };
+      const storeType = isStoreTypeOf(module, o.storeType) ? o.storeType : 'other';
+      // 細類（2026-12-03）：新版網頁一定送（不分是 null），不是這個類型的細類當成不分；舊版沒送是 undefined（沿用判讀出來的）
+      const storeSub = o.storeSub === undefined ? {} : { storeSub: isSubOf(module, storeType, o.storeSub) ? o.storeSub : null };
+      return { title, ...tags, startAt: 0, endAt: null, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, hours: cleanHours(o.hours, HOURS_TEXT_MAX), storeType, ...storeSub, ...own };
     }
     // 走失協尋、送養：沒有時間，地點只到區，標的位置不收（保護隱私）
     if (kind === 'notice') return { title, ...tags, startAt: 0, endAt: null, place, lat: null, lng: null, ...own };
@@ -1263,7 +1273,12 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
     const store = a.storeType !== undefined;
     if (!b || b.title !== a.title) changes.push(store ? `店名「${a.title}」` : `內容「${a.title}」`);
     if (store) {
-      if (!b || (b.storeType ?? 'other') !== a.storeType) changes.push(`類型「${storeTypeName(a.storeType ?? 'other') ?? '其他'}」`);
+      // 細類（2026-12-03）：類型或細類改了寫「類型「餐廳｜義式」」
+      const subChanged = a.storeSub !== undefined && (b?.storeSub ?? null) !== a.storeSub;
+      if (!b || (b.storeType ?? 'other') !== a.storeType || subChanged) {
+        const sub = subTypeName(a.storeSub !== undefined ? a.storeSub : b && b.storeType === a.storeType ? b.storeSub : null);
+        changes.push(`類型「${storeTypeName(a.storeType ?? 'other') ?? '其他'}${sub ? `｜${sub}` : ''}」`);
+      }
       if (!b || (b.hours ?? null) !== (a.hours ?? null)) changes.push(a.hours ? `${hoursWord}「${a.hours}」` : `${hoursWord}（拿掉）`);
     } else if (a.kind === 'notice') {
       // 走失協尋、送養沒有時間

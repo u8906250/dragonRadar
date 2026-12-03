@@ -125,6 +125,8 @@
           <button type="button" id="report-btn" class="btn primary report-btn" aria-label="回報活動">＋回報</button>
         </div>
         <div id="search-tags" class="search-tags" hidden aria-label="常見關鍵字"></div>
+        <!-- 細類（2026-12-03 使用者說餐廳、美容分細類）：選了有細類的類型按鈕才出現的第二排 -->
+        <div id="search-subtags" class="search-tags sub-tags" hidden aria-label="細類"></div>
         <div class="filter-row" id="filter-row" hidden>
           <span class="filter-group" id="cat-group">
             <span class="filter-label muted">顯示</span>
@@ -251,6 +253,8 @@
           <fieldset id="feedback-topics" class="feedback-kinds feedback-topics" hidden>
             <legend>正確的類型是？</legend>
             <div id="feedback-topic-list" class="feedback-topic-list"></div>
+            <!-- 細類（2026-12-03 使用者說餐廳、美容分細類）：選了有細類的店家類型才有 -->
+            <label id="feedback-sub-row" class="feedback-sub" hidden>細類<select id="feedback-sub"></select></label>
             <!-- 管理者：新增類型（2026-11-30 使用者說的）：名稱＋圖示（顏色自動配），新增完選好它 -->
             <details id="feedback-newtype" class="feedback-newtype" hidden>
               <summary>＋新增類型</summary>

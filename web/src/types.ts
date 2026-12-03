@@ -354,6 +354,8 @@ export interface EditItem {
   /** 台派雷達的店家：營業時間（沒寫是 null）、店家類型（topic-icons.ts 的 STORE_TYPES）；沒有時間 */
   hours?: string | null;
   storeType?: string;
+  /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類，modules.ts 的 subTypes）；沒分是 null */
+  storeSub?: string | null;
   /** 這一筆是哪一種（寵物友善一則貼文可以有店家、活動、照顧寵物、走失協尋，2026-12-03）；沒有的照雷達 */
   kind?: EventKind;
   /** 寵物友善的走失協尋、撿到、送養：沒有時間（startAt、endAt 是 null），地點只到區、不能在雷達上標 */
@@ -377,6 +379,8 @@ export interface EditInput {
   /** 台派雷達的店家：營業時間（沒填是 null）、店家類型 */
   hours?: string | null;
   storeType?: string;
+  /** 店家的細類（2026-12-03）：選「不確定」或這個類型沒有細類是 null */
+  storeSub?: string | null;
   /** 寵物友善：這一筆是哪一種（店家 store、活動 activity、照顧寵物 job、走失協尋 notice；2026-12-03） */
   kind?: EventKind;
 }

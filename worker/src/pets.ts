@@ -11,6 +11,7 @@ import { activityEvent, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type Extract
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { DOG_TITLES, JOB_ITEM_SCHEMA, jobEvent, jobList } from './jobs';
 import { MAX_STORES, storeEvents } from './taipai';
+import { CUISINE_SUBS, subPromptList, subSchema } from './subtypes';
 
 /** 一則貼文最多幾場活動、幾則協尋送養 */
 const MAX_PET_EVENTS = 6;
@@ -69,6 +70,7 @@ const petPrompt = (): string => `你是「寵物友善雷達」的資料抽取�
 stores 每筆的欄位：
 - name: 店名，照貼文寫的（不要加地點）。貼文沒寫店名、要用【帳號簡介】的時候：先用那個帳號的「名稱」（帳號取的顯示名稱），去掉表情符號和「｜」後面的介紹；名稱看不出是店名時才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
 - type: 類型，只能選一個：eat（餐廳、小吃、早午餐）、cafe（咖啡廳、甜點）、stay（民宿、旅館、露營區等可以帶寵物住的）、goods（可以帶寵物進去的商店、商場、百貨）、outdoor（戶外場地：公園、步道、草地、寵物公園、海灘）、vet（寵物醫院、動物醫院）、groom（寵物美容、洗澡）、pethotel（寵物旅館、寵物安親、寵物寄宿的店）、petsupply（寵物用品店、寵物食品）${customTypeOptions('dog')}、other（其他）
+- sub: 料理（細類），只有 type 是 eat 才填，其他類型填 null；照店名、貼文看得出來的選一個，看不出來填 null，不要猜：${subPromptList(CUISINE_SUBS)}
 - hours: 營業時間，照貼文（或店家帳號的簡介）寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」；沒寫則 null，不要自己猜
 - place_text: 貼文原文中的店址、地點
 - place_query: 給地圖搜尋用：有門牌就用門牌；貼文寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「汪喵咖啡 師大路」）；只寫店名就只填店名，不要自己猜縣市；沒寫則 null
@@ -133,12 +135,14 @@ const petSchema = (): Record<string, unknown> => ({
         properties: {
           name: { type: 'string' },
           type: { type: 'string', enum: Object.keys(petTypes()) },
+          // 2026-12-03 使用者說餐廳分細類（subtypes.ts）
+          sub: subSchema(Object.keys(CUISINE_SUBS)),
           hours: { type: ['string', 'null'] },
           place_text: { type: ['string', 'null'] },
           place_query: { type: ['string', 'null'] },
           confidence: { type: 'number' },
         },
-        required: ['name', 'type', 'hours', 'place_text', 'place_query', 'confidence'],
+        required: ['name', 'type', 'sub', 'hours', 'place_text', 'place_query', 'confidence'],
       },
     },
     events: {
@@ -224,7 +228,7 @@ export function normalizePets(raw: unknown): Extraction | null {
   const isEvent = o.is_event === true || o.is_event === 'true';
   const events: ExtractedEvent[] = [
     // 寵物友善店家沒有帳號簡介讀的記號（台派那套的「從簡介讀的」不用）
-    ...storeEvents(o.stores, petTypes(), '寵物友善店家', () => null),
+    ...storeEvents(o.stores, petTypes(), '寵物友善店家', () => null, 'dog'),
     ...objects(o.events, MAX_PET_EVENTS).map(activityEvent),
     ...jobList(o.jobs).map((j) => jobEvent(j, DOG_TITLES)),
     ...objects(o.notices, MAX_NOTICES)

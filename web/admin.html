@@ -354,6 +354,8 @@
     const FOOD_TYPES = { restaurant: '餐廳', snack: '小吃', coffee: '咖啡', dessert: '甜點', brunch: '早午餐', drink: '飲料', bar: '酒吧', truck: '餐車', other: '其他' };
     /** 寵物友善的店家類型（跟 worker/src/pets.ts 的 PET_TYPES 一樣，2026-12-03 使用者說狗狗陪伴改成寵物友善） */
     const PET_TYPES = { eat: '餐廳', cafe: '咖啡', stay: '住宿', goods: '商店', outdoor: '戶外場地', vet: '寵物醫院', groom: '寵物美容', pethotel: '寵物旅館', petsupply: '寵物用品', other: '其他' };
+    /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類；跟 worker/src/subtypes.ts 一樣）：回報問題寫「餐廳｜義式」 */
+    const SUB_NAMES = { c_italian: '義式', c_american: '美式', c_japanese: '日式', c_korean: '韓式', c_thai: '泰式東南亞', c_chinese: '中式港式', c_taiwanese: '台式小吃', c_stirfry: '熱炒', c_hotpot: '火鍋', c_grill: '燒烤', c_noodle: '拉麵麵食', c_veg: '素食', c_brunch: '早午餐', c_ice: '冰品', c_other: '其他', b_hair: '理髮', b_nail: '美甲', b_lash: '美睫', b_skin: '美容護膚', b_massage: '按摩', b_tattoo: '刺青', b_other: '其他' };
     /** 店家的類型表：照那個雷達 */
     const storeTypesOf = (module) => (module === 'books' ? BOOK_TYPES : module === 'sights' ? SIGHT_TYPES : module === 'food' ? FOOD_TYPES : module === 'dog' ? PET_TYPES : STORE_TYPES);
     /** 新增類型的範圍：店家照雷達，其他是活動 */
@@ -682,7 +684,8 @@
             f.pin_lat != null
               ? `<div class="muted">回報的人在地圖上標了位置：<a href="https://www.google.com/maps/search/?api=1&query=${f.pin_lat},${f.pin_lng}" target="_blank" rel="noopener">${Number(f.pin_lat).toFixed(5)}, ${Number(f.pin_lng).toFixed(5)}</a></div>`
               : '';
-          const topicLine = f.topic ? `<div class="muted">回報的人選的類型：<strong>${esc(typeName(f, f.topic))}</strong>（現在：${esc(f.event_topic ? typeName(f, f.event_topic) : '沒有類型')}）</div>` : '';
+          // 店家的細類（2026-12-03）：回報的人一起選的寫在類型後面，按「改類型」照回報的人選的細類改
+          const topicLine = f.topic ? `<div class="muted">回報的人選的類型：<strong>${esc(typeName(f, f.topic))}${f.sub && SUB_NAMES[f.sub] ? `｜${esc(SUB_NAMES[f.sub])}` : ''}</strong>（現在：${esc(f.event_topic ? typeName(f, f.event_topic) : '沒有類型')}）</div>` : '';
           // 店家的關鍵字（2026-11-30）：回報的人改好的整組、現在的
           const hashTags = (tags) => (tags && tags.length ? tags.map((t) => `#${t}`).join(' ') : '（沒有）');
           const tagsLine = f.tags ? `<div class="muted">回報的人改成的關鍵字：<strong>${esc(hashTags(f.tags))}</strong>（現在：${esc(hashTags(f.event_tags))}）</div>` : '';
