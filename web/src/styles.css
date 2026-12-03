@@ -3070,11 +3070,42 @@ path.map-canal-flow { --p: 14px; }
 .bg-legend i.bg-rangekey { width: 8px; height: 12px; border: 1px dashed var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
 .bg-title { display: flex; flex-direction: column; gap: 2px; padding: 16px 4px 4px; font-size: 14px; }
 .bg-title small { color: var(--muted); font-size: 12px; }
-.bg-ctable > button, .bg-ctable.bg-chead { display: grid; grid-template-columns: 4.2em repeat(var(--bg-n, 4), 1fr) 4.4em; align-items: center; gap: 3px; width: 100%; padding: 3px 4px; background: none; border: 0; color: var(--text); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
-.bg-ctable.bg-chead { color: var(--muted); font-size: 11.5px; cursor: default; }
+.bg-ctable > button, .bg-ctable > .bg-chead { display: grid; grid-template-columns: 4.2em repeat(var(--bg-n, 4), 1fr) 4.4em; align-items: center; gap: 3px; width: 100%; padding: 3px 4px; background: none; border: 0; color: var(--text); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
+.bg-ctable > .bg-chead { color: var(--muted); font-size: 11.5px; cursor: default; }
 .bg-ctable > button > span { padding: 3px 0; border-radius: 4px; }
 .bg-ctable .bg-cname { text-align: left; }
 .bg-ctable .bg-none { color: var(--muted); font-size: 10.5px; }
 .bg-ctable .bg-delta { font-size: 11.5px; font-weight: 700; }
 .bg-ranges { display: flex; flex-direction: column; gap: 1px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .bg-ranges small { color: var(--muted); font-size: 11px; margin-left: 3px; }
+
+/* 藍綠分析：每一段（2026-12-03 加重大事件、經濟、電腦版中間大視窗） */
+.bg-block { display: flex; flex-direction: column; gap: 4px; padding: 14px 4px 6px; font-size: 14px; }
+.bg-block > small { color: var(--muted); font-size: 12px; }
+.bg-block.bg-note { font-size: 13px; line-height: 1.55; gap: 6px; }
+.bg-block .bg-row:last-child { border-bottom: 0; }
+.bg-chart .bg-vote { stroke: color-mix(in srgb, var(--muted) 35%, transparent); stroke-width: 1; stroke-dasharray: 1 3; }
+.bg-chart .bg-ev { cursor: help; }
+.bg-chart .bg-evtxt { fill: #fff; font-size: 7px; font-weight: 700; text-anchor: middle; }
+.bg-chart .bg-taiex { fill: none; stroke: var(--text); stroke-width: 1.6; }
+.bg-chart .bg-taiex-dot { fill: var(--text); }
+.bg-legend i.bg-dotkey { width: 9px; height: 9px; border-radius: 50%; }
+.bg-legend i.bg-votekey { width: 0; height: 12px; border-left: 1px dotted var(--muted); border-radius: 0; }
+.bg-evtable, .bg-etable { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.bg-evtable th, .bg-etable th { color: var(--muted); font-size: 11.5px; font-weight: 400; text-align: left; padding: 2px 4px; }
+.bg-evtable td, .bg-etable td { padding: 4px; vertical-align: top; border-top: 1px solid color-mix(in srgb, var(--muted) 22%, transparent); line-height: 1.45; }
+.bg-evtable .bg-evnum { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; border-radius: 9px; color: #fff; font-size: 10.5px; font-style: normal; font-weight: 700; }
+.bg-evtable .bg-evdate { white-space: nowrap; color: var(--muted); }
+.bg-evtable .bg-where { font-weight: 700; margin-right: 5px; }
+.bg-evtable .bg-evnext { white-space: nowrap; text-align: right; }
+.bg-evtable small, .bg-etable small { color: var(--muted); font-size: 11px; }
+.bg-etable th:first-child { white-space: nowrap; color: var(--text); font-size: 12.5px; }
+.bg-etable td { text-align: right; white-space: nowrap; }
+.bg-etable td small { display: block; }
+.bg-dialog { position: fixed; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(0 0 0 / 0.35); }
+.bg-dialog[hidden] { display: none; }
+.bg-dialog-box { display: flex; flex-direction: column; width: min(1100px, 100%); max-height: calc(100vh - 48px); background: var(--card); color: var(--text); border: 1.5px solid #15171c; border-radius: 14px; box-shadow: 4px 4px 0 #15171c; overflow: hidden; }
+.bg-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1.5px solid #15171c; font-size: 16px; }
+.bg-dialog-head .bg-close { width: 32px; height: 32px; border: 1.5px solid #15171c; border-radius: 50%; background: var(--card); color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
+.bg-wide { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 0; padding: 4px 22px 18px; list-style: none; overflow-y: auto; }
+.bg-wide > .bg-span { grid-column: 1 / -1; }

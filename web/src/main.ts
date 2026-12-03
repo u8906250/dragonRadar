@@ -3512,7 +3512,8 @@ function renderElectionList(): void {
   emptyEl.hidden = true;
   sortGroup.hidden = true;
   listOrder = [];
-  if (bgOn) {
+  syncBgDialog();
+  if (bgOn && !bgWideMq.matches) {
     renderBlueGreenList();
     return;
   }
@@ -3544,54 +3545,129 @@ function renderElectionList(): void {
 }
 
 // ---- 藍綠分析（2026-12-03）----
-/** 清單：六次選舉的藍綠票數，下面寫怎麼算 */
+/**
+ * 電腦版（900 px 以上）在畫面中間開大視窗（2026-12-03 使用者說電腦版拉大到中間，選了打開就自動在中間），
+ * 右邊清單照舊列縣市；手機照舊放在清單。按叉叉、Esc、點旁邊關掉＝收起藍綠分析
+ */
+const bgWideMq = window.matchMedia('(min-width: 900px)');
+const bgDialog = document.createElement('div');
+bgDialog.className = 'bg-dialog';
+bgDialog.hidden = true;
+bgDialog.innerHTML = `<div class="bg-dialog-box" role="dialog" aria-modal="true" aria-labelledby="bg-dialog-title"><div class="bg-dialog-head"><b id="bg-dialog-title">藍綠分析・2014～2026 全國</b><button type="button" class="bg-close" aria-label="關閉藍綠分析">×</button></div><ul class="bg-wide"></ul></div>`;
+document.body.appendChild(bgDialog);
+const bgDialogList = bgDialog.querySelector<HTMLUListElement>('ul')!;
+/** 大視窗畫的是哪一份資料：清單重畫時不跟著重畫，捲到哪裡留著 */
+let bgDialogFor: unknown = null;
+function closeBg(): void {
+  if (!bgOn) return;
+  bgOn = false;
+  bgDialog.hidden = true;
+  buildYearSlider();
+  if (mod.election) renderElectionList();
+}
+bgDialog.addEventListener('click', (e) => {
+  if (e.target === bgDialog || (e.target as Element).closest('.bg-close')) closeBg();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !bgDialog.hidden) closeBg();
+});
+bgWideMq.addEventListener('change', () => {
+  bgDialogFor = null;
+  if (mod.election && bgOn) renderElectionList();
+});
+function loadBg(): void {
+  if (bgLoading || bgData) return;
+  bgLoading = true;
+  void import('./bluegreen')
+    .then(async (m) => {
+      bgData = { m, rows: await m.loadBlueGreen() };
+      if (mod.election && bgOn) renderElectionList();
+    })
+    .catch(() => showBanner(bannerEl, '藍綠分析的資料載入失敗，請重新整理再試', 4000))
+    .finally(() => {
+      bgLoading = false;
+    });
+}
+/** 電腦版的大視窗：開著藍綠分析、在政黨雷達才顯示 */
+function syncBgDialog(): void {
+  const show = bgOn && bgWideMq.matches && !!mod.election && electionOn();
+  bgDialog.hidden = !show;
+  if (!show) return;
+  if (!bgData) {
+    loadBg();
+    if (bgDialogFor !== 'loading') bgDialogList.innerHTML = '<li class="bg-block bg-span"><small>載入藍綠分析中…</small></li>';
+    bgDialogFor = 'loading';
+    return;
+  }
+  if (bgDialogFor === bgData) return;
+  bgDialogFor = bgData;
+  bgDialogList.replaceChildren();
+  fillBlueGreen(bgDialogList, true);
+}
+/** 手機：清單換成分析 */
 function renderBlueGreenList(): void {
   if (!bgData) {
     countLabel.textContent = '載入藍綠分析中…';
-    if (bgLoading) return;
-    bgLoading = true;
-    void import('./bluegreen')
-      .then(async (m) => {
-        bgData = { m, rows: await m.loadBlueGreen() };
-        if (mod.election && bgOn) renderElectionList();
-      })
-      .catch(() => showBanner(bannerEl, '藍綠分析的資料載入失敗，請重新整理再試', 4000))
-      .finally(() => {
-        bgLoading = false;
-      });
+    loadBg();
     return;
   }
+  countLabel.textContent = '藍綠分析・2014～2026 全國';
+  fillBlueGreen(listEl, false);
+}
+
+/** 事件的地方 → 顏色 */
+const BG_WHERE_COLOR: Record<string, string> = { 台灣: '#0f766e', 香港: '#be185d', 中國: '#b91c1c', 美國: '#1d4ed8', 日本: '#a16207', 韓國: '#4d7c0f', 全球: '#475569' };
+
+/** 藍綠分析的內容：走勢圖、事件表、每次全國票數、經濟、縣市長和總統各縣市表、怎麼算；wide 是電腦版大視窗（兩欄） */
+function fillBlueGreen(ul: HTMLUListElement, wide: boolean): void {
+  if (!bgData) return;
   const { m, rows } = bgData;
   const green = electionMod?.partyColor('民主進步黨') ?? '#1b9431';
   const blue = electionMod?.partyColor('中國國民黨') ?? '#000095';
-  countLabel.textContent = '藍綠分析・2014～2026 全國';
-  const add = (cls: string, html: string): void => {
+  const block = (cls: string, html: string): HTMLLIElement => {
     const li = document.createElement('li');
-    li.className = cls;
+    li.className = `bg-block ${cls}`;
     li.innerHTML = html;
-    listEl.appendChild(li);
+    ul.appendChild(li);
+    return li;
   };
   const pct = (n: number, total: number): string => `${((n / total) * 100).toFixed(1)}%`;
-  // 走勢圖（2026-12-03 使用者說多做分析圖：縣市長、總統的變化、2028、2030）
-  add('bg-chart', bgTrendSvg(m, rows));
-  add('bg-title', '<b>每一次的全國票數</b>');
-  for (const r of rows) {
-    const diff = r.green - r.blue;
-    const g = (r.green / r.total) * 100;
-    add(
-      'bg-row',
-      `<div class="bg-head"><b>${r.label}</b><span>${diff >= 0 ? '綠' : '藍'}多 ${(Math.abs(diff) / 10000).toFixed(1)} 萬票</span></div>` +
+  // 走勢圖（2026-12-03 使用者說多做分析圖：縣市長、總統的變化、2028、2030；同一天又說加重大事件）
+  block('bg-span bg-chart', bgTrendSvg(m, rows, wide));
+  // 事件表
+  const evRows = m.BG_EVENTS.map((e, n) => {
+    const nv = m.nextVoteDay(e.date);
+    const after = nv ? `${nv.days >= 60 ? `${Math.round(nv.days / 30.4)} 個月` : `${nv.days} 天`}後<br><small>${nv.label}</small>` : '<small>2026 之後</small>';
+    return `<tr><td><i class="bg-evnum" style="background:${BG_WHERE_COLOR[e.where]}">${n + 1}</i></td><td class="bg-evdate">${e.date.replaceAll('-', '/')}</td><td><span class="bg-where" style="color:${BG_WHERE_COLOR[e.where]}">${e.where}</span>${esc(e.title)}</td><td class="bg-evnext">${after}</td></tr>`;
+  }).join('');
+  block(
+    'bg-span bg-events',
+    `<b>重大事件</b><small>編號跟走勢圖下面的小圓點一樣；最後一欄是事件之後多久投票。這裡只排時間先後，看不出事件有沒有影響選票</small><table class="bg-evtable"><thead><tr><th></th><th>日期</th><th>事件</th><th>到下一次投票</th></tr></thead><tbody>${evRows}</tbody></table>`,
+  );
+  // 每一次的全國票數
+  const nat = rows
+    .map((r) => {
+      const diff = r.green - r.blue;
+      const g = (r.green / r.total) * 100;
+      return (
+        `<div class="bg-row"><div class="bg-head"><b>${r.label}</b><span>${diff >= 0 ? '綠' : '藍'}多 ${(Math.abs(diff) / 10000).toFixed(1)} 萬票</span></div>` +
         `<span class="bg-bar" aria-hidden="true"><i style="width:${g.toFixed(2)}%;background:${green}"></i><i style="background:${blue}"></i></span>` +
-        `<div class="bg-nums"><span style="color:${green}">綠 ${r.green.toLocaleString()}（${pct(r.green, r.total)}）</span><span style="color:${blue}">藍 ${r.blue.toLocaleString()}（${pct(r.blue, r.total)}）</span></div>`,
-    );
-  }
+        `<div class="bg-nums"><span style="color:${green}">綠 ${r.green.toLocaleString()}（${pct(r.green, r.total)}）</span><span style="color:${blue}">藍 ${r.blue.toLocaleString()}（${pct(r.blue, r.total)}）</span></div></div>`
+      );
+    })
+    .join('');
+  block('bg-nation', `<b>每一次的全國票數</b>${nat}`);
+  // 經濟
+  block('bg-econ', bgEconomyHtml(m, wide));
+  // 縣市長、總統各縣市表
   const counties = (kind: 'mayor' | 'president', title: string, sub: string): void => {
     const list = rows.filter((r) => r.kind === kind && r.counties).sort((a, b) => a.year - b.year);
     if (list.length === 0) return;
-    add('bg-title', `<b>${title}</b><small>${sub}</small>`);
-    const head = `<span class="bg-cname"></span>${list.map((e) => `<span>${e.year}</span>`).join('')}<span>${list[list.length - 2].year % 100}→${list[list.length - 1].year % 100}</span>`;
-    add('bg-ctable bg-chead', head);
-    (listEl.lastElementChild as HTMLElement).style.setProperty('--bg-n', String(list.length));
+    const li = block('bg-counties', `<b>${title}</b><small>${sub}</small>`);
+    const table = document.createElement('div');
+    table.className = 'bg-ctable';
+    table.style.setProperty('--bg-n', String(list.length));
+    table.innerHTML = `<div class="bg-chead"><span class="bg-cname"></span>${list.map((e) => `<span>${e.year}</span>`).join('')}<span>${list[list.length - 2].year % 100}→${list[list.length - 1].year % 100}</span></div>`;
     for (const c of list[list.length - 1].counties!) {
       const cells = list.map((e) => e.counties!.find((x) => x.code === c.code) ?? null);
       const cell = (x: (typeof cells)[number]): string => {
@@ -3606,21 +3682,19 @@ function renderBlueGreenList(): void {
       const ok = (x: typeof a): boolean => !!x && x.total > 0 && x.green > 0 && x.green < x.total;
       const d = a && b && ok(a) && ok(b) ? (m.greenShare(b) - m.greenShare(a)) * 100 : null;
       const change = d === null ? '<span class="bg-delta">—</span>' : `<span class="bg-delta" style="color:${d >= 0 ? green : blue}">${d >= 0 ? '綠 +' : '藍 +'}${Math.abs(d).toFixed(1)}</span>`;
-      const li = document.createElement('li');
-      li.className = 'bg-ctable';
-      li.style.setProperty('--bg-n', String(list.length));
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.innerHTML = `<span class="bg-cname">${esc(c.name)}</span>${cells.map(cell).join('')}${change}`;
       btn.addEventListener('click', () => {
         if (electionMod) zoomToCounty(electionMod, c);
       });
-      li.appendChild(btn);
-      listEl.appendChild(li);
+      table.appendChild(btn);
     }
+    li.appendChild(table);
   };
-  counties('mayor', '縣市長：各縣市綠的比例（%）', '越綠越偏綠、越藍越偏藍；最後一欄是最近兩次差幾個百分點。點縣市雷達拉過去');
+  counties('mayor', '縣市長：各縣市綠的比例（%）', `越綠越偏綠、越藍越偏藍；最後一欄是最近兩次差幾個百分點。點縣市雷達拉過去${wide ? '' : ''}`);
   counties('president', '總統：各縣市綠的比例（%）', '同上；總統是全國同一組候選人，比較看得出各地的變化');
+  // 怎麼算
   const alias: Record<string, string> = {
     台灣綠黨: '台灣綠黨（2020 年寫「綠黨」）',
     社會民主黨: '社會民主黨（2016 年跟綠黨合組「綠黨社會民主黨聯盟」）',
@@ -3630,42 +3704,96 @@ function renderBlueGreenList(): void {
     .map((p) => alias[p] ?? p)
     .join('、');
   const people = m.GREEN_PEOPLE.map((p) => `<li>${esc(p.name)}（${m.BG_ELECTIONS.find((e) => e.key === p.election)?.label ?? ''} ${esc(p.county)}）：${esc(p.why)}</li>`).join('');
-  add(
-    'bg-note',
+  block(
+    'bg-span bg-note',
     `<b>怎麼算</b><span>每一次選舉，全國的有效票分成兩邊：下面這些政黨和幾位無黨籍算綠，其他全部算藍（國民黨、民眾黨、親民黨、新黨，其他小黨和無黨籍）。</span>` +
       `<span>算綠的政黨：${esc(parties)}。</span><span>算綠的無黨籍：</span><ul>${people}</ul>` +
       `<span>只看總統、立委政黨票（全國投同一張）和縣市長（每個縣市都選）。議員、區域立委的無黨籍很多（議員約有一成七到一成九的票），大部分看不出偏哪一邊，所以不算。</span>` +
       `<span>走勢圖的 2028、2030 是淡淡的一段範圍：最近一次的比例，加減過去同一種選舉兩屆之間變動最大的幅度（例如總統 2020 到 2024 少了 17 個百分點，2028 就畫上下各 17 個百分點）。只是告訴你過去變動有多大，不是預測，選舉結果還要看候選人、議題和政黨合作，這些都不在資料裡。</span>` +
-      `<small>哪些算綠是照公開資訊判斷的，不是官方的分類，也不代表每一位投票的人怎麼想。縣市長有些縣市其中一邊沒推人，全國加起來只能看大概。資料：中選會選舉資料庫。</small>`,
+      `<span>重大事件、經濟數字只排在時間軸上，方便對照；選票變化的原因很多，這些資料看不出事件或經濟有沒有影響選票。</span>` +
+      `<small>哪些算綠是照公開資訊判斷的，不是官方的分類，也不代表每一位投票的人怎麼想。縣市長有些縣市其中一邊沒推人，全國加起來只能看大概。資料：中選會選舉資料庫；台股：證交所；經濟成長率、失業率：主計總處。</small>`,
   );
 }
 
-/** 走勢圖：總統、立委政黨票、縣市長綠的比例三條線（2014～2026），2028、2030 畫過去變動的範圍 */
-function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen').BgElection[]): string {
-  const W = 360;
-  const H = 214;
+/** 經濟：每個投票日一列（台股＝投票日前一個月的收盤平均）；台股畫一條小線 */
+function bgEconomyHtml(m: typeof import('./bluegreen'), wide: boolean): string {
+  const ec = m.BG_ECONOMY;
+  const W = wide ? 420 : 340;
+  const H = 96;
+  const L = 8;
+  const R = W - 8;
+  const T = 16;
+  const B = H - 18;
+  const max = Math.max(...ec.map((e) => e.taiex));
+  const x = (i: number): number => L + 18 + (i / (ec.length - 1)) * (R - L - 36);
+  const y = (v: number): number => B - (v / max) * (B - T);
+  let g = `<polyline points="${ec.map((e, i) => `${x(i)},${y(e.taiex)}`).join(' ')}" class="bg-taiex"/>`;
+  ec.forEach((e, i) => {
+    g += `<circle cx="${x(i)}" cy="${y(e.taiex)}" r="2.5" class="bg-taiex-dot"/><text x="${x(i)}" y="${y(e.taiex) - 5}" class="bg-vlab">${e.taiex.toLocaleString()}</text><text x="${x(i)}" y="${B + 12}" class="bg-xlab">${e.date.slice(0, 4)}</text>`;
+  });
+  const fmt = (v: number | undefined, unit: string): string => (v === undefined ? '—' : `${v.toFixed(2)}${unit}`);
+  const rowsHtml = ec
+    .map((e) => {
+      const v = m.BG_VOTE_DAYS.find((d) => d.date === e.date);
+      return `<tr><th>${v?.label ?? e.date}</th><td>${e.taiex.toLocaleString()}<small>${e.taiexMonth}</small></td><td>${fmt(e.gdp, '%')}<small>${e.gdpNote ?? ''}</small></td><td>${fmt(e.unemp, '%')}<small>${e.unempNote ?? ''}</small></td></tr>`;
+    })
+    .join('');
+  return (
+    `<b>經濟</b><small>台股是投票日前一個月每天收盤的平均；經濟成長率、失業率是投票前最近一整年（一月投票的看前一年，十一月投票的看那一年）</small>` +
+    `<div class="bg-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="每次投票前一個月的台股加權指數">${g}</svg></div>` +
+    `<table class="bg-etable"><thead><tr><th></th><th>台股加權指數</th><th>經濟成長率</th><th>失業率</th></tr></thead><tbody>${rowsHtml}</tbody></table>`
+  );
+}
+
+/** 走勢圖：總統、立委政黨票、縣市長綠的比例三條線（2014～2026），2028、2030 畫過去變動的範圍，下面一排重大事件的編號 */
+function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen').BgElection[], wide: boolean): string {
+  const W = wide ? 820 : 360;
   const L = 34;
-  const R = 344;
+  const R = W - 16;
   const T = 12;
   const B = 184;
   const Y0 = 2014;
   const Y1 = 2030;
   const LO = 0.2;
   const HI = 0.7;
-  const x = (y: number): number => L + ((y - Y0) / (Y1 - Y0)) * (R - L);
+  const x = (yr: number): number => L + ((yr - Y0) / (Y1 - Y0)) * (R - L);
   const y = (v: number): number => B - ((Math.min(HI, Math.max(LO, v)) - LO) / (HI - LO)) * (B - T);
+  /** 日期 → 年（小數） */
+  const yearOf = (date: string): number => {
+    const [yy, mm, dd] = date.split('-').map(Number);
+    return yy + (mm - 1) / 12 + (dd - 1) / 365;
+  };
   const SERIES: Array<{ kind: 'president' | 'party' | 'mayor'; label: string; cls: string; dx: number }> = [
     { kind: 'president', label: '總統', cls: 'bg-s1', dx: -6 },
     { kind: 'party', label: '立委政黨票', cls: 'bg-s2', dx: 6 },
     { kind: 'mayor', label: '縣市長', cls: 'bg-s3', dx: 0 },
   ];
+  // 事件的小圓點：照日期排，太近的往下一排放
+  const R0 = 6;
+  const lanes: number[] = [];
+  const marks = m.BG_EVENTS.map((e, n) => {
+    const cx = x(yearOf(e.date));
+    let lane = lanes.findIndex((last) => cx - last >= R0 * 2 + 1);
+    if (lane < 0) lane = lanes.length;
+    lanes[lane] = cx;
+    return { e, n, cx, lane };
+  });
+  const EV0 = B + 22;
+  const evBottom = EV0 + lanes.length * (R0 * 2 + 2);
+  const H = evBottom + 16;
   let g = '';
   for (const v of [0.3, 0.4, 0.5, 0.6]) {
     g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" class="${v === 0.5 ? 'bg-half' : 'bg-grid'}"/><text x="${L - 4}" y="${y(v) + 3}" class="bg-ylab">${v * 100}%</text>`;
   }
-  for (let yr = Y0; yr <= Y1; yr += 2) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab${yr > 2026 ? ' bg-future' : ''}">${yr}</text>`;
-  g += `<text x="${x(2028)}" y="${B + 26}" class="bg-xlab bg-future">範圍不是預測</text>`;
+  for (let yr = Y0; yr <= Y1; yr += wide ? 1 : 2) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab${yr > 2026 ? ' bg-future' : ''}">${yr}</text>`;
+  g += `<text x="${x(2028)}" y="${H - 4}" class="bg-xlab bg-future">範圍不是預測</text>`;
   g += `<text x="${L + 2}" y="${y(0.5) - 4}" class="bg-hlab">一半</text>`;
+  // 投票日的直線（淡）
+  for (const v of m.BG_VOTE_DAYS) g += `<line x1="${x(yearOf(v.date))}" x2="${x(yearOf(v.date))}" y1="${T}" y2="${B}" class="bg-vote"><title>${v.date.replaceAll('-', '/')} ${v.label}投票</title></line>`;
+  for (const k of marks) {
+    const cy = EV0 + k.lane * (R0 * 2 + 2) + R0;
+    g += `<g class="bg-ev"><title>${k.n + 1}. ${k.e.date.replaceAll('-', '/')} ${k.e.where}：${esc(k.e.title)}</title><circle cx="${k.cx}" cy="${cy}" r="${R0}" fill="${BG_WHERE_COLOR[k.e.where]}"/><text x="${k.cx}" y="${cy + 3}" class="bg-evtxt">${k.n + 1}</text></g>`;
+  }
   for (const s of SERIES) {
     const pts = rows.filter((r) => r.kind === s.kind).sort((a, b) => a.year - b.year);
     const nr = m.nextRange(rows, s.kind);
@@ -3681,11 +3809,19 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
     }
   }
   const legend = SERIES.map((s) => `<span><i class="${s.cls}"></i>${s.label}</span>`).join('');
+  const whereKey = Object.entries(BG_WHERE_COLOR)
+    .map(([k, c]) => `<span><i class="bg-dotkey" style="background:${c}"></i>${k}</span>`)
+    .join('');
   const ranges = SERIES.map((s) => {
     const nr = m.nextRange(rows, s.kind);
     return nr ? `<span>${nr.year} ${s.label}：${(nr.lo * 100).toFixed(0)}%～${(nr.hi * 100).toFixed(0)}%<small>（${(nr.last * 100).toFixed(1)}% 加減 ${(nr.swing * 100).toFixed(1)} 點）</small></span>` : '';
   }).join('');
-  return `<b>綠的比例走勢</b><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="2014 到 2026 總統、立委政黨票、縣市長綠的比例">${g}</svg><div class="bg-legend">${legend}<span><i class="bg-rangekey"></i>2028／2030：過去變動的範圍</span></div><div class="bg-ranges">${ranges}<small>過去同一種選舉兩屆之間變動最大的幅度，不是預測</small></div>`;
+  return (
+    `<b>綠的比例走勢</b><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="2014 到 2026 總統、立委政黨票、縣市長綠的比例，和重大事件的時間">${g}</svg>` +
+    `<div class="bg-legend">${legend}<span><i class="bg-rangekey"></i>2028／2030：過去變動的範圍</span></div>` +
+    `<div class="bg-legend">事件：${whereKey}<span><i class="bg-votekey"></i>投票日</span></div>` +
+    `<div class="bg-ranges">${ranges}<small>過去同一種選舉兩屆之間變動最大的幅度，不是預測</small></div>`
+  );
 }
 
 // ---- 車掃路線 ----
@@ -4369,6 +4505,8 @@ function beginSteps(): void {
 }
 function renderList(items: Item[], now: number): void {
   if (mod.election) return renderElectionList();
+  // 換到別的雷達：藍綠分析收起來
+  if (bgOn) closeBg();
   // 摘要和清單用同一套「列」來算：車掃路線的起點、加油點、終點合成一張卡片，只算一個
   const rows = listRows(items, now);
   const inRange = rows.filter((r) => r.inScope && r.inTime);
