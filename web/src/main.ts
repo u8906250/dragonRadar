@@ -2996,6 +2996,13 @@ let electionData: import('./election').ElectionData | null = null;
 const isShownElection = (d: { kind: ElectionKind; year: number } | null): boolean => !!d && d.kind === electionKind && d.year === electionYear;
 /** 點開的那一區（鄉鎮市區代碼），換年也留著 */
 let electionPick: string | null = null;
+/**
+ * 藍綠分析（2026-12-03 使用者說新增到政黨雷達，放上分析結果並說明如何分析；選了卷軸上面一顆按鈕、六次總表＋算法、算綠的無黨籍寫名字和理由）：
+ * 按了下面的清單換成分析（bluegreen.ts），雷達照舊塗卷軸選的選舉；換選舉種類就收起來，不記住
+ */
+let bgOn = false;
+let bgData: { m: typeof import('./bluegreen'); rows: import('./bluegreen').BlueGreen[] } | null = null;
+let bgLoading = false;
 /** 上次換算各區形狀的年、級距、選的區、位置（拖曳中移不到範圍的一半只平移，跟海岸線一樣） */
 let electionFor = '';
 let electionAt: LatLng | null = null;
@@ -3175,11 +3182,12 @@ function buildYearSlider(): void {
   const btn = (attr: string, k: ElectionKind, on: boolean, text: string): string => `<button type="button" ${attr}="${k}" aria-pressed="${on}"${on ? ' class="on"' : ''}>${text}</button>`;
   const tab = (k: ElectionKind, text: string): string => btn('data-kind', k, k === kind || (k === 'legis' && kind === 'party'), text);
   const ballot = kind === 'legis' || kind === 'party' ? `<div class="ey-kind ey-ballot" role="group" aria-label="立委選票">${btn('data-ballot', 'legis', kind === 'legis', '區域')}${btn('data-ballot', 'party', kind === 'party', '政黨票')}</div>` : '';
+  const bg = `<div class="ey-kind ey-bg"><button type="button" data-bg aria-pressed="${bgOn}"${bgOn ? ' class="on"' : ''} title="2020 年以後全國的藍綠票數">藍綠分析</button></div>`;
   const body = `<div class="ey-body"><div class="ey-labels">${[...yearStops]
     .reverse()
     .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
     .join('')}</div><input type="range" min="0" max="${yearStops.length - 1}" step="1" aria-label="選舉年份" /></div>`;
-  yearBox.innerHTML = `<div class="ey-kind ey-grid" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('council', '議員')}${tab('president', '總統')}${tab('legis', '立委')}</div>${ballot}${body}`;
+  yearBox.innerHTML = `<div class="ey-kind ey-grid" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('council', '議員')}${tab('president', '總統')}${tab('legis', '立委')}</div>${ballot}${bg}${body}`;
   // 卷軸的高度照格數
   yearBox.style.setProperty('--ey-h', `${(yearStops.length - 1) * 16 + 15}px`);
   syncYearSlider();
@@ -3200,8 +3208,19 @@ yearBox.addEventListener('input', (e) => {
 });
 yearBox.addEventListener('click', (e) => {
   const t = e.target as Element;
+  if (t.closest('[data-bg]')) {
+    bgOn = !bgOn;
+    buildYearSlider();
+    renderElectionList();
+    return;
+  }
   const kb = t.closest<HTMLButtonElement>('[data-kind], [data-ballot]');
   if (kb) {
+    if (bgOn) {
+      bgOn = false;
+      buildYearSlider();
+      renderElectionList();
+    }
     // 換卷軸：回到那個卷軸上次看的年（立委回到上次看的區域或政黨票）
     let k = (kb.dataset.kind ?? kb.dataset.ballot) as ElectionKind;
     if (kb.dataset.kind === 'legis') k = electionKind === 'party' ? 'party' : legisBallot;
@@ -3493,6 +3512,10 @@ function renderElectionList(): void {
   emptyEl.hidden = true;
   sortGroup.hidden = true;
   listOrder = [];
+  if (bgOn) {
+    renderBlueGreenList();
+    return;
+  }
   if (!m || !d) {
     countLabel.textContent = '載入選舉資料中…';
     loadElection();
@@ -3518,6 +3541,58 @@ function renderElectionList(): void {
     li.appendChild(b);
     listEl.appendChild(li);
   }
+}
+
+// ---- 藍綠分析（2026-12-03）----
+/** 清單：六次選舉的藍綠票數，下面寫怎麼算 */
+function renderBlueGreenList(): void {
+  if (!bgData) {
+    countLabel.textContent = '載入藍綠分析中…';
+    if (bgLoading) return;
+    bgLoading = true;
+    void import('./bluegreen')
+      .then(async (m) => {
+        bgData = { m, rows: await m.loadBlueGreen() };
+        if (mod.election && bgOn) renderElectionList();
+      })
+      .catch(() => showBanner(bannerEl, '藍綠分析的資料載入失敗，請重新整理再試', 4000))
+      .finally(() => {
+        bgLoading = false;
+      });
+    return;
+  }
+  const { m, rows } = bgData;
+  const green = electionMod?.partyColor('民主進步黨') ?? '#1b9431';
+  const blue = electionMod?.partyColor('中國國民黨') ?? '#000095';
+  countLabel.textContent = '藍綠分析・2020～2026 全國';
+  const add = (cls: string, html: string): void => {
+    const li = document.createElement('li');
+    li.className = cls;
+    li.innerHTML = html;
+    listEl.appendChild(li);
+  };
+  const pct = (n: number, total: number): string => `${((n / total) * 100).toFixed(1)}%`;
+  for (const r of rows) {
+    const diff = r.green - r.blue;
+    const g = (r.green / r.total) * 100;
+    add(
+      'bg-row',
+      `<div class="bg-head"><b>${r.label}</b><span>${diff >= 0 ? '綠' : '藍'}多 ${(Math.abs(diff) / 10000).toFixed(1)} 萬票</span></div>` +
+        `<span class="bg-bar" aria-hidden="true"><i style="width:${g.toFixed(2)}%;background:${green}"></i><i style="background:${blue}"></i></span>` +
+        `<div class="bg-nums"><span style="color:${green}">綠 ${r.green.toLocaleString()}（${pct(r.green, r.total)}）</span><span style="color:${blue}">藍 ${r.blue.toLocaleString()}（${pct(r.blue, r.total)}）</span></div>`,
+    );
+  }
+  const parties = m.GREEN_PARTIES.filter((p) => p !== '綠黨' && p !== '台聯黨')
+    .map((p) => (p === '台灣綠黨' ? '台灣綠黨（2020 年寫「綠黨」）' : p === '台灣團結聯盟' ? '台灣團結聯盟（2026 年寫「台聯黨」）' : p))
+    .join('、');
+  const people = m.GREEN_PEOPLE.map((p) => `<li>${esc(p.name)}（${m.BG_ELECTIONS.find((e) => e.key === p.election)?.label ?? ''} ${esc(p.county)}）：${esc(p.why)}</li>`).join('');
+  add(
+    'bg-note',
+    `<b>怎麼算</b><span>每一次選舉，全國的有效票分成兩邊：下面這些政黨和幾位無黨籍算綠，其他全部算藍（國民黨、民眾黨、親民黨、新黨，其他小黨和無黨籍）。</span>` +
+      `<span>算綠的政黨：${esc(parties)}。</span><span>算綠的無黨籍：</span><ul>${people}</ul>` +
+      `<span>只看總統、立委政黨票（全國投同一張）和縣市長（每個縣市都選）。議員、區域立委的無黨籍很多（議員約有一成七到一成九的票），大部分看不出偏哪一邊，所以不算。</span>` +
+      `<small>哪些算綠是照公開資訊判斷的，不是官方的分類，也不代表每一位投票的人怎麼想。縣市長有些縣市其中一邊沒推人，全國加起來只能看大概。資料：中選會選舉資料庫。</small>`,
+  );
 }
 
 // ---- 車掃路線 ----

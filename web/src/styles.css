@@ -3029,3 +3029,17 @@ path.map-canal-flow { --p: 14px; }
 /* 景點雷達的照片（回報貼文的第一張圖，2026-12-02）：卡片最上面，寬度撐滿、太高的裁掉 */
 .sight-photo { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; margin: 0 0 10px; background: var(--chip-bg, #eee); }
 .sight-photo[hidden] { display: none; }
+
+/* 藍綠分析（2026-12-03）：卷軸上面一顆按鈕；清單每次選舉一列長條（綠在左、藍在右，中間的線是一半） */
+.election-years .ey-bg button { padding: 3px 6px; }
+.bg-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 4px; border-bottom: 1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+.bg-row .bg-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.bg-row .bg-head span { color: var(--muted); font-size: 12.5px; }
+.bg-row .bg-bar { position: relative; display: flex; height: 10px; border-radius: 3px; overflow: hidden; }
+.bg-row .bg-bar i { display: block; height: 100%; }
+.bg-row .bg-bar i:last-child { flex: 1; }
+.bg-row .bg-bar::after { content: ""; position: absolute; left: 50%; top: -1px; bottom: -1px; border-left: 1.5px solid var(--card); }
+.bg-row .bg-nums { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.bg-note { display: flex; flex-direction: column; gap: 6px; padding: 14px 4px 6px; font-size: 13px; line-height: 1.55; }
+.bg-note ul { margin: 0; padding-left: 18px; }
+.bg-note small { color: var(--muted); font-size: 12px; }

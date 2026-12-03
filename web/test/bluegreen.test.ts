@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { BG_ELECTIONS, loadBlueGreen } from '../src/bluegreen';
+
+describe('藍綠分析（2026-12-03）', () => {
+  it('matches the totals worked out with the user', async () => {
+    const rows = await loadBlueGreen();
+    expect(rows.map((r) => [r.label, r.green, r.blue])).toEqual([
+      ['2020 總統', 8170231, 6130709],
+      ['2020 立委政黨票', 6945101, 7215037],
+      ['2022 縣市長', 4917847, 6573128],
+      ['2024 總統', 5586019, 8361487],
+      ['2024 立委政黨票', 5730138, 8046598],
+      ['2026 縣市長', 6095598, 6461358],
+    ]);
+  });
+  it('finds every independent counted as green in its election', async () => {
+    const { GREEN_PEOPLE } = await import('../src/bluegreen');
+    for (const p of GREEN_PEOPLE) {
+      const rows = await BG_ELECTIONS.find((e) => e.key === p.election)!.load();
+      expect(rows.some((r) => r.county === p.county && r.name === p.name)).toBe(true);
+    }
+  });
+});
