@@ -3184,7 +3184,7 @@ function buildYearSlider(): void {
   const btn = (attr: string, k: ElectionKind, on: boolean, text: string): string => `<button type="button" ${attr}="${k}" aria-pressed="${on}"${on ? ' class="on"' : ''}>${text}</button>`;
   const tab = (k: ElectionKind, text: string): string => btn('data-kind', k, k === kind || (k === 'legis' && kind === 'party'), text);
   const ballot = kind === 'legis' || kind === 'party' ? `<div class="ey-kind ey-ballot" role="group" aria-label="立委選票">${btn('data-ballot', 'legis', kind === 'legis', '區域')}${btn('data-ballot', 'party', kind === 'party', '政黨票')}</div>` : '';
-  const bg = `<div class="ey-kind ey-bg"><button type="button" data-bg aria-pressed="${bgOn}"${bgOn ? ' class="on"' : ''} title="2014 年以後全國的藍綠票數">藍綠分析</button></div>`;
+  const bg = `<div class="ey-kind ey-bg"><button type="button" data-bg aria-pressed="${bgOn}"${bgOn ? ' class="on"' : ''} title="1996 年以後全國的藍綠票數">藍綠分析</button></div>`;
   const body = `<div class="ey-body"><div class="ey-labels">${[...yearStops]
     .reverse()
     .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
@@ -3555,7 +3555,7 @@ const bgWideMq = window.matchMedia('(min-width: 900px)');
 const bgDialog = document.createElement('div');
 bgDialog.className = 'bg-dialog';
 bgDialog.hidden = true;
-bgDialog.innerHTML = `<div class="bg-dialog-box" role="dialog" aria-modal="true" aria-labelledby="bg-dialog-title"><div class="bg-dialog-head"><b id="bg-dialog-title">藍綠分析・2014～2026 全國</b><button type="button" class="bg-close" aria-label="關閉藍綠分析">×</button></div><ul class="bg-wide"></ul></div>`;
+bgDialog.innerHTML = `<div class="bg-dialog-box" role="dialog" aria-modal="true" aria-labelledby="bg-dialog-title"><div class="bg-dialog-head"><b id="bg-dialog-title">藍綠分析・1996～2026 全國</b><button type="button" class="bg-close" aria-label="關閉藍綠分析">×</button></div><ul class="bg-wide"></ul></div>`;
 document.body.appendChild(bgDialog);
 const bgDialogList = bgDialog.querySelector<HTMLUListElement>('ul')!;
 /** 大視窗畫的是哪一份資料：清單重畫時不跟著重畫，捲到哪裡留著 */
@@ -3613,7 +3613,7 @@ function renderBlueGreenList(): void {
     loadBg();
     return;
   }
-  countLabel.textContent = '藍綠分析・2014～2026 全國';
+  countLabel.textContent = '藍綠分析・1996～2026 全國';
   fillBlueGreen(listEl, false);
 }
 
@@ -3669,7 +3669,8 @@ function fillBlueGreen(ul: HTMLUListElement, wide: boolean): void {
   block('bg-econ', bgEconomyHtml(m, wide));
   // 縣市長、總統各縣市表
   const counties = (kind: 'mayor' | 'president', title: string, sub: string): void => {
-    const list = rows.filter((r) => r.kind === kind && r.counties).sort((a, b) => a.year - b.year);
+    // 2014 以後才列（以前的縣市不一樣：臺北縣、臺中縣這些，也太多欄）
+    const list = rows.filter((r) => r.kind === kind && r.counties && r.year >= 2014).sort((a, b) => a.year - b.year);
     if (list.length === 0) return;
     const li = block('bg-counties', `<b>${title}</b><small>${sub}</small>`);
     const table = document.createElement('div');
@@ -3752,15 +3753,15 @@ function bgEconomyHtml(m: typeof import('./bluegreen'), wide: boolean): string {
   );
 }
 
-/** 走勢圖：總統、立委政黨票、縣市長綠（或藍）的比例三條線（2014～2026），下面一排重大事件的編號（2028／2030 的範圍使用者說沒什麼意義，拿掉了） */
+/** 走勢圖：總統、立委政黨票、縣市長綠（或藍）的比例三條線（1996～2026），下面一排重大事件的編號（2028／2030 的範圍使用者說沒什麼意義，拿掉了） */
 function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen').BgElection[], wide: boolean): string {
   const W = wide ? 820 : 360;
   const L = 34;
   const R = W - 16;
   const T = 12;
   const B = 184;
-  const Y0 = 2014;
-  const Y1 = 2026;
+  const Y0 = 1996;
+  const Y1 = 2027;
   const LO = 0.2;
   const HI = 0.8;
   const blueSide = bgSide === 'blue';
@@ -3796,20 +3797,24 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
   for (const v of [0.3, 0.4, 0.5, 0.6, 0.7]) {
     g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" class="${v === 0.5 ? 'bg-half' : 'bg-grid'}"/><text x="${L - 4}" y="${y(v) + 3}" class="bg-ylab">${v * 100}%</text>`;
   }
-  for (let yr = Y0; yr <= Y1; yr += wide ? 1 : 2) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab">${yr}</text>`;
+  for (let yr = Y0; yr <= 2026; yr += wide ? 2 : 4) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab">${yr}</text>`;
   g += `<text x="${L + 2}" y="${y(0.5) - 4}" class="bg-hlab">一半</text>`;
   // 投票日的直線（淡）
-  for (const v of m.BG_VOTE_DAYS) g += `<line x1="${x(yearOf(v.date))}" x2="${x(yearOf(v.date))}" y1="${T}" y2="${B}" class="bg-vote"><title>${v.date.replaceAll('-', '/')} ${v.label}投票</title></line>`;
+  for (const d of [...new Set(rows.map((r) => r.date))]) {
+    const names = rows.filter((r) => r.date === d).map((r) => r.label).join('、');
+    g += `<line x1="${x(yearOf(d))}" x2="${x(yearOf(d))}" y1="${T}" y2="${B}" class="bg-vote"><title>${d.replaceAll('-', '/')} ${names}投票</title></line>`;
+  }
   for (const k of marks) {
     const cy = EV0 + k.lane * (R0 * 2 + 2) + R0;
     g += `<g class="bg-ev"><title>${k.n + 1}. ${k.e.date.replaceAll('-', '/')} ${k.e.where}：${esc(k.e.title)}</title><circle cx="${k.cx}" cy="${cy}" r="${R0}" fill="${BG_WHERE_COLOR[k.e.where]}"/><text x="${k.cx}" y="${cy + 3}" class="bg-evtxt">${k.n + 1}</text></g>`;
   }
   for (const s of SERIES) {
-    const pts = rows.filter((r) => r.kind === s.kind).sort((a, b) => a.year - b.year);
-    g += `<polyline points="${pts.map((p) => `${x(p.year)},${y(share(p))}`).join(' ')}" class="${s.cls} bg-line"/>`;
+    const pts = rows.filter((r) => r.kind === s.kind).sort((a, b) => a.date.localeCompare(b.date));
+    g += `<polyline points="${pts.map((p) => `${x(yearOf(p.date))},${y(share(p))}`).join(' ')}" class="${s.cls} bg-line"/>`;
     for (const p of pts) {
       const v = share(p);
-      g += `<circle cx="${x(p.year)}" cy="${y(v)}" r="3" class="${s.cls} bg-dot"><title>${p.label}：${sideName} ${(v * 100).toFixed(1)}%</title></circle><text x="${x(p.year)}" y="${y(v) + ((s.kind === 'party') !== blueSide ? 12 : -6)}" class="${s.cls} bg-vlab">${(v * 100).toFixed(1)}</text>`;
+      const px = x(yearOf(p.date));
+      g += `<circle cx="${px}" cy="${y(v)}" r="3" class="${s.cls} bg-dot"><title>${p.label}：${sideName} ${(v * 100).toFixed(1)}%</title></circle><text x="${px}" y="${y(v) + ((s.kind === 'party') !== blueSide ? 12 : -6)}" class="${s.cls} bg-vlab">${(v * 100).toFixed(1)}</text>`;
     }
   }
   const legend = SERIES.map((s) => `<span><i class="${s.cls}"></i>${s.label}</span>`).join('');
@@ -3818,7 +3823,7 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
     .join('');
   return (
     `<div class="bg-chead2"><b>${sideName}的比例走勢</b><span class="bg-side" role="group" aria-label="看綠還是藍的比例"><button type="button" data-bg-side="green" aria-pressed="${!blueSide}"${blueSide ? '' : ' class="on"'}>綠</button><button type="button" data-bg-side="blue" aria-pressed="${blueSide}"${blueSide ? ' class="on"' : ''}>藍</button></span></div>` +
-    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="2014 到 2026 總統、立委政黨票、縣市長${sideName}的比例，和重大事件的時間">${g}</svg>` +
+    `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="1996 到 2026 總統、立委政黨票、縣市長${sideName}的比例，和 2014 以後重大事件的時間">${g}</svg>` +
     `<div class="bg-legend">${legend}</div>` +
     `<div class="bg-legend">事件：${whereKey}<span><i class="bg-votekey"></i>投票日</span></div>`
   );

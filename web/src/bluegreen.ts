@@ -27,6 +27,14 @@ export const GREEN_PARTIES: ReadonlyArray<string> = [
 
 /** 算綠的無黨籍：哪一次選舉（BG_ELECTIONS 的 key）、縣市、名字、為什麼 */
 export const GREEN_PEOPLE: ReadonlyArray<{ election: string; county: string; name: string; why: string }> = [
+  // 1996～2012：背景助手查過、證據清楚的照規則算綠；規則決定不了的使用者選了只有張志明算綠（2026-12-03）
+  { election: 'mayor-1998', county: '南投縣', name: '彭百顯', why: '民進黨籍立委，初選輸了退黨參選' },
+  { election: 'mayor-1998', county: '臺南市', name: '許添財', why: '前民進黨立委，1999 回民進黨' },
+  { election: 'mayor-2002', county: '澎湖縣', name: '許麗音', why: '民進黨籍馬公市長，這次改無黨籍' },
+  { election: 'mayor-2002', county: '臺中市', name: '張溫鷹', why: '民進黨籍現任臺中市長，初選輸了退黨參選' },
+  { election: 'mayor-2006', county: '南投縣', name: '林宗男', why: '民進黨籍現任南投縣長，初選輸了退黨參選' },
+  { election: 'mayor-2006', county: '臺東縣', name: '劉櫂豪', why: '民進黨員、副縣長，來不及拿提名用無黨籍' },
+  { election: 'mayor-2010', county: '花蓮縣', name: '張志明', why: '民進黨在花蓮沒推人、支持他' },
   { election: 'mayor-2014', county: '臺北市', name: '柯文哲', why: '民進黨在臺北沒推人、支持他' },
   { election: 'mayor-2014', county: '彰化縣', name: '黃文玲', why: '前台聯立委' },
   { election: 'mayor-2014', county: '新竹市', name: '蔡仁堅', why: '前民進黨新竹市長' },
@@ -63,6 +71,7 @@ export type BgKind = 'president' | 'party' | 'mayor';
 export interface BgElection extends BlueGreen {
   kind: BgKind;
   year: number;
+  date: string;
   counties: CountyBlueGreen[] | null;
 }
 
@@ -80,17 +89,32 @@ const mayor = (d: ElectionYear): Loaded => {
 };
 const party = (d: SeatYear): Loaded => ({ national: (d.national ?? []).map(([, name, votes]) => ({ county: '', name, party: name, votes })), counties: null });
 
-export const BG_ELECTIONS: ReadonlyArray<{ key: string; label: string; kind: BgKind; year: number; load: () => Promise<Loaded> }> = [
-  { key: 'mayor-2014', label: '2014 縣市長', kind: 'mayor', year: 2014, load: () => import('./election-2014').then((m) => mayor(m.ELECTION)) },
-  { key: 'president-2016', label: '2016 總統', kind: 'president', year: 2016, load: () => import('./election-2016').then((m) => president(m.ELECTION)) },
-  { key: 'party-2016', label: '2016 立委政黨票', kind: 'party', year: 2016, load: () => import('./election-party-2016').then((m) => party(m.SEATS)) },
-  { key: 'mayor-2018', label: '2018 縣市長', kind: 'mayor', year: 2018, load: () => import('./election-2018').then((m) => mayor(m.ELECTION)) },
-  { key: 'president-2020', label: '2020 總統', kind: 'president', year: 2020, load: () => import('./election-2020').then((m) => president(m.ELECTION)) },
-  { key: 'party-2020', label: '2020 立委政黨票', kind: 'party', year: 2020, load: () => import('./election-party-2020').then((m) => party(m.SEATS)) },
-  { key: 'mayor-2022', label: '2022 縣市長', kind: 'mayor', year: 2022, load: () => import('./election-2022').then((m) => mayor(m.ELECTION)) },
-  { key: 'president-2024', label: '2024 總統', kind: 'president', year: 2024, load: () => import('./election-2024').then((m) => president(m.ELECTION)) },
-  { key: 'party-2024', label: '2024 立委政黨票', kind: 'party', year: 2024, load: () => import('./election-party-2024').then((m) => party(m.SEATS)) },
-  { key: 'mayor-2026', label: '2026 縣市長', kind: 'mayor', year: 2026, load: () => import('./election-2026').then((m) => mayor(m.ELECTION)) },
+/**
+ * 每次選舉：key 給 GREEN_PEOPLE 對、date 是畫在走勢圖上的日子（縣市長一格合兩次選舉的，用大部分縣市投票的那天）。
+ * 1996～2012 是 2026-12-03 使用者問 2014 之前畫出來會不會更容易看出變化、要我查清楚再做（1994 只有臺北、高雄兩市，不算全國，不放）
+ */
+export const BG_ELECTIONS: ReadonlyArray<{ key: string; label: string; kind: BgKind; year: number; date: string; load: () => Promise<Loaded> }> = [
+  { key: 'president-1996', label: '1996 總統', kind: 'president', year: 1996, date: '1996-03-23', load: () => import('./election-1996').then((m) => president(m.ELECTION)) },
+  { key: 'mayor-1998', label: '1997/98 縣市長', kind: 'mayor', year: 1998, date: '1997-11-29', load: () => import('./election-1998').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2000', label: '2000 總統', kind: 'president', year: 2000, date: '2000-03-18', load: () => import('./election-2000').then((m) => president(m.ELECTION)) },
+  { key: 'mayor-2002', label: '2001/02 縣市長', kind: 'mayor', year: 2002, date: '2001-12-01', load: () => import('./election-2002').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2004', label: '2004 總統', kind: 'president', year: 2004, date: '2004-03-20', load: () => import('./election-2004').then((m) => president(m.ELECTION)) },
+  { key: 'mayor-2006', label: '2005/06 縣市長', kind: 'mayor', year: 2006, date: '2005-12-03', load: () => import('./election-2006').then((m) => mayor(m.ELECTION)) },
+  { key: 'party-2008', label: '2008 立委政黨票', kind: 'party', year: 2008, date: '2008-01-12', load: () => import('./election-party-2008').then((m) => party(m.SEATS)) },
+  { key: 'president-2008', label: '2008 總統', kind: 'president', year: 2008, date: '2008-03-22', load: () => import('./election-2008').then((m) => president(m.ELECTION)) },
+  { key: 'mayor-2010', label: '2009/10 縣市長', kind: 'mayor', year: 2010, date: '2009-12-05', load: () => import('./election-2010').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2012', label: '2012 總統', kind: 'president', year: 2012, date: '2012-01-14', load: () => import('./election-2012').then((m) => president(m.ELECTION)) },
+  { key: 'party-2012', label: '2012 立委政黨票', kind: 'party', year: 2012, date: '2012-01-14', load: () => import('./election-party-2012').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2014', label: '2014 縣市長', kind: 'mayor', year: 2014, date: '2014-11-29', load: () => import('./election-2014').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2016', label: '2016 總統', kind: 'president', year: 2016, date: '2016-01-16', load: () => import('./election-2016').then((m) => president(m.ELECTION)) },
+  { key: 'party-2016', label: '2016 立委政黨票', kind: 'party', year: 2016, date: '2016-01-16', load: () => import('./election-party-2016').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2018', label: '2018 縣市長', kind: 'mayor', year: 2018, date: '2018-11-24', load: () => import('./election-2018').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2020', label: '2020 總統', kind: 'president', year: 2020, date: '2020-01-11', load: () => import('./election-2020').then((m) => president(m.ELECTION)) },
+  { key: 'party-2020', label: '2020 立委政黨票', kind: 'party', year: 2020, date: '2020-01-11', load: () => import('./election-party-2020').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2022', label: '2022 縣市長', kind: 'mayor', year: 2022, date: '2022-11-26', load: () => import('./election-2022').then((m) => mayor(m.ELECTION)) },
+  { key: 'president-2024', label: '2024 總統', kind: 'president', year: 2024, date: '2024-01-13', load: () => import('./election-2024').then((m) => president(m.ELECTION)) },
+  { key: 'party-2024', label: '2024 立委政黨票', kind: 'party', year: 2024, date: '2024-01-13', load: () => import('./election-party-2024').then((m) => party(m.SEATS)) },
+  { key: 'mayor-2026', label: '2026 縣市長', kind: 'mayor', year: 2026, date: '2026-11-28', load: () => import('./election-2026').then((m) => mayor(m.ELECTION)) },
 ];
 
 export function isGreen(election: string, r: Row): boolean {
@@ -119,6 +143,7 @@ export function loadBlueGreen(): Promise<BgElection[]> {
         ...tally(e.key, e.label, national),
         kind: e.kind,
         year: e.year,
+        date: e.date,
         counties: counties?.map((c) => {
           const t = tally(e.key, c.name, c.rows);
           return { code: c.code, name: c.name, green: t.green, total: t.total, towns: c.towns };
