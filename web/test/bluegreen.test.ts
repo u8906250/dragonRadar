@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BG_ELECTIONS, loadBlueGreen, nextRange } from '../src/bluegreen';
+import { BG_ELECTIONS, loadBlueGreen } from '../src/bluegreen';
 
 describe('藍綠分析（2026-12-03）', () => {
   it('matches the totals worked out with the user', async () => {
@@ -30,16 +30,5 @@ describe('藍綠分析（2026-12-03）', () => {
       expect(e.counties).toHaveLength(22);
       expect(e.counties.reduce((a, c) => a + c.green, 0)).toBe(e.green);
     }
-  });
-  it('draws 2028 and 2030 as the biggest past swing around the last result', async () => {
-    const list = await loadBlueGreen();
-    const p = nextRange(list, 'president')!;
-    // 2016→2020 多 1.0 點、2020→2024 少 17.0 點：最大 17.0 點
-    expect(p.year).toBe(2028);
-    expect(p.swing).toBeCloseTo(0.5713 - 0.4005, 3);
-    expect(p.lo).toBeCloseTo(0.4005 - p.swing, 3);
-    const m = nextRange(list, 'mayor')!;
-    expect(m.year).toBe(2030);
-    expect(m.swing).toBeCloseTo(0.5515 - 0.3916, 3);
   });
 });

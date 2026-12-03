@@ -110,25 +110,6 @@ export function tally(key: string, label: string, rows: Row[]): BlueGreen {
 /** 綠占有效票的比例 */
 export const greenShare = (x: { green: number; total: number }): number => (x.total > 0 ? x.green / x.total : 0);
 
-/** 下一次（2028 總統、政黨票，2030 縣市長）的範圍：同一種選舉兩屆之間綠的比例變動過的最大幅度，加減在最近一次上；不是預測 */
-export interface NextRange {
-  kind: BgKind;
-  year: number;
-  last: number;
-  swing: number;
-  lo: number;
-  hi: number;
-}
-export function nextRange(list: BgElection[], kind: BgKind): NextRange | null {
-  const xs = list.filter((e) => e.kind === kind).sort((a, b) => a.year - b.year);
-  if (xs.length < 2) return null;
-  let swing = 0;
-  for (let i = 1; i < xs.length; i++) swing = Math.max(swing, Math.abs(greenShare(xs[i]) - greenShare(xs[i - 1])));
-  const lastE = xs[xs.length - 1];
-  const last = greenShare(lastE);
-  return { kind, year: lastE.year + 4, last, swing, lo: Math.max(0, last - swing), hi: Math.min(1, last + swing) };
-}
-
 let loaded: Promise<BgElection[]> | null = null;
 /** 每次選舉的結果（第一次按「藍綠分析」才載入那幾年的資料） */
 export function loadBlueGreen(): Promise<BgElection[]> {

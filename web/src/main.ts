@@ -3717,7 +3717,6 @@ function fillBlueGreen(ul: HTMLUListElement, wide: boolean): void {
     `<b>怎麼算</b><span>每一次選舉，全國的有效票分成兩邊：下面這些政黨和幾位無黨籍算綠，其他全部算藍（國民黨、民眾黨、親民黨、新黨，其他小黨和無黨籍）。</span>` +
       `<span>算綠的政黨：${esc(parties)}。</span><span>算綠的無黨籍：</span><ul>${people}</ul>` +
       `<span>只看總統、立委政黨票（全國投同一張）和縣市長（每個縣市都選）。議員、區域立委的無黨籍很多（議員約有一成七到一成九的票），大部分看不出偏哪一邊，所以不算。</span>` +
-      `<span>走勢圖的 2028、2030 是淡淡的一段範圍：最近一次的比例，加減過去同一種選舉兩屆之間變動最大的幅度（例如總統 2020 到 2024 少了 17 個百分點，2028 就畫上下各 17 個百分點）。只是告訴你過去變動有多大，不是預測，選舉結果還要看候選人、議題和政黨合作，這些都不在資料裡。</span>` +
       `<span>重大事件、經濟數字只排在時間軸上，方便對照；選票變化的原因很多，這些資料看不出事件或經濟有沒有影響選票。</span>` +
       `<small>哪些算綠是照公開資訊判斷的，不是官方的分類，也不代表每一位投票的人怎麼想。縣市長有些縣市其中一邊沒推人，全國加起來只能看大概。資料：中選會選舉資料庫；台股：證交所；經濟成長率、失業率：主計總處。</small>`,
   );
@@ -3753,7 +3752,7 @@ function bgEconomyHtml(m: typeof import('./bluegreen'), wide: boolean): string {
   );
 }
 
-/** 走勢圖：總統、立委政黨票、縣市長綠的比例三條線（2014～2026），2028、2030 畫過去變動的範圍，下面一排重大事件的編號 */
+/** 走勢圖：總統、立委政黨票、縣市長綠（或藍）的比例三條線（2014～2026），下面一排重大事件的編號（2028／2030 的範圍使用者說沒什麼意義，拿掉了） */
 function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen').BgElection[], wide: boolean): string {
   const W = wide ? 820 : 360;
   const L = 34;
@@ -3761,7 +3760,7 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
   const T = 12;
   const B = 184;
   const Y0 = 2014;
-  const Y1 = 2030;
+  const Y1 = 2026;
   const LO = 0.2;
   const HI = 0.8;
   const blueSide = bgSide === 'blue';
@@ -3775,10 +3774,10 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
     const [yy, mm, dd] = date.split('-').map(Number);
     return yy + (mm - 1) / 12 + (dd - 1) / 365;
   };
-  const SERIES: Array<{ kind: 'president' | 'party' | 'mayor'; label: string; cls: string; dx: number }> = [
-    { kind: 'president', label: '總統', cls: 'bg-s1', dx: -6 },
-    { kind: 'party', label: '立委政黨票', cls: 'bg-s2', dx: 6 },
-    { kind: 'mayor', label: '縣市長', cls: 'bg-s3', dx: 0 },
+  const SERIES: Array<{ kind: 'president' | 'party' | 'mayor'; label: string; cls: string }> = [
+    { kind: 'president', label: '總統', cls: 'bg-s1' },
+    { kind: 'party', label: '立委政黨票', cls: 'bg-s2' },
+    { kind: 'mayor', label: '縣市長', cls: 'bg-s3' },
   ];
   // 事件的小圓點：照日期排，太近的往下一排放
   const R0 = 6;
@@ -3797,8 +3796,7 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
   for (const v of [0.3, 0.4, 0.5, 0.6, 0.7]) {
     g += `<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" class="${v === 0.5 ? 'bg-half' : 'bg-grid'}"/><text x="${L - 4}" y="${y(v) + 3}" class="bg-ylab">${v * 100}%</text>`;
   }
-  for (let yr = Y0; yr <= Y1; yr += wide ? 1 : 2) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab${yr > 2026 ? ' bg-future' : ''}">${yr}</text>`;
-  g += `<text x="${x(2028)}" y="${H - 4}" class="bg-xlab bg-future">範圍不是預測</text>`;
+  for (let yr = Y0; yr <= Y1; yr += wide ? 1 : 2) g += `<text x="${x(yr)}" y="${B + 14}" class="bg-xlab">${yr}</text>`;
   g += `<text x="${L + 2}" y="${y(0.5) - 4}" class="bg-hlab">一半</text>`;
   // 投票日的直線（淡）
   for (const v of m.BG_VOTE_DAYS) g += `<line x1="${x(yearOf(v.date))}" x2="${x(yearOf(v.date))}" y1="${T}" y2="${B}" class="bg-vote"><title>${v.date.replaceAll('-', '/')} ${v.label}投票</title></line>`;
@@ -3808,13 +3806,6 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
   }
   for (const s of SERIES) {
     const pts = rows.filter((r) => r.kind === s.kind).sort((a, b) => a.year - b.year);
-    const nr0 = m.nextRange(rows, s.kind);
-    const nr = nr0 && blueSide ? { ...nr0, last: 1 - nr0.last, lo: 1 - nr0.hi, hi: 1 - nr0.lo } : nr0;
-    if (nr) {
-      const nx = x(nr.year) + s.dx;
-      g += `<line x1="${x(pts[pts.length - 1].year)}" y1="${y(nr.last)}" x2="${nx}" y2="${y(nr.last)}" class="${s.cls} bg-dash"/>`;
-      g += `<rect x="${nx - 4}" y="${y(nr.hi)}" width="8" height="${Math.max(1, y(nr.lo) - y(nr.hi))}" rx="3" class="${s.cls} bg-range"><title>${nr.year} ${s.label}：${(nr.lo * 100).toFixed(0)}%～${(nr.hi * 100).toFixed(0)}%（過去兩屆之間最多變 ${(nr.swing * 100).toFixed(1)} 個百分點）</title></rect>`;
-    }
     g += `<polyline points="${pts.map((p) => `${x(p.year)},${y(share(p))}`).join(' ')}" class="${s.cls} bg-line"/>`;
     for (const p of pts) {
       const v = share(p);
@@ -3825,17 +3816,11 @@ function bgTrendSvg(m: typeof import('./bluegreen'), rows: import('./bluegreen')
   const whereKey = Object.entries(BG_WHERE_COLOR)
     .map(([k, c]) => `<span><i class="bg-dotkey" style="background:${c}"></i>${k}</span>`)
     .join('');
-  const ranges = SERIES.map((s) => {
-    const nr0 = m.nextRange(rows, s.kind);
-    const nr = nr0 && blueSide ? { ...nr0, last: 1 - nr0.last, lo: 1 - nr0.hi, hi: 1 - nr0.lo } : nr0;
-    return nr ? `<span>${nr.year} ${s.label}：${(nr.lo * 100).toFixed(0)}%～${(nr.hi * 100).toFixed(0)}%<small>（${(nr.last * 100).toFixed(1)}% 加減 ${(nr.swing * 100).toFixed(1)} 點）</small></span>` : '';
-  }).join('');
   return (
     `<div class="bg-chead2"><b>${sideName}的比例走勢</b><span class="bg-side" role="group" aria-label="看綠還是藍的比例"><button type="button" data-bg-side="green" aria-pressed="${!blueSide}"${blueSide ? '' : ' class="on"'}>綠</button><button type="button" data-bg-side="blue" aria-pressed="${blueSide}"${blueSide ? ' class="on"' : ''}>藍</button></span></div>` +
     `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="2014 到 2026 總統、立委政黨票、縣市長${sideName}的比例，和重大事件的時間">${g}</svg>` +
-    `<div class="bg-legend">${legend}<span><i class="bg-rangekey"></i>2028／2030：過去變動的範圍</span></div>` +
-    `<div class="bg-legend">事件：${whereKey}<span><i class="bg-votekey"></i>投票日</span></div>` +
-    `<div class="bg-ranges">${ranges}<small>過去同一種選舉兩屆之間變動最大的幅度，不是預測</small></div>`
+    `<div class="bg-legend">${legend}</div>` +
+    `<div class="bg-legend">事件：${whereKey}<span><i class="bg-votekey"></i>投票日</span></div>`
   );
 }
 

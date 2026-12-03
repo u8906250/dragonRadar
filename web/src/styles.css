@@ -3051,10 +3051,7 @@ path.map-canal-flow { --p: 14px; }
 .bg-chart text { font-size: 9px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .bg-chart .bg-ylab { text-anchor: end; }
 .bg-chart .bg-xlab { text-anchor: middle; }
-.bg-chart .bg-future { font-style: italic; }
 .bg-chart .bg-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
-.bg-chart .bg-dash { fill: none; stroke-width: 1.2; stroke-dasharray: 3 3; opacity: 0.6; }
-.bg-chart .bg-range { stroke-width: 1; stroke-dasharray: 2 2; fill-opacity: 0.16; }
 .bg-chart .bg-vlab { text-anchor: middle; font-size: 8.5px; stroke: none; }
 .bg-chart .bg-s1 { stroke: var(--text); fill: var(--text); }
 .bg-chart .bg-s2 { stroke: #c2410c; fill: #c2410c; }
@@ -3067,7 +3064,6 @@ path.map-canal-flow { --p: 14px; }
 .bg-legend i.bg-s1 { background: var(--text); }
 .bg-legend i.bg-s2 { background: #c2410c; }
 .bg-legend i.bg-s3 { background: #7c3aed; }
-.bg-legend i.bg-rangekey { width: 8px; height: 12px; border: 1px dashed var(--muted); background: color-mix(in srgb, var(--muted) 16%, transparent); }
 .bg-title { display: flex; flex-direction: column; gap: 2px; padding: 16px 4px 4px; font-size: 14px; }
 .bg-title small { color: var(--muted); font-size: 12px; }
 .bg-ctable > button, .bg-ctable > .bg-chead { display: grid; grid-template-columns: 4.2em repeat(var(--bg-n, 4), 1fr) 4.4em; align-items: center; gap: 3px; width: 100%; padding: 3px 4px; background: none; border: 0; color: var(--text); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; cursor: pointer; }
@@ -3076,8 +3072,6 @@ path.map-canal-flow { --p: 14px; }
 .bg-ctable .bg-cname { text-align: left; }
 .bg-ctable .bg-none { color: var(--muted); font-size: 10.5px; }
 .bg-ctable .bg-delta { font-size: 11.5px; font-weight: 700; }
-.bg-ranges { display: flex; flex-direction: column; gap: 1px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.bg-ranges small { color: var(--muted); font-size: 11px; margin-left: 3px; }
 
 /* 藍綠分析：每一段（2026-12-03 加重大事件、經濟、電腦版中間大視窗） */
 .bg-block { display: flex; flex-direction: column; gap: 4px; padding: 14px 4px 6px; font-size: 14px; }
