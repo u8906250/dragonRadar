@@ -10716,8 +10716,7 @@ function editFormHtml(items: EditItem[], hidden: boolean): string {
   return `<form class="preview-more edit-form"${hidden ? ' hidden' : ''} novalidate>
       <p class="muted sheet-note">直接改${what}、地點、關鍵字；位置不對可以按「在雷達上標位置」，在雷達上拖標記或點一下。${mod.current ? '' : '其他資料照原本判讀的。'}</p>
       <div class="edit-items">${list.map((it) => editCardHtml(it)).join('')}</div>
-      <button type="button" class="btn" data-act="add">再加一${editUnit()}</button>
-      <div class="sheet-actions"><button type="submit" class="btn primary">用這些資料預覽</button>${hidden ? '<button type="button" class="btn" data-act="less">回上一步</button>' : ''}</div>
+      <div class="sheet-actions"><button type="submit" class="btn">用這些資料預覽</button><button type="button" class="btn primary" data-act="direct">直接放上雷達</button>${hidden ? '<button type="button" class="btn" data-act="less">回上一步</button>' : ''}</div>
       <p class="muted sheet-note small">改過的地方放上雷達後會寫明是回報的人改的。請只填你確定的資訊。</p>
     </form>`;
 }
@@ -10756,7 +10755,7 @@ function wireEditCard(c: { postId: string; token: string }, card: HTMLElement, i
   const found = it && it.lat !== null && it.lng !== null ? { lat: it.lat, lng: it.lng } : null;
   const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null, title: it?.title ?? null, judged: it ? { startAt: it.startAt, endAt: it.endAt } : null };
   editPins.set(card, pin);
-  // 關鍵字：判讀出來的；再加一場的先帶上一場的
+  // 關鍵字：判讀出來的（沒有判讀結果的那一筆帶上一筆的）
   const prev = card.previousElementSibling instanceof HTMLElement && card.previousElementSibling.matches('.edit-item') ? card.previousElementSibling : null;
   wireEditTags(card, it ? (it.tags ?? []) : prev ? (editTags.get(prev) ?? []) : []);
   const placeInput = card.querySelector<HTMLInputElement>('[name="place"]');
@@ -10813,7 +10812,7 @@ function wireEditCard(c: { postId: string; token: string }, card: HTMLElement, i
   updatePinState(card);
 }
 
-/** 第幾場、只剩一場時不能刪、最多幾場 */
+/** 第幾場、只剩一場時不能刪 */
 function renumberEdit(form: HTMLFormElement): void {
   const cards = [...form.querySelectorAll<HTMLElement>('.edit-item')];
   cards.forEach((c, i) => {
@@ -10822,8 +10821,6 @@ function renumberEdit(form: HTMLFormElement): void {
     const drop = c.querySelector<HTMLElement>('[data-act="drop"]');
     if (drop) drop.hidden = cards.length <= 1;
   });
-  const add = form.querySelector<HTMLElement>('[data-act="add"]');
-  if (add) add.hidden = cards.length >= MAX_EDIT_ITEMS;
 }
 
 /** 讀表單：缺的直接講是第幾場缺什麼 */
@@ -10898,34 +10895,7 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
   const list = form.querySelector<HTMLElement>('.edit-items');
   [...form.querySelectorAll<HTMLElement>('.edit-item')].forEach((card, i) => wireEditCard(c, card, items[i] ?? null, form));
   renumberEdit(form);
-  // 再加一場：內容先複製上一場的（v1.697 使用者說的；常常只差日期），日期欄先選好，改不一樣的就好
-  form.querySelector('[data-act="add"]')?.addEventListener('click', () => {
-    if (!list) return;
-    const last = [...list.querySelectorAll<HTMLElement>('.edit-item')].at(-1) ?? null;
-    // 寵物友善：跟上一筆同一種填法（店家、活動、照顧寵物、走失協尋）
-    list.insertAdjacentHTML('beforeend', editCardHtml(null, last?.dataset.mode as EditMode | undefined));
-    const card = list.lastElementChild as HTMLElement;
-    // 其他雷達：費用、薪資這些照上一筆判讀出來的
-    if (last?.dataset.ref) card.dataset.ref = last.dataset.ref;
-    if (last) {
-      for (const name of ['topic', 'title', 'date', 'start', 'enddate', 'end', 'place']) {
-        const from = last.querySelector<HTMLInputElement>(`[name="${name}"]`);
-        const to = card.querySelector<HTMLInputElement>(`[name="${name}"]`);
-        if (from && to) to.value = from.value;
-      }
-    }
-    wireEditCard(c, card, null, form);
-    // 位置也一樣（查到的、標的）
-    const lp = last ? editPins.get(last) : undefined;
-    const np = editPins.get(card);
-    if (lp && np) {
-      Object.assign(np, { found: lp.found, foundPlace: lp.foundPlace, approxArea: lp.approxArea, foundName: lp.foundName, missed: lp.missed, pinned: lp.pinned });
-      updatePinState(card);
-    }
-    renumberEdit(form);
-    const date = card.querySelector<HTMLInputElement>('[name="date"]');
-    (last && date ? date : card.querySelector<HTMLInputElement>('[name="title"]'))?.focus();
-  });
+  // 「再加一場」2026-12-03 使用者說拿掉（判讀結果的補充資料不再加場次）
   // 洋流以外的雷達：下面的文字補充跟著一起打開、收起
   const text = reportResult.querySelector<HTMLElement>('.edit-text');
   if (text) wireSupplement(c, null, false);
@@ -10941,8 +10911,11 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
     if (actions) actions.hidden = false;
     stopMark();
   });
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  /**
+   * 送出改好的資料：預覽（按「用這些資料預覽」、欄位裡按 Enter），或直接放上雷達（2026-12-03 使用者說補充資料新增「直接放上雷達」：
+   * 改好的資料照樣送去更新預覽，預覽可以放上雷達就馬上按「對，放上雷達」；要送給管理者判斷、還缺資料的照舊停在預覽給人看）
+   */
+  const send = async (direct: boolean): Promise<void> => {
     // 欄位裡按 Enter 也會送出：送出中不再送
     if (reportBusy) return;
     const read = readEditForm(form);
@@ -10950,7 +10923,7 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
       showBanner(bannerEl, read, 3000);
       return;
     }
-    setReportBusy(true, '更新預覽中…', form.querySelector('[type="submit"]'));
+    setReportBusy(true, direct ? '放上雷達中…' : '更新預覽中…', form.querySelector(direct ? '[data-act="direct"]' : '[type="submit"]'));
     const res = await editReport(c, read, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
@@ -10960,7 +10933,13 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
     else await showReportResult(res.data);
     // 表單換成新的預覽：捲回最上面，從頭看（使用者說的）
     reportSheet.scrollTop = 0;
+    if (direct) reportResult.querySelector<HTMLButtonElement>('[data-act="confirm"]:not([disabled])')?.click();
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void send(false);
   });
+  form.querySelector('[data-act="direct"]')?.addEventListener('click', () => void send(true));
 }
 
 /**
