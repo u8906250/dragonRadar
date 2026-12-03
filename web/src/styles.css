@@ -3109,3 +3109,8 @@ path.map-canal-flow { --p: 14px; }
 .bg-dialog-head .bg-close { width: 32px; height: 32px; border: 1.5px solid #15171c; border-radius: 50%; background: var(--card); color: var(--text); font-size: 18px; line-height: 1; cursor: pointer; }
 .bg-wide { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 0; padding: 4px 22px 18px; list-style: none; overflow-y: auto; }
 .bg-wide > .bg-span { grid-column: 1 / -1; }
+.bg-chead2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bg-side { display: inline-flex; border: 1.5px solid #15171c; border-radius: 8px; overflow: hidden; }
+.bg-side button { padding: 2px 12px; background: none; border: 0; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.bg-side button + button { border-left: 1.5px solid #15171c; }
+.bg-side button.on { background: #15171c; color: #fff; font-weight: 700; }
