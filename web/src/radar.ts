@@ -1116,6 +1116,14 @@ export class Radar {
   youOn: 'earth' | 'woof' | 'kepler22b' = 'earth';
   /** 點了中山公園的銅像、停著的火箭（地球或汪星，拉近到畫出來時才點得到）：哪個世界的 */
   onStatue: ((world: 'earth' | 'woof') => void) | null = null;
+  /** 點了地圖上中山公園的「3D 國館」（2026-12-03） */
+  onPark3d: (() => void) | null = null;
+  /**
+   * 地圖上中山公園的「3D 國館」按鈕（2026-12-03 使用者說 3D 國館的按鈕放到地圖的中山公園上、拉近才出現、不用太大）：
+   * 跟地標星星一樣固定螢幕大小、拖曳時跟著整層平移；null 不畫
+   */
+  private park3dBadge: { bearing: number; distanceKm: number; label: string } | null = null;
+  private park3dKey = '';
   onRocket: ((world: 'earth' | 'woof') => void) | null = null;
   /** 點了九棚（或已經飛到 Kepler-22b）停著的火箭（第 4 號願望） */
   onLaunch: (() => void) | null = null;
@@ -1355,6 +1363,10 @@ export class Radar {
       if (g?.dataset.id) onBottle?.(Number(g.dataset.id));
     });
     this.landmarkLayer.addEventListener('click', (e) => {
+      if ((e.target as Element).closest('.park3d-badge')) {
+        this.onPark3d?.();
+        return;
+      }
       const g = (e.target as Element).closest('.landmark') as SVGGElement | null;
       if (g?.dataset.id) onLandmark?.(g.dataset.id);
     });
@@ -2534,6 +2546,15 @@ export class Radar {
     this.stack.classList.toggle('night', on);
   }
 
+  /** 地圖上中山公園的「3D 國館」按鈕；null 不畫 */
+  setPark3dBadge(b: { bearing: number; distanceKm: number; label: string } | null): void {
+    const key = b ? `${b.bearing.toFixed(3)}|${b.distanceKm.toFixed(4)}|${b.label}` : '';
+    if (key === this.park3dKey) return;
+    this.park3dKey = key;
+    this.park3dBadge = b;
+    this.draw();
+  }
+
   /** 固定地標（星星），畫在光點上面，超出範圍時貼在外圈 */
   setLandmarks(list: RadarLandmark[]): void {
     const key = JSON.stringify(list);
@@ -2634,6 +2655,27 @@ export class Radar {
       title.textContent = lm.label;
       g.appendChild(title);
       this.landmarkLayer.appendChild(g);
+    }
+    // 中山公園的「3D 國館」：畫面外不畫（不貼在外圈），太空裡不畫
+    const pb = this.park3dBadge;
+    if (pb && !this.inSpace && !this.earthHidden) {
+      const ratio = this.ratio(pb.distanceKm);
+      if (ratio * (R - 8) <= this.edgeR(pb.bearing - this.heading)) {
+        const p = polar(pb.bearing - this.heading, ratio * (R - 8));
+        // 單位是光點的座標（BLIP_UNITS 個單位 = BLIP_PX 像素）：字約 10.5 像素、膠囊約 58×20 像素
+        const u = BLIP_UNITS / BLIP_PX;
+        const w = [...pb.label].reduce((n, c) => n + (/[\u0000-\u024f]/.test(c) ? 0.62 : 1), 0) * 10.5 * u + 14 * u;
+        const h = 19 * u;
+        const g = el('g', { class: 'park3d-badge', transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${bs.toFixed(4)})`, tabindex: 0, role: 'button', 'aria-label': `走進${pb.label}` });
+        g.appendChild(el('rect', { x: (-w / 2).toFixed(2), y: (-h / 2).toFixed(2), width: w.toFixed(2), height: h.toFixed(2), rx: (h / 2).toFixed(2) }));
+        const t = el('text', { x: 0, y: (3.7 * u).toFixed(2), 'text-anchor': 'middle', style: `font-size:${(10.5 * u).toFixed(2)}px` });
+        t.textContent = pb.label;
+        g.appendChild(t);
+        const title = el('title');
+        title.textContent = '走進 3D 的國父紀念館（中山公園）走走看';
+        g.appendChild(title);
+        this.landmarkLayer.appendChild(g);
+      }
     }
   }
 

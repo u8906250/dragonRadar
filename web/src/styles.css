@@ -3116,3 +3116,8 @@ path.map-canal-flow { --p: 14px; }
 .copy-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .copy-row b { min-width: 5em; font-size: 13px; }
 .copy-row select { flex: 1; min-width: 8em; padding: 4px 6px; font: inherit; font-size: 13px; }
+/* 地圖上中山公園的「3D 國館」（2026-12-03 使用者說放到地圖的中山公園上、拉近才出現、不用太大）：跟按鈕一樣的白底黑框小膠囊 */
+.radar .park3d-badge { cursor: pointer; }
+.radar .park3d-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(1.5px 1.5px 0 var(--line)); }
+.radar .park3d-badge text { fill: var(--text); font-weight: 700; pointer-events: none; }
+.radar .park3d-badge:hover rect, .radar .park3d-badge:focus-visible rect { fill: var(--chip-primary-bg, #ffe08a); }

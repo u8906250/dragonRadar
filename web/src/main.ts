@@ -1390,6 +1390,40 @@ const woofStreets: import('./space').WoofStreets = (lat, lng, km, rangeKm) => {
   return streetsMod.streetTiles(lat, lng, km, rangeKm, () => radar.redrawSpace());
 };
 
+/** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開 */
+let opening3D = false;
+function open3D(): void {
+  if (opening3D) return;
+  opening3D = true;
+  const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
+  const btn = $<HTMLButtonElement>('#park3d-btn');
+  btn.disabled = true;
+  const done = (): void => {
+    opening3D = false;
+    btn.disabled = false;
+  };
+  void import('./park3d')
+    .then((m) => {
+      p3dMod = m;
+      return m.openPark3D({
+        token,
+        // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
+        world: youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth',
+        onExit: (at, w) => {
+          done();
+          // 汪星：雷達上的汪星轉到你在 3D 裡走到的地方（v1.812 可以走出國館）
+          if (at && w === 'woof' && youOn === 'woof') void woofViewAt(at);
+        },
+        onWorld: (to) => void landIn3D(to),
+        onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
+      });
+    })
+    .catch(() => {
+      done();
+      showBanner(bannerEl, '3D 國館載入失敗，請再試一次');
+    });
+}
+
 /** 範圍內的道路換成相對於圓心的公里數（範圍不大，用平面近似就夠準，拖曳時每一幀都要算） */
 function updateStreets(): void {
   // 再大的只畫海岸線的虛線
@@ -1399,13 +1433,13 @@ function updateStreets(): void {
   $('#radar-attrib').hidden = !show && !trees;
   $('#street-attrib').hidden = !show;
   $('#tree-attrib').hidden = !trees;
-  // 3D 國館：公園拉近時（地球、汪星），你在汪星就一直有（v1.814 使用者說一到汪星就顯示、隨時可以進去）；
-  // 汪星的叫「3D」（v1.815 使用者說的：走得出國館了），地球的照舊叫「3D 國館」
+  // 3D：你在汪星就一直有（v1.814 使用者說一到汪星就顯示、隨時可以進去），汪星的叫「3D」（v1.815）；
+  // 地球的「3D 國館」2026-12-03 使用者說放到地圖的中山公園上、拉近才出現（radar.setPark3dBadge，render 那邊畫），角落的按鈕只剩汪星
   const p3d = $<HTMLButtonElement>('#park3d-btn');
   const woof3d = youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof');
-  p3d.hidden = !trees && youOn !== 'woof';
-  p3d.textContent = woof3d ? '3D' : '3D 國館';
-  p3d.title = woof3d ? '走進 3D 的汪星（國館和附近的街道）走走看' : '走進 3D 的國父紀念館（中山公園）走走看';
+  p3d.hidden = !woof3d || (youOn !== 'woof' && !trees);
+  p3d.textContent = '3D';
+  p3d.title = '走進 3D 的汪星（國館和附近的街道）走走看';
   if (!show) {
     if (streetsFor) radar.setStreets(null);
     streetsFor = '';
@@ -2263,6 +2297,8 @@ let parkMod: typeof import('./park') | null = null;
 let parkLoading = false;
 /** 中山公園大約在哪裡：只用來決定要不要載入 park.ts（畫的位置、範圍、可以放大到多近都在 park.ts） */
 const PARK_NEAR = { lat: 25.0395, lng: 121.5596 };
+/** 地圖上「3D 國館」按鈕的位置：國父紀念館北牆外（紀念館約北緯 25.0395～25.0405、東經 121.5597～121.5608） */
+const PARK_3D_AT = { lat: 25.04078, lng: 121.56029 };
 /** 外圈幾公里內畫得出中山公園的樹冠、屋頂（park.ts 的 DETAIL_PPM：每公尺 0.09 像素） */
 const PARK_TREES_KM = 1.8;
 
@@ -4413,6 +4449,12 @@ function render(): void {
   // 搜尋到的地點（v1.785）
   radar.setFound(found ? { id: `${found.lat},${found.lng}`, bearing: bearingDeg(origin, found), distanceKm: haversineKm(origin, found), label: found.name } : null);
   syncFindBtn();
+  // 地圖上中山公園的「3D 國館」（2026-12-03）：你在地球、看著地球、拉近到看得到樹冠屋頂（PARK_TREES_KM）才畫，放在國父紀念館北邊（不擋西邊的銅像、發射口）
+  radar.setPark3dBadge(
+    youOn === 'earth' && !radar.spaceFocused && scaleKm <= PARK_TREES_KM && haversineKm(origin, PARK_3D_AT) < scaleKm * 1.5 + 0.5
+      ? { bearing: bearingDeg(origin, PARK_3D_AT), distanceKm: haversineKm(origin, PARK_3D_AT), label: '3D 國館' }
+      : null,
+  );
   radar.setLandmarks(
     (mod.current && HQ_STAR ? LANDMARKS : []).map((lm) => ({ id: lm.id, label: lm.name, bearing: bearingDeg(origin, lm), distanceKm: haversineKm(origin, lm), selected: lm.id === selectedLandmark })),
   );
@@ -12036,32 +12078,9 @@ function wireControls(): void {
   });
   // 說明：使用說明（照目前的雷達）、換裝置（引繼碼）
   $('#help-btn').addEventListener('click', () => openHelp(mod.helpPage));
-  // 3D 的中山公園（大家都進得來；存了管理 token 的才能標記路燈、長椅）
-  $('#park3d-btn').addEventListener('click', () => {
-    const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
-    const btn = $<HTMLButtonElement>('#park3d-btn');
-    btn.disabled = true;
-    void import('./park3d')
-      .then((m) => {
-        p3dMod = m;
-        return m.openPark3D({
-          token,
-          // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
-          world: youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth',
-          onExit: (at, w) => {
-            btn.disabled = false;
-            // 汪星：雷達上的汪星轉到你在 3D 裡走到的地方（v1.812 可以走出國館）
-            if (at && w === 'woof' && youOn === 'woof') void woofViewAt(at);
-          },
-          onWorld: (to) => void landIn3D(to),
-          onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
-        });
-      })
-      .catch(() => {
-        btn.disabled = false;
-        showBanner(bannerEl, '3D 國館載入失敗，請再試一次');
-      });
-  });
+  // 3D 的中山公園（大家都進得來；存了管理 token 的才能標記路燈、長椅）：汪星是角落的「3D」，地球是地圖上中山公園的「3D 國館」（2026-12-03）
+  $('#park3d-btn').addEventListener('click', open3D);
+  radar.onPark3d = open3D;
   kwForm.addEventListener('submit', (e) => {
     e.preventDefault();
     void submitKeyword(kwInput.value);
