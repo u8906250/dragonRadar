@@ -1,6 +1,6 @@
 import { addressOf, addressWithCity, laneMouth } from '../src/events';
 import { describe, expect, it } from 'vitest';
-import { citiesOfHouse, locateOnStreet, parseTwAddress } from '../src/address';
+import { citiesOfHouse, locateOnStreet, parseTwAddress, pickNominatimHouse } from '../src/address';
 
 describe('parseTwAddress', () => {
   it('pulls the address out of a shop name with postcode and village', () => {
@@ -147,5 +147,26 @@ describe('citiesOfHouse', () => {
     // 模型把「關新路186號」補成新北市、新竹縣：全台只有新竹市有這個門牌
     expect(citiesOfHouse({ street: '關新路', raw: '186', district: null }, [f('關新路', '186號', '新竹市'), f('關新路', '18號', '新竹縣'), f('關新東路', '186號', '新竹縣')])).toEqual(['新竹市']);
     expect(citiesOfHouse({ street: '中山路', raw: '1', district: null }, [f('中山路', '1號', '台中市'), f('中山路', '1號', '新北市')])).toEqual(['臺中市', '新北市']);
+  });
+});
+
+describe('pickNominatimHouse', () => {
+  const school = { lat: '24.8154616', lon: '121.0334406', address: { amenity: '國立新竹特殊教育學校', house_number: '201', road: '光明六路東二段', town: '竹北市', county: '新竹縣' } };
+  it('takes the row with the same road, number, county and town', () => {
+    const a = parseTwAddress('新竹縣竹北市東興里光明六路東二段201號')!;
+    expect(pickNominatimHouse(a, [school])).toEqual({ lat: 24.8154616, lng: 121.0334406, how: 'exact' });
+  });
+  it('matches 之 and - the same way', () => {
+    const a = parseTwAddress('台北市中正區北平東路30-1號')!;
+    const row = { lat: '25.0454973', lon: '121.5263291', address: { house_number: '30之1', road: '北平東路', suburb: '中正區', city: '臺北市' } };
+    expect(pickNominatimHouse(a, [row])?.how).toBe('exact');
+  });
+  it('skips another number, road or town', () => {
+    const a = parseTwAddress('新竹縣竹北市光明六路東二段203號')!;
+    expect(pickNominatimHouse(a, [school])).toBeNull();
+    const b = parseTwAddress('新竹縣湖口鄉光明六路東二段201號')!;
+    expect(pickNominatimHouse(b, [school])).toBeNull();
+    const c = parseTwAddress('新竹縣竹北市光明六路東一段201號')!;
+    expect(pickNominatimHouse(c, [school])).toBeNull();
   });
 });

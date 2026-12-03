@@ -2,11 +2,11 @@
  * 台灣門牌地址定位：Nominatim 幾乎查不到門牌號碼（「信義路四段399號」只查得到整條路），
  * 但 OpenStreetMap 在台灣有大量門牌資料（addr:street + addr:housenumber）。
  * 先問 Photon（用 OSM 資料建的地址搜尋，約 1 秒，寫成「信義路四段 399 臺北市」就查得到門牌），
- * 沒有的話再用 Overpass 找同一條路附近的門牌（常常很慢，有逾時）。
+ * 沒有的話問 Nominatim 的結構化查詢（只找完全一樣的門牌），再沒有用 Overpass 找同一條路附近的門牌（常常很慢，有逾時）。
  * 有完全一樣的號碼就用它，沒有就用同一側（單雙號）前後最近的兩個門牌推算位置。
  */
 import type { Env } from './env';
-import { geocode, geocodeStreet } from './geocode';
+import { geocode, geocodeStreet, politeDelay } from './geocode';
 import { nowSec } from './util';
 
 export interface TwAddress {
@@ -260,6 +260,57 @@ async function locateNearDistrict(env: Env, a: TwAddress, houses: HouseRow[]): P
   return locateOnStreet([...same, ...other.filter((h) => distKm(h, road.point) <= NEIGHBOR_KM)], a.number, a.raw);
 }
 
+/** 門牌號碼比對用：「30-1」「30之1號」都寫成「30之1」 */
+const houseKey = (s: string): string => normalize(s).replace(/號$/, '').replace(/-/g, '之');
+
+export interface NominatimHouseRow {
+  lat: string;
+  lon: string;
+  address?: Record<string, string>;
+}
+
+/** Nominatim 結構化查詢的結果裡，同一條路、同一號（含之幾）、縣市和鄉鎮區都對得上的那一筆 */
+export function pickNominatimHouse(a: TwAddress, rows: NominatimHouseRow[]): AddressPoint | null {
+  for (const r of rows) {
+    const ad = r.address ?? {};
+    const places = Object.values(ad).map(normalize);
+    if (!ad.house_number || houseKey(ad.house_number) !== houseKey(a.raw) || normalize(ad.road ?? '') !== a.street) continue;
+    if ((a.city && !places.includes(a.city)) || (a.district && !places.includes(a.district))) continue;
+    const lat = Number(r.lat);
+    const lng = Number(r.lon);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng, how: 'exact' };
+  }
+  return null;
+}
+
+/**
+ * Photon 查不到時：Nominatim 的結構化查詢（路名、門牌分開給，自由文字常查不到）找完全一樣的門牌。
+ * 2026-12-03 正式站實測：Photon 從 Cloudflare 查一直失敗（本機查得到的門牌，正式站只回路名），Nominatim 查得到。
+ * 沒寫縣市的不查（全台同名的路很多）
+ */
+async function nominatimHouse(env: Env, a: TwAddress): Promise<AddressPoint | null> {
+  if (!a.city) return null;
+  await politeDelay();
+  const u = new URL('https://nominatim.openstreetmap.org/search');
+  u.searchParams.set('format', 'jsonv2');
+  u.searchParams.set('limit', '10');
+  u.searchParams.set('countrycodes', 'tw');
+  u.searchParams.set('accept-language', 'zh-TW');
+  u.searchParams.set('addressdetails', '1');
+  // 「30-1」查不到，要寫成「30之1」
+  u.searchParams.set('street', `${houseKey(a.raw)} ${a.street}`);
+  if (a.city.endsWith('縣')) {
+    u.searchParams.set('county', a.city);
+    // 縣裡的鄉鎮市（竹北市、湖口鄉）是 Nominatim 的 town，用 city 查得到
+    if (a.district) u.searchParams.set('city', a.district);
+  } else {
+    u.searchParams.set('city', a.city);
+  }
+  const res = await fetch(u.toString(), { signal: AbortSignal.timeout(6000), headers: { 'user-agent': env.NOMINATIM_USER_AGENT, accept: 'application/json' } });
+  if (!res.ok) throw new Error(`nominatim ${res.status}`);
+  return pickNominatimHouse(a, (await res.json()) as NominatimHouseRow[]);
+}
+
 /** geocode_cache 裡門牌查詢的 key */
 export const addressCacheKey = (a: TwAddress): string => `門牌:${a.city ?? ''}${a.district ?? ''}${a.street}${a.raw}號`;
 
@@ -268,7 +319,7 @@ export async function geocodeAddress(
   env: Env,
   text: string,
   debug?: { error?: string },
-  /** overpass: false 只查 Photon（很快），Overpass 很慢時用；查不到時不快取，之後還會再查 */
+  /** overpass: false 只查 Photon、Nominatim（很快），Overpass 很慢時用；查不到時不快取，之後還會再查 */
   opts: { overpass?: boolean } = {},
 ): Promise<(AddressPoint & { address: TwAddress }) | null> {
   const a = parseTwAddress(text);
@@ -284,15 +335,22 @@ export async function geocodeAddress(
   }
   let point: AddressPoint | null = null;
   try {
-    // Photon 偶爾一時連不上，再試一次
-    const houses = await photonHouses(env, a).catch(() => photonHouses(env, a).catch(() => []));
+    // Photon 偶爾一時連不上，再試一次；兩次都連不上就不再問前後的門牌
+    let photonDown = false;
+    const houses = await photonHouses(env, a).catch(() =>
+      photonHouses(env, a).catch(() => {
+        photonDown = true;
+        return [];
+      }),
+    );
     point = await locateNearDistrict(env, a, houses);
     // Photon 搜「自立街 22」只回傳一樣是 22 號的（常常是別區的），前後的門牌要另外查：同一側先 ±2，沒有再 ±4
     for (const step of [2, 4]) {
-      if (point) break;
+      if (point || photonDown) break;
       const near = (await Promise.all([a.number - step, a.number + step].filter((n) => n > 0).map((n) => photonHouses(env, a, String(n)).catch(() => [])))).flat();
       if (near.length > 0) point = await locateNearDistrict(env, a, [...houses, ...near]);
     }
+    if (!point) point = await nominatimHouse(env, a).catch(() => null);
     if (!point && opts.overpass === false) return null;
     if (!point) point = locateOnStreet(await overpassHouses(env, a), a.number, a.raw);
   } catch (e) {

@@ -1,6 +1,6 @@
 /**
  * 全螢幕雷達的「搜尋地址」（v1.785 使用者說想在全螢幕雷達直接搜尋地址）：只查台灣，最多 MAX_HITS 筆。
- * 1. 門牌（parseTwAddress 認得的）：用回報系統的門牌定位（只問 Photon，不等很慢的 Overpass）
+ * 1. 門牌（parseTwAddress 認得的）：用回報系統的門牌定位（只問 Photon、Nominatim，不等很慢的 Overpass）
  * 2. Photon（komoot 架的 OpenStreetMap 地址搜尋）查地名、路名、地標；照畫面的大概位置排，近的先
  * 3. 都沒有再問 Nominatim（使用規範不能邊打邊查，所以網頁按 Enter 才查）
  * 結果（含查不到）快取在 geo_search，不記是誰查的；沒快取、真的去查的才算次數（geo_search_counts，只記次數，2 小時內刪掉）
@@ -28,8 +28,8 @@ const PHOTON_URL = 'https://photon.komoot.io/api/';
 const TW_BBOX = '118.1,21.8,122.1,26.4';
 export const MAX_HITS = 6;
 export const QUERY_MAX = 60;
-/** 快取鍵的版本：認得的門牌寫法變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的） */
-const CACHE_VERSION = 'v2';
+/** 快取鍵的版本：門牌查得到的變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的；v3：Photon 查不到改問 Nominatim 的門牌） */
+const CACHE_VERSION = 'v3';
 /** 查到的快取 7 天，查不到的 1 天 */
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
