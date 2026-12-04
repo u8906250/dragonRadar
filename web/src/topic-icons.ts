@@ -219,6 +219,8 @@ export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
   { key: 'people', label: '兩個人' },
   { key: 'music', label: '音符' },
   { key: 'social', label: '愛心' },
+  // 2026-12-04 使用者說店家新增餅乾類型
+  { key: 'cookie', label: '餅乾' },
 ];
 const customs = new Map<string, CustomType>();
 /** 新增的類型（照新增的順序） */
@@ -559,6 +561,8 @@ export function glyphSvg(key: string, c: string): string {
     case 'bike':
       return `<circle cx="-4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><circle cx="4.6" cy="3" r="3.3" ${s} stroke-width="1.5"/><path d="M-4.6 3 L-1.6 -2.6 H3.2 L4.6 3 M-1.6 -2.6 L0.4 3 L3.2 -2.6 M-2.8 -4.6 H-0.4 M2.6 -2.6 L2 -5 H4.2" ${s} stroke-width="1.4"/>`;
     // 2026-12-01 新增的（蛋糕、音符、愛心用上面內建的）
+    case 'cookie': // 一塊圓餅乾，右上角咬了一口，上面幾顆巧克力豆
+      return `<path d="M6.2 -3.4 A7 7 0 1 1 3.4 -6.2 A2.6 2.6 0 0 0 6.2 -3.4 Z" fill="${c}"/><circle cx="-2.6" cy="-2" r="1.2" fill="#00000055"/><circle cx="1.8" cy="1.2" r="1.2" fill="#00000055"/><circle cx="-2.2" cy="3.4" r="1" fill="#00000055"/><circle cx="3.6" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="-4.6" cy="0.8" r="0.8" fill="#00000055"/>`;
     case 'bread': // 一條麵包，上面三道割紋
       return `<path d="M-7.5 3.4 C-7.5 -3.4 -3.6 -6 0 -6 C3.6 -6 7.5 -3.4 7.5 3.4 Q7.5 5.6 5.4 5.6 H-5.4 Q-7.5 5.6 -7.5 3.4 Z" fill="${c}"/><path d="M-4.6 0.4 L-2.6 -3 M-1 1 L1 -2.6 M2.6 1.4 L4.4 -1.6" stroke="#00000055" stroke-width="1.3" stroke-linecap="round"/>`;
     case 'icecream': // 甜筒：一球冰淇淋（下緣滴下來的波浪）、餅乾筒

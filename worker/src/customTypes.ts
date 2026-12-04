@@ -26,6 +26,8 @@ export const CUSTOM_ICONS = [
   'star', 'paw', 'leaf', 'flower', 'sun', 'moon', 'camera', 'house', 'ball', 'bell', 'tag', 'bike',
   // 2026-12-01 使用者說再新增幾個圖示，例如麵包（蛋糕 dessert、音符 music、愛心 social 用內建的圖）
   'bread', 'dessert', 'icecream', 'plant', 'shirt', 'sofa', 'briefcase', 'cap', 'stage', 'crystal', 'people', 'music', 'social',
+  // 2026-12-04 使用者說店家新增餅乾類型：加一個餅乾的圖示
+  'cookie',
 ] as const;
 /** 新類型的顏色：跟內建類型的顏色分得開，上面畫白色小圖示所以不能太淡；同一個雷達照順序用還沒用過的 */
 export const CUSTOM_PALETTE = ['#4f46e5', '#0f766e', '#c2410c', '#be185d', '#65a30d', '#0369a1', '#a16207', '#7e22ce', '#047857', '#9f1239', '#4d7c0f', '#1e40af'];
