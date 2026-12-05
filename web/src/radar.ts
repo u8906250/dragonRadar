@@ -1106,6 +1106,8 @@ export class Radar {
   private readonly outlineLayer: SVGGElement;
   private readonly seaLayer: SVGGElement;
   private readonly electionLayer: SVGGElement;
+  /** 政黨雷達點的縣市的外框（畫在地圖上面，跟著塗色的那層一起平移、縮放） */
+  private readonly frameLayer: SVGGElement;
   private streets: RadarStreets | null = null;
   /** 道路從算的那一點（main.ts 的錨點）到正中間的位移（公里，東、北）：拖曳時不重算道路，只移過去 */
   private streetShift: [number, number] = [0, 0];
@@ -1278,6 +1280,7 @@ export class Radar {
       <g class="park" clip-path="url(#rg-clip)"></g>
       <g class="scale-labels"></g>
       <g class="outline" clip-path="url(#rg-clip)"></g>
+      <g class="county-frame" clip-path="url(#rg-clip)"></g>
       <!-- 地名、路名、地標（全螢幕）：光點、車掃下面；每次重畫都重新排，避開光點和它下面的字（v1.700） -->
       <g class="place-labels"></g>
       <g class="space" clip-path="url(#rg-clip)"></g>
@@ -1307,6 +1310,7 @@ export class Radar {
     this.outlineLayer = this.svg.querySelector('.outline') as SVGGElement;
     this.seaLayer = this.svg.querySelector('.sea') as SVGGElement;
     this.electionLayer = this.svg.querySelector('.election') as SVGGElement;
+    this.frameLayer = this.svg.querySelector('.county-frame') as SVGGElement;
     this.spaceLayer = this.svg.querySelector('.space') as SVGGElement;
     // 裡面再一層：拖曳時平移這一層，裁切的圓（外面那層）不跟著動
     this.streetLayer = this.svg.querySelector('.streets > g') as SVGGElement;
@@ -2354,9 +2358,10 @@ export class Radar {
    * 政黨雷達：每一區一個形狀，塗 color、透明度 alpha（得票率越高越深）；pick 是點開的那一區（外框加粗）。
    * 跟海岸線一樣：拖曳中只改 shift（換算那一點到正中間的位移，公里，東、北），整層平移不重畫
    */
-  setElection(regions: RadarRegion[] | null, pick: string | null = null): void {
+  setElection(regions: RadarRegion[] | null, pick: string | null = null, frame: Array<Array<{ bearing: number; distanceKm: number }>> | null = null): void {
     this.election = regions;
     this.electionPick = pick;
+    this.electionFrame = frame;
     this.electionShift = [0, 0];
     this.draw();
   }
@@ -2366,20 +2371,42 @@ export class Radar {
   }
   private election: RadarRegion[] | null = null;
   private electionPick: string | null = null;
+  private electionFrame: Array<Array<{ bearing: number; distanceKm: number }>> | null = null;
   private electionShift: [number, number] = [0, 0];
-  private electionBuilt: { regions: unknown; pick: string | null; k: number; heading: number; unit: number } | null = null;
+  private electionBuilt: { regions: unknown; pick: string | null; frame: unknown; k: number; heading: number; unit: number } | null = null;
+
+  /**
+   * 這些點（離正中間的公里，東、北）都看得到的最小範圍（2026-12-05 政黨雷達點縣市拉到剛好整個看得到）：
+   * 平常是圓；全螢幕鋪滿是長方形，上面有標題列、搜尋框，留多一點
+   */
+  fitKm(pts: Array<[number, number]>): number {
+    const h = (this.heading * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(h), Math.sin(h)];
+    let need = 0;
+    for (const [x, y] of pts) {
+      if (!this.fill) {
+        need = Math.max(need, Math.hypot(x, y));
+        continue;
+      }
+      const rx = x * cos - y * sin;
+      const ry = x * sin + y * cos;
+      need = Math.max(need, (Math.abs(rx) * (R - 8)) / RADAR_VIEW.hx, (Math.abs(ry) * (R - 8)) / RADAR_VIEW.hy);
+    }
+    return need / (this.fill ? 0.86 : 0.95);
+  }
   private electionTimer = 0;
 
   private drawElection(): void {
     if (!this.election || this.inSpace) {
       this.electionBuilt = null;
       if (this.electionLayer.firstChild) this.electionLayer.replaceChildren();
+      if (this.frameLayer.firstChild) this.frameLayer.replaceChildren();
       return;
     }
     const k = (R - 8) / this.scaleKm;
     const unit = this.squarePx > 0 ? SIZE / this.squarePx : 1;
     const b = this.electionBuilt;
-    const same = !!b && b.regions === this.election && b.pick === this.electionPick && b.heading === this.heading && b.unit === unit;
+    const same = !!b && b.regions === this.election && b.pick === this.electionPick && b.frame === this.electionFrame && b.heading === this.heading && b.unit === unit;
     // 縮放中只有比例變：整層放大縮小，停下來 0.2 秒再照新的比例重畫（每一格重畫幾百區太慢，跟海一樣）
     if (same && b.k !== k) {
       window.clearTimeout(this.electionTimer);
@@ -2389,7 +2416,7 @@ export class Radar {
       }, 200);
     } else if (!same) {
       window.clearTimeout(this.electionTimer);
-      this.electionBuilt = { regions: this.election, pick: this.electionPick, k, heading: this.heading, unit };
+      this.electionBuilt = { regions: this.election, pick: this.electionPick, frame: this.electionFrame, k, heading: this.heading, unit };
       const g = el('g');
       let picked = '';
       for (const r of this.election) {
@@ -2400,6 +2427,19 @@ export class Radar {
       }
       if (picked) g.appendChild(el('path', { class: 'pick', d: picked }));
       this.electionLayer.replaceChildren(g);
+      // 縣市外框：白邊加深色線，畫在地圖上面
+      const fd = (this.electionFrame ?? [])
+        .map((line) => {
+          const pts = simplifyPts(line.map((pt) => polar(pt.bearing - this.heading, this.ratio(pt.distanceKm) * (R - 8))), unit);
+          return pts.length < 2 ? '' : pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('');
+        })
+        .join('');
+      if (fd) {
+        const fg = el('g');
+        fg.appendChild(el('path', { class: 'halo', d: fd }));
+        fg.appendChild(el('path', { class: 'line', d: fd }));
+        this.frameLayer.replaceChildren(fg);
+      } else if (this.frameLayer.firstChild) this.frameLayer.replaceChildren();
     }
     const [sx, sy] = this.electionShift;
     const h = (this.heading * Math.PI) / 180;
@@ -2407,9 +2447,10 @@ export class Radar {
     const move = sx === 0 && sy === 0 ? '' : `translate(${(-k * (sx * cos - sy * sin)).toFixed(2)} ${(k * (sy * cos + sx * sin)).toFixed(2)})`;
     const builtK = this.electionBuilt?.k ?? k;
     const zoom = builtK !== k ? `translate(${C} ${C}) scale(${(k / builtK).toFixed(5)}) translate(${-C} ${-C})` : '';
-    const inner = this.electionLayer.firstElementChild;
-    if (move || zoom) inner?.setAttribute('transform', `${move} ${zoom}`.trim());
-    else inner?.removeAttribute('transform');
+    for (const inner of [this.electionLayer.firstElementChild, this.frameLayer.firstElementChild]) {
+      if (move || zoom) inner?.setAttribute('transform', `${move} ${zoom}`.trim());
+      else inner?.removeAttribute('transform');
+    }
   }
 
   /** 放大時的街道；null 不畫。shift：道路的錨點到正中間的位移（公里，東、北），拖曳時只改這個 */

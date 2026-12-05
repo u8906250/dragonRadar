@@ -1368,6 +1368,10 @@ path.map-seam-walkers { --p: 15px; }
 /* 政黨雷達（v1.862）：各區塗得票最高的政黨，越深得票率越高；區界是雷達底色的細線，點開的那一區外框加粗 */
 .radar .election path { fill-rule: evenodd; stroke: var(--radar-face-1); stroke-width: 0.8; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 .radar .election path.pick { fill: none; stroke: var(--text); stroke-width: 2.6; }
+/* 政黨雷達點的縣市外框（2026-12-05）：白邊加深色線，畫在地圖上面 */
+.radar .county-frame path { fill: none; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.radar .county-frame .halo { stroke: #fff; stroke-width: 6; opacity: 0.85; }
+.radar .county-frame .line { stroke: #15171c; stroke-width: 2.6; }
 /* 縣市交界：比海岸線淡一點 */
 .radar .region-outline.county-line { stroke-width: 1; stroke-opacity: 0.35; }
 /* 放大到 2 km 內畫的街道：淡淡的細線，大路粗一點，不搶光點 */

@@ -3125,6 +3125,8 @@ let electionData: import('./election').ElectionData | null = null;
 const isShownElection = (d: { kind: ElectionKind; year: number } | null): boolean => !!d && d.kind === electionKind && d.year === electionYear;
 /** 點開的那一區（鄉鎮市區代碼），換年也留著 */
 let electionPick: string | null = null;
+/** 清單點的縣市：外框（2026-12-05 使用者說點縣市把範圍畫出來），換年也留著，點別的縣市換掉 */
+let electionCounty: { name: string; lines: Array<Array<[number, number]>> } | null = null;
 /**
  * 藍綠分析（2026-12-03 使用者說新增到政黨雷達，放上分析結果並說明如何分析；選了卷軸上面一顆按鈕、六次總表＋算法、算綠的無黨籍寫名字和理由）：
  * 按了下面的清單換成分析（bluegreen.ts），雷達照舊塗卷軸選的選舉；換選舉種類就收起來，不記住
@@ -3197,7 +3199,7 @@ function updateElection(): void {
   // 拉近到 VILLAGE_KM 內、這一年有村里的得票：塗各里（v1.876），載好之前先塗區
   const villages = villageView(d);
   const reach = villages ? Math.max(scaleKm * 1.8, 2) : 2 ** tier * 2.5;
-  const base = `${d.kind}|${d.year}|${tier}|${villages ? 'li' : ''}|${electionPick ?? ''}`;
+  const base = `${d.kind}|${d.year}|${tier}|${villages ? 'li' : ''}|${electionPick ?? ''}|${electionCounty?.name ?? ''}`;
   if (panFrom && electionAt && electionFor.startsWith(`${base}|`)) {
     const kx = 111.32 * Math.cos((electionAt.lat * Math.PI) / 180);
     const shift: [number, number] = [(origin.lng - electionAt.lng) * kx, (origin.lat - electionAt.lat) * 110.574];
@@ -3217,6 +3219,12 @@ function updateElection(): void {
   const regions: RadarRegion[] = [];
   const near = (box: [number, number, number, number]): boolean => !(box[2] < origin.lat - dLat || box[0] > origin.lat + dLat || box[3] < origin.lng - dLng || box[1] > origin.lng + dLng);
   const range = m.SHARE_RANGE[d.kind];
+  const frame = electionCounty
+    ? electionCounty.lines.map((r) => {
+        const v = ringVectors(r);
+        return r.map((_, i) => look(v, i));
+      })
+    : null;
 
   if (villages) {
     for (const v of villages.list) {
@@ -3231,7 +3239,7 @@ function updateElection(): void {
         }),
       });
     }
-    radar.setElection(regions, electionPick);
+    radar.setElection(regions, electionPick, frame);
     return;
   }
   for (const t of d.towns) {
@@ -3247,7 +3255,7 @@ function updateElection(): void {
       }),
     });
   }
-  radar.setElection(regions, electionPick);
+  radar.setElection(regions, electionPick, frame);
 }
 
 /** 拉近到這個範圍內塗各里（v1.876） */
@@ -3627,12 +3635,17 @@ function renderSeatList(m: typeof import('./election'), d: import('./election').
   }
 }
 /** 清單點縣市：把雷達拉到那個縣市 */
-function zoomToCounty(m: typeof import('./election'), c: { towns: Array<{ code: string }> }): void {
+function zoomToCounty(m: typeof import('./election'), c: { name: string; towns: Array<{ code: string }> }): void {
   const box = m.countyBox(c);
   if (!box) return;
+  // 畫外框，拉到整個縣市剛好看得到（2026-12-05 使用者說點縣市把範圍畫出來、拉到最近的距離）
+  const lines = m.countyOutline(c);
+  electionCounty = { name: c.name, lines };
+  electionFor = '';
   const center = { lat: (box[0] + box[2]) / 2, lng: (box[1] + box[3]) / 2 };
-  const half = Math.max(((box[2] - box[0]) * 111) / 2, ((box[3] - box[1]) * 111 * Math.cos((center.lat * Math.PI) / 180)) / 2);
-  zoomToKm(Math.max(3, half * 1.15), { ...center, source: 'manual' });
+  const kx = 111.32 * Math.cos((center.lat * Math.PI) / 180);
+  const pts = lines.flat().map(([lat, lng]): [number, number] => [(lng - center.lng) * kx, (lat - center.lat) * 110.574]);
+  zoomToKm(Math.max(3, radar.fitKm(pts)), { ...center, source: 'manual' });
 }
 
 /** 清單：22 個縣市的當選人（照中選會的順序），點了把雷達拉到那個縣市 */

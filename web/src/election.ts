@@ -384,6 +384,22 @@ export function loadVillages(d: YearResult): Promise<VillageSet> | null {
 }
 
 /** 縣市的範圍（[南, 西, 北, 東]，照這個縣市的各區；以前的縣市跟現在的不一樣，不能照代碼），清單點縣市時拉到那裡 */
+/**
+ * 縣市的外框（2026-12-05 使用者說政黨雷達點縣市把範圍畫出來）：縣市裡各區的邊只用到一次的（兩區共用的是縣市裡面的區界），
+ * 一段一段的線（不用接成一圈）
+ */
+export function countyOutline(c: { towns: Array<{ code: string }> }): Array<Array<[number, number]>> {
+  const n = new Map<number, number>();
+  for (const t of c.towns)
+    for (const poly of (TOWN_SHAPES as Record<string, number[][][]>)[t.code] ?? [])
+      for (const ring of poly)
+        for (const id of ring) {
+          const a = id >= 0 ? id : ~id;
+          n.set(a, (n.get(a) ?? 0) + 1);
+        }
+  return [...n].filter(([, k]) => k === 1).map(([a]) => arcs[a]);
+}
+
 export function countyBox(c: { towns: Array<{ code: string }> }): [number, number, number, number] | null {
   const ts = c.towns.flatMap((t) => shapeOf.get(t.code) ?? []);
   if (ts.length === 0) return null;
