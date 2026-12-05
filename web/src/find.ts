@@ -1,7 +1,11 @@
 /**
- * 全螢幕雷達的搜尋地址（v1.785 使用者說想在全螢幕雷達直接搜尋地址）：右上的放大鏡打開一個框，打地址、地名、路名按 Enter，
- * 先列網頁裡就有的縣市、鄉鎮市區、地標（places-tw、pois-tw，不用連網），再列伺服器查到的（Photon、Nominatim，只查台灣）；
- * 點一筆雷達飛過去、插一根針。按 Enter 才查（Nominatim 的使用規範不能邊打邊查）
+ * 雷達上的搜尋框：v1.785 全螢幕雷達的搜尋地址（右上的放大鏡）；2026-12-05 使用者說把清單「＋回報」旁邊的搜尋整合進來、預設打開
+ * （選了點放大鏡可以收起來，記住）。一般雷達、全螢幕都有：
+ * - 打字就篩雷達和清單（跟以前清單的搜尋一樣，不連網），下拉列雷達上符合的前幾筆，點了選到那一筆
+ * - 地點：網頁裡就有的縣市、鄉鎮市區、地標邊打邊列（places-tw、pois-tw，不連網）；伺服器查的（Photon、Nominatim，只查台灣）
+ *   要點「查地址、地名」，或雷達上沒有符合的時候按 Enter 才查（Nominatim 的使用規範不能邊打邊查）。
+ *   點一個地點雷達飛過去、插一根針，篩選清掉，框裡寫那個地點的名字
+ * - 你在汪星、Kepler-22b：只篩，不查地點
  */
 import { searchPlaces, type PlaceHit } from './api';
 import { haversineKm, type LatLng } from './geo';
@@ -97,16 +101,12 @@ export function mergeHits(local: FoundPlace[], server: FoundPlace[]): FoundPlace
   return out;
 }
 
-let localData: Promise<LocalData> | null = null;
-/** 縣市、鄉鎮市區、地標（約 100 KB）：打開搜尋框時才載入 */
-function loadLocal(): Promise<LocalData> {
-  localData ??= Promise.all([import('./places-tw'), import('./pois-tw')])
-    .then(([pl, po]) => ({ counties: pl.TW_COUNTIES, towns: pl.TW_TOWNS, pois: po.TW_POIS }))
-    .catch(() => {
-      localData = null;
-      return { counties: [], towns: [], pois: [] };
-    });
-  return localData;
+/** 下拉列的雷達上符合的一筆 */
+export interface FindMatch {
+  id: number;
+  title: string;
+  /** 類型、距離 */
+  sub: string;
 }
 
 export interface FindHooks {
@@ -116,106 +116,293 @@ export interface FindHooks {
   go(p: FoundPlace): void;
   /** 拿掉針 */
   clear(): void;
+  /** 篩雷達和清單（空的是不篩） */
+  filter(q: string): void;
+  /** 篩完符合的前幾筆（近的先）和總共幾筆 */
+  matches(max: number): { list: FindMatch[]; total: number };
+  /** 選到雷達上的這一筆 */
+  pick(id: number): void;
+  /** 能不能用（火箭飛行中不能） */
+  usable(): boolean;
+  /** 查不查地點（你在地球才查） */
+  canPlace(): boolean;
+}
+
+/** 下拉最多列幾筆雷達上符合的 */
+const ITEM_MAX = 5;
+/** 打字停一下再篩，免得每個字都重畫 */
+const TYPE_MS = 150;
+const LS_OPEN = 'dr.findOpen';
+
+const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+let hooks: FindHooks | null = null;
+/** 剛選了地點：框裡寫的是地點的名字，不拿來篩 */
+let placeName: string | null = null;
+/** 伺服器查過的字和結果（網頁裡就有的排前面）；字改了就不算 */
+let placeFor: string | null = null;
+let placeHits: FoundPlace[] = [];
+/** 查到一半又查了、字改了：舊的結果不用 */
+let seq = 0;
+let typeTimer = 0;
+let local: LocalData | null = null;
+
+const readOpen = (): boolean => {
+  try {
+    return localStorage.getItem(LS_OPEN) !== '0';
+  } catch {
+    return true;
+  }
+};
+let open = readOpen();
+
+/** 篩選用的字：剛選了地點時是空的 */
+export function findFilterText(): string {
+  return placeName !== null ? '' : el<HTMLInputElement>('find-input').value;
+}
+
+/** 框裡的字換成這個（篩選由呼叫的人處理）：關鍵字按鈕、換雷達、選到不符合的那一則 */
+export function setFindText(v: string): void {
+  const input = el<HTMLInputElement>('find-input');
+  window.clearTimeout(typeTimer);
+  seq++;
+  placeName = placeFor = null;
+  placeHits = [];
+  input.value = v;
+  el('find-clear').hidden = v === '';
+  setStatus('');
+  setDrop(false);
+  syncBtn();
+}
+
+/** 能不能用變了（火箭起飛、降落）：放大鏡、框跟著藏 */
+export function syncFind(): void {
+  const usable = hooks?.usable() ?? false;
+  const btn = el<HTMLButtonElement>('find-btn');
+  btn.hidden = !usable;
+  el('find-box').hidden = !usable || !open;
+  syncBtn();
+}
+
+function syncBtn(): void {
+  const btn = el<HTMLButtonElement>('find-btn');
+  btn.setAttribute('aria-expanded', String(open));
+  // 收起來、還在篩：放大鏡標成選了，提醒還在篩
+  btn.classList.toggle('on', !open && findFilterText().trim() !== '');
+}
+
+function setStatus(text: string): void {
+  const status = el('find-status');
+  status.textContent = text;
+  status.hidden = text === '';
+}
+
+function setDrop(on: boolean): void {
+  el('find-box').classList.toggle('drop', on);
+}
+
+let localData: Promise<LocalData> | null = null;
+/** 縣市、鄉鎮市區、地標（約 100 KB）：點搜尋框、打字時才載入 */
+function loadLocal(): Promise<LocalData> {
+  localData ??= Promise.all([import('./places-tw'), import('./pois-tw')])
+    .then(([pl, po]) => (local = { counties: pl.TW_COUNTIES, towns: pl.TW_TOWNS, pois: po.TW_POIS }))
+    .catch(() => {
+      localData = null;
+      return { counties: [], towns: [], pois: [] };
+    });
+  return localData;
+}
+
+const li = (child: HTMLElement): HTMLLIElement => {
+  const x = document.createElement('li');
+  x.appendChild(child);
+  return x;
+};
+function headRow(text: string): HTMLLIElement {
+  const x = document.createElement('li');
+  x.className = 'find-head';
+  x.textContent = text;
+  return x;
+}
+function hitRow(title: string, sub: string, onPick: () => void, cls = ''): HTMLLIElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = `find-hit${cls ? ` ${cls}` : ''}`;
+  const name = document.createElement('b');
+  name.textContent = title;
+  b.appendChild(name);
+  if (sub) {
+    const s = document.createElement('span');
+    s.textContent = sub;
+    b.appendChild(s);
+  }
+  b.addEventListener('click', onPick);
+  return li(b);
+}
+
+/** 下拉：雷達上符合的、地點（網頁裡就有的、伺服器查的）、「查地址、地名」 */
+function renderDrop(): void {
+  const h = hooks;
+  const list = el<HTMLUListElement>('find-results');
+  const q = el<HTMLInputElement>('find-input').value.trim();
+  if (!h || !q || placeName !== null) {
+    list.replaceChildren();
+    return;
+  }
+  const rows: HTMLLIElement[] = [];
+  const m = h.matches(ITEM_MAX);
+  if (m.total > 0) {
+    rows.push(headRow(`符合的（${m.total}）`));
+    for (const x of m.list) rows.push(hitRow(x.title, x.sub, () => pickItem(x.id)));
+  }
+  if (h.canPlace()) {
+    const searched = placeFor === q;
+    const places = searched ? placeHits : local ? localMatches(q, local, h.center()) : [];
+    if (places.length > 0) rows.push(headRow('地點'));
+    for (const p of places) rows.push(hitRow(p.name, [p.kind, p.area].filter(Boolean).join(' · '), () => goPlace(p)));
+    if (!searched) rows.push(hitRow(`查地址、地名「${q}」`, '', () => searchPlace(q), 'find-ask'));
+  }
+  list.replaceChildren(...rows);
+}
+
+function pickItem(id: number): void {
+  setDrop(false);
+  el('find-input').blur();
+  hooks?.pick(id);
+}
+
+function goPlace(p: FoundPlace): void {
+  const input = el<HTMLInputElement>('find-input');
+  window.clearTimeout(typeTimer);
+  seq++;
+  placeName = p.name;
+  input.value = p.name;
+  el('find-clear').hidden = false;
+  setStatus('');
+  setDrop(false);
+  input.blur();
+  hooks?.filter('');
+  hooks?.go(p);
+  syncBtn();
+}
+
+function searchPlace(q: string): void {
+  const h = hooks;
+  if (!h) return;
+  const my = ++seq;
+  const near = h.center();
+  setStatus('搜尋中…');
+  setDrop(true);
+  void (async () => {
+    const lo = localMatches(q, await loadLocal(), near);
+    if (my !== seq) return;
+    const r = await searchPlaces(q, near);
+    if (my !== seq) return;
+    placeFor = q;
+    placeHits = mergeHits(lo, r.ok ? r.data : []);
+    renderDrop();
+    if (!r.ok) setStatus(placeHits.length > 0 ? `${r.message}，只列出網頁裡就有的` : r.message);
+    else setStatus(placeHits.length > 0 ? '' : `找不到「${q}」這個地點。可以換個寫法，例如加上縣市、寫完整的路名`);
+  })();
 }
 
 export function wireFind(h: FindHooks): void {
-  const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-  const btn = $<HTMLButtonElement>('find-btn');
-  const box = $<HTMLDivElement>('find-box');
-  const form = $<HTMLFormElement>('find-form');
-  const input = $<HTMLInputElement>('find-input');
-  const clearBtn = $<HTMLButtonElement>('find-clear');
-  const status = $<HTMLParagraphElement>('find-status');
-  const list = $<HTMLUListElement>('find-results');
-  /** 查到一半又查了：舊的結果不用 */
-  let seq = 0;
-  const setStatus = (text: string): void => {
-    status.textContent = text;
-    status.hidden = text === '';
+  hooks = h;
+  const btn = el<HTMLButtonElement>('find-btn');
+  const box = el<HTMLDivElement>('find-box');
+  const form = el<HTMLFormElement>('find-form');
+  const input = el<HTMLInputElement>('find-input');
+  const clearBtn = el<HTMLButtonElement>('find-clear');
+  const filterNow = (): void => {
+    window.clearTimeout(typeTimer);
+    h.filter(findFilterText());
   };
-  const setOpen = (open: boolean): void => {
-    box.hidden = !open;
-    btn.setAttribute('aria-expanded', String(open));
-    btn.classList.toggle('on', open);
-    if (open) {
-      void loadLocal();
-      input.focus();
-      input.select();
+  // 放大鏡：收起來、打開（記住）；打開時游標放進框裡
+  btn.addEventListener('click', () => {
+    open = box.hidden;
+    try {
+      localStorage.setItem(LS_OPEN, open ? '1' : '0');
+    } catch {
+      /* 存不了就算了 */
     }
-  };
-  const show = (hits: FoundPlace[]): void => {
-    list.replaceChildren(
-      ...hits.map((hit) => {
-        const li = document.createElement('li');
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'find-hit';
-        const name = document.createElement('b');
-        name.textContent = hit.name;
-        b.appendChild(name);
-        const sub = [hit.kind, hit.area].filter(Boolean).join(' · ');
-        if (sub) {
-          const s = document.createElement('span');
-          s.textContent = sub;
-          b.appendChild(s);
-        }
-        b.addEventListener('click', () => {
-          setOpen(false);
-          input.blur();
-          h.go(hit);
-        });
-        li.appendChild(b);
-        return li;
-      }),
-    );
-  };
-  btn.addEventListener('click', () => setOpen(box.hidden));
-  // 點其他地方收起來（v1.852 使用者說的；找到的地點的針留著）
+    syncFind();
+    if (open) {
+      box.classList.remove('pop');
+      void box.offsetWidth;
+      box.classList.add('pop');
+      input.focus();
+    } else {
+      setDrop(false);
+      input.blur();
+    }
+  });
+  // 點其他地方收起下拉（v1.852 使用者說的；框照樣開著，找到的地點的針留著）
   document.addEventListener(
     'pointerdown',
     (e) => {
-      if (box.hidden) return;
+      if (!box.classList.contains('drop')) return;
       const t = e.target as Node;
       if (box.contains(t) || btn.contains(t)) return;
-      setOpen(false);
+      setDrop(false);
     },
     true,
   );
+  input.addEventListener('focus', () => {
+    void loadLocal().then(() => {
+      if (box.classList.contains('drop')) renderDrop();
+    });
+    // 剛選了地點：整個選起來，打字直接換掉
+    if (placeName !== null) {
+      input.select();
+      return;
+    }
+    if (input.value.trim() === '') return;
+    renderDrop();
+    setDrop(true);
+  });
   input.addEventListener('input', () => {
+    seq++;
+    placeName = placeFor = null;
+    placeHits = [];
+    setStatus('');
     clearBtn.hidden = input.value === '';
+    void loadLocal().then(() => {
+      if (box.classList.contains('drop')) renderDrop();
+    });
+    window.clearTimeout(typeTimer);
+    typeTimer = window.setTimeout(() => {
+      h.filter(input.value);
+      renderDrop();
+      setDrop(input.value.trim() !== '');
+      syncBtn();
+    }, TYPE_MS);
   });
   clearBtn.addEventListener('click', () => {
-    seq++;
-    input.value = '';
-    clearBtn.hidden = true;
-    list.replaceChildren();
-    setStatus('');
+    setFindText('');
+    h.filter('');
     h.clear();
     input.focus();
   });
   box.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    setOpen(false);
-    btn.focus();
+    setDrop(false);
+    input.blur();
   });
+  // Enter：雷達上有符合的就收起下拉、鍵盤（跟以前清單的搜尋一樣）；沒有符合的（打的是地址）才問伺服器
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     const q = input.value.trim();
-    if (!q) return;
-    const my = ++seq;
-    const near = h.center();
-    list.replaceChildren();
-    setStatus('搜尋中…');
-    void (async () => {
-      const local = localMatches(q, await loadLocal(), near);
-      if (my !== seq) return;
-      show(local);
-      const r = await searchPlaces(q, near);
-      if (my !== seq) return;
-      const all = mergeHits(local, r.ok ? r.data : []);
-      show(all);
-      if (!r.ok) setStatus(all.length > 0 ? `${r.message}，只列出網頁裡就有的` : r.message);
-      else setStatus(all.length > 0 ? '' : `找不到「${q}」。可以換個寫法，例如加上縣市、寫完整的路名`);
-    })();
+    if (!q || placeName !== null) {
+      setDrop(false);
+      input.blur();
+      return;
+    }
+    filterNow();
+    if (h.matches(0).total > 0 || !h.canPlace()) {
+      setDrop(false);
+      input.blur();
+      return;
+    }
+    searchPlace(q);
   });
+  syncFind();
 }

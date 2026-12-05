@@ -80,11 +80,11 @@
         </div>
         <div class="overlay overlay-tr">
           <!-- 定位、指北針畫成圖示（v1.792 使用者說也換成圖示）：定位中圖示一閃一閃 -->
-          <!-- 全螢幕雷達才有：搜尋地址、地名（v1.785；v1.842 使用者說放在定位旁邊） -->
-          <!-- 點放大鏡：輸入框從放大鏡左邊彈出來（同一排），結果列在下面，點其他地方收起（v1.852 使用者說的） -->
+          <!-- 搜尋（v1.785 全螢幕搜尋地址；2026-12-05 使用者說清單「＋回報」旁邊的搜尋整合進來，一般雷達也有、預設打開，點放大鏡收起來）：
+               打字就篩雷達和清單，下拉列符合的和地點；輸入框在放大鏡左邊同一排，點其他地方收起下拉（find.ts） -->
           <div id="find-box" class="find-box" hidden>
             <form id="find-form" class="find-form" role="search" autocomplete="off">
-              <input id="find-input" type="search" enterkeyhint="search" maxlength="60" placeholder="地址、地名、路名" aria-label="搜尋地址、地名、路名（只查台灣）" />
+              <input id="find-input" type="search" enterkeyhint="search" maxlength="60" placeholder="搜尋標題、地點、物品、週六…" aria-label="搜尋雷達上的，或查地址、地名（只查台灣）" />
               <button type="button" id="find-clear" class="search-clear" aria-label="清除" hidden>✕</button>
             </form>
             <div class="find-drop">
@@ -92,7 +92,7 @@
               <ul id="find-results" class="find-results"></ul>
             </div>
           </div>
-          <button type="button" id="find-btn" class="chip icon-chip" hidden title="搜尋地址、地名" aria-label="搜尋地址、地名" aria-expanded="false" aria-controls="find-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg></button>
+          <button type="button" id="find-btn" class="chip icon-chip" hidden title="搜尋：打開或收起搜尋框" aria-label="搜尋" aria-expanded="true" aria-controls="find-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg></button>
           <button type="button" id="locate-btn" class="chip icon-chip" title="定位：回到我的位置（在汪星是回到上次在 3D 國館離開的地方、在 Kepler-22b 是回到火箭降落的地方）" aria-label="定位"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5"/><circle class="dot" cx="12" cy="12" r="2.3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg></button>
           <button type="button" id="compass-btn" class="chip icon-chip" hidden title="指北針：雷達跟著手機方向轉" aria-label="指北針"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path class="needle-n" d="M12 4.6l3 7.4h-6z"/><path class="needle-s" d="M12 19.4l-3-7.4h6z"/></svg></button>
           <!-- 漂流瓶：畫一個瓶子（v1.785 使用者說改成瓶子比較不占空間），右下角的數字是今天還能丟幾個 -->
@@ -117,14 +117,11 @@
             </select>
           </span>
         </div>
+        <!-- 類型、關鍵字按鈕和「＋回報」同一排（2026-12-05 搜尋框搬到雷達上，使用者選了回報放類型按鈕那排的最右邊） -->
         <div class="kw-bar">
-          <form id="search-form" class="search-box" role="search" autocomplete="off">
-            <input id="search-input" type="search" enterkeyhint="search" placeholder="搜尋標題、地點、物品、週六…" aria-label="在目前的發放、活動裡搜尋" />
-            <button type="button" id="search-clear" class="search-clear" aria-label="清除搜尋" hidden>✕</button>
-          </form>
+          <div id="search-tags" class="search-tags" hidden aria-label="常見關鍵字"></div>
           <button type="button" id="report-btn" class="btn primary report-btn" aria-label="回報活動">＋回報</button>
         </div>
-        <div id="search-tags" class="search-tags" hidden aria-label="常見關鍵字"></div>
         <!-- 細類（2026-12-03 使用者說餐廳、美容分細類）：選了有細類的類型按鈕才出現的第二排 -->
         <div id="search-subtags" class="search-tags sub-tags" hidden aria-label="細類"></div>
         <div class="filter-row" id="filter-row" hidden>

@@ -1548,14 +1548,34 @@ path.map-seam-walkers { --p: 15px; }
 /* 雷達也鋪滿（不留上面的空間給按鈕）：時間、範圍按鈕跟地圖一樣浮在左下 */
 #app.full #stage[data-view="radar"] #radar-view { padding-top: 0; }
 #app.full #stage[data-view="radar"] .overlay-bl { position: absolute; padding: 0; }
-/* 全螢幕雷達的搜尋地址（v1.785）：放大鏡在定位左邊（v1.842 使用者說放在定位旁邊；以前在標題列）；不是全螢幕、汪星時沒有（main.ts 藏）。
-   v1.852 使用者說點了從旁邊彈出輸入框、點其他地方收起：輸入框在放大鏡左邊同一排，結果列在輸入框下面 */
-#find-btn { display: none; }
-#app.full #find-btn:not([hidden]) { display: inline-flex; }
-#find-btn.icon-chip { align-items: center; justify-content: center; width: 40px; padding: 0; }
-.find-box { position: relative; width: min(300px, calc(100vw - 100px)); transform-origin: right center; animation: find-pop 0.16s ease-out; }
+/* 雷達上的搜尋（v1.785 全螢幕搜尋地址；v1.842 放大鏡在定位旁邊；v1.852 輸入框在放大鏡左邊同一排、結果列在下面）：
+   2026-12-05 使用者說清單「＋回報」旁邊的搜尋整合進來：一般雷達也有、預設打開，點放大鏡收起來（搭火箭時沒有，main.ts 藏） */
+#find-btn[hidden] { display: none; }
+#find-btn.icon-chip { display: inline-flex; align-items: center; justify-content: center; width: 40px; padding: 0; }
+.find-box { position: relative; width: 300px; transform-origin: right center; }
+.find-box.pop { animation: find-pop 0.16s ease-out; }
 @keyframes find-pop { from { opacity: 0; transform: scaleX(0.3); } }
-.find-box[hidden], #app:not(.full) .find-box { display: none; }
+.find-box[hidden] { display: none; }
+/* 下拉：點了框、打字、查地點時才出來 */
+.find-box:not(.drop) .find-drop { display: none; }
+/* 手機：框拉到左邊（放大鏡左邊整排），左上角的「3D」「鎖定」往下讓開 */
+@media (max-width: 899px) {
+  .find-box { width: calc(100vw - 78px); }
+  #app.full .find-box { width: calc(100vw - 66px); }
+  #stage:has(#find-box:not([hidden])) .overlay-tl { top: 62px; }
+  #app.full #stage:has(#find-box:not([hidden])) .overlay-tl { top: calc(106px + env(safe-area-inset-top)); }
+}
+/* 電腦：一般雷達照雷達那欄的寬縮；全螢幕（放大鏡跟標題列同一排）排不下時框放到那排下面 */
+@media (min-width: 900px) {
+  .find-box { width: clamp(180px, calc(100vw - 660px), 300px); }
+  #app.full .find-box, #app.full.list-off .find-box { width: 300px; }
+}
+@media (min-width: 900px) and (max-width: 1249px) {
+  #app.full:not(.list-off) .find-box { position: absolute; top: calc(100% + 8px); right: 0; }
+}
+.find-head { margin: 6px 10px 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.find-head:first-child { margin-top: 2px; }
+.find-ask b { font-weight: 600; color: var(--accent); }
 .find-drop {
   position: absolute; top: calc(100% + 6px); right: 0; width: max(100%, 280px); padding: 6px;
   background: var(--panel); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); box-shadow: var(--card-shadow);
@@ -1652,18 +1672,15 @@ path.map-seam-walkers { --p: 15px; }
 .btn { font: inherit; font-size: 15px; font-weight: 600; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--radius); box-shadow: var(--chip-shadow); padding: 10px 16px; min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
-.kw-bar { display: flex; gap: 8px; margin: 0 12px 10px; }
-.report-btn { flex: 0 0 auto; padding: 8px 12px; font-size: 14px; }
-/* 搜尋框：在目前抓到的發放、活動裡找字，雷達、地圖、清單都只留符合的 */
-.search-box { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
-.search-box input {
-  flex: 1; min-width: 0; min-height: 44px; padding: 8px 36px 8px 12px; font: inherit; font-size: 16px; color: var(--text);
-  background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); box-shadow: var(--card-shadow);
-  -webkit-appearance: none; appearance: none;
+.kw-bar { display: flex; align-items: flex-start; gap: 8px; margin: 0 12px 6px 0; }
+/* 類型、關鍵字按鈕和「＋回報」同一排（2026-12-05）：按鈕多了手機左右滑（滑到回報旁邊淡掉）、電腦換行，回報固定在最右邊 */
+.kw-bar .search-tags { flex: 1 1 auto; min-width: 0; margin: 0; }
+.kw-bar .search-tags:not([hidden]) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .kw-bar { margin-left: 10px; }
+  .kw-bar .search-tags:not([hidden]) { -webkit-mask-image: none; mask-image: none; }
 }
-.search-box input::placeholder { color: var(--muted); font-size: 14px; }
-.search-box input::-webkit-search-cancel-button { display: none; }
-.search-box input:focus { outline: 2px solid var(--highlight); outline-offset: 1px; }
+.report-btn { flex: 0 0 auto; margin-left: auto; padding: 8px 12px; font-size: 14px; }
 .search-clear { position: absolute; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
 .search-clear[hidden] { display: none; }
 .sheet-note { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }

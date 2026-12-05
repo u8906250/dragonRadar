@@ -11,7 +11,7 @@ import { LANDMARKS } from './landmarks';
 import { slotsOn, storeWindow } from './open-days';
 import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
-import { wireFind, type FoundPlace } from './find';
+import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
@@ -642,8 +642,8 @@ const themeList = $<HTMLUListElement>('#theme-list');
 const brandText = $('#brand-text');
 /** 標題前面的圖示：現在這個雷達的（跟切換選單一樣，v1.793 使用者說左上的雷達也放圖示） */
 const brandIcon = $('#brand-icon');
-const searchInput = $<HTMLInputElement>('#search-input');
-const searchClear = $<HTMLButtonElement>('#search-clear');
+/** 搜尋框：雷達上的那個（2026-12-05 使用者說清單「＋回報」旁邊的搜尋整合進雷達上的搜尋，find.ts 管打字、下拉） */
+const searchInput = $<HTMLInputElement>('#find-input');
 const kwSheet = $('#kw-sheet');
 const kwList = $('#kw-list');
 const kwForm = $<HTMLFormElement>('#kw-form');
@@ -656,14 +656,15 @@ const kwTitle = $('#kw-title');
 const kwIntro = $('#kw-intro');
 const kwShareNote = $('#kw-share-note');
 const locateBtn = $<HTMLButtonElement>('#locate-btn');
-const findBtn = $<HTMLButtonElement>('#find-btn');
-/** 全螢幕搜尋地址搜到、點了的地點（插一根針）；按「定位」、清掉搜尋就拿掉 */
+/** 搜尋地址搜到、點了的地點（插一根針）；按「定位」、清掉搜尋就拿掉 */
 let found: FoundPlace | null = null;
-/** 放大鏡：地球上的全螢幕雷達才有（汪星、搭火箭時沒有；不是全螢幕時 CSS 藏起來） */
+/** 搜尋框：一般雷達、全螢幕都有，搭火箭時沒有；汪星、Kepler-22b 上只篩、不查地點（find.ts 問 canPlace） */
+let findUsable: boolean | null = null;
 function syncFindBtn(): void {
-  const off = youOn !== 'earth' || tripTo !== null;
-  if (findBtn.hidden === off) return;
-  findBtn.hidden = off;
+  const on = tripTo === null;
+  if (findUsable === on) return;
+  findUsable = on;
+  syncFind();
 }
 const reportBtn = $<HTMLButtonElement>('#report-btn');
 const reportSheet = $('#report-sheet');
@@ -4161,6 +4162,8 @@ function stopText(stop: RouteStop, now: number): string {
 
 // ---- 搜尋：在目前抓到的發放、活動（含車掃、固定據點）裡找字 ----
 let searchTerms: string[] = [];
+/** 上次畫的時候篩完的（雷達上的搜尋框下拉列符合的用） */
+let lastShown: Item[] = [];
 /** taipeiDay（從 1970-01-01 星期四算起的第幾天）是星期幾：0 是星期日 */
 const weekdayOf = (day: number): number => (day + 4) % 7;
 /** 這一則在哪幾天（taipeiDay）：開始到結束的每一天，固定據點看每一個時段；最多算 31 天；事件重抓才會換物件，跟著物件記 */
@@ -4333,6 +4336,7 @@ function render(): void {
   // 發放、活動、據點的開關是洋流的，其他模組不篩
   const byCategory = mod.current ? all.filter((it) => shown[categoryOf(it)]) : all;
   const items = onlyActive && mod.current ? byCategory.filter((it) => activeNow(it, now)) : onlyOpen && hasOpenFilter() ? byCategory.filter(openNow) : byCategory;
+  lastShown = items;
   // 雷達、地圖只畫時間範圍內的；清單照樣全部列，範圍外的放最下面
   const timed = items.filter((it) => inTime(it, now));
   // 雷達、地圖上畫的：車掃還沒出發的只畫起點（點開的那條整條畫）
@@ -8673,8 +8677,7 @@ async function reveal(id: number, center = false): Promise<boolean> {
   const it = find(now);
   // 搜尋中、這一則不符合：清掉搜尋才看得到
   if (it && searchTerms.length > 0 && !matchesSearch(it)) {
-    searchInput.value = '';
-    searchClear.hidden = true;
+    setFindText('');
     searchTerms = [];
   }
   if (it) {
@@ -9388,7 +9391,8 @@ function applyModule(): void {
   brandText.textContent = brandName(true);
   // 圖示是 modules.ts 寫死的 SVG 或 emoji
   brandIcon.innerHTML = mod.icon ?? mod.emoji;
-  searchInput.placeholder = mod.searchPlaceholder;
+  // 政黨雷達沒有可以篩的，只查地址
+  searchInput.placeholder = mod.searchPlaceholder || '地址、地名、路名';
   reportIntro.textContent = mod.current ? CURRENT_REPORT_INTRO : mod.reportIntro;
   // 活動通、OPENTIX、Peatix、Luma 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads；
   // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30）
@@ -9424,8 +9428,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   // 換模組後第一次抓到的不算「新開始」，不要一次響一堆
   seenActive.clear();
   notifiedOnce = false;
-  searchInput.value = '';
-  searchClear.hidden = true;
+  setFindText('');
   searchTerms = [];
   typePicks.clear();
   subPicks.clear();
@@ -9876,14 +9879,15 @@ const tagsHtml = (tags: string[], asButtons = false): string =>
  * 已經在搜尋框裡的再點一次拿掉
  */
 function searchTag(tag: string): void {
-  const words = searchInput.value.trim().split(/\s+/).filter(Boolean);
+  // 剛搜了地點（框裡是地點的名字）：換成這個關鍵字
+  const words = findFilterText().trim().split(/\s+/).filter(Boolean);
   const has = words.some((w) => foldText(w) === foldText(tag));
-  searchInput.value = (has ? words.filter((w) => foldText(w) !== foldText(tag)) : [...words, tag]).join(' ');
-  searchClear.hidden = searchInput.value === '';
-  setSearch(searchInput.value);
+  const q = (has ? words.filter((w) => foldText(w) !== foldText(tag)) : [...words, tag]).join(' ');
+  setFindText(q);
+  setSearch(q);
 }
 /** 搜尋框裡有這個關鍵字（關鍵字按鈕標成選了） */
-const tagPicked = (tag: string): boolean => searchInput.value.trim().split(/\s+/).some((w) => w && foldText(w) === foldText(tag));
+const tagPicked = (tag: string): boolean => findFilterText().trim().split(/\s+/).some((w) => w && foldText(w) === foldText(tag));
 /** 目前抓到、還沒結束的發放、活動裡每個關鍵字用了幾次（renderSearchTags 算的）：搜尋框下面、補充資料的常見關鍵字照這個排，用得多的在前面 */
 let tagUse = new Map<string, number>();
 const commonRank = (t: string): number => (COMMON_TAGS.includes(t) ? COMMON_TAGS.indexOf(t) : COMMON_TAGS.length);
@@ -12111,24 +12115,6 @@ function wireControls(): void {
   window.addEventListener('resize', () => {
     if (!moduleSheet.hidden) placeModuleMenu();
   });
-  // 搜尋：打字就篩（停一下再篩，免得每個字都重畫），清除鈕、Enter 收起鍵盤
-  let searchTimer = 0;
-  searchInput.addEventListener('input', () => {
-    searchClear.hidden = searchInput.value === '';
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => setSearch(searchInput.value), 150);
-  });
-  $('#search-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    setSearch(searchInput.value);
-    searchInput.blur();
-  });
-  searchClear.addEventListener('click', () => {
-    searchInput.value = '';
-    searchClear.hidden = true;
-    setSearch('');
-    searchInput.focus();
-  });
   // 常見關鍵字：點了搜尋（再點一次清掉）
   // 細類（2026-12-03）：點了只看這幾個細類，再點一次拿掉
   $('#search-subtags').addEventListener('click', (e) => {
@@ -12383,6 +12369,21 @@ async function boot(): Promise<void> {
   wireFullScreen();
   placeLocateButtons();
   wireFind({
+    // 打字就篩雷達和清單（停一下再篩，find.ts 管）；下拉列篩完的前幾筆（近的先）
+    filter: (q) => setSearch(q),
+    matches: (max) => ({
+      total: searchTerms.length > 0 ? lastShown.length : 0,
+      list:
+        searchTerms.length > 0 && max > 0
+          ? [...lastShown]
+              .sort((a, b) => a.distanceKm - b.distanceKm)
+              .slice(0, max)
+              .map((it) => ({ id: it.ev.id, title: titleOf(it.ev), sub: `${tagLabel(it)} · ${it.ev.approxArea ? '約 ' : ''}${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}` }))
+          : [],
+    }),
+    pick: (id) => void reveal(id, true),
+    usable: () => tripTo === null,
+    canPlace: () => youOn === 'earth',
     center: () => origin,
     // 跟拖過去一樣變成手動位置（清單換成那附近的）；範圍拉到看得到整個地方，門牌、小地標本來就比較近的不拉遠
     go: (p) => {
