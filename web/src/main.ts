@@ -10068,6 +10068,7 @@ function renderSearchTags(items: Item[]): void {
   renderSubTags(items);
   if (count.size === 0 && types.length === 0 && !hoursChip) {
     box.hidden = true;
+    syncTagsMore();
     return;
   }
   // 選了的關鍵字就算這一刻沒有排進前 8 個也留著（才拿得掉）
@@ -10077,11 +10078,31 @@ function renderSearchTags(items: Item[]): void {
     (hoursChip ? `<button type="button" class="chip small${noHoursPick ? ' on' : ''}" data-nohours aria-pressed="${noHoursPick}">${storeWords().noHours}</button>` : '') +
     ((types.length || hoursChip) && picked.length ? '<span class="tags-sep" aria-hidden="true"></span>' : '') +
     picked.map((t) => `<button type="button" class="chip small${tagPicked(t) ? ' on' : ''}" data-tag="${esc(t)}" aria-pressed="${tagPicked(t)}">#${esc(t)}</button>`).join('');
+  const was = box.hidden;
   if (box.dataset.html !== html) {
     box.innerHTML = html;
     box.dataset.html = html;
-  }
+  } else if (!was) return;
   box.hidden = false;
+  syncTagsMore();
+}
+
+/**
+ * 電腦版的類型、關鍵字按鈕先只露兩排（2026-12-05 使用者說台派雷達右邊的類型佔滿整個卡片、下面的清單很難看到：
+ * 二十幾個類型加關鍵字排了十幾排），放不下時回報下面有「更多 ▾」，點了展開全部、再點收起；手機本來就一排左右滑
+ */
+const TAGS_CLAMP_PX = 80;
+let tagsOpen = false;
+function syncTagsMore(): void {
+  const box = $<HTMLElement>('#search-tags');
+  const more = $<HTMLButtonElement>('#tags-more');
+  box.classList.toggle('open', tagsOpen);
+  const last = box.lastElementChild;
+  // 最後一個按鈕在兩排以下才要「更多」（收著、展開都照這個量）
+  const over = !box.hidden && !!last && last.getBoundingClientRect().bottom - box.getBoundingClientRect().top > TAGS_CLAMP_PX;
+  more.hidden = !over;
+  more.textContent = tagsOpen ? '收起 ▴' : '更多 ▾';
+  more.setAttribute('aria-expanded', String(tagsOpen));
 }
 
 /** 服務處、競選總部（候選人、議員、政黨的）：固定據點用房子圖示、標「服務處」，跟店家、餐廳分開 */
@@ -12121,6 +12142,12 @@ function wireControls(): void {
     const b = (e.target as Element).closest<HTMLButtonElement>('[data-sub]');
     if (b) pickSub(b.dataset.sub ?? '');
   });
+  $('#tags-more').addEventListener('click', () => {
+    tagsOpen = !tagsOpen;
+    syncTagsMore();
+  });
+  // 清單寬度變了（拉視窗、收起又打開清單）：重新量放不放得下
+  new ResizeObserver(() => syncTagsMore()).observe($('#search-tags'));
   $('#search-tags').addEventListener('click', (e) => {
     const ty = (e.target as Element).closest<HTMLButtonElement>('[data-type]');
     if (ty) return pickType(ty.dataset.type ?? '');

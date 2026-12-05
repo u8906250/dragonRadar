@@ -1672,15 +1672,21 @@ path.map-seam-walkers { --p: 15px; }
 .btn { font: inherit; font-size: 15px; font-weight: 600; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--radius); box-shadow: var(--chip-shadow); padding: 10px 16px; min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; cursor: pointer; }
 .btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 
-.kw-bar { display: flex; align-items: flex-start; gap: 8px; margin: 0 12px 6px 0; }
-/* 類型、關鍵字按鈕和「＋回報」同一排（2026-12-05）：按鈕多了手機左右滑（滑到回報旁邊淡掉）、電腦換行，回報固定在最右邊 */
+/* 類型、關鍵字按鈕和「＋回報」同一排（2026-12-05）：按鈕多了手機左右滑（滑到回報旁邊淡掉）、電腦換行（先只露兩排，回報下面「更多」展開）；
+   回報跟按鈕差不多高、對齊第一排，右邊跟上面的「自動更新」對齊（使用者說調整一下好看一點） */
+.kw-bar { display: flex; align-items: flex-start; gap: 8px; margin: 0 16px 6px 0; }
 .kw-bar .search-tags { flex: 1 1 auto; min-width: 0; margin: 0; }
 .kw-bar .search-tags:not([hidden]) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
 @media (hover: hover) and (pointer: fine) {
   .kw-bar { margin-left: 10px; }
   .kw-bar .search-tags:not([hidden]) { -webkit-mask-image: none; mask-image: none; }
+  .kw-bar .search-tags:not(.open) { max-height: 78px; overflow: hidden; }
 }
-.report-btn { flex: 0 0 auto; margin-left: auto; padding: 8px 12px; font-size: 14px; }
+.kw-side { flex: none; margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; padding-top: 3px; }
+.report-btn { min-height: 34px; padding: 4px 14px; font-size: 14px; }
+.tags-more { padding: 6px 2px; font-size: 13px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.tags-more:hover { color: var(--text); }
+.tags-more[hidden] { display: none; }
 .search-clear { position: absolute; right: 6px; width: 30px; height: 30px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; }
 .search-clear[hidden] { display: none; }
 .sheet-note { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }

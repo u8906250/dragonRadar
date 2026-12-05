@@ -120,7 +120,11 @@
         <!-- 類型、關鍵字按鈕和「＋回報」同一排（2026-12-05 搜尋框搬到雷達上，使用者選了回報放類型按鈕那排的最右邊） -->
         <div class="kw-bar">
           <div id="search-tags" class="search-tags" hidden aria-label="常見關鍵字"></div>
-          <button type="button" id="report-btn" class="btn primary report-btn" aria-label="回報活動">＋回報</button>
+          <!-- 電腦版按鈕太多只露兩排（2026-12-05 使用者說台派雷達的類型佔滿整個清單）：「更多」在回報下面 -->
+          <div class="kw-side">
+            <button type="button" id="report-btn" class="btn primary report-btn" aria-label="回報活動">＋回報</button>
+            <button type="button" id="tags-more" class="link-btn tags-more" hidden aria-controls="search-tags" aria-expanded="false">更多 ▾</button>
+          </div>
         </div>
         <!-- 細類（2026-12-03 使用者說餐廳、美容分細類）：選了有細類的類型按鈕才出現的第二排 -->
         <div id="search-subtags" class="search-tags sub-tags" hidden aria-label="細類"></div>
