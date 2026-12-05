@@ -221,6 +221,9 @@ export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
   { key: 'social', label: '愛心' },
   // 2026-12-04 使用者說店家新增餅乾類型
   { key: 'cookie', label: '餅乾' },
+  // 2026-12-05 使用者說新增豆花跟剉冰類型
+  { key: 'douhua', label: '豆花' },
+  { key: 'shavedice', label: '剉冰' },
 ];
 const customs = new Map<string, CustomType>();
 /** 新增的類型（照新增的順序） */
@@ -563,6 +566,10 @@ export function glyphSvg(key: string, c: string): string {
     // 2026-12-01 新增的（蛋糕、音符、愛心用上面內建的）
     case 'cookie': // 一塊圓餅乾，右上角咬了一口，上面幾顆巧克力豆
       return `<path d="M6.2 -3.4 A7 7 0 1 1 3.4 -6.2 A2.6 2.6 0 0 0 6.2 -3.4 Z" fill="${c}"/><circle cx="-2.6" cy="-2" r="1.2" fill="#00000055"/><circle cx="1.8" cy="1.2" r="1.2" fill="#00000055"/><circle cx="-2.2" cy="3.4" r="1" fill="#00000055"/><circle cx="3.6" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="-4.6" cy="0.8" r="0.8" fill="#00000055"/>`;
+    case 'douhua': // 一碗豆花：碗口下一道弧線是滑滑的豆花面，上面三顆芋圓、粉圓，右邊斜插一支湯匙
+      return `<path d="M-7.4 -0.6 H7.4 C7.4 4 4 6.4 0 6.4 C-4 6.4 -7.4 4 -7.4 -0.6 Z" fill="${c}"/><rect x="-2.6" y="6.6" width="5.2" height="1.3" rx="0.6" fill="${c}"/><path d="M-5.6 1.2 C-2.4 2.6 2.4 2.6 5.6 1.2" stroke="#00000044" stroke-width="1.1" fill="none" stroke-linecap="round"/><circle cx="-3.8" cy="-2.6" r="1.9" fill="${c}"/><circle cx="-0.2" cy="-3.2" r="2" fill="${c}"/><circle cx="-2" cy="-5.6" r="1.4" fill="${c}"/><path d="M2.6 -1.4 L6.6 -7.4" ${s} stroke-width="1.5"/><ellipse cx="2.2" cy="-1.2" rx="1.6" ry="1" transform="rotate(-56 2.2 -1.2)" fill="${c}"/>`;
+    case 'shavedice': // 一碗剉冰（跟餐廳細類「冰品」同一個圖）
+      return glyphSvg('c_ice', c);
     case 'bread': // 一條麵包，上面三道割紋
       return `<path d="M-7.5 3.4 C-7.5 -3.4 -3.6 -6 0 -6 C3.6 -6 7.5 -3.4 7.5 3.4 Q7.5 5.6 5.4 5.6 H-5.4 Q-7.5 5.6 -7.5 3.4 Z" fill="${c}"/><path d="M-4.6 0.4 L-2.6 -3 M-1 1 L1 -2.6 M2.6 1.4 L4.4 -1.6" stroke="#00000055" stroke-width="1.3" stroke-linecap="round"/>`;
     case 'icecream': // 甜筒：一球冰淇淋（下緣滴下來的波浪）、餅乾筒
