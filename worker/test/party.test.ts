@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_ONLY_TEXT, reportModules, submitLink } from '../src/reports';
+import { ADMIN_ONLY_TEXT, editSummary, reportModules, submitLink } from '../src/reports';
 import { ISSUE_TYPES, PARTY_SPEC, normalizeParty } from '../src/party';
 import { moduleSpec } from '../src/events';
 import { ADMIN_ONLY_MODULES, isStoreModule, MODULE_IDS } from '../src/modules';
@@ -48,6 +48,14 @@ describe('政黨雷達的市政問題（2026-12-06）', () => {
     expect(PARTY_SPEC.system).toContain('不寫誰提出、不評論、不寫政黨');
     expect(JSON.stringify(PARTY_SPEC.schema)).toContain('"noise"');
     expect(JSON.stringify(PARTY_SPEC.schema)).not.toContain('hours');
+  });
+  it('writes the edit note without store words', () => {
+    const after = [{ title: '台北101西南角遮陽傘', place: '台北101西南角', lat: null, lng: null, startAt: 0, endAt: null, hours: null, storeType: 'other' }];
+    const note = editSummary([], after as never, [true], '個', [], false, null, '標題');
+    expect(note).toBe('改了標題「台北101西南角遮陽傘」、類型「其他」、地點「台北101西南角」');
+    // 其他店家的雷達照舊
+    expect(editSummary([], after as never, [true], '家')).toContain('店名「台北101西南角遮陽傘」');
+    expect(editSummary([], after as never, [true], '家')).toContain('營業時間（拿掉）');
   });
   it('only admins can report to the party radar', async () => {
     expect(ADMIN_ONLY_MODULES).toEqual(['party']);

@@ -1268,7 +1268,7 @@ function whenText(t: number, tz: string | null = null): string {
  * listed 是每一場有沒有排上雷達：沒排上的不寫；unit 是「場」，車掃的是「站」
  */
 /** hoursWord：店家寫「營業時間」，景點雷達寫「開放時間」；days 是時間寫工作日期（寵物友善每一筆各自給，2026-12-03） */
-export function editSummary(before: EditItem[], after: ManualActivity[], listed: boolean[] = after.map(() => true), unit = '場', tzs: Array<string | null> = [], days: boolean | boolean[] = false, hoursWord = '營業時間'): string | null {
+export function editSummary(before: EditItem[], after: ManualActivity[], listed: boolean[] = after.map(() => true), unit = '場', tzs: Array<string | null> = [], days: boolean | boolean[] = false, hoursWord: string | null = '營業時間', nameWord = '店名'): string | null {
   const shown = after.filter((_, i) => listed[i]).length;
   let no = 0;
   const parts = after.flatMap((a, i) => {
@@ -1278,7 +1278,7 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
     const changes: string[] = [];
     if (b && (b.topic ?? null) !== (a.topic ?? null) && a.topic) changes.push(`主題「${a.topic}」`);
     const store = a.storeType !== undefined;
-    if (!b || b.title !== a.title) changes.push(store ? `店名「${a.title}」` : `內容「${a.title}」`);
+    if (!b || b.title !== a.title) changes.push(store ? `${nameWord}「${a.title}」` : `內容「${a.title}」`);
     if (store) {
       // 細類（2026-12-03）：類型或細類改了寫「類型「餐廳｜義式」」
       const subChanged = a.storeSub !== undefined && (b?.storeSub ?? null) !== a.storeSub;
@@ -1286,7 +1286,8 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
         const sub = subTypeName(a.storeSub !== undefined ? a.storeSub : b && b.storeType === a.storeType ? b.storeSub : null);
         changes.push(`類型「${storeTypeName(a.storeType ?? 'other') ?? '其他'}${sub ? `｜${sub}` : ''}」`);
       }
-      if (!b || (b.hours ?? null) !== (a.hours ?? null)) changes.push(a.hours ? `${hoursWord}「${a.hours}」` : `${hoursWord}（拿掉）`);
+      // 政黨雷達的市政問題沒有營業時間（hoursWord 是 null），不寫
+      if (hoursWord && (!b || (b.hours ?? null) !== (a.hours ?? null))) changes.push(a.hours ? `${hoursWord}「${a.hours}」` : `${hoursWord}（拿掉）`);
     } else if (a.kind === 'notice') {
       // 走失協尋、送養沒有時間
     } else if (!b || b.dateOnly || b.startAt !== a.startAt || b.endAt !== a.endAt) {
@@ -1331,7 +1332,7 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : module === 'sights' || module === 'party' ? '個' : isStorePost(post) ? '家' : '場';
   // 寵物友善每一筆的種類不一樣（2026-12-03）：照顧寵物才寫工作日期
   const days = module === 'dog' ? acts.map((a) => a.kind === 'job') : module === 'work';
-  const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, days, module === 'sights' ? '開放時間' : '營業時間') ?? post.supplement ?? null;
+  const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, days, module === 'sights' ? '開放時間' : module === 'party' ? null : '營業時間', module === 'party' ? '標題' : '店名') ?? post.supplement ?? null;
   // 台派雷達：AI 沒判讀出台派店家的（看不出是台派、不是店家），自己填的也要管理者判斷才放上雷達
   const unsure = module === 'taipai' && (!stored || stored.early !== null);
   // 判讀出來的關鍵字：改過好幾次的，照第一次改之前的

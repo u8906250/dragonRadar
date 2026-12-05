@@ -3014,8 +3014,8 @@ path.map-canal-flow { --p: 14px; }
 .tc-owner { white-space: nowrap; }
 
 /* 政黨雷達（v1.862）：不收回報、沒有搜尋和篩選；右上角圖例、點一區看票數；清單列 22 個縣市的當選人 */
-/* 政黨雷達：管理者（data-admin）才有回報按鈕那一排（2026-12-06 市政問題只開放管理者回報） */
-[data-module="party"]:not([data-admin]) .kw-bar, [data-module="party"] #search-tags, [data-module="party"] #filter-row, [data-module="party"] .refresh-box, [data-module="party"] #time-toggle, [data-module="party"] #time-chips { display: none !important; }
+/* 政黨雷達沒有回報按鈕（2026-12-06 使用者說把政黨雷達的回報按鈕拿掉；放上去的市政問題照樣顯示） */
+[data-module="party"] .kw-bar, [data-module="party"] #search-tags, [data-module="party"] #filter-row, [data-module="party"] .refresh-box, [data-module="party"] #time-toggle, [data-module="party"] #time-chips { display: none !important; }
 /* 年份卷軸（v1.863）：左上角直的，由下往上 1994 → 2026（v1.868 九格），年份對齊卷軸的每一格，點年份也可以換 */
 .election-years { display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 8px 10px; background: var(--card); color: var(--text); border: 1.5px solid #15171c; border-radius: 10px; box-shadow: 2px 2px 0 #15171c; }
 .election-years[hidden] { display: none; }
