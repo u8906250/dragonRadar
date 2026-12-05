@@ -103,6 +103,20 @@ export const SIGHT_TYPES: Array<{ key: string; label: string }> = [
   { key: 'other', label: '其他' },
 ];
 /**
+ * 政黨雷達的市政問題類型（2026-12-06 使用者說政黨雷達做成回報、只開放管理員，判讀某個地點的市政問題；
+ * 跟伺服器 worker/src/party.ts 的 ISSUE_TYPES 一樣）：key 不跟其他雷達的類型、活動主題、新增類型的圖示重複，「其他」共用
+ */
+export const ISSUE_TYPES: Array<{ key: string; label: string }> = [
+  { key: 'road', label: '道路人行道' },
+  { key: 'traffic', label: '交通停車' },
+  { key: 'clean', label: '環境清潔' },
+  { key: 'flood', label: '淹水排水' },
+  { key: 'green', label: '公園綠地' },
+  { key: 'safety', label: '公共安全' },
+  { key: 'noise', label: '噪音污染' },
+  { key: 'other', label: '其他' },
+];
+/**
  * 寵物友善的店家類型（2026-12-03 使用者說狗狗陪伴改成寵物友善，收寵物友善店家和寵物服務；跟伺服器 worker/src/pets.ts 的 PET_TYPES 一樣）：
  * 餐廳、咖啡、住宿跟台派雷達共用 key（名稱、圖示、顏色一樣），其他的 key 不跟別的雷達的類型、活動主題、新增類型的圖示重複，「其他」共用
  */
@@ -176,7 +190,7 @@ const SUB_GLYPHS = new Set(ALL_SUBS.map((s) => s.key).filter((k) => !k.endsWith(
 export const subGlyph = (key: string | null | undefined): string | null => (key && SUB_GLYPHS.has(key) ? key : null);
 
 /** 所有雷達的店家類型（查名稱用；名稱一樣共用 key 的只列一次） */
-export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...PET_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
+export const ALL_STORE_TYPES = [...STORE_TYPES, ...[...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...PET_TYPES, ...ISSUE_TYPES].filter((t, i, all) => !STORE_TYPES.some((x) => x.key === t.key) && all.findIndex((x) => x.key === t.key) === i)];
 const STORE_KEYS = new Set(ALL_STORE_TYPES.map((t) => t.key));
 export const isStoreType = (v: unknown): v is string => typeof v === 'string' && STORE_KEYS.has(v);
 
@@ -187,7 +201,7 @@ export const isStoreType = (v: unknown): v is string => typeof v === 'string' &&
 export interface CustomType {
   key: string;
   label: string;
-  scope: 'activity' | 'taipai' | 'books' | 'food' | 'sights' | 'dog';
+  scope: 'activity' | 'taipai' | 'books' | 'food' | 'sights' | 'dog' | 'party';
   icon: string;
   color: string;
 }
@@ -247,7 +261,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
   for (const [key, t] of customs) {
     const n = next.get(key);
     if (n && n.label === t.label && n.icon === t.icon && n.color === t.color && n.scope === t.scope) continue;
-    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, PET_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
+    for (const l of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, PET_TYPES, ISSUE_TYPES, ALL_STORE_TYPES, TOPIC_TYPES]) drop(l, key);
     STORE_KEYS.delete(key);
     customs.delete(key);
     changed = true;
@@ -257,7 +271,7 @@ export function registerCustomTypes(list: CustomType[]): boolean {
     const item = { key: t.key, label: t.label };
     if (t.scope === 'activity') TOPIC_TYPES.push(item);
     else {
-      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'sights' ? SIGHT_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : t.scope === 'dog' ? PET_TYPES : STORE_TYPES, item);
+      beforeOther(t.scope === 'books' ? BOOK_TYPES : t.scope === 'sights' ? SIGHT_TYPES : t.scope === 'party' ? ISSUE_TYPES : t.scope === 'food' ? FOOD_SHOP_TYPES : t.scope === 'dog' ? PET_TYPES : STORE_TYPES, item);
       ALL_STORE_TYPES.push(item);
       STORE_KEYS.add(t.key);
     }
@@ -322,6 +336,14 @@ const STORE_COLORS: Record<string, string> = {
   groom: '#b54bc4',
   pethotel: '#7a4fcf',
   petsupply: '#c98a00',
+  // 政黨雷達的市政問題（2026-12-06）
+  road: '#e8891a',
+  traffic: '#d93a48',
+  clean: '#7a8a12',
+  flood: '#1e8fd6',
+  green: '#3d9c46',
+  safety: '#c98a00',
+  noise: '#7a4fcf',
 };
 /** 店家類型的顏色；不是店家類型的（活動主題）是 null */
 export const storeColor = (key: string | null | undefined): string | null => (key && STORE_KEYS.has(key) ? (STORE_COLORS[key] ?? customs.get(key)?.color ?? null) : null);
@@ -394,6 +416,21 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-6.5 7 V-1.6 L0 -7 L6.5 -1.6 V7 Z" fill="${c}"/><path d="M-2.6 7 V2 H2.6 V7 M-2.6 2 L2.6 7 M2.6 2 L-2.6 7" stroke="#00000055" stroke-width="1.1" fill="none"/>`;
     case 'rail': // 火車頭
       return `<rect x="-5.5" y="-7" width="11" height="11" rx="2.6" fill="${c}"/><rect x="-3.8" y="-5" width="7.6" height="4" rx="0.8" fill="#00000044"/><path d="M-4 4.5 L-6.2 7.6 M4 4.5 L6.2 7.6" ${s} stroke-width="1.6"/>`;
+    // ---- 政黨雷達的市政問題（2026-12-06）----
+    case 'road': // 三角錐（兩道條紋）、底座
+      return `<path d="M-1.4 -7.6 H1.4 L2.3 -4.6 H-2.3 Z M-2.9 -2.8 H2.9 L3.8 0.2 H-3.8 Z M-4.3 2 H4.3 L5 4.6 H-5 Z" fill="${c}"/><rect x="-7" y="5.2" width="14" height="2.2" rx="0.8" fill="${c}"/>`;
+    case 'traffic': // 紅綠燈
+      return `<rect x="-3.9" y="-8" width="7.8" height="16" rx="2.4" ${s} stroke-width="1.6"/><circle cx="0" cy="-4.3" r="1.6" fill="${c}"/><circle cx="0" cy="0" r="1.6" fill="${c}"/><circle cx="0" cy="4.3" r="1.6" fill="${c}"/>`;
+    case 'clean': // 垃圾桶
+      return `<path d="M-6.2 -4.6 H6.2 M-2 -4.6 V-6.8 H2 V-4.6" ${s} stroke-width="1.7"/><path d="M-4.8 -2.6 L-3.8 7 H3.8 L4.8 -2.6 Z" fill="${c}"/><path d="M-1.6 -0.4 V4.8 M1.6 -0.4 V4.8" stroke="#00000055" stroke-width="1.2" stroke-linecap="round"/>`;
+    case 'flood': // 水滴和水波
+      return `<path d="M0 -8 C2.6 -4.6 4.2 -2.6 4.2 -0.6 A4.2 4.2 0 0 1 -4.2 -0.6 C-4.2 -2.6 -2.6 -4.6 0 -8 Z" fill="${c}"/><path d="M-7.4 6.2 q1.85 -1.7 3.7 0 t3.7 0 t3.7 0 t3.7 0" ${s} stroke-width="1.6"/>`;
+    case 'green': // 樹和長椅
+      return `<circle cx="-1.8" cy="-3" r="4.6" fill="${c}"/><path d="M-1.8 0.8 V7 M-7 7 H7" ${s} stroke-width="1.7"/><path d="M2.4 3.6 H6.8 M3 3.6 V7 M6.2 3.6 V7" ${s} stroke-width="1.4"/>`;
+    case 'safety': // 三角形裡一個驚嘆號
+      return `<path d="M0 -7.4 L7.6 6.2 H-7.6 Z" fill="${c}"/><path d="M0 -2.4 V1.6" stroke="#00000066" stroke-width="1.9" stroke-linecap="round"/><circle cx="0" cy="4" r="1.05" fill="#00000066"/>`;
+    case 'noise': // 喇叭和聲波
+      return `<path d="M-7 -2.6 H-4 L0.4 -6.4 V6.4 L-4 2.6 H-7 Z" fill="${c}"/><path d="M2.8 -2.8 Q4.6 0 2.8 2.8 M5.2 -5.4 Q8.6 0 5.2 5.4" ${s} stroke-width="1.6"/>`;
     case 'gift': // 禮物盒
       return `<rect x="-5.5" y="-1.5" width="11" height="7" rx="1" fill="${c}"/><rect x="-6.5" y="-4.5" width="13" height="3" rx="0.8" fill="${c}"/><path d="M0 -4.5 c-1.2 -3 -4.6 -3 -3.6 -0.6 M0 -4.5 c1.2 -3 4.6 -3 3.6 -0.6" ${s} stroke-width="1.5"/><path d="M0 -4.5 V5.5" stroke="#00000055" stroke-width="1.6"/>`;
     case 'rally': // 擴音器

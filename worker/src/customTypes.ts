@@ -8,8 +8,8 @@
 import type { Env } from './env';
 
 // dog：寵物友善店家的類型（2026-12-03 使用者說狗狗陪伴改成寵物友善，收寵物友善店家）
-export type TypeScope = 'activity' | 'taipai' | 'books' | 'food' | 'sights' | 'dog';
-export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books', 'food', 'sights', 'dog'];
+export type TypeScope = 'activity' | 'taipai' | 'books' | 'food' | 'sights' | 'dog' | 'party';
+export const TYPE_SCOPES: readonly TypeScope[] = ['activity', 'taipai', 'books', 'food', 'sights', 'dog', 'party'];
 export interface CustomType {
   /** 代碼（u_ 開頭，不跟內建的重複）：店家存在 extra.type、網頁的圖示和類型按鈕照這個分 */
   key: string;
@@ -104,7 +104,7 @@ const randomKey = (): string => {
  */
 export async function addCustomType(env: Env, body: unknown, builtin: readonly string[], now: number): Promise<CustomType> {
   const b = (body ?? {}) as { scope?: unknown; label?: unknown; icon?: unknown };
-  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai、books、food、sights 或 dog');
+  if (!TYPE_SCOPES.includes(b.scope as TypeScope)) throw new TypeError('scope 要是 activity、taipai、books、food、sights、dog 或 party');
   const scope = b.scope as TypeScope;
   const label = typeof b.label === 'string' ? b.label.replace(/\s+/g, '').trim() : '';
   if (!label || [...label].length > TYPE_LABEL_MAX) throw new TypeError(`類型名稱要 1～${TYPE_LABEL_MAX} 個字`);

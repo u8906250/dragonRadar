@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { ADMIN_ONLY_TEXT, reportModules, submitLink } from '../src/reports';
+import { ISSUE_TYPES, PARTY_SPEC, normalizeParty } from '../src/party';
+import { moduleSpec } from '../src/events';
+import { ADMIN_ONLY_MODULES, isStoreModule, MODULE_IDS } from '../src/modules';
+import { isStoreTypeOf, storeTypeName } from '../src/stores';
+import { STORE_TYPES } from '../src/taipai';
+import { BOOK_TYPES } from '../src/books';
+import { FOOD_SHOP_TYPES } from '../src/food';
+import { SIGHT_TYPES } from '../src/sights';
+import { PET_TYPES } from '../src/pets';
+
+describe('政黨雷達的市政問題（2026-12-06）', () => {
+  it('reads each issue with its place and type, without opening hours', () => {
+    const r = normalizeParty({
+      is_event: true,
+      reason: null,
+      tags: ['人行道', '坑洞'],
+      events: [
+        { name: '民生東路三段人行道坑洞', type: 'road', place_text: '民生東路三段', place_query: '台北市 民生東路三段', confidence: 0.9 },
+        { name: '青年公園溜滑梯損壞', type: 'GREEN', place_text: null, place_query: null, confidence: 0.8, hours: '每天 08:00–17:00' },
+        { name: '', type: 'flood', place_text: null, place_query: null, confidence: 0.9 },
+      ],
+    });
+    expect(r?.events).toHaveLength(2);
+    expect(r?.events[0]).toMatchObject({ kind: 'store', title: '民生東路三段人行道坑洞', place_query: '台北市 民生東路三段', start_at: null, spot: false });
+    expect(r?.events[0].extra).toMatchObject({ type: 'road', hours: null });
+    // 類型大小寫不分；模型多給的營業時間不收
+    expect(r?.events[1]).toMatchObject({ title: '青年公園溜滑梯損壞', place_query: '青年公園溜滑梯損壞', extra: { type: 'green', hours: null } });
+    expect(r?.events[1].extra).not.toHaveProperty('from_profile');
+    expect(r?.tags).toEqual(['人行道', '坑洞']);
+  });
+  it('keeps the reason when it is not an issue, and only takes issue types', () => {
+    expect(normalizeParty({ is_event: false, reason: '沒寫地點', tags: [], events: [{ name: 'x', type: 'road', place_text: 'y', place_query: null, confidence: 0.9 }] })).toMatchObject({ is_event: false, reason: '沒寫地點', events: [] });
+    expect(normalizeParty({ is_event: true, reason: null, tags: [], events: [{ name: 'x', type: 'cafe', place_text: 'y', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'other' });
+  });
+  it('has its own type keys (other is shared) and is a store radar', () => {
+    for (const types of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES, SIGHT_TYPES, PET_TYPES]) expect(Object.keys(ISSUE_TYPES).filter((k) => k !== 'other' && k in types)).toEqual([]);
+    expect(storeTypeName('flood')).toBe('淹水排水');
+    expect(isStoreTypeOf('party', 'traffic')).toBe(true);
+    expect(isStoreTypeOf('party', 'cafe')).toBe(false);
+    expect(isStoreTypeOf('taipai', 'traffic')).toBe(false);
+    expect(MODULE_IDS).toContain('party');
+    expect(isStoreModule('party')).toBe(true);
+    expect(reportModules('true')).toContain('party');
+    expect(moduleSpec('party')).toBe(PARTY_SPEC);
+    expect(PARTY_SPEC.system).toContain('只談整個城市、整個區的政策');
+    expect(PARTY_SPEC.system).toContain('不寫誰提出、不評論、不寫政黨');
+    expect(JSON.stringify(PARTY_SPEC.schema)).toContain('"noise"');
+    expect(JSON.stringify(PARTY_SPEC.schema)).not.toContain('hours');
+  });
+  it('only admins can report to the party radar', async () => {
+    expect(ADMIN_ONLY_MODULES).toEqual(['party']);
+    const env = { REPORTS_ENABLED: 'true' } as never;
+    await expect(submitLink(env, 'https://www.threads.com/@someone/post/ABC123', 'ip', 0, 'dev', 'party', false)).rejects.toMatchObject({ status: 403, message: ADMIN_ONLY_TEXT });
+    // 管理者照常往下走（這裡沒有資料庫，走到讀貼文才失敗，不是 403）
+    await expect(submitLink(env, 'https://example.com/x', 'ip', 0, 'dev', 'party', true)).rejects.not.toMatchObject({ status: 403 });
+  });
+});

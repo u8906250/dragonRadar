@@ -21,7 +21,7 @@ interface ShareInfo {
 }
 
 const PROD_API = 'https://dragon-radar.happybadminton.workers.dev';
-const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '寵物友善', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達', sights: '景點雷達' };
+const MODULE_NAMES: Record<string, string> = { current: '活動雷達', dog: '寵物友善', badminton: '羽球臨打', food: '美食雷達', work: '工作雷達', taipai: '台派雷達', books: '書店雷達', sights: '景點雷達', party: '政黨雷達' };
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
@@ -55,7 +55,9 @@ export async function onRequestGet(ctx: { params: Record<string, string | string
   const site = MODULE_NAMES[module];
   const live = info && !info.ended && info.title ? info : null;
   const store = info?.kind === 'store' || module === 'taipai' || module === 'books' || module === 'sights';
-  const title = live ? live.title! : info ? (store ? '這家店已經不在雷達上了' : '這個活動已經結束了') : store ? '找不到這家店' : '找不到這個活動';
+  // 政黨雷達的市政問題（2026-12-06）
+  const issue = module === 'party';
+  const title = live ? live.title! : info ? (issue ? '這個市政問題已經不在雷達上了' : store ? '這家店已經不在雷達上了' : '這個活動已經結束了') : issue ? '找不到這個市政問題' : store ? '找不到這家店' : '找不到這個活動';
   const desc = live
     ? // 店家沒有開始時間，寫營業時間
       (live.kind === 'store' ? [live.topic, live.hours ? `${module === 'sights' ? '開放時間' : '營業時間'} ${live.hours}` : null, live.placeText] : [live.topic, live.spot ? '固定據點' : null, when(live), live.placeText]).filter(Boolean).join('・')

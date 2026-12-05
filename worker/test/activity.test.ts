@@ -104,8 +104,8 @@ describe('notListedWhy incomplete', () => {
 
 describe('reportModules', () => {
   it('opens every module by default or with "true"', () => {
-    expect(reportModules(undefined)).toEqual(['current', 'dog', 'badminton', 'food', 'work', 'taipai', 'books', 'sights']);
-    expect(reportModules('true')).toEqual(['current', 'dog', 'badminton', 'food', 'work', 'taipai', 'books', 'sights']);
+    expect(reportModules(undefined)).toEqual(['current', 'dog', 'badminton', 'food', 'work', 'taipai', 'books', 'sights', 'party']);
+    expect(reportModules('true')).toEqual(['current', 'dog', 'badminton', 'food', 'work', 'taipai', 'books', 'sights', 'party']);
   });
   it('locks everything with "false"', () => {
     expect(reportModules('false')).toEqual([]);

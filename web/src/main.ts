@@ -503,10 +503,15 @@ function storeClock(t: number, now: number): string {
 const storeWords = (): { open: string; hours: string; opens: string; soon: string; unit: string; noHours: string } =>
   mod.sights
     ? { open: '開放中', hours: '開放時間', opens: '開放', soon: '快開放了', unit: '個', noHours: '沒寫開放時間' }
+    : mod.issues
+    ? // 政黨雷達的市政問題（2026-12-06）沒有營業時間，用不到開、休息的說法
+      { open: '', hours: '', opens: '', soon: '', unit: '個', noHours: '' }
     : { open: '營業中', hours: '營業時間', opens: '開門', soon: '快開門了', unit: '家', noHours: '沒寫營業時間' };
 /** 店家的營業狀態：「營業中・開到 20:00」「休息中・明天 11:00 開門」；沒讀出營業時段的寫營業時間原文 */
 function storeLine(it: Item, now: number): string {
   const { ev } = it;
+  // 政黨雷達的市政問題沒有營業時間：寫哪天的貼文
+  if (mod.issues) return issueWhen(ev, now);
   const x = storeOf(ev);
   const w = storeWords();
   if (!storeSlots(ev)) return x.hours ? `${w.hours} ${x.hours}` : w.noHours;
@@ -521,10 +526,16 @@ const profileWords = (x: StoreExtra): string => (x.from_profile ?? []).map((f) =
 /** 台派雷達的詳細資料：類型、營業時間（現在有沒有開）、地點；從店家帳號簡介讀的寫出來 */
 function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
+  if (mod.issues) return `<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；可能已經改善，請看原文。</p>`;
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
   const w = storeWords();
   return `<p>類型：${esc(storeTypeLabel(ev))}<br>${w.hours}：${esc(x.hours ?? '沒寫')}${x.hours && x.hours_from ? `<small class="muted">（資料：${esc(x.hours_from)}）</small>` : ''}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">${w.hours}可能有變動，出發前請先確認。</p>`;
+}
+/** 市政問題（政黨雷達，2026-12-06）是哪天的貼文：「12/5（週五）的貼文」「今天的貼文」 */
+function issueWhen(ev: { post: { postedAt: number } }, now: number): string {
+  const d = taipeiDay(ev.post.postedAt) - taipeiDay(now);
+  return `${d === 0 ? '今天' : d === -1 ? '昨天' : dateFmt.format(new Date(ev.post.postedAt * 1000))}的貼文`;
 }
 /** 雷達、地圖、清單的顏色：店家跟活動一樣；寵物友善的走失協尋、送養也是（2026-12-03） */
 const blipKind = (ev: { kind: EventKind }): EventKind => (ev.kind === 'store' || ev.kind === 'notice' ? 'activity' : ev.kind);
@@ -926,7 +937,7 @@ function computeItems(now: number): Item[] {
       // 店家：照營業時段算營業中、快開門、休息中；沒寫（讀不出）營業時間的當成沒有營業（2026-12-01 使用者說的），雷達上跟休息中一樣淡
       const shown = ev.kind === 'store' ? storeNow(ev, now) : ev;
       // 景點雷達沒寫開放時間的照常顯示、不變淡（2026-12-02 使用者選的；多半是戶外、全天）；寵物友善的戶外場地（公園、步道）也是（2026-12-03）
-      const allDay = mod.sights || (mod.id === 'dog' && storeOf(ev).type === 'outdoor');
+      const allDay = mod.sights || mod.issues || (mod.id === 'dog' && storeOf(ev).type === 'outdoor');
       const phase: Phase = ev.kind === 'store' && !storeSlots(ev) ? (allDay ? 'active' : 'later') : phaseOf(shown, now);
       items.push({ ev: shown, distanceKm: haversineKm(me, ev), bearing: bearingDeg(me, ev), phase });
     }
@@ -3648,6 +3659,26 @@ function zoomToCounty(m: typeof import('./election'), c: { name: string; towns: 
   zoomToKm(Math.max(3, radar.fitKm(pts)), { ...center, source: 'manual' });
 }
 
+/**
+ * 政黨雷達的市政問題（2026-12-06 使用者說政黨雷達做成回報、只開放管理員；選了列在縣市清單上面一段）：
+ * 範圍內的照距離排，標題寫數量；縣市照舊列在下面
+ */
+function renderIssueRows(): void {
+  const now = nowSec();
+  const rows = lastShown.filter((it) => inScope(it.distanceKm)).sort((a, b) => a.distanceKm - b.distanceKm);
+  listOrder = rows.map((it) => it.ev.id);
+  if (rows.length === 0) return;
+  const d = document.createElement('li');
+  d.className = 'ev-divider';
+  d.textContent = `市政問題（${rows.length}）`;
+  listEl.appendChild(d);
+  for (const it of rows) listEl.appendChild(itemCard(it, now));
+  const c = document.createElement('li');
+  c.className = 'ev-divider';
+  c.textContent = '各縣市';
+  listEl.appendChild(c);
+}
+
 /** 清單：22 個縣市的當選人（照中選會的順序），點了把雷達拉到那個縣市 */
 function renderElectionList(): void {
   const m = electionMod;
@@ -3667,9 +3698,11 @@ function renderElectionList(): void {
     return;
   }
   if (m.isSeats(d)) {
+    renderIssueRows();
     renderSeatList(m, d);
     return;
   }
+  renderIssueRows();
   const nation = m.nationalLead(d.data);
   countLabel.textContent = nation ? `${d.data.title}・${nation.cand[1]} 當選（全國 ${(nation.share * 100).toFixed(1)}%）` : `${d.data.title}・${d.data.counties.length} 個縣市`;
   for (const c of d.data.counties) {
@@ -6801,7 +6834,7 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   const store = ev.kind === 'store' && !!modStoreTypes();
   const types = store || (mod.current && ev.kind === 'activity' && !route);
   $('#feedback-topic-kind').hidden = !types;
-  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'sights' ? 'sights' : mod.id === 'food' ? 'food' : mod.id === 'dog' ? 'dog' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev), sub: store ? storeSubOf(ev) : null };
+  feedbackTypeCtx = !types ? null : { store, scope: store ? (mod.id === 'books' ? 'books' : mod.id === 'sights' ? 'sights' : mod.id === 'party' ? 'party' : mod.id === 'food' ? 'food' : mod.id === 'dog' ? 'dog' : 'taipai') : 'activity', cur: store ? (storeOf(ev).type ?? 'other') : typeOf(ev), sub: store ? storeSubOf(ev) : null };
   renderFeedbackTypes();
   // 管理者可以新增類型（2026-11-30 使用者說的）
   const newType = $<HTMLDetailsElement>('#feedback-newtype');
@@ -6810,6 +6843,8 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   $('#feedback-topics').hidden = true;
   // 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤）：先帶現在的，改好整組送出；美食品味的建議分組列出
   $('#feedback-tags-kind').hidden = ev.kind !== 'store';
+  // 政黨雷達的市政問題沒有時間（2026-12-06）
+  $('#feedback-time-kind').hidden = !!mod.issues && ev.kind === 'store';
   // 景點的照片不對（2026-12-02 使用者說安康接待室的圖是國家人權博物館）：卡片上有照片才有
   $('#feedback-photo-kind').hidden = !(mod.sights && ev.kind === 'store' && sightPhotoSeen.get(ev.post.id) === true);
   $('#feedback-tags').hidden = true;
@@ -8932,15 +8967,8 @@ async function reloadBottles(): Promise<void> {
 async function refresh(): Promise<void> {
   const seq = ++fetchSeq;
   const forModule = mod;
-  // 政黨雷達：沒有光點，資料在 election.ts
-  if (forModule.election) {
-    events = [];
-    routes = [];
-    loadElection();
-    lastFetchAt = nowSec();
-    render();
-    return;
-  }
+  // 政黨雷達：選舉資料在 election.ts；2026-12-06 起管理者回報的市政問題照一般的抓（光點畫在塗色上面）
+  if (forModule.election) loadElection();
   // 搜尋關鍵字、車掃路線、漂流瓶都是洋流才有
   const kws = forModule.current ? followed() : [];
   // 漂流瓶跟關鍵字無關，一起抓
@@ -9749,7 +9777,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'luma') return 'Luma（大家回報）';
   if (ev.post.source === 'youtube') return `YouTube${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
   const who = `Threads${ev.post.username ? `・@${ev.post.username}` : ''}`;
-  return ev.post.source === 'link' ? `${who}（大家回報）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
+  // 政黨雷達的市政問題只有管理者能回報（2026-12-06）
+  return ev.post.source === 'link' ? `${who}（${mod.issues ? '管理者回報' : '大家回報'}）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
 }
 
 /** 手動新增的店家填的連結是哪個網站（Instagram、Facebook、Threads）；沒填是 null */
@@ -10076,7 +10105,7 @@ function renderSearchTags(items: Item[]): void {
   // 寵物友善多走失、撿到、送養（2026-12-03）
   const types = [...TOPIC_TYPES, ...(modStoreTypes() ?? []), ...(mod.id === 'dog' ? NOTICE_TYPES : [])].filter((t) => has.has(t.key) || typePicks.has(t.key));
   // 有沒寫營業時間的店家才放「沒寫營業時間」（選了的照樣留著才拿得掉）
-  const hoursChip = noHoursPick || items.some(noHours);
+  const hoursChip = !mod.issues && (noHoursPick || items.some(noHours));
   // 第二排：選了的類型的細類（2026-12-03）
   renderSubTags(items);
   if (count.size === 0 && types.length === 0 && !hoursChip) {
@@ -10202,6 +10231,8 @@ let reportModules: string[] | null = null;
 const REPORTS_LOCKED_TEXT = '回報功能改版中，暫時關閉';
 
 function applyReportsOpen(): void {
+  // 政黨雷達的回報只有管理者看得到（2026-12-06；伺服器也只收管理者的）：瀏覽器存了管理 token 才顯示回報按鈕（CSS 照 data-admin）
+  document.documentElement.toggleAttribute('data-admin', !!lsGet(LS_ADMIN_TOKEN));
   const open = reportModules ? reportModules.includes(mod.id) : reportsAll;
   reportsOpen = open;
   reportBtn.textContent = open ? '＋回報' : '回報暫停';
@@ -10739,7 +10770,7 @@ function cardMode(it: EditItem | null, prev?: EditMode): EditMode {
 const MODE_KIND: Record<EditMode, EventKind> = { store: 'store', days: 'job', notice: 'notice', time: 'activity' };
 /** 寵物友善每一種的例子（2026-12-03） */
 const DOG_TITLE_EG: Record<EditMode, string> = { store: '毛孩友善咖啡', days: '週末幫忙遛狗', notice: '黑色米克斯走失', time: '毛孩市集' };
-const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', sights: '象山步道', party: '' };
+const EDIT_TITLE_EG: Record<ModuleId, string> = { current: '景華公園表演同樂會', dog: '週末幫忙遛狗', badminton: '週六晚上羽球臨打', food: '週末市集餐車出攤', work: '活動工作人員', taipai: '慢工咖啡', books: '巷口小書店', sights: '象山步道', party: '民生東路三段人行道坑洞' };
 
 /**
  * 補充資料的店家細類（2026-12-03 使用者說餐廳、美容分細類）：類型下面一個「細類」選單，選的類型有細類才顯示（換類型時 wireEdit 跟著換）
@@ -10772,8 +10803,8 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
     : storeTypes
     ? `<label>類型<select name="storeType">${storeTypes.map((t) => `<option value="${t.key}"${t.key === (it?.storeType ?? 'other') ? ' selected' : ''}>${t.label}</option>`).join('')}</select></label>
       ${editSubHtml(it?.storeType ?? 'other', it?.storeSub ?? null)}
-      <label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放；可以直接貼 Google 地圖的開放時間' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
-      <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`
+      ${mod.issues ? '' : `<label>${storeWords().hours}<textarea name="hours" rows="2" maxlength="500" placeholder="${mod.sights ? '例如：週二至週日 09:00–17:00，週一休館；全天開放；可以直接貼 Google 地圖的開放時間' : '例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間'}">${esc(it?.hours ?? '')}</textarea></label>
+      <small class="muted">不知道可以留空。照上面的寫法，雷達會標現在有沒有開。</small>`}`
     : mode === 'days'
     ? `<div class="edit-row">
         <label>第一天<input type="date" name="date" value="${start?.date ?? ''}"></label>
@@ -10790,7 +10821,7 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
       <legend><span class="edit-no"></span><button type="button" class="chip" data-act="drop">不要這${editUnit()}</button></legend>
       <div class="edit-what">
         ${mod.current ? `<label>主題<input name="topic" maxlength="6" value="${esc(it?.topic ?? '')}" placeholder="例如：遊行"></label>` : ''}
-        <label>${mod.current ? '活動內容' : mod.sights ? '景點名稱' : storeTypes ? '店名' : '內容'}<input name="title" maxlength="${storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${mod.id === 'dog' ? DOG_TITLE_EG[mode] : EDIT_TITLE_EG[mod.id]}"></label>
+        <label>${mod.current ? '活動內容' : mod.sights ? '景點名稱' : mod.issues ? '問題' : storeTypes ? '店名' : '內容'}<input name="title" maxlength="${storeTypes ? 40 : 60}" value="${esc(it?.title ?? '')}" placeholder="例如：${mod.id === 'dog' ? DOG_TITLE_EG[mode] : EDIT_TITLE_EG[mod.id]}"></label>
       </div>
       ${when}
       ${
@@ -10798,7 +10829,7 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
           ? // 走失協尋、撿到、送養只標到區（保護隱私）：不查地點、不在雷達上標
             `<label>大約在哪一區<input name="place" maxlength="40" value="${esc(it?.approxArea || it?.place || '')}" placeholder="例如：臺北市大安區"></label>
       <small class="muted">只寫到縣市、區就好，不要寫門牌、巷弄；雷達上標在這一區的中心點。</small>`
-          : `<label>地點<input name="place" maxlength="200" value="${esc(it?.place ?? '')}" placeholder="${mod.sights ? '景點名稱或地址，例如：象山步道 台北市信義區' : '店名或地址，例如：厝邊咖啡 台北市萬華區○○路○號'}"></label>
+          : `<label>地點<input name="place" maxlength="200" value="${esc(it?.place ?? '')}" placeholder="${mod.sights ? '景點名稱或地址，例如：象山步道 台北市信義區' : mod.issues ? '路名、路口、地址或地標，例如：台北市松山區 民生東路三段 130 號' : '店名或地址，例如：厝邊咖啡 台北市萬華區○○路○號'}"></label>
       <div class="edit-pin"><small class="edit-pin-state"></small><button type="button" class="chip" data-act="locate">查地點</button><button type="button" class="chip" data-act="pin">在雷達上標位置</button><button type="button" class="chip" data-act="unpin" hidden>不用標的位置</button></div>`
       }
       <div class="edit-tags">
@@ -11024,7 +11055,7 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     // 台派雷達、書店雷達的店家沒有時間；寵物友善的走失協尋、撿到、送養也沒有
     const store = mode === 'store';
     const notice = mode === 'notice';
-    if (!title) return `${at}請填${mod.current ? '活動內容' : mod.sights ? '景點名稱' : store ? '店名' : '內容'}`;
+    if (!title) return `${at}請填${mod.current ? '活動內容' : mod.sights ? '景點名稱' : mod.issues ? '問題' : store ? '店名' : '內容'}`;
     const days = mode === 'days';
     if (!store && !notice && (!val('date') || (!days && !val('start')))) return days ? `${at}請填第一天` : `${at}請填哪天幾點開始`;
     if (!place) return notice ? `${at}請填大約在哪一區` : `${at}請填地點`;
@@ -11272,8 +11303,8 @@ function renderPreview(r: SubmitResult, fly = true): void {
           ${p.item ? `<small>${esc(p.item)}</small>` : ''}
           ${sessionPreviewHtml(p)}
           ${shownTags(p).length > 0 ? `<small>關鍵字：${tagsHtml(shownTags(p))}</small>` : ''}
-          <small>${p.kind === 'store' ? storeWords().hours : p.kind === 'notice' ? '刊登' : '時間'}：${esc(previewWhen(p))}</small>
-          ${p.kind === 'store' && !storeSlots(p) ? noHoursTipHtml(p) : ''}
+          ${mod.issues ? '' : `<small>${p.kind === 'store' ? storeWords().hours : p.kind === 'notice' ? '刊登' : '時間'}：${esc(previewWhen(p))}</small>`}
+          ${p.kind === 'store' && !storeSlots(p) && !mod.issues ? noHoursTipHtml(p) : ''}
           <small>地點：${esc(shortAddress(p.placeText.replace(/\s*\n\s*/g, ' ')))}</small>
           <small>${previewWhere(p)}</small>
           ${p.profileHint ? (p.kind === 'store' ? `<small class="preview-warn">貼文沒寫的${esc(profileWords(storeOf(p)) || '資料')}，是從 ${esc(p.profileHint)} 的帳號簡介讀的，請確認是不是這家店的帳號、寫得對不對。</small>` : `<small class="preview-warn">📍 貼文沒寫地點，這是從 ${esc(p.profileHint)} 的帳號名稱、簡介推的，請確認是不是這裡。</small>`) : ''}

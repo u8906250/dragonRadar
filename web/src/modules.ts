@@ -2,7 +2,7 @@
  * 模組：同一套雷達、地圖、清單、回報，換不同主題的資料（跟伺服器的 worker/src/modules.ts 對應）。
  * 洋流有自己的官方航線、車掃、漂流瓶、地標、搜尋關鍵字；其他模組只有大家回報的貼文。
  */
-import { BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, FOOD_SHOP_TYPES, PET_TYPES, SIGHT_TYPES, STORE_TYPES, type SubType } from './topic-icons';
+import { BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, FOOD_SHOP_TYPES, ISSUE_TYPES, PET_TYPES, SIGHT_TYPES, STORE_TYPES, type SubType } from './topic-icons';
 
 export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'sights' | 'party';
 
@@ -21,8 +21,16 @@ export interface ModuleDef {
   current: boolean;
   /** 清單上一個項目的量詞 */
   unit: string;
-  /** 政黨雷達：不收回報、沒有光點，雷達塗各區的選舉結果（election.ts），清單列各縣市 */
+  /**
+   * 政黨雷達：雷達塗各區的選舉結果（election.ts），清單列各縣市。2026-12-06 起管理者可以回報某個地點的市政問題（issues），
+   * 標在塗色上面、清單最上面一段
+   */
   election?: boolean;
+  /**
+   * 政黨雷達的市政問題（2026-12-06 使用者說政黨雷達做成回報、只開放管理員）：店家那套（storeTypes 是問題類型），
+   * 沒有營業時間（不寫營業中、休息中，照常顯示），只有管理者看得到回報按鈕
+   */
+  issues?: boolean;
   /** 收店家的雷達（台派雷達、書店雷達、景點雷達）才有：店家類型，補充資料的類型選單、類型按鈕照這個 */
   storeTypes?: Array<{ key: string; label: string }>;
   /**
@@ -291,13 +299,20 @@ MODULES.push({
   icon: BALLOT_BOX,
   current: false,
   election: true,
+  issues: true,
+  storeTypes: ISSUE_TYPES,
+  tagSuggest: ['人行道', '坑洞', '行人安全', '號誌', '違停', '垃圾', '積水', '路燈', '公園', '噪音'],
   unit: '個縣市',
   emptyText: '',
   searchPlaceholder: '',
-  reportIntro: '',
-  reportTips: [],
-  notEventText: '',
-  noPlaceText: '',
+  reportIntro: '貼上講某個地點市政問題的 Threads 貼文連結（道路坑洞、人行道、號誌、違停、垃圾、積水、公園設施、路燈、噪音…），雷達會讀出每個問題的標題、地點和類型，標在政黨雷達上。只有管理者能回報。',
+  reportTips: [
+    '收寫得出具體地點的問題：路名、路口、地址、公園、學校、車站都可以；只談整個城市、整個區的政策不收。',
+    '一則貼文講好幾個地點的問題，每個地點各標一個（最多 10 個）。標題只寫地點和問題本身，不寫誰提出、不評論。',
+    '確認前可以按「補充資料」直接改標題、地點、類型，位置不對可以在雷達上標。放上雷達後一年內都會顯示，原貼文刪除會自動下架，管理者也可以下架。',
+  ],
+  notEventText: '這則看起來不是在講某個地點的市政問題（只談整個城市的政策、活動宣傳不收）。判斷錯了可以按「補充資料」說明地點和問題。',
+  noPlaceText: '看得出是市政問題，但貼文沒寫地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補上地址或在雷達上標出位置。',
   helpPage: 'help-party.html',
 });
 

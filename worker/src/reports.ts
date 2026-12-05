@@ -6,7 +6,7 @@
  * 台派雷達看不出是台派的店家（outcome = 'needs_review'）：回報的人按「送給管理者判斷」（requestReview），管理者通過才寫進雷達。
  */
 import type { Env } from './env';
-import { DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
+import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
 import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, postTags, type ActivityPart, type EventKind } from './extract';
@@ -82,6 +82,8 @@ export function reportModules(v: string | undefined): ModuleId[] {
 }
 
 export const REPORTS_LOCKED = '回報功能改版中，暫時關閉';
+/** 只有管理者能回報的雷達（政黨雷達）：一般人送出時 */
+export const ADMIN_ONLY_TEXT = '政黨雷達的市政問題只開放管理者回報';
 
 /** 這個模組的回報鎖住了：貼連結、確認、補充、說判讀錯、回報已發完、意見回饋都不收 */
 export function assertReportsOpen(env: Env, module: unknown): void {
@@ -452,7 +454,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 46：新增景點雷達（sights）的判讀（2026-12-02）
 // 47：狗狗陪伴改成寵物友善：收寵物友善店家、寵物活動、照顧寵物、走失協尋與送養（2026-12-03）
 // 48：店家的餐廳、美容分細類（extra.sub，例如義式、美甲），台派雷達的冰品、早午餐改算餐廳（2026-12-03 使用者說餐廳、美容分細類）
-export const PLAN_VERSION = 48;
+// 49：政黨雷達收市政問題的回報（只有管理者，2026-12-06）
+export const PLAN_VERSION = 49;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -730,6 +733,8 @@ async function waitForJudging(env: Env, postId: string): Promise<void> {
 /** admin：帶了管理 token 的（每小時可以回報 SUBMIT_ADMIN_PER_HOUR 則） */
 export async function submitLink(env: Env, input: string, ip: string, now: number, device: string | null = null, module: ModuleId = DEFAULT_MODULE, admin = false): Promise<SubmitResult> {
   assertReportsOpen(env, module);
+  // 政黨雷達的市政問題只有管理者能回報（2026-12-06 使用者說的）
+  if (ADMIN_ONLY_MODULES.includes(module) && !admin) throw new ReportError(403, ADMIN_ONLY_TEXT);
   // 台派雷達、書店雷達收的是店家，不收活動頁
   if (isStoreModule(module) && (parseAccupassUrl(input) || parseOpentixUrl(input) || parsePeatixUrl(input) || parseLumaUrl(input))) {
     throw new ReportError(
@@ -738,12 +743,14 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
         ? '書店雷達收的是書店，請貼介紹書店的 Threads 貼文或書店個人頁的連結（書店的活動請到活動雷達回報）'
         : module === 'sights'
           ? '景點雷達收的是景點，請貼介紹景點的 Threads 貼文連結（活動請到活動雷達回報）'
-          : '台派雷達收的是店家，請貼介紹台派店家的 Threads 貼文或店家個人頁的連結',
+          : module === 'party'
+            ? '政黨雷達收的是某個地點的市政問題，請貼講這個問題的 Threads 貼文連結'
+            : '台派雷達收的是店家，請貼介紹台派店家的 Threads 貼文或店家個人頁的連結',
     );
   }
   // YouTube 社群貼文（v1.806）：台派、書店雷達先不收（店家那套要讀 Threads 帳號的簡介）
   const yt = parseYoutubePostUrl(input);
-  if (yt && isStoreModule(module)) throw new ReportError(400, module === 'sights' ? '景點雷達目前只收 Threads 貼文的連結' : `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
+  if (yt && isStoreModule(module)) throw new ReportError(400, module === 'sights' || module === 'party' ? `${module === 'party' ? '政黨雷達' : '景點雷達'}目前只收 Threads 貼文的連結` : `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
   if (yt) return submitYoutube(env, yt, ip, now, device, module, admin);
   // 活動頁：ACCUPASS 活動通（v1.590）、OPENTIX（v1.591）、Peatix（v1.735）、Luma（v1.736）
   const acc = parseAccupassUrl(input);
@@ -1321,7 +1328,7 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   // 洋流以外的雷達：照判讀出來的那一筆的種類、欄位、排法（v1.715）
   const items = module === 'current' ? await planManual(env, keepLocated(acts, stored?.items ?? []), now, post.text, routeTitle, tags) : await planEdited(env, post, acts, stored?.items ?? [], now);
   const tzs = items.map((it) => it.plan?.tz ?? it.fail?.tz ?? null);
-  const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : module === 'sights' ? '個' : isStorePost(post) ? '家' : '場';
+  const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : module === 'sights' || module === 'party' ? '個' : isStorePost(post) ? '家' : '場';
   // 寵物友善每一筆的種類不一樣（2026-12-03）：照顧寵物才寫工作日期
   const days = module === 'dog' ? acts.map((a) => a.kind === 'job') : module === 'work';
   const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, days, module === 'sights' ? '開放時間' : '營業時間') ?? post.supplement ?? null;

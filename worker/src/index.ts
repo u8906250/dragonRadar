@@ -37,6 +37,7 @@ import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
 import { BOOK_TYPES } from './books';
 import { SIGHT_TYPES } from './sights';
+import { ISSUE_TYPES } from './party';
 import { PET_TYPES } from './pets';
 import { purgeSightPhotos, sightPhoto } from './sightPhotos';
 import { FOOD_SHOP_TYPES } from './food';
@@ -790,9 +791,9 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）
-  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food | sights | dog, label, icon }（dog 是寵物友善店家，2026-12-03）
+  // 新增類型（2026-11-30 使用者說在類型錯誤回報那邊管理員可以新增類型）：{ scope: activity | taipai | books | food | sights | dog | party, label, icon }（dog 是寵物友善店家，2026-12-03；party 是政黨雷達的市政問題，2026-12-06）
   const builtinTypes = (scope: TypeScope): string[] =>
-    scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'sights' ? SIGHT_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : scope === 'dog' ? PET_TYPES : STORE_TYPES);
+    scope === 'activity' ? [...FEEDBACK_TOPICS] : Object.values(scope === 'books' ? BOOK_TYPES : scope === 'sights' ? SIGHT_TYPES : scope === 'party' ? ISSUE_TYPES : scope === 'food' ? FOOD_SHOP_TYPES : scope === 'dog' ? PET_TYPES : STORE_TYPES);
   if (req.method === 'POST' && path === '/api/admin/types') {
     const body = await readJson<{ scope?: unknown }>(req);
     const type = await addCustomType(env, body, builtinTypes(body.scope as TypeScope), now).catch((e: Error) => {

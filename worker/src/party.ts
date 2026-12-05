@@ -1,0 +1,102 @@
+/**
+ * 政黨雷達的市政問題（2026-12-06 使用者說政黨雷達可以做成回報、只開放管理員；判讀「某個地點的市政問題」）：
+ * 管理者貼講某個地點市政問題的 Threads 貼文（道路坑洞、號誌、垃圾、積水、公園設施、路燈、噪音…），
+ * 讀出每個問題的標題、地點、問題類型，標在政黨雷達上（選舉的塗色上面）。
+ * 跟台派、書店、景點雷達一樣是「店家」那套（kind store）：沒有營業時間，放上雷達後一年內都顯示（STORE_DAYS），
+ * 原貼文刪了自動下架，管理者可以下架。一般人不能回報（reports.ts submitLink）
+ */
+import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
+import { customTypeOptions, withCustomTypes } from './customTypes';
+import { MAX_STORES, storeEvents } from './taipai';
+
+/** 市政問題的類型（雷達的小圖示、類型照這個分；跟網頁的 topic-icons.ts ISSUE_TYPES 一樣）。key 不跟其他雷達的類型、活動主題重複，「其他」共用 */
+export const ISSUE_TYPES: Record<string, string> = {
+  road: '道路人行道',
+  traffic: '交通停車',
+  clean: '環境清潔',
+  flood: '淹水排水',
+  green: '公園綠地',
+  safety: '公共安全',
+  noise: '噪音污染',
+  other: '其他',
+};
+/** 問題類型加上管理者新增的（customTypes.ts，排在「其他」前面） */
+export const issueTypes = (): Record<string, string> => withCustomTypes(ISSUE_TYPES, 'party');
+
+const partyPrompt = (): string => `你是「政黨雷達」的市政問題抽取器。你會收到一則台灣的 Threads 貼文，判斷它是不是在講某個實際地點的市政問題，並抽出每一個問題的資料。
+
+市政問題：某個實際地點需要政府處理、改善的問題，例如道路坑洞、人行道不平、騎樓不通、號誌故障、危險路口、違規停車、垃圾髒亂、積水淹水、水溝堵塞、公園遊具壞掉、行道樹被砍、路燈不亮、危樓、工程擾民、噪音、空氣污染、異味。可以是市民反映、民意代表或候選人質詢、新聞報導、政府說明改善進度。
+【回報的人補充】寫的地點、問題也可以用。
+
+只輸出 JSON：
+{
+  "is_event": 是否在講某個實際地點的市政問題（布林值）,
+  "reason": is_event 為 false 時，用一句話（20 字以內）說明，例如「沒寫地點」「不是市政問題」「是活動宣傳」；true 則 null,
+  "tags": 這則貼文的關鍵字 3～6 個，每個 2～4 字、不含 #，只寫貼文裡提到的，讓人搜尋得到，例如「人行道」「坑洞」「行人安全」「積水」「路燈」；不要寫地名、人名、政黨名,
+  "events": [ 每個地點的問題一筆，最多 ${MAX_STORES} 筆 ]
+}
+
+events 每筆的欄位：
+- name: 問題的簡短標題，20 字以內，寫出地點和問題本身，例如「民生東路三段人行道坑洞」「青年公園溜滑梯損壞」「承德路二段路口號誌故障」
+- type: 問題類型，只能選一個：road（道路人行道：坑洞、路面不平、人行道、騎樓、標線、施工後沒修好）、traffic（交通停車：號誌、危險路口、違規停車、停車位、公車站、自行車道）、clean（環境清潔：垃圾、髒亂、廢棄物、病媒、動物屍體）、flood（淹水排水：積水、淹水、水溝、下水道、排水不良）、green（公園綠地：公園設施、遊具、行道樹、砍樹、綠地）、safety（公共安全：路燈不亮、危樓、工地、治安、危險設施）、noise（噪音污染：噪音、空氣污染、異味、光害、震動）${customTypeOptions('party')}、other（其他）
+- place_text: 貼文原文中的地點（路名、路口、地址、公園、學校、車站、地標）
+- place_query: 給地圖搜尋用：有地址就用地址；路口寫成「縣市 A路 B路口」；貼文寫了縣市、區才加，例如「台北市大安區 新生南路三段」；沒寫地址時用地點名稱（加上貼文寫的區或地標），例如「青年公園」「萬華 西園路一段」；沒寫則 null
+- confidence: 0 到 1 的信心分數
+
+規則：
+- 只收寫得出具體地點的問題（路名、路口、地址、公園、學校、車站、地標都可以）；只談整個城市、整個區的政策（例如托育補助、預算、交通政策）不收。
+- 同一則貼文講好幾個地點的問題：每個地點各列一筆（最多 ${MAX_STORES} 筆）；同一個地點的好幾個問題合成一筆，標題寫最主要的。
+- 標題只寫地點和問題本身，不寫誰提出、不評論、不寫政黨。
+- 不要編造貼文裡沒有的地點、問題。`;
+
+const partySchema = (): Record<string, unknown> => ({
+  type: 'object',
+  properties: {
+    is_event: { type: 'boolean' },
+    reason: { type: ['string', 'null'] },
+    tags: TAGS_SCHEMA,
+    events: {
+      type: 'array',
+      maxItems: MAX_STORES,
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          type: { type: 'string', enum: Object.keys(issueTypes()) },
+          place_text: { type: ['string', 'null'] },
+          place_query: { type: ['string', 'null'] },
+          confidence: { type: 'number' },
+        },
+        required: ['name', 'type', 'place_text', 'place_query', 'confidence'],
+      },
+    },
+  },
+  required: ['is_event', 'reason', 'tags', 'events'],
+});
+
+export function normalizeParty(raw: unknown): Extraction | null {
+  const obj = parseLoose(raw);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const o = obj as Record<string, unknown>;
+  const isEvent = o.is_event === true || o.is_event === 'true';
+  // 市政問題沒有營業時間、不讀帳號簡介
+  const list = Array.isArray(o.events) ? o.events.map((e) => (e && typeof e === 'object' ? { ...(e as Record<string, unknown>), hours: null } : e)) : [];
+  const events = storeEvents(list, issueTypes(), '市政問題', () => null);
+  return {
+    is_event: isEvent,
+    reason: isEvent ? null : (str(o.reason)?.slice(0, 60) ?? null),
+    events: isEvent ? events : [],
+    tags: aiTags(o, isEvent),
+  };
+}
+
+/** 政黨雷達的判讀：判讀時才組判讀說明、schema（管理者新增的問題類型隨時會變） */
+export const PARTY_SPEC: ExtractSpec = {
+  get system() {
+    return partyPrompt();
+  },
+  get schema() {
+    return partySchema();
+  },
+  normalize: normalizeParty,
+};

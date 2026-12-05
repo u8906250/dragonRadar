@@ -238,14 +238,15 @@
             <legend class="sr-only">問題類型</legend>
             <label><input type="radio" name="kind" value="location" required /> 地點錯誤</label>
             <!-- 台派雷達的店家換成 data-store 的說法、書店雷達有 data-books、景點雷達有 data-sights 的用那個（openFeedback） -->
-            <label><input type="radio" name="kind" value="time" /> <span class="fb-label" data-store="營業時間錯誤" data-sights="開放時間錯誤">時間錯誤</span></label>
-            <label><input type="radio" name="kind" value="content" /> <span class="fb-label" data-store="店名錯誤" data-sights="景點名稱錯誤">標題或內容錯誤</span></label>
+            <!-- 政黨雷達的市政問題（data-party，2026-12-06）沒有時間，時間錯誤藏起來 -->
+            <label id="feedback-time-kind"><input type="radio" name="kind" value="time" /> <span class="fb-label" data-store="營業時間錯誤" data-sights="開放時間錯誤">時間錯誤</span></label>
+            <label><input type="radio" name="kind" value="content" /> <span class="fb-label" data-store="店名錯誤" data-sights="景點名稱錯誤" data-party="問題的標題錯誤">標題或內容錯誤</span></label>
             <label id="feedback-topic-kind" hidden><input type="radio" name="kind" value="topic" /> 類型錯誤</label>
             <!-- 店家的關鍵字（2026-11-30 使用者說台派雷達回報問題可以增加標籤；台派、書店、美食品味的店家） -->
             <label id="feedback-tags-kind" hidden><input type="radio" name="kind" value="tags" /> 關鍵字（標籤）</label>
             <!-- 景點的照片不是這個景點（2026-12-02；有照片的景點才有）：回報的人、管理者直接拿掉，其他人送給管理者 -->
             <label id="feedback-photo-kind" hidden><input type="radio" name="kind" value="photo" /> 照片不對（不是這個景點）</label>
-            <label><input type="radio" name="kind" value="not_event" /> <span class="fb-label" data-store="不是台派店家、已經歇業" data-books="不是獨立書店、已經歇業" data-sights="不是景點、已經關閉" data-food="不是吃的、已經歇業" data-dog="不是寵物友善店家、已經歇業">不是發放或活動</span></label>
+            <label><input type="radio" name="kind" value="not_event" /> <span class="fb-label" data-store="不是台派店家、已經歇業" data-books="不是獨立書店、已經歇業" data-sights="不是景點、已經關閉" data-food="不是吃的、已經歇業" data-dog="不是寵物友善店家、已經歇業" data-party="不是市政問題、已經改善">不是發放或活動</span></label>
             <label><input type="radio" name="kind" value="duplicate" /> 重複</label>
             <label id="feedback-remove-stop" hidden><input type="radio" name="kind" value="remove_stop" /> 刪除這一站（沒有這一站、取消了）</label>
             <label><input type="radio" name="kind" value="other" /> 其他</label>
