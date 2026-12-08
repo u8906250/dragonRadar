@@ -458,7 +458,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 50：景點雷達收景點規劃（照順序的好幾站，咖啡、餐廳也算一站，extra.plan；2026-12-08）
 // 51：景點規劃可以加同一個帳號的後續貼文（posts.plan_of、extra.plan.of，判讀時告訴 AI 是哪個規劃的後續；2026-12-08）
 // 52：活動雷達收線上活動（限時預購開賣、線上講座直播、線上連署徵件報名；extra.online，地點寫「線上」，2026-12-08）
-export const PLAN_VERSION = 52;
+// 53：線上活動標題的例子不寫真實的單位名稱（AI 把例子的「台灣民主基金會」抄進文總貼文的關鍵字，2026-12-08）
+export const PLAN_VERSION = 53;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
