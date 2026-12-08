@@ -49,7 +49,15 @@ const SHARE_SELECT = `SELECT e.id, e.post_id, e.kind, e.title, e.start_at, e.end
   FROM events e JOIN posts p ON p.id = e.post_id`;
 
 /** 跟雷達上列出來的條件一樣（listEvents） */
-const listed = (r: ShareRow, now: number): boolean => (r.status === 'upcoming' || r.status === 'active') && r.end_at > now && r.lat !== null && r.merged_into === null;
+/** 線上活動（2026-12-08）：extra.online，沒有位置也算在雷達上 */
+const onlineExtra = (extra: string | null): boolean => {
+  try {
+    return !!extra && (JSON.parse(extra) as { online?: unknown }).online === true;
+  } catch {
+    return false;
+  }
+};
+const listed = (r: ShareRow, now: number): boolean => (r.status === 'upcoming' || r.status === 'active') && r.end_at > now && (r.lat !== null || onlineExtra(r.extra)) && r.merged_into === null;
 
 const topicOf = (extra: string | null): string | null => {
   try {

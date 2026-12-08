@@ -3159,6 +3159,8 @@ path.map-canal-flow { --p: 14px; }
 .plan-card .plan-line { display: flex; flex-wrap: wrap; }
 .plan-card .plan-line i { margin: 0 4px; font-style: normal; color: var(--muted); }
 .plan-preview-head { margin: 4px 0 6px; }
+/* 線上活動（2026-12-08）：清單卡片寫「線上」 */
+.online-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700; }
 .plan-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 .plan-more small { font-size: 12px; }
 .report-plan { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(127, 127, 127, 0.12); }

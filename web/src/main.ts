@@ -889,6 +889,14 @@ function phaseOf(ev: EventOut, now: number): Phase {
   return 'later';
 }
 
+/**
+ * 線上活動（2026-12-08 使用者說支援沒有地點、只有線上的活動：限時預購開賣、線上講座直播、線上連署徵件報名）：
+ * 沒有位置，雷達不畫，清單最上面一段「線上」，卡片寫「線上」不寫距離
+ */
+const isOnlineEv = (ev: EventOut): boolean => ev.extra?.online === true && (ev.lat === null || ev.lat === undefined);
+/** 這次畫面上的線上活動（篩選過的；清單最上面一段、詳細資料用） */
+let onlineShown: Item[] = [];
+
 /** 不照地點、時間合併的：店家、走失協尋、只定位到區（約略位置）的 */
 const dedupeFree = (ev: EventOut): boolean => ev.kind === 'store' || ev.kind === 'notice' || !!ev.approxArea;
 /** 同地點（150 m 內）、開始時間差 30 分鐘內的事件只留一筆 */
@@ -987,7 +995,7 @@ function computeItems(now: number): Item[] {
       // 景點雷達沒寫開放時間的照常顯示、不變淡（2026-12-02 使用者選的；多半是戶外、全天）；寵物友善的戶外場地（公園、步道）也是（2026-12-03）
       const allDay = mod.sights || mod.issues || (mod.id === 'dog' && storeOf(ev).type === 'outdoor');
       const phase: Phase = ev.kind === 'store' && !storeSlots(ev) ? (allDay ? 'active' : 'later') : phaseOf(shown, now);
-      items.push({ ev: shown, distanceKm: haversineKm(me, ev), bearing: bearingDeg(me, ev), phase });
+      items.push({ ev: shown, distanceKm: isOnlineEv(ev) ? 0 : haversineKm(me, ev), bearing: isOnlineEv(ev) ? 0 : bearingDeg(me, ev), phase });
     }
   }
   for (const [k, sessions] of spots) items.push(spotItem(k, sessions, me, now));
@@ -1183,6 +1191,8 @@ function timeLine(it: Item, now: number): string {
   if (it.phase === 'active') {
     // 活動沒寫結束：只寫進行中
     if (ev.endOpen) return openEndText(ev) ? `進行中 · ${openEndText(ev)}` : '進行中';
+    // 別天才結束（線上預購、連署這種好幾天的）：寫到哪天幾點，不寫幾千分鐘（2026-12-08）
+    if (!localTz(ev) && taipeiDay(ev.endAt) !== taipeiDay(now)) return `進行中 · 到 ${dateFmt.format(new Date(ev.endAt * 1000))} ${fmtTime(ev.endAt)}`;
     const left = Math.max(0, Math.round((ev.endAt - now) / 60));
     return `進行中 · 約 ${left} 分鐘後結束`;
   }
@@ -4429,7 +4439,10 @@ function render(): void {
   dayFetched = fetched;
   // 發放、活動、據點的開關是洋流的，其他模組不篩
   const byCategory = mod.current ? all.filter((it) => shown[categoryOf(it)]) : all;
-  const items = onlyActive && mod.current ? byCategory.filter((it) => activeNow(it, now)) : onlyOpen && hasOpenFilter() ? byCategory.filter(openNow) : byCategory;
+  const shownAll = onlyActive && mod.current ? byCategory.filter((it) => activeNow(it, now)) : onlyOpen && hasOpenFilter() ? byCategory.filter(openNow) : byCategory;
+  // 線上活動沒有位置：雷達不畫，清單最上面另外一段
+  onlineShown = mod.current ? shownAll.filter((it) => isOnlineEv(it.ev)) : [];
+  const items = onlineShown.length > 0 ? shownAll.filter((it) => !isOnlineEv(it.ev)) : shownAll;
   lastShown = items;
   // 雷達、地圖只畫時間範圍內的；清單照樣全部列，範圍外的放最下面
   const timed = items.filter((it) => inTime(it, now));
@@ -4623,7 +4636,7 @@ function render(): void {
   );
   if (!dragging) {
     renderList(items, now);
-    renderDetail(items, now);
+    renderDetail(onlineShown.length > 0 ? items.concat(onlineShown) : items, now);
     if (detailEl.hidden) setPeek(false);
   }
 
@@ -4636,7 +4649,7 @@ function render(): void {
     seenActive.add(seenKey);
     // 整天的沒有「開始」的時間點，不然半夜 12 點會一起響；固定據點每天都開，不主動提醒
     // 店家每天開門不提醒
-    if (!notifiedOnce || !notifyOn() || !inScope(it.distanceKm) || it.ev.allDay || it.spot || it.ev.kind === 'store') continue;
+    if (!notifiedOnce || !notifyOn() || !inScope(it.distanceKm) || it.ev.allDay || it.spot || it.ev.kind === 'store' || isOnlineEv(it.ev)) continue;
     beep(theme.sound);
     try {
       navigator.vibrate?.([120, 80, 160]);
@@ -4821,15 +4834,18 @@ function renderList(items: Item[], now: number): void {
   const spotText = spotsIn.length > 0 ? `・據點 ${spotsIn.length} 個` : '';
   const laterText = laterRows.length > 0 ? `・${timeSetting === 'now' ? '還沒開始' : laterLabel().replace('才開始', '')} ${laterRows.length} 個` : '';
   const searching = (searchTerms.length > 0 ? `搜尋「${searchInput.value.trim()}」・` : '') + (typePicks.size > 0 ? `${typePickText()}・` : '') + (noHoursPick ? `${storeWords().noHours}・` : '') + (dayPick ? `${dayPickLabel()}・` : '');
+  // 線上活動（2026-12-08）：進行中的在前，再照開始時間
+  const online = [...onlineShown].sort((a, b) => Number(b.phase === 'active') - Number(a.phase === 'active') || a.ev.startAt - b.ev.startAt);
+  const onlineText = online.length > 0 ? `・線上 ${online.length} 場` : '';
   countLabel.textContent = none
     ? '還沒追蹤關鍵字'
-    : searching && rows.length === 0
+    : searching && rows.length === 0 && online.length === 0
       ? `${searching}找不到`
       : !mod.current
         ? `${searching}${[plans.length > 0 ? `景點規劃 ${plans.length} 個` : '', moduleSummary(singles, spotsIn, postingRows)].filter(Boolean).join('・') || mod.emptyText}${outText}`
         : singles.length === 0
-          ? `${searching}${theme.emptyText}${spotText}${laterText}${outText}`
-          : `${searching}${theme.summary(counts)}${spotText}${laterText}${outText}`;
+          ? `${searching}${online.length > 0 && spotText + laterText + outText === '' ? `線上 ${online.length} 場` : `${theme.emptyText}${onlineText}`}${spotText}${laterText}${outText}`
+          : `${searching}${theme.summary(counts)}${onlineText}${spotText}${laterText}${outText}`;
   emptyEl.textContent =
     searchTerms.length > 0
       ? `目前的發放、活動裡沒有符合「${searchInput.value.trim()}」的。可以換個字，或按 ✕ 清除搜尋。`
@@ -4845,9 +4861,9 @@ function renderList(items: Item[], now: number): void {
         ? '目前沒有搜尋中的關鍵字。'
         : `${emptyText()}。點清單上方的「↻ 更新」看有沒有新的，或在旁邊打開自動更新。`;
   listEl.replaceChildren();
-  emptyEl.hidden = items.length > 0;
+  emptyEl.hidden = items.length > 0 || online.length > 0;
   // 清單上的順序（活動卡片的上一個、下一個照這個；車掃路線的卡片不算）
-  listOrder = [...plans.flatMap((p) => p.g.stops.map((s) => s.ev.id)), ...sections.flatMap((sec) => sec.rows.flatMap((r) => (r.route ? [] : [r.it.ev.id])))];
+  listOrder = [...online.map((it) => it.ev.id), ...plans.flatMap((p) => p.g.stops.map((s) => s.ev.id)), ...sections.flatMap((sec) => sec.rows.flatMap((r) => (r.route ? [] : [r.it.ev.id])))];
   // 排序：清單有兩則以上才顯示
   sortGroup.hidden = rows.length < 2;
   for (const b of sortChips) {
@@ -4857,6 +4873,13 @@ function renderList(items: Item[], now: number): void {
   }
   // 「日期」每個雷達都有，這一排一直顯示
   filterRow.hidden = false;
+  if (online.length > 0) {
+    const d = document.createElement('li');
+    d.className = 'ev-divider';
+    d.textContent = `線上（${online.length}）`;
+    listEl.appendChild(d);
+    for (const it of online) listEl.appendChild(itemCard(it, now));
+  }
   if (plans.length > 0) {
     const d = document.createElement('li');
     d.className = 'ev-divider';
@@ -4889,7 +4912,7 @@ function itemCard(it: Item, now: number): HTMLLIElement {
   li.dataset.id = String(it.ev.id);
   li.innerHTML = `
     <div class="ev-title"><span class="dot"></span><span class="kind-tag">${tagLabel(it)}</span>${esc(titleOf(it.ev))}${it.ev.item ? ` <span class="muted">· ${esc(it.ev.item)}</span>` : ''}${it.ev.kind === 'job' && jobRisky(it.ev) ? '<span class="risk-tag">⚠️ 注意</span>' : ''}${followed().length > 1 && it.ev.keyword ? `<span class="ev-kw">#${esc(it.ev.keyword)}</span>` : ''}</div>
-    <div class="ev-meta">${esc(placeLine(it.ev))} · ${it.ev.approxArea ? '約 ' : ''}${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}</div>
+    <div class="ev-meta">${isOnlineEv(it.ev) ? '<span class="online-tag">線上</span>沒有實體地點' : `${esc(placeLine(it.ev))} · ${it.ev.approxArea ? '約 ' : ''}${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}`}</div>
     <div class="ev-time">${it.spot ? `${esc(spotHours(it.spot.sessions))}・` : ''}${timeLineHtml(it, now)}</div>${it.sessions ? `<div class="ev-session-line">${esc(sessionsLine(it, now))}</div>` : ''}${shownTags(it.ev).length > 0 ? `<div class="ev-tagline">${tagsHtml(shownTags(it.ev))}</div>` : ''}`;
   li.addEventListener('click', () => {
     beginSteps();
@@ -6481,6 +6504,7 @@ async function throwBottleFx(text: string, photo: string | null, hide: () => voi
 function headMeta(it: Item, now: number): string {
   const { ev } = it;
   const when = ev.kind === 'store' ? (storeSlots(ev) ? (it.phase === 'active' ? storeWords().open : '休息中') : '') : ev.kind === 'job' || ev.kind === 'notice' || postingRole(ev) ? '' : isUpcoming(it) ? startsIn(reportedStop(ev)?.at ?? ev.startAt, now) : it.phase === 'active' ? '進行中' : '';
+  if (isOnlineEv(ev)) return [when, '線上'].filter(Boolean).join('・');
   const km = haversineKm(stepFrom ?? origin, ev);
   return [when, `${ev.approxArea ? '約 ' : ''}${formatKm(km)}`].filter(Boolean).join('・');
 }
@@ -6661,7 +6685,7 @@ function renderDetail(items: Item[], now: number): void {
       ${nearbyHtml(it, items)}
       ${routeBoxHtml(ev, items, now)}
       ${planBoxHtml(ev, items)}
-      ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'notice' ? noticeDetailHtml(it) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
+      ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'notice' ? noticeDetailHtml(it) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${isOnlineEv(ev) ? '線上（沒有實體地點，詳情請看原文）' : esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
       ${sessionsHtml(it, now)}
       ${shownTags(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(shownTags(ev), true)}</p>` : ''}
       ${ev.post.source === 'shop' ? '' : `<blockquote class="post-excerpt" title="原文摘錄，完整內容請看原文">${esc(ev.post.source === 'news' ? ev.post.text.split('\n')[0] : ev.post.source === 'profile' ? ev.post.text.split('\n').slice(1).join('\n') : ev.post.text)}</blockquote>`}
@@ -6672,15 +6696,19 @@ function renderDetail(items: Item[], now: number): void {
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
       <div class="sheet-actions">
-        <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
-        <button type="button" class="btn" data-act="center">定位</button>
+        ${
+          isOnlineEv(ev)
+            ? ''
+            : `<a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
+        <button type="button" class="btn" data-act="center">定位</button>`
+        }
         ${sourceLinkHref(ev) ? `<a class="btn" href="${esc(sourceLinkHref(ev))}" target="_blank" rel="noopener">${esc(sourceLinkText(ev))}</a>` : ''}
         ${ev.kind === 'store' && sourceLinkHref(ev) !== storeMapsHref(ev) ? `<a class="btn" href="${esc(storeMapsHref(ev))}" target="_blank" rel="noopener">在 Google 地圖查看</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>
-        ${copyWay(ev) ? '<button type="button" class="btn" data-act="copy" aria-expanded="false">複製到其他雷達</button>' : ''}
+        ${copyWay(ev) && !isOnlineEv(ev) ? '<button type="button" class="btn" data-act="copy" aria-expanded="false">複製到其他雷達</button>' : ''}
       </div>
       <div class="copy-panel" hidden></div>
       <div class="update-panel" hidden></div>
@@ -7049,6 +7077,8 @@ function openFeedback(ev: EventOut, fromRoute?: RouteOut, fixStop?: number): voi
   $('#feedback-tags-kind').hidden = ev.kind !== 'store';
   // 政黨雷達的市政問題沒有時間（2026-12-06）
   $('#feedback-time-kind').hidden = !!mod.issues && ev.kind === 'store';
+  // 線上活動（2026-12-08）沒有位置，沒有「地點錯誤」
+  $('#feedback-location-kind').hidden = isOnlineEv(ev);
   // 景點的照片不對（2026-12-02 使用者說安康接待室的圖是國家人權博物館）：卡片上有照片才有
   $('#feedback-photo-kind').hidden = !(mod.sights && ev.kind === 'store' && sightPhotoSeen.get(ev.post.id) === true);
   $('#feedback-tags').hidden = true;
@@ -10844,6 +10874,8 @@ function googleMapsUrl(p: LatLng): string {
 const lookBtn = (lat: number, lng: number): string => `<button type="button" class="link-btn" data-look="${lat},${lng}">在雷達上看</button>`;
 
 function previewWhere(p: PreviewItem): string {
+  // 線上活動（2026-12-08）：沒有位置，放在清單最上面的「線上」一段
+  if (p.extra?.online === true && p.lat === null) return '線上活動：雷達上不畫，列在清單最上面的「線上」';
   if (p.lat === null || p.lng === null) return '<span class="preview-warn">找不到地點，確認了也不會出現在雷達上</span>';
   const link = `${lookBtn(p.lat, p.lng)}・<a href="${googleMapsUrl({ lat: p.lat, lng: p.lng })}" target="_blank" rel="noopener">在 Google 地圖上看</a>`;
   // 走失協尋、撿到、送養一律只標到區（2026-12-03）

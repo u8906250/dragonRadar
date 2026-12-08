@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTopic, guessedMidnight, missingActivityParts, normalizeActivities, reconcileRouteStops, routeStopLines, type ExtractedEvent } from '../src/extract';
-import { applyManualFixes, atLocalTimes, estimateStopTimes, markRoutes, PLACE_MAX, startAtPostTime, profilePlanBetter, sortStops, stopNameOf, withoutStop, type ManualFix, type PlanItem } from '../src/events';
+import { ACTIVITY_SPEC, cleanTopic, guessedMidnight, missingActivityParts, normalizeActivities, ONLINE_PLACE, reconcileRouteStops, routeStopLines, type ExtractedEvent } from '../src/extract';
+import { applyManualFixes, atLocalTimes, estimateStopTimes, insertPlanned, isOnline, markRoutes, planManual, PLACE_MAX, startAtPostTime, profilePlanBetter, sortStops, stopNameOf, withoutStop, type ManualFix, type PlanItem } from '../src/events';
 import { countryOfPlace } from '../src/geocode';
 import { parseIsoToUnix } from '../src/util';
 import type { Env } from '../src/env';
@@ -619,5 +619,54 @@ describe('startAtPostTime', () => {
     const over = [ev(null, '2026-10-31T15:00:00+08:00')];
     expect(startAtPostTime(over, '市集到 15:00', POSTED)).toBe(0);
     expect(over[0].start_at).toBeNull();
+  });
+});
+
+describe('線上活動（2026-12-08）', () => {
+  // 使用者給的例子：文總「民主台灣紀念徽章【首波11款盒裝版】再次開放預訂」12/10（四）10:30－12/13（日）19:30
+  const raw = {
+    is_event: true,
+    reason: null,
+    tags: ['徽章', '預購'],
+    events: [{ topic: '預購', title: '文總民主徽章盒裝版預購', start_at: '2026-12-10T10:30:00+08:00', end_at: '2026-12-13T19:30:00+08:00', place_text: '官網', place_query: '國家文化總會', confidence: 0.9, online: true }],
+  };
+  it('reads an online event without a place', () => {
+    const ex = normalizeActivities(raw)!;
+    expect(ex.events[0]).toMatchObject({ kind: 'activity', title: '文總民主徽章盒裝版預購', place_text: ONLINE_PLACE, place_query: null, country: null, extra: { topic: '預購', online: true } });
+    expect(missingActivityParts(ex.events[0])).toEqual([]);
+    expect(isOnline(ex.events[0].extra)).toBe(true);
+    expect(isOnline(JSON.stringify({ topic: '講座' }))).toBe(false);
+    // 實體活動照舊
+    expect(normalizeActivities({ ...raw, events: [{ ...raw.events[0], online: false }] })!.events[0]).toMatchObject({ place_text: '官網', place_query: '國家文化總會' });
+  });
+  it('tells the model which online events count', () => {
+    expect(ACTIVITY_SPEC.system).toContain('限時開放預購、開賣、搶票');
+    expect(ACTIVITY_SPEC.system).toContain('線上連署、投票、徵件、志工或活動報名');
+    expect(ACTIVITY_SPEC.system).toContain('隨時都買得到的商品、團購、沒寫開賣時間的預購');
+    expect(ACTIVITY_SPEC.system).not.toContain('直播、線上活動、販售');
+    expect(JSON.stringify(ACTIVITY_SPEC.schema)).toContain('"online"');
+  });
+  // 不讀資料庫、不查地圖：碰到就是錯
+  const noDb = { DB: { prepare: () => { throw new Error('no db'); } } } as unknown as Env;
+  it('an edited online event is not looked up on the map', async () => {
+    const now = parseIsoToUnix('2026-12-08T12:00:00+08:00')!;
+    const [it] = await planManual(noDb, [{ title: '文總民主徽章盒裝版預購', place: '線上', lat: null, lng: null, startAt: now + 2 * 86400, endAt: now + 5 * 86400, topic: '預購' }], now);
+    expect(it.plan).toMatchObject({ place_text: '線上', lat: null, lng: null });
+    expect(JSON.parse(it.plan!.extra!)).toMatchObject({ topic: '預購', online: true });
+  });
+  it('online events go up without a place', async () => {
+    const now = 1_797_000_000;
+    const binds: unknown[][] = [];
+    const env = {
+      DB: {
+        prepare: () => {
+          const st = { bind: (...a: unknown[]) => (binds.push(a), st), first: async () => ({ id: 1, status: binds.at(-1)![10] }) };
+          return st;
+        },
+      },
+    } as unknown as Env;
+    const p = { kind: 'activity' as const, title: '線上講座', item: null, start_at: now + 3600, end_at: now + 7200, place_text: '線上', place_query: '線上', lat: null, lng: null, confidence: 1, all_day: false, spot: false, approx_area: null, end_open: false, until_open: false, weekdays: null, tz: null, country: null, extra: JSON.stringify({ online: true }) };
+    expect((await insertPlanned(env, 'link-x', p, now)).reason).toBe('upcoming');
+    expect((await insertPlanned(env, 'link-x', { ...p, extra: null }, now)).reason).toBe('unlocated');
   });
 });

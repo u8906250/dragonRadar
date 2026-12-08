@@ -1,7 +1,7 @@
 import type { Env } from './env';
 import { fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
-import { ACTIVITY_SPEC, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
+import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
@@ -716,7 +716,8 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
     const sib = await env.DB.prepare('SELECT extra FROM events WHERE post_id = ? AND extra IS NOT NULL LIMIT 1').bind(postId).first<{ extra: string }>();
     if (sib) p = { ...p, extra: sib.extra };
   }
-  const status: EventStatus = p.lat === null ? 'unlocated' : p.start_at <= now ? 'active' : 'upcoming';
+  // 線上活動（2026-12-08）沒有位置，照樣放上去（清單的「線上」一段）
+  const status: EventStatus = p.lat === null && !isOnline(p.extra) ? 'unlocated' : p.start_at <= now ? 'active' : 'upcoming';
   const event = await env.DB.prepare(
     `INSERT INTO events (post_id, kind, title, item, start_at, end_at, place_text, place_query, lat, lng, status, confidence, all_day, spot, approx_area, end_open, until_open, weekdays, tz, extra, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
@@ -1007,7 +1008,8 @@ async function planActivities(env: Env, post: PostRow, extracted: ExtractedEvent
   // 管理者處理回報時手動改過的地點、時間（重新判讀不能蓋掉）
   const fixes = await manualFixesOf(env, post.id);
   // 車掃的站：照貼文一行一站的清單補上模型漏掉的、改正套錯的地名；連續幾天、每天同一個時段的拆成每天一場（v1.567）
-  const daily = reconcileRouteStops(extracted, text).flatMap((ex) => splitDailyActivity(ex, text));
+  // 線上活動（2026-12-08）：一段開放、截止的時間（預購、連署），不拆成每天
+  const daily = reconcileRouteStops(extracted, text).flatMap((ex) => (isOnline(ex.extra) ? [ex] : splitDailyActivity(ex, text)));
   for (const ex of daily) {
     // 國外的：時間換成當地時區的時間點；台灣的貼文沒寫哪天、補充寫了，用補充的日期（模型有時會忽略補充）
     if (ex.country) localizeTimes(ex);
@@ -1021,7 +1023,8 @@ async function planActivities(env: Env, post: PostRow, extracted: ExtractedEvent
   startAtPostTime(daily, text, post.posted_at);
   // 每週固定幾天開、每天同一個時段、沒寫到哪天為止的（「週一至週五 13:00 - 20:00」）：拆成接下來一週有開的每一天（v1.748）。
   // 星期幾、時段要貼文或回報的人補充寫的，帳號簡介的營業時間不算
-  const events = splitWeeklyOpenDays(daily, post.supplement ? `${post.text}\n${post.supplement}` : post.text, post.posted_at);
+  const offline = daily.filter((ex) => !isOnline(ex.extra));
+  const events = [...splitWeeklyOpenDays(offline, post.supplement ? `${post.text}\n${post.supplement}` : post.text, post.posted_at), ...daily.filter((ex) => isOnline(ex.extra))];
   for (const [group, ex] of events.entries()) {
     // 只寫「本店」沒寫店名：當成沒寫地點（記下原本寫的，回報結果講「只寫了本店」）
     const rawPlace = ex.place_text ?? ex.place_query;
@@ -1048,8 +1051,10 @@ async function planActivities(env: Env, post: PostRow, extracted: ExtractedEvent
       items.push({ group, plan: null, reason: `incomplete:${missing.join(',')}`, fail });
       continue;
     }
-    const r = await planEvent(env, ex, now, deadline, undefined, fix.point ? { point: fix.point, approxArea: null } : undefined, undefined, OPEN_END_SEC, 'current');
-    if (r.plan && r.plan.lat === null) {
+    // 線上活動：不查地圖（沒有位置，畫在清單的「線上」一段）
+    const online = isOnline(ex.extra) && !fix.point;
+    const r = await planEvent(env, ex, now, deadline, undefined, fix.point ? { point: fix.point, approxArea: null } : online ? { point: null, approxArea: null } : undefined, undefined, OPEN_END_SEC, 'current');
+    if (r.plan && r.plan.lat === null && !online) {
       items.push({ group, plan: null, reason: 'unlocated', fail: { ...which, reason: 'unlocated', ...planWhen(r.plan) } });
       continue;
     }
@@ -1167,10 +1172,14 @@ export async function planManual(env: Env, acts: ManualActivity[], now: number, 
   for (const [group, a] of acts.entries()) {
     const iso = (t: number): string => new Date(t * 1000).toISOString();
     const pin = a.lat !== null && a.lng !== null ? { lat: a.lat, lng: a.lng } : null;
+    // 線上活動（2026-12-08）：地點填「線上」的不查地圖
+    const online = !pin && a.place.trim() === ONLINE_PLACE;
     // 有標位置就不用查；國家、時區還是看填的地點
-    const found = pin
-      ? { point: { ...pin, displayName: a.place }, approxArea: null, country: countryOfPlace(a.place), tz: await typedPlaceTimeZone(env, a.place) }
-      : await locateTypedPlace(env, a.place, deadline);
+    const found = online
+      ? { point: null, approxArea: null, country: null, tz: null }
+      : pin
+        ? { point: { ...pin, displayName: a.place }, approxArea: null, country: countryOfPlace(a.place), tz: await typedPlaceTimeZone(env, a.place) }
+        : await locateTypedPlace(env, a.place, deadline);
     const ex: ExtractedEvent = {
       kind: 'activity',
       title: a.title,
@@ -1186,13 +1195,14 @@ export async function planManual(env: Env, acts: ManualActivity[], now: number, 
       country: found.country,
       timezone: found.tz,
       // 關鍵字：回報的人填的（全部拿掉也記下來），舊版網頁沒送的沿用判讀出來的（改資料不重新判讀）
-      extra: a.tags !== undefined || tags.length > 0 ? { ...(topicExtra(a.topic) ?? {}), tags: a.tags ?? tags } : topicExtra(a.topic),
+      extra: { ...(a.tags !== undefined || tags.length > 0 ? { ...(topicExtra(a.topic) ?? {}), tags: a.tags ?? tags } : (topicExtra(a.topic) ?? {})), ...(online ? { online: true } : {}) },
     };
+    if (Object.keys(ex.extra!).length === 0) ex.extra = null;
     const located = { point: found.point, approxArea: found.approxArea };
     const r = await planEvent(env, ex, now, deadline, undefined, located, undefined, OPEN_END_SEC, 'current');
     const kept = a.tags ?? tags;
     const which = { title: a.title, place: a.place, topic: a.topic ?? null, ...(kept.length > 0 ? { tags: kept } : {}) };
-    if (r.plan && r.plan.lat === null) {
+    if (r.plan && r.plan.lat === null && !online) {
       items.push({ group, plan: null, reason: 'unlocated', fail: { ...which, reason: 'unlocated', ...planWhen(r.plan) } });
       continue;
     }
@@ -2412,6 +2422,12 @@ export async function planNotices(env: Env, post: PostRow, list: ExtractedEvent[
   return items;
 }
 
+/** 線上活動（2026-12-08 使用者說支援沒有地點、只有線上的活動）：extra.online，沒有位置 */
+export function isOnline(extra: string | Record<string, unknown> | null | undefined): boolean {
+  const x = typeof extra === 'string' || extra == null ? parseExtra(extra) : extra;
+  return x?.online === true;
+}
+
 /** 景點規劃的一站（2026-12-08，extra.plan = { title, n }）：不跟雷達上的景點、店家比重複，別人回報同一個景點也不算跟這一站重複 */
 export function isPlanStop(extra: string | Record<string, unknown> | null | undefined): boolean {
   const x = typeof extra === 'string' || extra == null ? parseExtra(extra) : extra;
@@ -2906,7 +2922,20 @@ async function moduleSnapshot(env: Env, module: ModuleId, now: number): Promise<
   )
     .bind(now, now + MAX_FUTURE_SEC, module)
     .all<JoinedRow>();
-  const rows = r.results;
+  // 線上活動（2026-12-08）：沒有位置，不分遠近都列（放在最前面，清單的「線上」一段）
+  const online =
+    module === DEFAULT_MODULE
+      ? (
+          await env.DB.prepare(
+            `${JOINED_SELECT}
+    WHERE e.status IN ('upcoming', 'active') AND e.end_at > ? AND e.start_at <= ? AND e.lat IS NULL AND e.extra LIKE '%"online":true%' AND e.merged_into IS NULL AND p.module = ?
+    ORDER BY e.start_at ASC LIMIT ${ONLINE_LIMIT}`,
+          )
+            .bind(now, now + MAX_FUTURE_SEC, module)
+            .all<JoinedRow>()
+        ).results.filter((x) => isOnline(x.extra))
+      : [];
+  const rows = [...online, ...r.results];
   const spotPairs = [...new Map(rows.filter((x) => x.spot).map((x) => [`${x.post_id}|${x.place_text}`, x])).values()];
   const official = [...new Set(rows.filter((x) => x.source === 'official').map((x) => x.post_id))];
   const spotPosts = [...new Set(spotPairs.map((x) => x.post_id))];
@@ -2937,7 +2966,8 @@ export async function listEvents(env: Env, q: ListQuery): Promise<EventOut[]> {
   const kws = q.keywords && q.keywords.length > 0 && module === DEFAULT_MODULE ? q.keywords.map((k) => k.toLowerCase()) : null;
   const rows = snap.rows
     .filter((r) => r.end_at > q.now && r.start_at <= q.now + q.horizonSec)
-    .filter((r) => !box || (Math.abs((r.lat ?? 0) - box.lat) <= box.dLat && inLngRange(r.lng ?? 0, box.lng, box.dLng)))
+    // 線上活動沒有位置：不管在哪都列
+    .filter((r) => !box || r.lat === null || (Math.abs((r.lat ?? 0) - box.lat) <= box.dLat && inLngRange(r.lng ?? 0, box.lng, box.dLng)))
     .filter((r) => !kws || r.source === 'link' || r.source === 'youtube' || r.source === 'spot' || r.source === 'note' || r.source === 'accupass' || r.source === 'opentix' || r.source === 'peatix' || r.source === 'luma' || kws.some((k) => r.keyword?.toLowerCase() === k || r.text.toLowerCase().includes(k)))
     .slice(0, LIST_LIMIT);
   const out = rows.map((row) => toEventOut(row, q.now));
@@ -2951,6 +2981,8 @@ export async function listEvents(env: Env, q: ListQuery): Promise<EventOut[]> {
   return out;
 }
 
+/** 線上活動最多列幾場 */
+const ONLINE_LIMIT = 100;
 /** 暫存的時候多抓一些（不分位置），每個人再照自己的範圍篩到 LIST_LIMIT */
 const SNAPSHOT_LIMIT = 3000;
 
