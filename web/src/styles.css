@@ -2146,10 +2146,9 @@ path.map-seam-walkers { --p: 15px; }
 .edit-tag-list:empty { display: none; }
 .edit-tag-list .chip { min-height: 32px; padding: 4px 10px; font-size: 13px; box-shadow: none; }
 .edit-item input:disabled { opacity: 0.6; }
-.edit-tag-common { display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-.edit-tag-common::-webkit-scrollbar { display: none; }
-/* 滑鼠不好左右捲：電腦上常見的換行全部列出來 */
-@media (hover: hover) and (pointer: fine) { .edit-tag-common { flex-wrap: wrap; overflow: visible; } }
+.edit-tag-common { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 補充資料的關鍵字建議（2026-12-08 使用者說太多）：先放常用的 8 個、其他收在「更多」，手機電腦都換行排，「更多」不會被擠到畫面外；「更多」「收起」用虛線框跟建議分開 */
+.edit-tag-common .tag-more { border-style: dashed; color: var(--muted); }
 .edit-tag-common .chip { flex: none; min-height: 30px; padding: 3px 10px; font-size: 13px; font-weight: 400; box-shadow: none; }
 /* 送出中：標位置的小地圖也鎖住，表單變淡 */
 #report-result.busy .edit-items, #report-result.busy .preview-more textarea { opacity: 0.6; }

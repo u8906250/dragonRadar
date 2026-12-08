@@ -11136,6 +11136,8 @@ function cleanEditTag(v: string): string | null {
   return [...t].length >= 2 && [...t].length <= 10 && !/^\d+$/.test(t) ? t : null;
 }
 const BAD_TAG = '關鍵字要 2～10 個字（中文、英文或數字）';
+/** 補充資料的常見關鍵字先放幾個（用得多的在前面），其他收在「更多」（2026-12-08 使用者說標籤太多要收合） */
+const COMMON_TAGS_SHOWN = 8;
 
 /** 關鍵字欄：已經有的（按了拿掉）、常見的（按了加上；目前活動用得多的在前面） */
 function renderEditTags(card: HTMLElement): void {
@@ -11158,7 +11160,13 @@ function renderEditTags(card: HTMLElement): void {
     // 常見的（美食品味用手動新增店家的建議）加上目前活動裡兩場以上用到的，用得多的在前面
     const used = [...tagUse].filter(([t, n]) => n >= 2 && cleanEditTag(t) === t).map(([t]) => t);
     const offer = [...new Set([...(mod.shopTagGroups?.flatMap((g) => g.tags) ?? mod.tagSuggest ?? COMMON_TAGS), ...used])].sort(byTagUse);
-    common.innerHTML = offer.filter((t) => !tags.includes(t)).map(chip).join('');
+    const rest = offer.filter((t) => !tags.includes(t));
+    // 先放常用的幾個，其他按「更多」才展開（展開了加、拿掉關鍵字也維持展開）
+    const more = card.dataset.tagsMore === '1';
+    const hiddenN = rest.length - COMMON_TAGS_SHOWN;
+    common.innerHTML =
+      (more ? rest : rest.slice(0, COMMON_TAGS_SHOWN)).map(chip).join('') +
+      (hiddenN > 0 ? `<button type="button" class="chip tag-more" data-more aria-expanded="${more}">${more ? '收起' : `更多（${hiddenN}）`}</button>` : '');
     common.hidden = full;
   }
   if (input) {
@@ -11184,9 +11192,13 @@ function wireEditTags(card: HTMLElement, tags: string[]): void {
   const box = card.querySelector<HTMLElement>('.edit-tags');
   const input = card.querySelector<HTMLInputElement>('[name="tag"]');
   box?.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-del], [data-add]');
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-del], [data-add], [data-more]');
     if (!b) return;
-    if (b.dataset.del !== undefined) {
+    if (b.dataset.more !== undefined) {
+      card.dataset.tagsMore = card.dataset.tagsMore === '1' ? '0' : '1';
+      renderEditTags(card);
+      card.querySelector<HTMLElement>('.tag-more')?.focus({ preventScroll: true });
+    } else if (b.dataset.del !== undefined) {
       editTags.set(card, (editTags.get(card) ?? []).filter((t) => t !== b.dataset.del));
       renderEditTags(card);
       input?.focus();
