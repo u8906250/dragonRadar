@@ -189,9 +189,9 @@ const FAST = 2.5;
 const STICK_RUN_S = 0.5;
 const TAP_MAX_M = 150;
 
-const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '地板', tree: '樹', other: '其他' };
+const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '灰色石板', tree: '樹', other: '其他' };
 const KINDS = Object.keys(KIND_NAME) as ParkMarkKind[];
-/** 草地、地板（2026-12-08 使用者說加）：一塊長方形，w 寬、l 長（公尺，長的那邊朝 heading），拖四個角拉大小 */
+/** 草地、地板（2026-12-08 使用者說加；地板在標記那邊叫「灰色石板」）：一塊長方形，w 寬、l 長（公尺，長的那邊朝 heading），拖四個角拉大小 */
 const isArea = (k: ParkMarkKind): k is 'grass' | 'floor' => k === 'grass' || k === 'floor';
 const AREA_MIN = 0.5;
 const AREA_MAX = 150;
