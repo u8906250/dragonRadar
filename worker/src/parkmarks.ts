@@ -18,6 +18,8 @@ export const PARK_MARK_KINDS = {
   grass: '草地',
   // 2026-12-08 使用者說標記那邊叫「灰色石板」（之後映池前面那種地板另外加）
   floor: '灰色石板',
+  // 2026-12-08 使用者給截圖說標記內要映池前面那種地板：跟公園的地面（廣場）一樣的素色地面
+  ground: '地板',
   tree: '樹',
   other: '其他',
 } as const;
@@ -27,7 +29,7 @@ export type ParkMarkKind = keyof typeof PARK_MARK_KINDS;
 export const PARK_BOX = { south: 25.0368, north: 25.0420, west: 121.5567, east: 121.5625 } as const;
 const NOTE_MAX = 60;
 /** 草地、地板：一塊長方形（w 寬、l 長，公尺；長的那邊朝 heading） */
-export const PARK_AREA_KINDS: readonly ParkMarkKind[] = ['grass', 'floor'];
+export const PARK_AREA_KINDS: readonly ParkMarkKind[] = ['grass', 'floor', 'ground'];
 export const AREA_MIN_M = 0.5;
 export const AREA_MAX_M = 150;
 /** 樹：樹冠多寬（公尺），沒給用 TREE_W_DEFAULT */

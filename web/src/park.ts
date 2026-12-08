@@ -778,7 +778,7 @@ const SNIFF_GAP_M = 0.32;
 /** 走去聞：離這裡多遠（直線）以內的、照步道最多走幾公尺 */
 const SNIFF_NEAR_M = 20;
 const SNIFF_MAX_M = 32;
-const MARK_R: Record<ParkMarkKind, number> = { lamp: 0.12, bench: 0.3, slab: 0.3, slablong: 0.3, vending: 0.5, bin: 0.25, stele: 0.4, grass: 0, floor: 0, tree: 0.3, other: 0.3 };
+const MARK_R: Record<ParkMarkKind, number> = { lamp: 0.12, bench: 0.3, slab: 0.3, slablong: 0.3, vending: 0.5, bin: 0.25, stele: 0.4, grass: 0, floor: 0, ground: 0, tree: 0.3, other: 0.3 };
 let sniffTrees: SniffSpot[] | null = null;
 let sniffMarks: SniffSpot[] = [];
 /** 3D 國館標記移走的航照樹（原本的位置，公尺）：那裡沒有樹了，不去聞 */
@@ -796,11 +796,11 @@ function sniffSpots(): SniffSpot[] {
 }
 /** 3D 國館標好的東西（路燈、長椅…）：狗會走過去聞 */
 export function setSniffMarks(marks: ParkMark[]): void {
-  // 草地、地板不是一個東西，不去聞；標的樹（2026-12-08）聞樹幹（多粗照樹冠寬，跟 3D 國館一樣），從航照移過來的那棵原本的位置不聞
+  // 草地、灰色石板、地板不是一個東西，不去聞；標的樹（2026-12-08）聞樹幹（多粗照樹冠寬，跟 3D 國館一樣），從航照移過來的那棵原本的位置不聞
   movedTrees = marks.flatMap((m) => (m.kind === 'tree' && m.src_lat != null && m.src_lng != null ? [toM([m.src_lat, m.src_lng])] : []));
   sniffMarks = marks.flatMap((m): SniffSpot[] => {
     const at = toM([m.lat, m.lng]);
-    if (m.kind === 'grass' || m.kind === 'floor') return [];
+    if (m.kind === 'grass' || m.kind === 'floor' || m.kind === 'ground') return [];
     if (m.kind === 'tree') return [{ at, r: Math.max(0.1, Math.min(0.4, ((m.w ?? 6) / 2) * 0.06)) }];
     if (m.kind !== 'bench' && m.kind !== 'slab' && m.kind !== 'slablong' && m.kind !== 'vending') return [{ at, r: MARK_R[m.kind] ?? 0.3 }];
     // 長椅、石板凳（長的也是）：坐的人面向 heading（0 是北、順時針），站在前面或後面；販賣機正面朝 heading，站在前面或左右兩邊（後面常靠著東西）

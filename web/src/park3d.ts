@@ -189,15 +189,17 @@ const FAST = 2.5;
 const STICK_RUN_S = 0.5;
 const TAP_MAX_M = 150;
 
-const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '灰色石板', tree: '樹', other: '其他' };
+const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '灰色石板', ground: '地板', tree: '樹', other: '其他' };
 const KINDS = Object.keys(KIND_NAME) as ParkMarkKind[];
 /** 草地、地板（2026-12-08 使用者說加；地板在標記那邊叫「灰色石板」）：一塊長方形，w 寬、l 長（公尺，長的那邊朝 heading），拖四個角拉大小 */
-const isArea = (k: ParkMarkKind): k is 'grass' | 'floor' => k === 'grass' || k === 'floor';
+const isArea = (k: ParkMarkKind): k is AreaKind => k === 'grass' || k === 'floor' || k === 'ground';
+/** 草地、灰色石板、地板（2026-12-08 使用者給截圖：映池前面那種，跟公園的地面一樣） */
+type AreaKind = 'grass' | 'floor' | 'ground';
 const AREA_MIN = 0.5;
 const AREA_MAX = 150;
 const AREA_DEFAULT = 4;
-/** 草地畫在 OSM 的草地（0.02）上面、步道（0.035）下面；地板蓋過步道 */
-const AREA_Y = { grass: 0.027, floor: 0.05 } as const;
+/** 草地畫在 OSM 的草地（0.02）上面、步道（0.035）下面；地板（跟公園的地面一樣）蓋過草地、在步道下面；灰色石板蓋過步道 */
+const AREA_Y = { grass: 0.027, ground: 0.031, floor: 0.05 } as const;
 /** 樹（2026-12-08）：w 是樹冠多寬（公尺） */
 const TREE_MIN = 1;
 const TREE_MAX = 30;
@@ -960,7 +962,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   const t101 = buildTaipei101();
   scene.add(t101.group);
   const waters = Z.water.map(([outer, ...islands]) => ({ outer: ringEN(outer), islands: islands.map(ringEN) }));
-  add(flatGeo([shapeOf(outline, waters.map((w) => w.outer))], 0), mat(0xe2dccf));
+  // 公園的地面（映池前面的廣場就是這個）；標記的「地板」也用這個，鋪出來一模一樣
+  const groundMat = mat(0xe2dccf);
+  add(flatGeo([shapeOf(outline, waters.map((w) => w.outer))], 0), groundMat);
   // 草地：淡綠色上面一叢叢密密的草（畫在一張 GRASS_TILE 公尺見方、重複鋪的圖上，遠處也看得到草；近的還有立體的草）
   const grassTex = (() => {
     // 滿滿的草：深淺不一的綠底，上面幾千根短短的草葉（亮的、暗的、偏黃的），一塊塊淡淡的明暗（不會一整片一樣）
@@ -2164,7 +2168,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
   let grassAt = '';
-  /** 標的草地、地板（公尺座標的四個角）：草地上也長一叢叢的草，地板上不長 */
+  /** 標的草地、灰色石板、地板（公尺座標的四個角）：草地上也長一叢叢的草，灰色石板、地板上不長 */
   let lawnMarks: { grass: Pt[][]; floor: Pt[][] } = { grass: [], floor: [] };
   /** 人走到別的一塊（GRASS_CHUNK 公尺）就重排附近的草 */
   function placeGrass(): void {
@@ -2535,7 +2539,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   const areaGhostMat = new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.4, depthWrite: false });
   /** 草地（跟 OSM 的草地同一張圖、接得起來）、地板（灰色石板，照這一塊的方向鋪） */
-  function areaModel(m: ParkMarkIn & { kind: 'grass' | 'floor' }, ghost: boolean): THREE.Group {
+  function areaModel(m: ParkMarkIn & { kind: AreaKind }, ghost: boolean): THREE.Group {
     const g = new THREE.Group();
     const geo = flatGeo([shapeOf(areaCorners(m))], AREA_Y[m.kind]);
     if (m.kind === 'floor') {
@@ -2548,14 +2552,14 @@ export function openPark3D(o: Park3DOptions): () => void {
       }
       uv.needsUpdate = true;
     }
-    const mesh = new THREE.Mesh(geo, ghost ? areaGhostMat : m.kind === 'grass' ? grass : paving);
+    const mesh = new THREE.Mesh(geo, ghost ? areaGhostMat : m.kind === 'grass' ? grass : m.kind === 'ground' ? groundMat : paving);
     mesh.receiveShadow = true;
     g.add(mesh);
     g.position.y = floorAt(en([m.lat, m.lng]));
     return g;
   }
   function modelOf(m: ParkMarkIn, ghost: boolean): THREE.Group {
-    if (isArea(m.kind)) return areaModel(m as ParkMarkIn & { kind: 'grass' | 'floor' }, ghost);
+    if (isArea(m.kind)) return areaModel(m as ParkMarkIn & { kind: AreaKind }, ghost);
     const g = markModel(m.kind, ghost, m.w ?? null);
     place(g, m);
     return g;
@@ -2623,7 +2627,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const all: ParkMarkIn[] = draft ? [...shown, draft] : shown;
     hideTrees(all.filter((m) => m.kind === 'tree' && m.src_lat != null && m.src_lng != null).map((m) => en([m.src_lat as number, m.src_lng as number])));
     markTrees = shown.filter((m) => m.kind === 'tree').map((m) => ({ at: en([m.lat, m.lng]), r: (m.w ?? TREE_DEFAULT) / 2 }));
-    lawnMarks = { grass: shown.filter((m) => m.kind === 'grass').map(areaCorners), floor: shown.filter((m) => m.kind === 'floor').map(areaCorners) };
+    lawnMarks = { grass: shown.filter((m) => m.kind === 'grass').map(areaCorners), floor: shown.filter((m) => m.kind === 'floor' || m.kind === 'ground').map(areaCorners) };
     grassAt = '';
     renderer.shadowMap.needsUpdate = true;
     dirty = true;

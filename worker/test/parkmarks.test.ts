@@ -25,6 +25,9 @@ describe('parseParkMark', () => {
     expect(parseParkMark({ kind: 'grass', lat: 25.039, lng: 121.56, heading: 30, w: 4.04, l: 12.36 })).toMatchObject({ kind: 'grass', heading: 30, w: 4, l: 12.4, src_lat: null });
     expect(parseParkMark({ kind: 'floor', lat: 25.039, lng: 121.56, w: 0.5, l: 150 })).toMatchObject({ w: 0.5, l: 150 });
     expect(parseParkMark({ kind: 'floor', lat: 25.039, lng: 121.56 })).toMatch(/w and l/);
+    // 地板（跟映池前面的廣場一樣的地面）也是一塊
+    expect(parseParkMark({ kind: 'ground', lat: 25.039, lng: 121.56, heading: 0, w: 10, l: 20 })).toMatchObject({ kind: 'ground', w: 10, l: 20 });
+    expect(parseParkMark({ kind: 'ground', lat: 25.039, lng: 121.56 })).toMatch(/w and l/);
     expect(parseParkMark({ kind: 'grass', lat: 25.039, lng: 121.56, w: 0.2, l: 3 })).toMatch(/w and l/);
     expect(parseParkMark({ kind: 'grass', lat: 25.039, lng: 121.56, w: 3, l: 151 })).toMatch(/w and l/);
     // 其他種類的大小不存
