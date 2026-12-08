@@ -10,6 +10,8 @@
  * 汪星的國館外面（v1.812）：從入口走出去是荒廢了幾萬年的街道（woof-city3d.ts，國館附近 2 公里），整個畫面照汪星的大小彎（地平線很近）。
  * 標記（右上「標記」打開）：選種類（路燈、長椅、垃圾桶、其他），點地面放一個，可以轉方向、寫備註，按「儲存」存到伺服器
  * （/api/admin/park-marks，只有管理 token 能讀寫）；點已經標的可以移動、轉向、改備註、刪除。
+ * 草地、地板（2026-12-08）是一塊長方形：點地面放、拖四個角拉大小、轉方向、打寬長，畫在 OSM 的草地、步道上面；
+ * 樹：點航照判讀的樹再點地面就是把它移到正確的位置（原本那棵不畫），點空地是補一棵，樹冠寬可以改。
  * three.js 只在打開時才載入（main.ts 用 import()），平常的雷達不會變大
  */
 import * as THREE from 'three';
@@ -187,8 +189,20 @@ const FAST = 2.5;
 const STICK_RUN_S = 0.5;
 const TAP_MAX_M = 150;
 
-const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', other: '其他' };
+const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '地板', tree: '樹', other: '其他' };
 const KINDS = Object.keys(KIND_NAME) as ParkMarkKind[];
+/** 草地、地板（2026-12-08 使用者說加）：一塊長方形，w 寬、l 長（公尺，長的那邊朝 heading），拖四個角拉大小 */
+const isArea = (k: ParkMarkKind): k is 'grass' | 'floor' => k === 'grass' || k === 'floor';
+const AREA_MIN = 0.5;
+const AREA_MAX = 150;
+const AREA_DEFAULT = 4;
+/** 草地畫在 OSM 的草地（0.02）上面、步道（0.035）下面；地板蓋過步道 */
+const AREA_Y = { grass: 0.027, floor: 0.05 } as const;
+/** 樹（2026-12-08）：w 是樹冠多寬（公尺） */
+const TREE_MIN = 1;
+const TREE_MAX = 30;
+const TREE_DEFAULT = 6;
+const round1 = (v: number): number => Math.round(v * 10) / 10;
 
 /** 一圈經緯度在不在裡面（公尺座標，射線法） */
 function inside([x, y]: Pt, r: Pt[]): boolean {
@@ -578,7 +592,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-panel" hidden>
       <div class="p3d-kinds">${KINDS.map((k) => `<button type="button" class="chip" data-kind="${k}">${KIND_NAME[k]}</button>`).join('')}</div>
       <div class="p3d-edit" hidden>
-        <div class="p3d-row"><button type="button" class="chip p3d-rot" data-rot="-15" title="往左轉 15 度">⟲</button><button type="button" class="chip p3d-rot" data-rot="15" title="往右轉 15 度">⟳</button><input class="p3d-note" maxlength="60" placeholder="備註（可以不寫）" /></div>
+        <div class="p3d-row"><button type="button" class="chip p3d-rot" data-rot="-15" title="往左轉 15 度">⟲</button><button type="button" class="chip p3d-rot" data-rot="-1" title="往左轉 1 度">‹</button><button type="button" class="chip p3d-rot" data-rot="1" title="往右轉 1 度">›</button><button type="button" class="chip p3d-rot" data-rot="15" title="往右轉 15 度">⟳</button><input class="p3d-note" maxlength="60" placeholder="備註（可以不寫）" /></div>
+        <div class="p3d-row p3d-size" hidden><label><span class="p3d-w-name">寬</span><input class="p3d-num p3d-w" type="number" inputmode="decimal" step="0.5" /></label><label class="p3d-l-box">長<input class="p3d-num p3d-l" type="number" inputmode="decimal" step="0.5" /></label><span>公尺</span></div>
         <div class="p3d-row"><button type="button" class="chip primary p3d-save">儲存</button><button type="button" class="chip p3d-cancel">取消</button><button type="button" class="chip p3d-del" hidden>刪除</button></div>
       </div>
       <div class="p3d-status"></div>
@@ -1977,9 +1992,11 @@ export function openPark3D(o: Park3DOptions): () => void {
   const trees = Z.trees.flatMap(([lat, lng, r]) => {
     const at = offPath(en([lat, lng]), r);
     const p = at ? toLawn(at) : null;
-    // 銅像廣場的平台上沒有樹（旁邊的樹冠蓋過來，樹幹在外面）
-    return p && !inside(p, plazaRing) ? [{ at: p, r }] : [];
+    // 銅像廣場的平台上沒有樹（旁邊的樹冠蓋過來，樹幹在外面）；src 是航照判讀的原本位置（標記把這棵移走時用來對）
+    return p && !inside(p, plazaRing) ? [{ at: p, r, src: en([lat, lng]), srcLL: [lat, lng] as Pt }] : [];
   });
+  /** 每一棵樹幹、樹冠原本的擺法（被標記移走的縮成 0，移回來照這個） */
+  const treeMats: Array<[THREE.Matrix4, THREE.Matrix4]> = [];
   const trunkGeo = new THREE.CylinderGeometry(0.75, 1, 1, 7);
   trunkGeo.translate(0, 0.5, 0);
   const crownGeo = new THREE.IcosahedronGeometry(1, 1);
@@ -2013,9 +2030,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     const tr = trunkR(r);
     m4.compose(new THREE.Vector3(at[0], 0, -at[1]), q4.identity(), new THREE.Vector3(tr, cy, tr));
     trunks.setMatrixAt(i, m4);
+    const trunkM = m4.clone();
     q4.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(i) * Math.PI * 2);
     m4.compose(new THREE.Vector3(at[0], cy, -at[1]), q4, new THREE.Vector3(r, half, r));
     crowns.setMatrixAt(i, m4);
+    treeMats.push([trunkM, m4.clone()]);
     col.setHSL(0.27 + (hash(i + 7) - 0.5) * 0.06, 0.42 + hash(i + 3) * 0.12, 0.27 + hash(i + 11) * 0.08);
     crowns.setColorAt(i, col);
   });
@@ -2145,6 +2164,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
   let grassAt = '';
+  /** 標的草地、地板（公尺座標的四個角）：草地上也長一叢叢的草，地板上不長 */
+  let lawnMarks: { grass: Pt[][]; floor: Pt[][] } = { grass: [], floor: [] };
   /** 人走到別的一塊（GRASS_CHUNK 公尺）就重排附近的草 */
   function placeGrass(): void {
     const key = `${Math.floor(pos[0] / GRASS_CHUNK)},${Math.floor(pos[1] / GRASS_CHUNK)}`;
@@ -2163,7 +2184,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         if (cellRnd(i, j, 0) < 0.1) continue;
         const p: Pt = [(i + cellRnd(i, j, 1)) * GRASS_CELL, (j + cellRnd(i, j, 2)) * GRASS_CELL];
         const dist = Math.hypot(p[0] - pos[0], p[1] - pos[1]);
-        if (dist > R || !onLawn(p) || onPath(p) || (inside(p, plazaRing) && !plazaLawnInner.some((r) => inside(p, r)))) continue;
+        if (dist > R || onPath(p) || lawnMarks.floor.some((r) => inside(p, r))) continue;
+        if (!lawnMarks.grass.some((r) => inside(p, r)) && (!onLawn(p) || (inside(p, plazaRing) && !plazaLawnInner.some((r) => inside(p, r))))) continue;
         const v = Math.floor(cellRnd(i, j, 3) * 3);
         if (counts[v] >= GRASS_MAX) continue;
         // 草叢 0.18～0.26 公尺寬、高一半（9～13 公分）；越遠越矮在畫的時候算（fadeByDistance）
@@ -2184,11 +2206,36 @@ export function openPark3D(o: Park3DOptions): () => void {
     const k = `${Math.floor(at[0] / 5)},${Math.floor(at[1] / 5)}`;
     trunkGrid.set(k, [...(trunkGrid.get(k) ?? []), i]);
   });
+  /** 被標記移走的航照樹（不畫、不擋路）、標的樹（擋路） */
+  const hiddenTrees = new Set<number>();
+  let markTrees: Array<{ at: Pt; r: number }> = [];
+  const ZERO_M4 = new THREE.Matrix4().makeScale(0, 0, 0);
+  /** 移走這幾個位置（航照判讀的原本位置，公尺）的樹 */
+  function hideTrees(srcs: Pt[]): void {
+    const next = new Set<number>();
+    for (const s of srcs) {
+      let [best, bd] = [-1, 0.5];
+      trees.forEach((t, i) => {
+        const d = Math.hypot(t.src[0] - s[0], t.src[1] - s[1]);
+        if (d < bd) [best, bd] = [i, d];
+      });
+      if (best >= 0) next.add(best);
+    }
+    if (next.size === hiddenTrees.size && [...next].every((i) => hiddenTrees.has(i))) return;
+    for (const i of new Set([...next, ...hiddenTrees])) {
+      trunks.setMatrixAt(i, next.has(i) ? ZERO_M4 : treeMats[i][0]);
+      crowns.setMatrixAt(i, next.has(i) ? ZERO_M4 : treeMats[i][1]);
+    }
+    hiddenTrees.clear();
+    for (const i of next) hiddenTrees.add(i);
+    trunks.instanceMatrix.needsUpdate = true;
+    crowns.instanceMatrix.needsUpdate = true;
+  }
   const hitTrunk = (p: Pt): boolean => {
     for (let i = Math.floor(p[0] / 5) - 1; i <= Math.floor(p[0] / 5) + 1; i++)
       for (let j = Math.floor(p[1] / 5) - 1; j <= Math.floor(p[1] / 5) + 1; j++)
-        for (const k of trunkGrid.get(`${i},${j}`) ?? []) if (Math.hypot(p[0] - trees[k].at[0], p[1] - trees[k].at[1]) < trunkR(trees[k].r) + 0.25) return true;
-    return false;
+        for (const k of trunkGrid.get(`${i},${j}`) ?? []) if (!hiddenTrees.has(k) && Math.hypot(p[0] - trees[k].at[0], p[1] - trees[k].at[1]) < trunkR(trees[k].r) + 0.25) return true;
+    return markTrees.some((t) => Math.hypot(p[0] - t.at[0], p[1] - t.at[1]) < trunkR(t.r) + 0.25);
   };
   // 汪星的國館外面照 woof-city3d.ts（房子、水、樹幹、路燈、2 公里），國館裡照舊
   const canStand = (p: Pt): boolean =>
@@ -2221,6 +2268,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     stele: mat(0x9a978f),
     bin: mat(0x3e6b4c),
     pin: mat(0xd2483b),
+    // 標的樹：跟航照判讀的樹一樣的樹幹、樹冠顏色
+    trunk: mat(0x6e5640),
+    crown: mat(new THREE.Color().setHSL(0.27, 0.48, 0.3).getHex(), { flatShading: true }),
   };
   // 晚上路燈亮：燈箱外面一圈光、地上一圈暖黃色的光（加上去的，不用真的燈光，路燈再多也不會變慢）；白天看不到
   const glowTex = (inner: string, outer: string): THREE.CanvasTexture => {
@@ -2341,7 +2391,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   const ghostMat = new THREE.MeshLambertMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.55 });
   /** 一個標記的樣子（原點在地上，往北是 -z；長椅坐的人面向 -z） */
-  function markModel(kind: ParkMarkKind, ghost: boolean): THREE.Group {
+  function markModel(kind: ParkMarkKind, ghost: boolean, w: number | null = null): THREE.Group {
     const g = new THREE.Group();
     const put = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, turn?: { x?: number; y?: number; z?: number }): void => {
       const mesh = new THREE.Mesh(geo, ghost ? ghostMat : m);
@@ -2458,10 +2508,56 @@ export function openPark3D(o: Park3DOptions): () => void {
       put(new THREE.BoxGeometry(0.7, 0.12, 0.5), markMats.granite, 0, 0.35 + 2.3 + 0.06, 0);
     } else if (kind === 'bin') {
       put(new THREE.CylinderGeometry(0.25, 0.22, 0.85, 14), markMats.bin, 0, 0.425, 0);
+    } else if (kind === 'tree') {
+      // 樹（2026-12-08）：跟航照判讀的樹同一個畫法（樹幹、一團樹冠，多高照樹冠多寬），w 是樹冠多寬
+      const r = (w ?? TREE_DEFAULT) / 2;
+      const H = treeH(r);
+      const half = Math.min(r * 0.8, H * 0.38);
+      const cy = H - half;
+      const tr = trunkR(r);
+      put(new THREE.CylinderGeometry(tr * 0.75, tr, cy, 7), markMats.trunk, 0, cy / 2, 0);
+      put(new THREE.IcosahedronGeometry(1, 1).scale(r, half, r), markMats.crown, 0, cy, 0);
     } else {
       put(new THREE.CylinderGeometry(0.03, 0.03, 1.2, 8), markMats.pole, 0, 0.6, 0);
       put(new THREE.SphereGeometry(0.18, 14, 10), markMats.pin, 0, 1.3, 0);
     }
+    return g;
+  }
+  /** 草地、地板這一塊的四個角（公尺座標，照順序繞一圈；第 i 個的對角是第 (i + 2) % 4 個） */
+  function areaCorners(m: ParkMarkIn): Pt[] {
+    const c = en([m.lat, m.lng]);
+    const h = (m.heading * Math.PI) / 180;
+    // 長的那邊朝 heading（a），寬的那邊（b）跟它垂直
+    const a: Pt = [Math.sin(h), Math.cos(h)];
+    const b: Pt = [Math.cos(h), -Math.sin(h)];
+    const [hw, hl] = [(m.w ?? AREA_DEFAULT) / 2, (m.l ?? AREA_DEFAULT) / 2];
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]): Pt => [c[0] + b[0] * hw * i + a[0] * hl * j, c[1] + b[1] * hw * i + a[1] * hl * j]);
+  }
+  const areaGhostMat = new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.4, depthWrite: false });
+  /** 草地（跟 OSM 的草地同一張圖、接得起來）、地板（灰色石板，照這一塊的方向鋪） */
+  function areaModel(m: ParkMarkIn & { kind: 'grass' | 'floor' }, ghost: boolean): THREE.Group {
+    const g = new THREE.Group();
+    const geo = flatGeo([shapeOf(areaCorners(m))], AREA_Y[m.kind]);
+    if (m.kind === 'floor') {
+      const c = en([m.lat, m.lng]);
+      const h = (m.heading * Math.PI) / 180;
+      const [pos, uv] = [geo.getAttribute('position'), geo.getAttribute('uv')];
+      for (let i = 0; i < pos.count; i++) {
+        const [e, n] = [pos.getX(i) - c[0], -pos.getZ(i) - c[1]];
+        uv.setXY(i, e * Math.cos(h) - n * Math.sin(h), e * Math.sin(h) + n * Math.cos(h));
+      }
+      uv.needsUpdate = true;
+    }
+    const mesh = new THREE.Mesh(geo, ghost ? areaGhostMat : m.kind === 'grass' ? grass : paving);
+    mesh.receiveShadow = true;
+    g.add(mesh);
+    g.position.y = floorAt(en([m.lat, m.lng]));
+    return g;
+  }
+  function modelOf(m: ParkMarkIn, ghost: boolean): THREE.Group {
+    if (isArea(m.kind)) return areaModel(m as ParkMarkIn & { kind: 'grass' | 'floor' }, ghost);
+    const g = markModel(m.kind, ghost, m.w ?? null);
+    place(g, m);
     return g;
   }
   let marks: ParkMark[] = [];
@@ -2471,29 +2567,92 @@ export function openPark3D(o: Park3DOptions): () => void {
   let marking = false;
   let busy = false;
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.8, depthWrite: false }));
+  ring.userData.keep = true;
+  // 草地、地板的四個角：藍色的小球，拖了拉大小（對角不動）；點的範圍是看不到的大一點的球，離越遠越大
+  const handleMat = new THREE.MeshBasicMaterial({ color: 0x3aa0ff, transparent: true, opacity: 0.95, depthTest: false });
+  const handles = [0, 1, 2, 3].map((i) => {
+    const h = new THREE.Group();
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 10), handleMat);
+    knob.renderOrder = 10;
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
+    h.add(knob, hit);
+    h.userData = { keep: true, corner: i, hit };
+    return h;
+  });
+  const draftGroup = new THREE.Group();
+  scene.add(draftGroup);
+  const clearGroup = (grp: THREE.Group): void => {
+    for (const c of [...grp.children]) {
+      grp.remove(c);
+      if (!c.userData.keep) c.traverse((x) => x instanceof THREE.Mesh && x.geometry.dispose());
+    }
+  };
   function drawMarks(): void {
     // 小法會走過去聞（汪星的雷達也是同一隻）
     setSniffMarks(marks);
-    for (const c of [...markGroup.children]) {
-      markGroup.remove(c);
-      c.traverse((x) => x instanceof THREE.Mesh && x.geometry.dispose());
-    }
+    clearGroup(markGroup);
     for (const m of marks) {
       if (draft?.id === m.id) continue;
-      const g = markModel(m.kind, false);
-      place(g, m);
+      const g = modelOf(m, false);
       g.userData.markId = m.id;
+      g.userData.area = isArea(m.kind);
       markGroup.add(g);
     }
+    drawDraft();
+  }
+  /** 只重畫正在放、正在改的那一個（拖角拉大小時每動一下都畫） */
+  function drawDraft(): void {
+    clearGroup(draftGroup);
     if (draft) {
-      const g = markModel(draft.kind, true);
-      place(g, draft);
-      markGroup.add(g);
-      ring.position.set(g.position.x, g.position.y + 0.04, g.position.z);
-      markGroup.add(ring);
+      const g = modelOf(draft, true);
+      draftGroup.add(g);
+      if (isArea(draft.kind)) {
+        const y = g.position.y + AREA_Y[draft.kind] + 0.2;
+        areaCorners(draft).forEach((c, i) => {
+          handles[i].position.set(c[0], y, -c[1]);
+          (handles[i].userData.hit as THREE.Mesh).scale.setScalar(Math.max(1, Math.hypot(c[0] - pos[0], c[1] - pos[1]) / 12));
+          draftGroup.add(handles[i]);
+        });
+      } else {
+        ring.position.set(g.position.x, g.position.y + 0.04, g.position.z);
+        draftGroup.add(ring);
+      }
     }
+    // 樹：移走的航照樹不畫、不擋路；標的樹擋路。草地上長草叢、地板上不長（重排附近的草）
+    const shown = marks.filter((m) => draft?.id !== m.id);
+    const all: ParkMarkIn[] = draft ? [...shown, draft] : shown;
+    hideTrees(all.filter((m) => m.kind === 'tree' && m.src_lat != null && m.src_lng != null).map((m) => en([m.src_lat as number, m.src_lng as number])));
+    markTrees = shown.filter((m) => m.kind === 'tree').map((m) => ({ at: en([m.lat, m.lng]), r: (m.w ?? TREE_DEFAULT) / 2 }));
+    lawnMarks = { grass: shown.filter((m) => m.kind === 'grass').map(areaCorners), floor: shown.filter((m) => m.kind === 'floor').map(areaCorners) };
+    grassAt = '';
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
+  }
+  /** 換種類：草地、地板要有大小，樹要有樹冠寬；其他種類不留大小、不留從哪一棵樹移過來 */
+  function fitKind(d: ParkMarkIn): void {
+    if (isArea(d.kind)) {
+      d.w = d.w && d.w >= AREA_MIN ? Math.min(AREA_MAX, d.w) : AREA_DEFAULT;
+      d.l = d.l && d.l >= AREA_MIN ? Math.min(AREA_MAX, d.l) : AREA_DEFAULT;
+    } else if (d.kind === 'tree') {
+      d.w = d.w ? Math.max(TREE_MIN, Math.min(TREE_MAX, d.w)) : TREE_DEFAULT;
+      d.l = null;
+    } else d.w = d.l = null;
+    if (d.kind !== 'tree') d.src_lat = d.src_lng = null;
+  }
+  /** 拖草地、地板的一個角到 p（公尺）：對角 fixed 不動、方向不變，算出新的中心、寬、長 */
+  function resizeArea(fixed: Pt, p: Pt): void {
+    if (!draft) return;
+    const h = (draft.heading * Math.PI) / 180;
+    const a: Pt = [Math.sin(h), Math.cos(h)];
+    const b: Pt = [Math.cos(h), -Math.sin(h)];
+    const v: Pt = [p[0] - fixed[0], p[1] - fixed[1]];
+    const [along, across] = [v[0] * a[0] + v[1] * a[1], v[0] * b[0] + v[1] * b[1]];
+    const l = round1(Math.min(AREA_MAX, Math.max(AREA_MIN, Math.abs(along))));
+    const w = round1(Math.min(AREA_MAX, Math.max(AREA_MIN, Math.abs(across))));
+    const [sa, sb] = [along < 0 ? -1 : 1, across < 0 ? -1 : 1];
+    const c: Pt = [fixed[0] + (a[0] * sa * l) / 2 + (b[0] * sb * w) / 2, fixed[1] + (a[1] * sa * l) / 2 + (b[1] * sb * w) / 2];
+    [draft.lat, draft.lng] = ll(c[0], c[1]);
+    [draft.w, draft.l] = [w, l];
   }
   function place(g: THREE.Object3D, m: { lat: number; lng: number; heading: number }): void {
     const p = en([m.lat, m.lng]);
@@ -2505,9 +2664,38 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (draft) {
       const p = en([draft.lat, draft.lng]);
       const d = Math.hypot(p[0] - pos[0], p[1] - pos[1]);
-      el.textContent = `${draft.id ? `改 #${draft.id} ` : '新的'}${KIND_NAME[draft.kind]}・離你 ${d.toFixed(1)} 公尺・${draft.lat.toFixed(7)}, ${draft.lng.toFixed(7)}${draft.kind === 'bench' || draft.kind === 'slab' || draft.kind === 'vending' || draft.kind === 'stele' ? `・面向 ${Math.round(draft.heading)}°` : ''}`;
-    } else el.textContent = `點地面放一個${KIND_NAME[kind]}，點已經標的可以改；已經標了 ${marks.length} 個`;
+      const extra = isArea(draft.kind)
+        ? `・寬 ${draft.w} × 長 ${draft.l} 公尺・方向 ${Math.round(draft.heading)}°`
+        : draft.kind === 'tree'
+          ? `・樹冠 ${draft.w} 公尺${draft.src_lat != null ? '（航照的樹移過來）' : '（新補的）'}`
+          : draft.kind === 'bench' || draft.kind === 'slab' || draft.kind === 'slablong' || draft.kind === 'vending' || draft.kind === 'stele'
+            ? `・面向 ${Math.round(draft.heading)}°`
+            : '';
+      el.textContent = `${draft.id ? `改 #${draft.id} ` : '新的'}${KIND_NAME[draft.kind]}・離你 ${d.toFixed(1)} 公尺・${draft.lat.toFixed(7)}, ${draft.lng.toFixed(7)}${extra}${isArea(draft.kind) ? '；拖藍色的角拉大小、點地面移過去' : ''}`;
+    } else
+      el.textContent = isArea(kind)
+        ? `點地面放一塊${KIND_NAME[kind]}，拖藍色的角拉大小；點已經標的${KIND_NAME[kind]}可以改；已經標了 ${marks.length} 個`
+        : kind === 'tree'
+          ? `點航照的樹可以移到正確的位置，點空地補一棵；已經標了 ${marks.length} 個`
+          : `點地面放一個${KIND_NAME[kind]}，點已經標的可以改；已經標了 ${marks.length} 個`;
   };
+  /** 寬、長（樹是樹冠寬）的輸入框：照現在的那一個顯示（正在打的不動） */
+  function sizeInputs(): void {
+    const sized = !!draft && (isArea(draft.kind) || draft.kind === 'tree');
+    $<HTMLElement>('.p3d-size').hidden = !sized;
+    if (!draft || !sized) return;
+    const tree = draft.kind === 'tree';
+    $<HTMLElement>('.p3d-w-name').textContent = tree ? '樹冠寬' : '寬';
+    $<HTMLElement>('.p3d-l-box').hidden = tree;
+    for (const [cls, v, lo, hi] of [
+      ['.p3d-w', draft.w, tree ? TREE_MIN : AREA_MIN, tree ? TREE_MAX : AREA_MAX],
+      ['.p3d-l', draft.l, AREA_MIN, AREA_MAX],
+    ] as const) {
+      const input = $<HTMLInputElement>(cls);
+      [input.min, input.max] = [String(lo), String(hi)];
+      if (document.activeElement !== input) input.value = v == null ? '' : String(v);
+    }
+  }
   function panel(): void {
     $<HTMLElement>('.p3d-panel').hidden = !marking;
     $<HTMLElement>('.p3d-cross').hidden = !marking;
@@ -2516,6 +2704,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     $<HTMLElement>('.p3d-edit').hidden = !draft;
     $<HTMLElement>('.p3d-del').hidden = !draft?.id;
     for (const b of root.querySelectorAll<HTMLButtonElement>('.p3d-rot')) b.disabled = !draft;
+    sizeInputs();
     status();
   }
   async function loadMarks(): Promise<void> {
@@ -3482,29 +3671,66 @@ export function openPark3D(o: Park3DOptions): () => void {
     remember();
   }
 
+  /** 從畫面上這一點往前射一條線 */
+  const aim = (cx: number, cy: number): THREE.Raycaster => {
+    const r = renderer.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+    return ray;
+  };
   function tap(cx: number, cy: number): void {
     if (flight) return;
     if (!marking) return tapScene(cx, cy);
     if (busy) return;
-    const r = renderer.domElement.getBoundingClientRect();
-    ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
-    const hit = ray.intersectObjects(markGroup.children.filter((c) => c.userData.markId), true)[0];
+    aim(cx, cy);
+    // 草地、地板一大塊：選草地、地板的時候才點得到（不然放路燈、長椅時會一直點到底下的草地）
+    const hit = ray.intersectObjects(markGroup.children.filter((c) => c.userData.markId && (isArea(kind) || !c.userData.area)), true)[0];
     if (hit) {
       let g: THREE.Object3D | null = hit.object;
       while (g && !g.userData.markId) g = g.parent;
       const m = marks.find((x) => x.id === g?.userData.markId);
       if (m) {
-        draft = { id: m.id, kind: m.kind, lat: m.lat, lng: m.lng, heading: m.heading, note: m.note };
+        draft = { id: m.id, kind: m.kind, lat: m.lat, lng: m.lng, heading: m.heading, note: m.note, w: m.w ?? null, l: m.l ?? null, src_lat: m.src_lat ?? null, src_lng: m.src_lng ?? null };
         $<HTMLInputElement>('.p3d-note').value = m.note ?? '';
         drawMarks();
         panel();
         return;
       }
     }
+    // 選了樹、還沒在放：點到航照判讀的樹就是要把它移到正確的位置（再點地面移過去）
+    if (!draft && kind === 'tree') {
+      const th = ray.intersectObjects([crowns, trunks], false)[0];
+      const i = th?.instanceId;
+      if (i !== undefined && !hiddenTrees.has(i)) {
+        const t = trees[i];
+        const [lat, lng] = ll(t.at[0], t.at[1]);
+        draft = { kind: 'tree', lat, lng, heading: 0, note: null, w: round1(Math.max(TREE_MIN, Math.min(TREE_MAX, t.r * 2))), l: null, src_lat: t.srcLL[0], src_lng: t.srcLL[1] };
+        $<HTMLInputElement>('.p3d-note').value = '';
+        drawMarks();
+        panel();
+        return;
+      }
+    }
+    const g = groundAt();
+    if (!g) return;
+    if (g.t > TAP_MAX_M) return msg('太遠了，走近一點再放');
+    const [lat, lng] = ll(g.p[0], g.p[1]);
+    if (draft) Object.assign(draft, { lat, lng });
+    else {
+      // 新的長椅：坐的人面向你；草地、地板：長的那邊朝你看的方向
+      const look = ((((yaw * 180) / Math.PI) % 360) + 360) % 360;
+      draft = { kind, lat, lng, heading: isArea(kind) ? look : (look + 180) % 360, note: null, w: null, l: null, src_lat: null, src_lng: null };
+      fitKind(draft);
+      $<HTMLInputElement>('.p3d-note').value = '';
+    }
+    drawMarks();
+    panel();
+  }
+  /** 剛剛射的那條線碰到地面的哪裡（公尺）、多遠；往上看碰不到是 null */
+  function groundAt(): { p: Pt; t: number } | null {
     // 地面（y = 0 那一面；橋上照橋面高）
     const d = ray.ray.direction;
     const oy = ray.ray.origin.y;
-    if (d.y >= -1e-4) return;
+    if (d.y >= -1e-4) return null;
     let t = (0 - oy) / d.y;
     let p: Pt = [ray.ray.origin.x + d.x * t, -(ray.ray.origin.z + d.z * t)];
     if (onBridge(p)) {
@@ -3518,21 +3744,22 @@ export function openPark3D(o: Park3DOptions): () => void {
       t = (h - oy) / d.y;
       p = [ray.ray.origin.x + d.x * t, -(ray.ray.origin.z + d.z * t)];
     }
-    if (t > TAP_MAX_M) return msg('太遠了，走近一點再放');
-    const [lat, lng] = ll(p[0], p[1]);
-    if (draft) Object.assign(draft, { lat, lng });
-    else {
-      // 新的長椅：坐的人面向你
-      draft = { kind, lat, lng, heading: (((yaw * 180) / Math.PI + 180) % 360 + 360) % 360, note: null };
-      $<HTMLInputElement>('.p3d-note').value = '';
-    }
-    drawMarks();
-    panel();
+    return { p, t };
   }
   async function save(): Promise<void> {
     if (!draft || busy) return;
     busy = true;
-    const d: ParkMarkIn = { kind: draft.kind, lat: draft.lat, lng: draft.lng, heading: draft.heading, note: $<HTMLInputElement>('.p3d-note').value.trim() || null };
+    const d: ParkMarkIn = {
+      kind: draft.kind,
+      lat: draft.lat,
+      lng: draft.lng,
+      heading: draft.heading,
+      note: $<HTMLInputElement>('.p3d-note').value.trim() || null,
+      w: draft.w ?? null,
+      l: draft.l ?? null,
+      src_lat: draft.src_lat ?? null,
+      src_lng: draft.src_lng ?? null,
+    };
     try {
       const saved = await saveParkMark(o.token ?? '', d, draft.id);
       marks = draft.id ? marks.map((m) => (m.id === saved.id ? saved : m)) : [...marks, saved];
@@ -3563,14 +3790,35 @@ export function openPark3D(o: Park3DOptions): () => void {
 
   // ---- 輸入
   const canvas = renderer.domElement;
-  let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
+  /** resize：正在拖草地、地板的一個角（對角的位置，公尺） */
+  let drag: { id: number; x: number; y: number; moved: boolean; resize?: Pt } | null = null;
   const onDown = (e: PointerEvent): void => {
     if (drag) return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    if (marking && !busy && !flight && draft && isArea(draft.kind)) {
+      const hit = aim(e.clientX, e.clientY).intersectObjects(handles, true)[0];
+      let h: THREE.Object3D | null = hit?.object ?? null;
+      while (h && h.userData.corner === undefined) h = h.parent;
+      if (h) {
+        drag.resize = areaCorners(draft)[(h.userData.corner + 2) % 4];
+        drag.moved = true;
+      }
+    }
     canvas.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent): void => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (drag.resize) {
+      aim(e.clientX, e.clientY);
+      const g = groundAt();
+      if (g && g.t <= TAP_MAX_M) {
+        resizeArea(drag.resize, g.p);
+        drawDraft();
+        sizeInputs();
+        status();
+      }
+      return;
+    }
     const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
     drag.moved = true;
@@ -3715,6 +3963,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       kind = b.dataset.kind as ParkMarkKind;
       if (draft) {
         draft.kind = kind;
+        fitKind(draft);
         drawMarks();
       }
       panel();
@@ -3725,6 +3974,19 @@ export function openPark3D(o: Park3DOptions): () => void {
       draft.heading = (((draft.heading + Number(b.dataset.rot)) % 360) + 360) % 360;
       drawMarks();
       panel();
+    });
+  // 寬、長（樹是樹冠寬）：打數字改
+  for (const [cls, key] of [
+    ['.p3d-w', 'w'],
+    ['.p3d-l', 'l'],
+  ] as const)
+    $<HTMLInputElement>(cls).addEventListener('input', (e) => {
+      const v = Number((e.target as HTMLInputElement).value);
+      if (!draft || !Number.isFinite(v) || v <= 0) return;
+      const [lo, hi] = draft.kind === 'tree' ? [TREE_MIN, TREE_MAX] : [AREA_MIN, AREA_MAX];
+      draft[key] = round1(Math.min(hi, Math.max(lo, v)));
+      drawDraft();
+      status();
     });
   $('.p3d-save').addEventListener('click', () => void save());
   $('.p3d-cancel').addEventListener('click', () => {

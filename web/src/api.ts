@@ -474,14 +474,21 @@ export const fetchMyReports = (): Promise<Result<{ reports: MyReport[] }>> => de
 export const withdrawReport = (postId: string): Promise<Result<{ ok: true; removed: number }>> =>
   deviceJson<{ ok: true; removed: number }>(`/api/reports/${encodeURIComponent(postId)}`, 'DELETE');
 
-/** 中山公園的標記（管理者在 3D 公園裡標的路燈、長椅等）：種類、經緯度、面向（度，0 是北、順時針，長椅坐的人面向哪）、備註 */
-export type ParkMarkKind = 'lamp' | 'bench' | 'slab' | 'slablong' | 'vending' | 'bin' | 'stele' | 'other';
+/**
+ * 中山公園的標記（管理者在 3D 公園裡標的路燈、長椅等）：種類、經緯度、面向（度，0 是北、順時針，長椅坐的人面向哪）、備註；
+ * 草地、地板是一塊長方形（w 寬、l 長，公尺，長的那邊朝 heading），樹的 w 是樹冠多寬、src 是從航照判讀的哪一棵移過來（2026-12-08）
+ */
+export type ParkMarkKind = 'lamp' | 'bench' | 'slab' | 'slablong' | 'vending' | 'bin' | 'stele' | 'grass' | 'floor' | 'tree' | 'other';
 export interface ParkMarkIn {
   kind: ParkMarkKind;
   lat: number;
   lng: number;
   heading: number;
   note: string | null;
+  w?: number | null;
+  l?: number | null;
+  src_lat?: number | null;
+  src_lng?: number | null;
 }
 export interface ParkMark extends ParkMarkIn {
   id: number;
@@ -499,7 +506,7 @@ export async function fetchPublicParkMarks(): Promise<ParkMark[]> {
   try {
     const r = await fetch(`${API_BASE}/api/park-marks`);
     if (!r.ok) return [];
-    const j = (await r.json()) as { marks?: Array<Pick<ParkMark, 'id' | 'kind' | 'lat' | 'lng' | 'heading'>> };
+    const j = (await r.json()) as { marks?: Array<Omit<ParkMark, 'note' | 'created_at' | 'updated_at'>> };
     return (j.marks ?? []).map((m) => ({ ...m, note: null, created_at: 0, updated_at: 0 }));
   } catch {
     return [];
