@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reportModules } from '../src/reports';
 import { SIGHT_TYPES, SIGHTS_SPEC, normalizeSights } from '../src/sights';
-import { isPlanStop, moduleSpec } from '../src/events';
+import { attachToPlan, followHint, isPlanStop, moduleSpec, planInfo, type PlanItem } from '../src/events';
+import { sameAccount } from '../src/reports';
+import type { Env } from '../src/env';
 import { isStoreModule, MODULE_IDS } from '../src/modules';
 import { isStoreTypeOf, storeTypeName } from '../src/stores';
 import { STORE_TYPES } from '../src/taipai';
@@ -101,6 +103,51 @@ describe('景點規劃（2026-12-08）', () => {
     expect(isPlanStop({ type: 'cafe', plan: { title: 'x', n: 2 } })).toBe(true);
     expect(isPlanStop(JSON.stringify({ type: 'cafe' }))).toBe(false);
     expect(isPlanStop(null)).toBe(false);
+  });
+});
+
+describe('景點規劃的後續貼文（2026-12-08）', () => {
+  const root = 'link-Dgo0a1WGAl8.sights';
+  const stop = (post_id: string, n: number, of?: string, title = '台南中西區散步') => ({ post_id, extra: JSON.stringify({ type: 'cafe', plan: { title, n, ...(of ? { of } : {}) } }) });
+  /** 假的 D1：events 照 SQL 的條件（第一則貼文、extra 裡的 of）回答 */
+  function fakeEnv(rows: Array<{ post_id: string; extra: string }>, username = 'walker'): Env {
+    const stmt = (q: string, args: unknown[] = []): D1PreparedStatement =>
+      ({
+        bind: (...a: unknown[]) => stmt(q, a),
+        async all() {
+          const like = String(args[1]).replace(/^%|%$/g, '');
+          return { results: rows.filter((r) => r.post_id === args[0] || r.extra.includes(like)) };
+        },
+        async first() {
+          if (q.startsWith('SELECT username FROM posts')) return { username };
+          throw new Error(`unexpected first: ${q}`);
+        },
+      }) as unknown as D1PreparedStatement;
+    return { DB: { prepare: (q: string) => stmt(q.trim()) } } as unknown as Env;
+  }
+  it('finds the plan, its last stop and every post in it', async () => {
+    const env = fakeEnv([stop(root, 1), stop(root, 2), stop(root, 3), stop('link-B.sights', 4, root), stop('link-B.sights', 5, root), stop('link-C.sights', 1, 'link-other.sights', '別的規劃')]);
+    expect(await planInfo(env, root)).toEqual({ root, title: '台南中西區散步', maxN: 5, username: 'walker', posts: [root, 'link-B.sights'] });
+    // 後續貼文自己不算（重新判讀、確認時照其他站編號）
+    expect(await planInfo(env, root, 'link-B.sights')).toMatchObject({ maxN: 3, posts: [root] });
+    expect(await planInfo(fakeEnv([]), root)).toBeNull();
+  });
+  it('numbers the follow-up stops after the last one', () => {
+    const item = (title: string, kind = 'store'): PlanItem => ({ group: 0, plan: { kind, title, extra: JSON.stringify({ type: 'eat', tags: ['散步'], plan: { title: 'AI 取的名稱', n: 1 } }) } }) as unknown as PlanItem;
+    const out = attachToPlan([item('赤崁擔仔麵'), { group: 1, fail: { reason: 'no_place' } } as unknown as PlanItem, item('林百貨')], { root, title: '台南中西區散步', maxN: 3 });
+    expect(out.map((it) => (it.plan ? JSON.parse(it.plan.extra!).plan : null))).toEqual([{ title: '台南中西區散步', n: 4, of: root }, null, { title: '台南中西區散步', n: 5, of: root }]);
+    expect(JSON.parse(out[0].plan!.extra!)).toMatchObject({ type: 'eat', tags: ['散步'] });
+    expect(isPlanStop(out[2].plan!.extra)).toBe(true);
+  });
+  it('tells the model which plan the post continues', () => {
+    expect(followHint('台南中西區散步')).toContain('景點規劃「台南中西區散步」的後續貼文');
+    expect(followHint('台南中西區散步')).toContain('咖啡、餐廳、小吃、商店也算一站');
+  });
+  it('only the same account can add a follow-up', () => {
+    expect(sameAccount('Walker', 'walker')).toBe(true);
+    expect(sameAccount('someone', 'walker')).toBe(false);
+    expect(sameAccount(null, 'walker')).toBe(false);
+    expect(sameAccount('walker', null)).toBe(false);
   });
 });
 

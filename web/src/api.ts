@@ -448,8 +448,9 @@ export const reportBottle = (id: number, here?: BottleHere): Promise<Result<{ hi
 // 回報也帶裝置代碼：伺服器記下是哪個瀏覽器回報的，之後可以自己刪除
 /** 貼上 Threads 貼文，或活動通、OPENTIX、Peatix、Luma 活動頁的連結，後端讀取並判讀，可能要十幾秒 */
 /** adminToken：管理者帶管理 token，每小時可以回報 50 則（一般 20 則；v1.833） */
-export const submitLink = (url: string, module = 'current', adminToken?: string): Promise<Result<SubmitResult>> =>
-  deviceJson<SubmitResult>('/api/reports', 'POST', { url, module }, false, adminToken ? { authorization: `Bearer ${adminToken}` } : {});
+/** planOf：景點規劃的後續貼文，加到哪個規劃（規劃其中一站的編號；2026-12-08） */
+export const submitLink = (url: string, module = 'current', adminToken?: string, planOf?: number): Promise<Result<SubmitResult>> =>
+  deviceJson<SubmitResult>('/api/reports', 'POST', { url, module, ...(planOf ? { planOf } : {}) }, false, adminToken ? { authorization: `Bearer ${adminToken}` } : {});
 /** 判讀結果對：放上雷達 */
 /** adminToken：管理者確認看不出是台派的店家也直接放上雷達（2026-12-02） */
 const adminAuth = (adminToken?: string): Record<string, string> => (adminToken ? { authorization: `Bearer ${adminToken}` } : {});

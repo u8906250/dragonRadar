@@ -541,12 +541,13 @@ function issueWhen(ev: { post: { postedAt: number } }, now: number): string {
  * 景點規劃（2026-12-08 使用者說景點雷達新增景點規劃分享，參考台南中西區散步紀錄）：照順序走的好幾站，
  * 每一站是一個景點（店家那套），extra.plan 記規劃名稱、第幾站。不是規劃的是 null
  */
-function planOf(ev: { extra?: Record<string, unknown> | null }): { title: string; n: number } | null {
+function planOf(ev: { extra?: Record<string, unknown> | null }): { title: string; n: number; of: string | null } | null {
   if (!mod.sights) return null;
-  const p = ev.extra?.plan as { title?: unknown; n?: unknown } | undefined;
-  return p && typeof p.title === 'string' && typeof p.n === 'number' ? { title: p.title, n: p.n } : null;
+  const p = ev.extra?.plan as { title?: unknown; n?: unknown; of?: unknown } | undefined;
+  // of：同一個帳號的後續貼文加進來的站，記規劃第一則貼文（2026-12-08）
+  return p && typeof p.title === 'string' && typeof p.n === 'number' ? { title: p.title, n: p.n, of: typeof p.of === 'string' ? p.of : null } : null;
 }
-/** 同一個景點規劃（同一則貼文）放得上雷達的每一站，照第幾站排 */
+/** 同一個景點規劃（第一則貼文和同一個帳號的後續貼文）放得上雷達的每一站，照第幾站排 */
 interface PlanGroup {
   postId: string;
   title: string;
@@ -557,9 +558,10 @@ function planGroups(list: Item[]): PlanGroup[] {
   for (const it of list) {
     const p = planOf(it.ev);
     if (!p) continue;
-    const g = by.get(it.ev.post.id) ?? { postId: it.ev.post.id, title: p.title, stops: [] };
+    const key = p.of ?? it.ev.post.id;
+    const g = by.get(key) ?? { postId: key, title: p.title, stops: [] };
     g.stops.push(it);
-    by.set(it.ev.post.id, g);
+    by.set(key, g);
   }
   for (const g of by.values()) g.stops.sort((a, b) => planOf(a.ev)!.n - planOf(b.ev)!.n);
   return [...by.values()];
@@ -568,13 +570,19 @@ function planGroups(list: Item[]): PlanGroup[] {
 function planBoxHtml(ev: EventOut, items: Item[]): string {
   const me = planOf(ev);
   if (!me) return '';
-  const stops = planGroups(items).find((g) => g.postId === ev.post.id)?.stops ?? [];
+  const stops = planGroups(items).find((g) => g.postId === (me.of ?? ev.post.id))?.stops ?? [];
+  // 後續貼文（2026-12-08 使用者說後續還有貼文可以加進去）：同一個帳號發的誰都可以加
+  const user = stops.find((s) => s.ev.post.id === (me.of ?? ev.post.id))?.ev.post.username ?? ev.post.username;
   return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・第 ${me.n} 站（${stops.length} 站）</p><ol class="plan-stops">${stops
     .map((s) => {
       const on = s.ev.id === ev.id;
       return `<li><button type="button" class="plan-go${on ? ' on' : ''}" data-plan-go="${s.ev.id}"${on ? ' aria-current="true"' : ''}><span class="plan-n">${planOf(s.ev)!.n}</span><span class="plan-name">${esc(titleOf(s.ev))}</span><small>${esc(storeTypeLabel(s.ev))}</small></button></li>`;
     })
-    .join('')}</ol></div>`;
+    .join('')}</ol>${
+    reportsOpen
+      ? `<div class="plan-more"><button type="button" class="chip" data-act="plan-more">＋後續貼文</button><small class="muted">${user ? `@${esc(user)} ` : '同一個帳號'}發的後續貼文可以加進這個規劃，接在最後一站後面</small></div>`
+      : ''
+  }</div>`;
 }
 
 /** 雷達、地圖、清單的顏色：店家跟活動一樣；寵物友善的走失協尋、送養也是（2026-12-03） */
@@ -6719,6 +6727,11 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector('[data-act="feedback"]')?.addEventListener('click', () => openFeedback(ev));
   detailEl.querySelector('[data-act="share"]')?.addEventListener('click', () => void shareEvent(ev));
   detailEl.querySelector<HTMLButtonElement>('[data-act="copy"]')?.addEventListener('click', (e) => toggleCopyPanel(ev, e.currentTarget as HTMLButtonElement));
+  // 景點規劃加後續貼文：打開回報，送出的連結加到這個規劃
+  detailEl.querySelector<HTMLButtonElement>('[data-act="plan-more"]')?.addEventListener('click', () => {
+    const p = planOf(ev);
+    if (p) openReportSheet(true, { id: ev.id, title: p.title, user: ev.post.username });
+  });
   // 景點規劃的每一站：選它，雷達像點清單一樣飛過去
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-plan-go]')) {
     b.addEventListener('click', () => {
@@ -10430,12 +10443,38 @@ function applyReportsOpen(): void {
   if (!open) reportSheet.hidden = true;
 }
 
-function openReportSheet(open: boolean): void {
+/** 景點規劃的「＋後續貼文」打開的回報：送出的連結加到這個規劃（2026-12-08）；一般「＋回報」打開是 null */
+let reportPlan: { id: number; title: string; user: string | null } | null = null;
+function renderReportPlan(): void {
+  let el = reportSheet.querySelector<HTMLElement>('.report-plan');
+  if (!reportPlan) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'report-plan';
+    reportSheet.querySelector('#report-form')?.before(el);
+  }
+  el.innerHTML = `<p>加到景點規劃「<b>${esc(reportPlan.title)}</b>」：貼${reportPlan.user ? ` @${esc(reportPlan.user)} ` : '同一個帳號'}發的後續貼文，每一站接在最後一站後面。</p><button type="button" class="chip" data-act="plan-cancel">改成一般回報</button>`;
+  el.querySelector('[data-act="plan-cancel"]')?.addEventListener('click', () => {
+    reportPlan = null;
+    renderReportPlan();
+  });
+}
+function openReportSheet(open: boolean, plan: typeof reportPlan = null): void {
   if (open && !reportsOpen) {
     showBanner(bannerEl, REPORTS_LOCKED_TEXT, 3000);
     return;
   }
   reportSheet.hidden = !open;
+  // 景點規劃的後續貼文：換了規劃、從一般回報換過來，之前的結果清掉
+  if (open && (plan?.id ?? null) !== (reportPlan?.id ?? null)) {
+    reportInput.value = '';
+    setReportMsg('');
+  }
+  reportPlan = open ? plan : null;
+  renderReportPlan();
   if (!open) return;
   // 每次打開都先收起來
   myReportsExpanded = false;
@@ -11486,7 +11525,13 @@ function renderPreview(r: SubmitResult, fly = true): void {
   // 景點規劃（2026-12-08）：預覽寫規劃名稱、每一站寫第幾站
   const previewPlan = items.map((p) => planOf(p)).find(Boolean);
   setReportMsg(`${head}
-    ${previewPlan ? `<p class="plan-preview-head">景點規劃：<b>${esc(previewPlan.title)}</b>（${items.filter((p) => planOf(p)).length} 站，照順序編號、在雷達上用虛線連起來）</p>` : ''}
+    ${
+      previewPlan
+        ? previewPlan.of
+          ? `<p class="plan-preview-head">加到景點規劃：<b>${esc(previewPlan.title)}</b>（${items.filter((p) => planOf(p)).length} 站，接在最後一站後面；放上雷達時照那時候的最後一站編號）</p>`
+          : `<p class="plan-preview-head">景點規劃：<b>${esc(previewPlan.title)}</b>（${items.filter((p) => planOf(p)).length} 站，照順序編號、在雷達上用虛線連起來）</p>`
+        : ''
+    }
     <ul class="report-preview">${(r.routes ?? []).map(routePreviewHtml).join('')}${items
       .map(
         (p) => `<li>
@@ -11605,7 +11650,7 @@ async function submitResumable(url: string): Promise<Awaited<ReturnType<typeof s
       if (document.hidden) away = true;
     };
     document.addEventListener('visibilitychange', mark);
-    const r = await submitLink(url, mod.id, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => document.removeEventListener('visibilitychange', mark));
+    const r = await submitLink(url, mod.id, lsGet(LS_ADMIN_TOKEN) ?? undefined, (mod.sights && reportPlan?.id) || undefined).finally(() => document.removeEventListener('visibilitychange', mark));
     const judging = !r.ok && r.status === 409;
     const cut = !r.ok && r.status === undefined && away;
     if (r.ok || tries >= 3 || !(judging || cut)) return r;

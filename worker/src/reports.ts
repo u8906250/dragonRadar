@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -456,7 +456,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 48：店家的餐廳、美容分細類（extra.sub，例如義式、美甲），台派雷達的冰品、早午餐改算餐廳（2026-12-03 使用者說餐廳、美容分細類）
 // 49：政黨雷達收市政問題的回報（只有管理者，2026-12-06）
 // 50：景點雷達收景點規劃（照順序的好幾站，咖啡、餐廳也算一站，extra.plan；2026-12-08）
-export const PLAN_VERSION = 50;
+// 51：景點規劃可以加同一個帳號的後續貼文（posts.plan_of、extra.plan.of，判讀時告訴 AI 是哪個規劃的後續；2026-12-08）
+export const PLAN_VERSION = 51;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -731,8 +732,10 @@ async function waitForJudging(env: Env, postId: string): Promise<void> {
 
 /** 處理使用者貼上的連結：讀貼文、AI 判讀、定位，回傳結果 */
 /** admin：帶了管理 token 的（每小時可以回報 SUBMIT_ADMIN_PER_HOUR 則） */
-export async function submitLink(env: Env, input: string, ip: string, now: number, device: string | null = null, module: ModuleId = DEFAULT_MODULE, admin = false): Promise<SubmitResult> {
+/** planOf：景點規劃的後續貼文，加到哪個規劃（規劃其中一站的 events.id；2026-12-08） */
+export async function submitLink(env: Env, input: string, ip: string, now: number, device: string | null = null, module: ModuleId = DEFAULT_MODULE, admin = false, planOf: number | null = null): Promise<SubmitResult> {
   assertReportsOpen(env, module);
+  const follow = planOf !== null ? await followTarget(env, planOf, module) : null;
   // 政黨雷達的市政問題只有管理者能回報（2026-12-06 使用者說的）
   if (ADMIN_ONLY_MODULES.includes(module) && !admin) throw new ReportError(403, ADMIN_ONLY_TEXT);
   // 台派雷達、書店雷達收的是店家，不收活動頁
@@ -763,12 +766,15 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   if (lum) return submitEventPage(env, { site: 'luma', link: lum }, ip, now, device, module, admin);
   // Threads 個人頁（2026-11-30）：台派雷達、書店雷達、美食品味收，帳號的名稱、簡介判斷店家
   const profile = parseThreadsProfileUrl(input);
+  if (profile && follow) throw new ReportError(400, FOLLOW_LINK_TEXT);
   if (profile) return submitProfile(env, profile, ip, now, device, module, admin);
   const link = await resolveThreadsLink(input);
+  if (!link && follow) throw new ReportError(400, FOLLOW_LINK_TEXT);
   if (!link) throw new ReportError(400, '找不到 Threads 貼文或活動頁的連結，請貼上 Threads 貼文（https://www.threads.com/@帳號/post/...）、YouTube 社群貼文（https://www.youtube.com/post/...）、活動通（https://www.accupass.com/event/...）、OPENTIX（https://www.opentix.life/event/...）、Peatix（https://peatix.com/event/...）或 Luma（https://luma.com/...）的網址');
   const postId = await linkPostId(env, link.code, module);
 
   await waitForJudging(env, postId);
+  if (module === 'sights') await followCheck(env, postId, follow);
   const earlier = await earlierReport(env, postId, module, now);
   if (earlier.result) return earlier.result;
   const existing = earlier.existing;
@@ -790,9 +796,41 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   }
 
   const username = fetched.username ?? link.username;
+  // 景點規劃的後續貼文要是同一個帳號發的（使用者選的：同一個帳號的誰都可以直接加）
+  if (follow && !sameAccount(username, follow.username)) throw new ReportError(400, `後續貼文要是同一個帳號${follow.username ? `（@${follow.username}）` : ''}發的；別人的貼文請按「＋回報」另外回報`);
   const permalink = username ? `https://www.threads.com/@${username}/post/${link.code}` : `https://www.threads.com/t/${link.code}`;
   const text = withLocationTag(fetched.text, fetched.location);
-  return judgeReported(env, { id: postId, username, text, permalink, postedAt, source: 'link', t0 }, existing, ip, device, module, now);
+  return judgeReported(env, { id: postId, username, text, permalink, postedAt, source: 'link', t0, planOf: follow?.root ?? null }, existing, ip, device, module, now);
+}
+
+const FOLLOW_LINK_TEXT = '後續貼文請貼 Threads 貼文的連結（https://www.threads.com/@帳號/post/...）';
+/** 帳號一樣嗎（大小寫不分；沒有帳號的不算） */
+export const sameAccount = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * 景點規劃的後續貼文（2026-12-08 使用者說後續還有貼文可以用補充的方式加進去）：從規劃的其中一站找到規劃
+ * （第一則貼文、名稱、最後一站是第幾站、發文的帳號）
+ */
+async function followTarget(env: Env, eventId: number, module: ModuleId): Promise<PlanInfo> {
+  if (module !== 'sights') throw new ReportError(400, '只有景點雷達的景點規劃可以加後續貼文');
+  const ev = await env.DB.prepare("SELECT post_id, extra FROM events WHERE id = ? AND status IN ('upcoming', 'active')").bind(eventId).first<{ post_id: string; extra: string | null }>();
+  const p = parseExtra(ev?.extra ?? null)?.plan as { title?: unknown; n?: unknown; of?: unknown } | undefined;
+  const info = ev && p && typeof p.title === 'string' && typeof p.n === 'number' ? await planInfo(env, typeof p.of === 'string' ? p.of : ev.post_id) : null;
+  if (!info) throw new ReportError(404, '找不到這個景點規劃，可能已經下架了');
+  return info;
+}
+
+/**
+ * 景點雷達：這則已經在規劃裡、已經另外放上雷達的不能當後續貼文；
+ * 之前判讀的不是加到這個規劃（或這次是一般回報、之前是當後續貼文判讀的）：存的判讀結果不用，重新判讀
+ */
+async function followCheck(env: Env, postId: string, follow: PlanInfo | null): Promise<void> {
+  if (follow && (postId === follow.root || follow.posts.includes(postId))) throw new ReportError(409, '這則已經在這個景點規劃裡了');
+  const ex = await getPost(env, postId);
+  if (!ex) return;
+  if (follow && ex.confirm_state === 'confirmed') throw new ReportError(409, '這則貼文已經另外放上雷達了，不能再加到景點規劃');
+  const waiting = ex.confirm_state === 'pending' || ex.confirm_state === 'rejected' || ex.confirm_state === 'withdrawn' || ex.confirm_state === 'refused';
+  if (waiting && (ex.plan_of ?? null) !== (follow?.root ?? null)) await env.DB.prepare('UPDATE posts SET confirm_plan = NULL WHERE id = ?').bind(postId).run();
 }
 
 /**
@@ -863,7 +901,8 @@ async function submitProfile(env: Env, username: string, ip: string, now: number
 async function judgeReported(
   env: Env,
   /** t0：開始讀貼文的時間（毫秒），記判讀花了多久 */
-  p: { id: string; username: string | null; text: string; permalink: string; postedAt: number; source: 'link' | 'youtube' | 'profile'; t0: number },
+  /** planOf：景點規劃的後續貼文，加到哪個規劃（規劃第一則貼文的 id） */
+  p: { id: string; username: string | null; text: string; permalink: string; postedAt: number; source: 'link' | 'youtube' | 'profile'; t0: number; planOf?: string | null },
   existing: PostRow | null,
   ip: string,
   device: string | null,
@@ -874,7 +913,7 @@ async function judgeReported(
   await storePost(env, { id: postId, username, text, permalink, posted_at: postedAt, keyword: null, source: p.source, module }, now);
   // 等回報的人確認才放上雷達；排程也不會自己判讀
   // judging_at：判讀中（手機斷線、再送一次的那次等它做完）
-  await env.DB.prepare("UPDATE posts SET checked_at = ?, text = ?, confirm_state = 'pending', judging_at = ? WHERE id = ?").bind(now, text, now, postId).run();
+  await env.DB.prepare("UPDATE posts SET checked_at = ?, text = ?, confirm_state = 'pending', judging_at = ?, plan_of = ? WHERE id = ?").bind(now, text, now, p.planOf ?? null, postId).run();
   await env.DB.prepare('INSERT INTO submissions (post_id, ip_hash, device, created_at) VALUES (?, ?, ?, ?)').bind(postId, ip, device, now).run();
 
   const post = await getPost(env, postId);
@@ -1121,7 +1160,14 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   if (post.source === 'note') throw new ReportError(410, NOTES_CLOSED);
   // 看不出是台派的只能送給管理者判斷（管理者自己可以直接放）
   if (plan.early === NOT_TAIPAI && !admin) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
-  const result = await commitPlan(env, post.id, plan.items, now);
+  // 景點規劃的後續貼文：放上去的時候照規劃現在最後一站再編一次（同時有好幾則後續貼文等確認，號碼才不會重複）
+  let items = plan.items;
+  if (post.plan_of && moduleOf(post.module) === 'sights') {
+    const info = await planInfo(env, post.plan_of, post.id);
+    if (!info) throw new ReportError(409, '這個景點規劃已經不在雷達上了，不能再加後續貼文；要的話請按「＋回報」另外回報');
+    items = attachToPlan(items, info);
+  }
+  const result = await commitPlan(env, post.id, items, now);
   await env.DB.batch([
     env.DB.prepare("UPDATE posts SET confirm_state = 'confirmed', confirm_plan = NULL WHERE id = ?").bind(post.id),
     // 舊版網頁送出時沒帶裝置代碼：確認的人補上，之後才能自己刪除

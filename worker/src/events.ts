@@ -52,6 +52,8 @@ export interface PostRow {
   reviewed_at?: number | null;
   /** 哪個模組：current 洋流、dog 寵物友善（原本叫狗狗陪伴）… */
   module?: string;
+  /** 景點規劃的後續貼文：加到哪個規劃（規劃第一則貼文的 id，2026-12-08） */
+  plan_of?: string | null;
 }
 
 export interface EventRow {
@@ -751,12 +753,14 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
 
 /** 對單一貼文跑 LLM 抽取、定位，列出每個地點或時段要建的事件（還沒寫進雷達）；early 是整則貼文就不行的原因 */
 export async function planPost(env: Env, post: PostRow, now = nowSec()): Promise<PlanResult> {
-  const first = await planPostWith(env, post, now, null);
+  // 景點規劃的後續貼文：告訴 AI 是哪個規劃的後續，每一站接在規劃最後面編號
+  const follow = moduleOf(post.module) === 'sights' && post.plan_of ? await planInfo(env, post.plan_of, post.id) : null;
+  const first = await planPostWith(env, post, now, null, follow ? followHint(follow.title) : null);
   // 貼的是個人頁：店名判成帳號（@ 後面的英文）、帳號有取像店名的名稱時，改用名稱
   if (post.source === 'profile' && post.username) return { ...first, items: first.items.map((it) => useProfileName(it, [profileOfPostText(post.username!, post.text)])) };
   // 景點雷達不讀帳號簡介（發文的多半是去玩的網友，簡介跟景點無關；景點多半沒寫開放時間，讀了只是多判讀一次）；
   // 政黨雷達的市政問題也不讀（沒有營業時間，發文的是市民、民意代表，簡介跟問題無關）
-  if (moduleOf(post.module) === 'sights' || moduleOf(post.module) === 'party') return first;
+  if (moduleOf(post.module) === 'sights' || moduleOf(post.module) === 'party') return follow ? { ...first, items: attachToPlan(first.items, follow) } : first;
   // 使用者貼連結回報的、找不到地點：看發文的店家帳號、標記的店家帳號的名稱和簡介，再判讀一次。
   // 店家貼文只寫「在櫃檯出示船員證」、沒寫地址時，模型常直接說不是活動，這種也試
   const noPlace = first.early ? first.early === 'not_event' || first.early === 'no_events' : lacksPlace(first.items);
@@ -855,9 +859,9 @@ export function moduleSpec(module: ModuleId): ExtractSpec {
  */
 export const isStorePost = (post: { module?: string | null; source: string }): boolean => isStoreModule(moduleOf(post.module)) || post.source === 'profile';
 
-async function planPostWith(env: Env, post: PostRow, now: number, profileHint: string | null): Promise<PlanResult> {
+async function planPostWith(env: Env, post: PostRow, now: number, profileHint: string | null, planHint: string | null = null): Promise<PlanResult> {
   const base = post.supplement ? `${post.text}\n\n【回報的人補充】${post.supplement}` : post.text;
-  const text = profileHint ? `${base}\n\n【帳號簡介】${profileHint}` : base;
+  const text = `${profileHint ? `${base}\n\n【帳號簡介】${profileHint}` : base}${planHint ? `\n\n${planHint}` : ''}`;
   const module = moduleOf(post.module);
   // 美食品味貼的是個人頁：判斷是不是吃的店家（FOOD_SHOP_SPEC），不是出攤、推薦、揪團
   const foodShop = module === 'food' && post.source === 'profile';
@@ -1296,7 +1300,9 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
       items.push({ group, ...(await planEvent(env, ex, now, deadline, undefined, located, undefined, undefined, module)) });
     }
   }
-  return items;
+  // 景點規劃的後續貼文：接在規劃最後面編號
+  const follow = module === 'sights' && post.plan_of ? await planInfo(env, post.plan_of, post.id) : null;
+  return follow ? attachToPlan(items, follow) : items;
 }
 
 /** 車掃、掃街、車隊：貼文有這些字、同一天讀出好幾站的，合成一條路線 */
@@ -2411,6 +2417,54 @@ export function isPlanStop(extra: string | Record<string, unknown> | null | unde
   const x = typeof extra === 'string' || extra == null ? parseExtra(extra) : extra;
   const plan = x?.plan as { title?: unknown; n?: unknown } | undefined;
   return !!plan && typeof plan === 'object' && typeof plan.title === 'string' && typeof plan.n === 'number';
+}
+
+/**
+ * 景點規劃的後續貼文（2026-12-08 使用者說後續還有貼文可以用補充的方式加進去；選了同一個帳號發的誰都可以直接加、只從規劃卡片的按鈕加）：
+ * 規劃現在在雷達上的每一站（規劃第一則貼文的，和 extra.plan.of 是它的後續貼文的），名稱、最後一站是第幾站、發文的帳號。
+ * except：算的時候不算這則（後續貼文自己）。規劃整個不在雷達上了是 null
+ */
+export interface PlanInfo {
+  root: string;
+  title: string;
+  maxN: number;
+  username: string | null;
+  /** 規劃有哪些貼文（第一則和後續的） */
+  posts: string[];
+}
+export async function planInfo(env: Env, root: string, except: string | null = null): Promise<PlanInfo | null> {
+  const rows = await env.DB.prepare("SELECT post_id, extra FROM events WHERE kind = 'store' AND status IN ('upcoming', 'active') AND (post_id = ? OR extra LIKE ?)")
+    .bind(root, `%"of":"${root}"%`)
+    .all<{ post_id: string; extra: string | null }>();
+  let title: string | null = null;
+  let maxN = 0;
+  const posts = new Set<string>();
+  for (const r of rows.results ?? []) {
+    if (r.post_id === except) continue;
+    const p = parseExtra(r.extra)?.plan as { title?: unknown; n?: unknown; of?: unknown } | undefined;
+    if (!p || typeof p.title !== 'string' || typeof p.n !== 'number') continue;
+    if ((typeof p.of === 'string' ? p.of : r.post_id) !== root) continue;
+    // 名稱照第一則貼文的（後續的一樣是這個名稱）
+    if (title === null || r.post_id === root) title = p.title;
+    maxN = Math.max(maxN, p.n);
+    posts.add(r.post_id);
+  }
+  if (title === null) return null;
+  const user = await env.DB.prepare('SELECT username FROM posts WHERE id = ?').bind(root).first<{ username: string | null }>();
+  return { root, title, maxN, username: user?.username ?? null, posts: [...posts] };
+}
+/** 後續貼文的每一站（店家那套）照順序接在規劃最後一站後面編號，記是哪個規劃 */
+export function attachToPlan(items: PlanItem[], info: Pick<PlanInfo, 'root' | 'title' | 'maxN'>): PlanItem[] {
+  let n = info.maxN;
+  return items.map((it) => {
+    if (!it.plan || it.plan.kind !== 'store') return it;
+    const extra = parseExtra(it.plan.extra) ?? {};
+    return { ...it, plan: { ...it.plan, extra: JSON.stringify({ ...extra, plan: { title: info.title, n: ++n, of: info.root } }) } };
+  });
+}
+/** 判讀後續貼文時接在貼文後面給 AI 看：是哪個規劃的後續、每一站都要列 */
+export function followHint(title: string): string {
+  return `【景點規劃的後續貼文】這則是同一個帳號的景點規劃「${title}」的後續貼文：貼文寫到要去的每一站都要列（is_event 為 true），照走的順序；咖啡、餐廳、小吃、商店也算一站，住宿不列。plan_title 寫「${title}」。`;
 }
 
 /** 店名比對用：小寫、拿掉空白和符號、臺台不分 */

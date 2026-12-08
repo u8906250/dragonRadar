@@ -328,10 +328,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   // 使用者貼上 Threads 貼文連結：{ url }。判讀好先回傳預覽（outcome = 'preview'），確認了才上雷達
   if (req.method === 'POST' && path === '/api/reports') {
-    const body = await readJson<{ url?: unknown; module?: unknown }>(req);
+    const body = await readJson<{ url?: unknown; module?: unknown; planOf?: unknown }>(req);
     if (typeof body.url !== 'string' || body.url.length > 2000) throw new HttpError(400, '請貼上 Threads 貼文連結');
+    // 景點規劃的後續貼文（2026-12-08）：加到哪個規劃（規劃其中一站的編號）
+    const planOf = typeof body.planOf === 'number' && Number.isInteger(body.planOf) && body.planOf > 0 ? body.planOf : null;
     const work = (async () => {
-      const result = await submitLink(env, body.url as string, await ipHash(env, req), now, await deviceId(env, req), moduleOf(body.module), isAdmin(req, env));
+      const result = await submitLink(env, body.url as string, await ipHash(env, req), now, await deviceId(env, req), moduleOf(body.module), isAdmin(req, env), planOf);
       // 回報的如果是官方車掃，馬上併進去，不用等排程
       await mergeIntoOfficial(env, now).catch((e) => console.warn('merge failed', e));
       // 管理者回報的台派店家看不出是台派：照一般預覽，直接放上雷達（2026-12-02 使用者說的）

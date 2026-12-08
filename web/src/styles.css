@@ -3159,6 +3159,10 @@ path.map-canal-flow { --p: 14px; }
 .plan-card .plan-line { display: flex; flex-wrap: wrap; }
 .plan-card .plan-line i { margin: 0 4px; font-style: normal; color: var(--muted); }
 .plan-preview-head { margin: 4px 0 6px; }
+.plan-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.plan-more small { font-size: 12px; }
+.report-plan { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(127, 127, 127, 0.12); }
+.report-plan p { flex: 1 1 200px; margin: 0; }
 /* 市政問題的後續進度（2026-12-08）：時間軸，點標題開原貼文；「＋後續進度」的表單跟複製到其他雷達一樣是虛線框 */
 .issue-updates { margin: 10px 0; }
 .issue-updates-head { margin: 0 0 6px; font-weight: 700; }
