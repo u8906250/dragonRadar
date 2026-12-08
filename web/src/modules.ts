@@ -317,6 +317,14 @@ MODULES.push({
   helpPage: 'help-party.html',
 });
 
+/**
+ * 切換選單的順序（2026-12-08 使用者說景點雷達放到活動雷達下面，寵物友善、書店、美食、工作、羽球放到最下面、統一收在「其他雷達」裡面）：
+ * 活動、景點、台派、政黨，最下面「其他雷達」展開才看得到這幾個
+ */
+export const OTHER_MODULES: readonly ModuleId[] = ['dog', 'books', 'food', 'work', 'badminton'];
+const MENU_ORDER: readonly ModuleId[] = ['current', 'sights', 'taipai', 'party', ...OTHER_MODULES];
+MODULES.sort((a, b) => MENU_ORDER.indexOf(a.id) - MENU_ORDER.indexOf(b.id));
+
 export const DEFAULT_MODULE: ModuleId = 'current';
 export const getModule = (id: string | null | undefined): ModuleDef => MODULES.find((m) => m.id === id) ?? (MODULES[0] as ModuleDef);
 /** 這個雷達、這個店家類型的細類（2026-12-03）；沒有細類是 null */

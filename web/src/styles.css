@@ -1761,9 +1761,15 @@ path.map-seam-walkers { --p: 15px; }
 .module-menu .module-item { gap: 10px; min-height: 50px; padding: 6px 8px; background: transparent; border: 0; border-radius: 10px; box-shadow: none; }
 .module-menu .module-item:hover, .module-menu .module-item:focus-visible { background: var(--card); outline: none; }
 .module-menu .module-item.on { background: var(--card); outline: 2px solid var(--highlight); outline-offset: -2px; }
-.module-menu .module-item > span:not(.emoji):not(.mod-count) { flex: 1; min-width: 0; }
+.module-menu .module-item > span:not(.emoji):not(.mod-count):not(.module-chev) { flex: 1; min-width: 0; }
 .module-menu .module-item small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .module-menu .module-item .emoji { font-size: 22px; width: 30px; }
+/* 其他雷達（2026-12-08）：收起來的一組，展開的往右縮一點 */
+.module-menu .module-item > span.module-chev { flex: none; width: 16px; margin-left: 4px; text-align: center; color: var(--muted); }
+.module-menu .module-group-icon { display: grid; grid-template-columns: repeat(2, 14px); grid-auto-rows: 14px; place-content: center; gap: 1px; }
+.module-menu .module-group-icon i { display: grid; place-items: center; font-size: 11px; font-style: normal; line-height: 1; overflow: hidden; }
+.module-menu .module-group-icon svg { width: 14px; height: 14px; }
+.module-menu li.module-sub { padding-left: 18px; }
 /* 切換雷達：附近有幾筆（v1.681） */
 .module-item .mod-count { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 800; color: var(--accent); border: 1.5px solid currentColor; white-space: nowrap; }
 

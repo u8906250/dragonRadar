@@ -9,7 +9,7 @@ import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
 import { slotsOn, storeWindow } from './open-days';
-import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
+import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, OTHER_MODULES, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
@@ -9747,15 +9747,18 @@ async function loadModuleCounts(): Promise<boolean> {
   return true;
 }
 
+/** 切換選單的「其他雷達」展開了沒（2026-12-08）；現在的雷達在裡面時一定展開 */
+let otherModulesOpen = false;
 function renderModuleList(): void {
   moduleList.replaceChildren();
   const sharing = pendingShare !== null;
   // 分享進來選雷達才寫標題、說明（平常只列雷達）
   $('#module-head').hidden = !sharing;
-  for (const m of MODULES) {
-    // 分享進來選雷達：回報暫停的雷達不列
-    if (sharing && reportModules && !reportModules.includes(m.id)) continue;
+  // 分享進來選雷達：回報暫停的雷達不列
+  const listed = MODULES.filter((m) => !(sharing && reportModules && !reportModules.includes(m.id)));
+  const item = (m: ModuleDef, sub = false): HTMLLIElement => {
     const li = document.createElement('li');
+    if (sub) li.className = 'module-sub';
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `theme-item module-item${m.id === mod.id ? ' on' : ''}`;
@@ -9769,8 +9772,31 @@ function renderModuleList(): void {
       if (link) sendSharedLink(link);
     });
     li.appendChild(b);
-    moduleList.appendChild(li);
-  }
+    return li;
+  };
+  for (const m of listed.filter((x) => !OTHER_MODULES.includes(x.id))) moduleList.appendChild(item(m));
+  // 其他雷達（寵物友善、書店、美食、工作、羽球）：收在最下面，點了展開
+  const others = listed.filter((x) => OTHER_MODULES.includes(x.id));
+  if (others.length === 0) return;
+  const open = otherModulesOpen || others.some((m) => m.id === mod.id);
+  const li = document.createElement('li');
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'theme-item module-item module-group';
+  b.setAttribute('aria-expanded', String(open));
+  const n = others.reduce((a, m) => a + (moduleCounts?.counts.get(m.id) ?? 0), 0);
+  b.innerHTML = `<span class="emoji module-group-icon" aria-hidden="true">${others
+    .slice(0, 4)
+    .map((m) => `<i>${m.icon ?? m.emoji}</i>`)
+    .join('')}</span><span><b>其他雷達</b><small>${esc(others.map((m) => m.short.replace(/雷達$/, '')).join('、'))}</small></span>${!open && n > 0 ? `<span class="mod-count">${n} 筆</span>` : ''}<span class="module-chev" aria-hidden="true">${open ? '▾' : '▸'}</span>`;
+  b.addEventListener('click', () => {
+    otherModulesOpen = !open;
+    renderModuleList();
+    moduleList.querySelector<HTMLButtonElement>('.module-group')?.focus({ preventScroll: true });
+  });
+  li.appendChild(b);
+  moduleList.appendChild(li);
+  if (open) for (const m of others) moduleList.appendChild(item(m, true));
 }
 
 /** 選單放在標題正下方、對齊標題左邊（不超出畫面），高度最多到畫面底 */
