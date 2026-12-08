@@ -3046,7 +3046,8 @@ async function relatedPosts(env: Env, officialIds: string[]): Promise<Map<string
 }
 
 export async function getEvent(env: Env, id: number, now: number): Promise<EventOut | null> {
-  const row = await env.DB.prepare(`${JOINED_SELECT} WHERE e.id = ? AND e.lat IS NOT NULL`)
+  // 線上活動（2026-12-08）沒有位置也讀得到（回報結果、我的回報、分享）
+  const row = await env.DB.prepare(`${JOINED_SELECT} WHERE e.id = ? AND (e.lat IS NOT NULL OR e.extra LIKE '%"online":true%')`)
     .bind(id)
     .first<JoinedRow>();
   if (!row) return null;
