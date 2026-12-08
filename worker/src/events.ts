@@ -13,6 +13,7 @@ import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { PARTY_SPEC } from './party';
+import { approvedUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
@@ -122,6 +123,8 @@ export interface EventOut {
   firstStartAt?: number;
   /** 官方行程才有：併進來的新聞、Threads 貼文（相關報導） */
   related?: RelatedPost[];
+  /** 政黨雷達的市政問題才有：審核通過的後續進度（照貼文時間由舊到新，issueUpdates.ts） */
+  updates?: IssueUpdate[];
   /** 這則貼文有車掃路線（這一點可能是路線上的一站）：網頁沒有這條路線就重抓路線，免得每一站都畫出來 */
   route?: true;
   post: {
@@ -2808,6 +2811,8 @@ interface ModuleSnapshot {
   first: Map<string, number>;
   related: Map<string, RelatedPost[]>;
   linked: Map<string, RelatedPost[]>;
+  /** 政黨雷達的市政問題：後續進度（key 是 updateKey） */
+  updates: Map<string, IssueUpdate[]>;
 }
 const SNAPSHOT_TTL_MS = 5 * 60_000;
 const snapshots = new Map<string, ModuleSnapshot>();
@@ -2846,6 +2851,8 @@ async function moduleSnapshot(env: Env, module: ModuleId, now: number): Promise<
     first: await firstStarts(env, spotPairs),
     related: official.length > 0 ? await relatedPosts(env, official) : new Map(),
     linked: spotPosts.length > 0 ? await linkedPosts(env, spotPosts) : new Map(),
+    // 後續進度審核通過、刪掉時會更新問題那幾筆的 updated_at，暫存照樣重讀
+    updates: module === 'party' && rows.length > 0 ? await approvedUpdates(env, rows.map((x) => x.post_id)) : new Map(),
   };
   snapshots.set(module, snap);
   return snap;
@@ -2871,6 +2878,8 @@ export async function listEvents(env: Env, q: ListQuery): Promise<EventOut[]> {
     if (e.spot) e.firstStartAt = snap.first.get(`${e.post.id}|${e.placeText}`) ?? e.startAt;
     if (e.post.source === 'official' && snap.related.has(e.post.id)) e.related = snap.related.get(e.post.id);
     if (e.spot && snap.linked.has(e.post.id)) e.related = snap.linked.get(e.post.id);
+    const updates = snap.updates.get(updateKey(e.post.id, e.placeText));
+    if (updates) e.updates = updates;
   }
   return out;
 }
@@ -2941,5 +2950,12 @@ export async function getEvent(env: Env, id: number, now: number): Promise<Event
   const row = await env.DB.prepare(`${JOINED_SELECT} WHERE e.id = ? AND e.lat IS NOT NULL`)
     .bind(id)
     .first<JoinedRow>();
-  return row ? toEventOut(row, now) : null;
+  if (!row) return null;
+  const out = toEventOut(row, now);
+  // 市政問題（店家那套）的後續進度
+  if (row.kind === 'store') {
+    const updates = (await approvedUpdates(env, [row.post_id])).get(updateKey(row.post_id, row.place_text));
+    if (updates) out.updates = updates;
+  }
+  return out;
 }

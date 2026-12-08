@@ -15,6 +15,15 @@ export interface RelatedPost {
   role?: 'previous' | 'related';
 }
 
+/** 市政問題的一筆後續進度（2026-12-08）：Threads 貼文、標題（新增的人寫的，沒寫是 AI 摘的） */
+export interface IssueUpdate {
+  id: number;
+  title: string;
+  permalink: string;
+  username: string | null;
+  postedAt: number;
+}
+
 export interface EventOut {
   id: number;
   kind: EventKind;
@@ -52,6 +61,8 @@ export interface EventOut {
   firstStartAt?: number;
   /** 官方行程才有：講同一場活動、已併進來的新聞與貼文 */
   related?: RelatedPost[];
+  /** 政黨雷達的市政問題才有：審核通過的後續進度（照貼文時間由舊到新） */
+  updates?: IssueUpdate[];
   /** 這則貼文有車掃路線（這一點可能是路線上的一站） */
   route?: boolean;
   post: {

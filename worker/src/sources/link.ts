@@ -52,6 +52,10 @@ export function shortcodeToUnix(code: string, now = Math.floor(Date.now() / 1000
   return sec >= THREADS_LAUNCH && sec <= now + 3600 ? sec : null;
 }
 
+/** 讀不到貼文（刪了、私人帳號、限制觀看）時給回報的人看的說明 */
+export const UNREADABLE_POST =
+  'Threads 不讓外部讀取這則貼文，雷達讀不到內容。可能是貼文已刪除、帳號是私人帳號，或貼文限制只有登入的人才能看（例如酒類貼文限成年人觀看）。';
+
 export type EmbedResult =
   | { status: 'ok'; text: string; username: string | null; location?: string | null; images?: string[] }
   | { status: 'gone' }

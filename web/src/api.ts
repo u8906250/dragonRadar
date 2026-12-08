@@ -1,6 +1,6 @@
 import type { LatLng } from './geo';
 import type { CustomType } from './topic-icons';
-import type { BottleOut, BottleProof, EditInput, EventOut, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
+import type { BottleOut, BottleProof, EditInput, EventOut, IssueUpdate, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
 
 /** 正式環境的 Worker 網址；本機開發打 localhost，VITE_API_BASE 可覆寫（空字串視為未設定，CI 沒設變數時會傳空字串） */
 const PROD_API_BASE = 'https://dragon-radar.happybadminton.workers.dev';
@@ -337,6 +337,15 @@ export const fixStoreType = (id: number, type: string, adminToken?: string, sub?
  */
 export const copyStoreTo = (id: number, module: string, type: string, adminToken: string): Promise<Result<{ result: 'added' | 'exists' | 'duplicate'; eventId?: number; dupOf?: number }>> =>
   directFix(`/api/admin/events/${id}/copy`, { module, type }, adminToken);
+
+/**
+ * 市政問題加後續進度（2026-12-08）：Threads 貼文連結、標題（選填，沒寫 AI 摘一句）。
+ * 管理者（帶管理 token）的直接顯示（approved），其他人的等管理頁審核（pending）
+ */
+export const addIssueUpdate = (id: number, url: string, title: string, adminToken?: string): Promise<Result<{ ok: true; status: 'approved' | 'pending'; titleAi: boolean; update: IssueUpdate }>> =>
+  directFix(`/api/events/${id}/updates`, { url, title }, adminToken);
+/** 管理者刪掉卡片上的一筆後續進度 */
+export const deleteIssueUpdate = (updateId: number, adminToken: string): Promise<Result<{ ok: true }>> => directFix(`/api/admin/issue-updates/${updateId}`, { action: 'delete' }, adminToken);
 
 /** 景點的照片不對直接拿掉（2026-12-02）：自己回報的那個，或管理者（帶管理 token） */
 export const removeSightPhoto = (id: number, adminToken?: string): Promise<Result<{ ok: true }>> => directFix(`/api/events/${id}/no-photo`, {}, adminToken);

@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, addIssueUpdate, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -19,7 +19,7 @@ import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, ty
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
-import type { BottleOut, BottleProof, EventKind, EventOut, Item, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
+import type { BottleOut, BottleProof, EventKind, EventOut, IssueUpdate, Item, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
 // 主程式跑起來了：index.html 的檢查（主程式載不起來就不用快取重抓一次）看這個（v1.919）
 (window as unknown as { __drBooted?: boolean }).__drBooted = true;
@@ -511,7 +511,7 @@ const storeWords = (): { open: string; hours: string; opens: string; soon: strin
 function storeLine(it: Item, now: number): string {
   const { ev } = it;
   // 政黨雷達的市政問題沒有營業時間：寫哪天的貼文
-  if (mod.issues) return issueWhen(ev, now);
+  if (mod.issues) return `${issueWhen(ev, now)}${ev.updates?.length ? `・後續進度 ${ev.updates.length} 則` : ''}`;
   const x = storeOf(ev);
   const w = storeWords();
   if (!storeSlots(ev)) return x.hours ? `${w.hours} ${x.hours}` : w.noHours;
@@ -526,7 +526,7 @@ const profileWords = (x: StoreExtra): string => (x.from_profile ?? []).map((f) =
 /** 台派雷達的詳細資料：類型、營業時間（現在有沒有開）、地點；從店家帳號簡介讀的寫出來 */
 function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
-  if (mod.issues) return `<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；可能已經改善，請看原文。</p>`;
+  if (mod.issues) return `<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；可能已經改善，請看原文和後續進度。</p>`;
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
   const w = storeWords();
@@ -6565,6 +6565,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'note' ? '<p class="muted sheet-note small preview-warn">⚠️ 沒有原貼文，是回報的人提供的，沒有查證過；出發前可以再確認一下；不對的話按「回報問題」。</p>' : ''}
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
+      ${issueUpdatesHtml(ev)}
       <div class="sheet-actions">
         <a class="btn primary" href="https://www.google.com/maps/dir/?api=1&destination=${ev.lat},${ev.lng}&travelmode=walking" target="_blank" rel="noopener">${ev.approxArea ? '導航到約略位置' : '導航'}</a>
         <button type="button" class="btn" data-act="center">定位</button>
@@ -6572,10 +6573,12 @@ function renderDetail(items: Item[], now: number): void {
         ${ev.kind === 'store' && sourceLinkHref(ev) !== storeMapsHref(ev) ? `<a class="btn" href="${esc(storeMapsHref(ev))}" target="_blank" rel="noopener">在 Google 地圖查看</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
+        ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>
         ${copyWay(ev) ? '<button type="button" class="btn" data-act="copy" aria-expanded="false">複製到其他雷達</button>' : ''}
       </div>
       <div class="copy-panel" hidden></div>
+      <div class="update-panel" hidden></div>
     </div>`, true);
   if (!replaced) return;
   lockStepHeight(stepBtns !== '');
@@ -6619,6 +6622,8 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector('[data-act="feedback"]')?.addEventListener('click', () => openFeedback(ev));
   detailEl.querySelector('[data-act="share"]')?.addEventListener('click', () => void shareEvent(ev));
   detailEl.querySelector<HTMLButtonElement>('[data-act="copy"]')?.addEventListener('click', (e) => toggleCopyPanel(ev, e.currentTarget as HTMLButtonElement));
+  detailEl.querySelector<HTMLButtonElement>('[data-act="add-update"]')?.addEventListener('click', (e) => toggleUpdatePanel(ev, e.currentTarget as HTMLButtonElement));
+  for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
   detailEl.querySelector('[data-act="route"]')?.addEventListener('click', () => {
     const r = routeOf(ev);
@@ -6626,6 +6631,85 @@ function renderDetail(items: Item[], now: number): void {
   });
 }
 
+
+// ---- 市政問題的後續進度（2026-12-08）----
+/**
+ * 使用者說政黨雷達的市政問題可以加後續進度在同一張卡片，用 Threads 貼文、可以設定標題，管理員直接加、其他人加了要審核
+ * （標題選填，沒寫 AI 摘一句）。卡片上照貼文時間由舊到新列，點標題開原貼文；管理者每一筆有「刪除」
+ */
+function issueUpdatesHtml(ev: EventOut): string {
+  const list = mod.issues ? (ev.updates ?? []) : [];
+  if (list.length === 0) return '';
+  const admin = !!lsGet(LS_ADMIN_TOKEN);
+  return `<div class="issue-updates"><p class="issue-updates-head">後續進度（${list.length}）</p><ol>${list
+    .map(
+      (u: IssueUpdate) =>
+        `<li><span class="iu-date">${esc(dateFmt.format(new Date(u.postedAt * 1000)))}</span><a href="${esc(u.permalink)}" target="_blank" rel="noopener">${esc(u.title)}</a>${u.username ? `<span class="iu-who">@${esc(u.username)}</span>` : ''}${admin ? `<button type="button" class="chip iu-del" data-iu-del="${u.id}" aria-label="刪除這筆後續進度">刪除</button>` : ''}</li>`,
+    )
+    .join('')}</ol></div>`;
+}
+
+/** 「＋後續進度」：貼 Threads 貼文連結、標題（選填）；管理者送出直接顯示，其他人等審核 */
+function toggleUpdatePanel(ev: EventOut, btn: HTMLButtonElement): void {
+  const panel = detailEl.querySelector<HTMLDivElement>('.update-panel');
+  if (!panel) return;
+  const open = panel.hidden;
+  panel.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
+  panel.innerHTML = `<form class="update-form" novalidate>
+    <p class="muted small">貼講這個問題後續的 Threads 貼文（例如市府回應、開始施工、已經改善）。標題選填，沒寫會由 AI 從貼文摘一句。${token ? '你是管理者，送出後直接顯示在卡片上。' : '送出後由管理者審核，通過才會顯示在卡片上。'}</p>
+    <label>Threads 貼文連結<input name="url" type="url" inputmode="url" autocomplete="off" placeholder="https://www.threads.com/@帳號/post/..."></label>
+    <label>標題（選填）<input name="title" maxlength="40" autocomplete="off" placeholder="例如：市府回應明年編列預算改善"></label>
+    <div class="row"><button type="submit" class="btn primary">送出</button></div>
+    <p class="update-msg small" aria-live="polite"></p>
+  </form>`;
+  requestAnimationFrame(() => panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  const form = panel.querySelector<HTMLFormElement>('form');
+  const msg = panel.querySelector<HTMLParagraphElement>('.update-msg');
+  const submit = panel.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (!form || !msg || !submit) return;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const url = (form.elements.namedItem('url') as HTMLInputElement).value.trim();
+    const title = (form.elements.namedItem('title') as HTMLInputElement).value.trim();
+    if (!url) {
+      msg.textContent = '請貼 Threads 貼文的連結';
+      return;
+    }
+    submit.disabled = true;
+    msg.textContent = title ? '讀取貼文中…' : '讀取貼文、AI 寫標題中…';
+    void addIssueUpdate(ev.id, url, title, token).then((r) => {
+      submit.disabled = false;
+      if (!r.ok) {
+        msg.textContent = r.message;
+        return;
+      }
+      if (r.data.status === 'approved') {
+        showBanner(bannerEl, `已加到後續進度：${r.data.update.title}`, 4000);
+        void refresh();
+        return;
+      }
+      form.innerHTML = `<p class="small">已送出「${esc(r.data.update.title)}」，管理者審核通過後會顯示在這張卡片上。</p>`;
+    });
+  });
+}
+
+/** 管理者刪掉卡片上的一筆後續進度 */
+async function removeIssueUpdate(b: HTMLButtonElement): Promise<void> {
+  const token = lsGet(LS_ADMIN_TOKEN);
+  if (!token || !confirm('刪掉這筆後續進度？')) return;
+  b.disabled = true;
+  const r = await deleteIssueUpdate(Number(b.dataset.iuDel), token);
+  if (!r.ok) {
+    b.disabled = false;
+    showBanner(bannerEl, r.message, 4000);
+    return;
+  }
+  showBanner(bannerEl, '已刪掉這筆後續進度', 3000);
+  void refresh();
+}
 
 // ---- 複製到其他雷達（2026-12-03）----
 /**

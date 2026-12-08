@@ -13,6 +13,7 @@ import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
 import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
+import { addIssueUpdate, adminDecideUpdate, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
@@ -74,7 +75,7 @@ async function sha1Hex(s: string): Promise<string> {
 }
 
 /** 使用者回報會寫入的 API（管理者的不算） */
-const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags|no-photo)|spot-requests|food\/shops)$/;
+const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags|no-photo|updates)|spot-requests|food\/shops)$/;
 
 function isAdmin(req: Request, env: Env): boolean {
   if (!env.ADMIN_TOKEN) return false;
@@ -489,6 +490,19 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const admin = isAdmin(req, env);
     if (!admin) await assertEventReportsOpen(env, Number(stagMatch[1]));
     return jsonResponse(await setStoreTagsDirect(env, Number(stagMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now));
+  }
+
+  // 市政問題的後續進度（2026-12-08）：{ url, title? }，任何人都可以；管理者的直接顯示，其他人的等管理頁審核（issueUpdates.ts）
+  const iuMatch = /^\/api\/events\/(\d+)\/updates$/.exec(path);
+  if (req.method === 'POST' && iuMatch) {
+    const admin = isAdmin(req, env);
+    if (!admin) await assertEventReportsOpen(env, Number(iuMatch[1]));
+    const r = await addIssueUpdate(env, Number(iuMatch[1]), await readJson(req), admin, await deviceId(env, req), await ipHash(env, req), now);
+    if (r.status === 'pending') {
+      const issue = await env.DB.prepare('SELECT title FROM events WHERE id = ?').bind(Number(iuMatch[1])).first<{ title: string }>();
+      ctx.waitUntil(notifyPendingUpdate(env, issue?.title ?? '', r.update.title, now).catch((e) => console.warn('update push failed', e)));
+    }
+    return jsonResponse(r, 201);
   }
 
   // 景點的照片不對直接拿掉（2026-12-02），自己回報的那個或管理者才可以
@@ -906,6 +920,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
       env.DB.prepare('DELETE FROM events WHERE post_id = ?').bind(id),
       env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
       env.DB.prepare('DELETE FROM manual_fixes WHERE post_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM issue_updates WHERE post_id = ?').bind(id),
     ]);
     return jsonResponse({ deleted_events: r[0].meta.changes ?? 0, deleted_posts: r[1].meta.changes ?? 0 });
   }
@@ -1047,6 +1062,10 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 貼文（link-）和 Threads 個人頁（prof-，v1.889 起）的回報都會送來判斷；v1.889 只認 link- 的，個人頁按放上雷達回 not found
   const adminReview = /^\/api\/admin\/reviews\/([^/]+)$/.exec(path);
   if (req.method === 'POST' && adminReview && REPORT_POST_ID_RE.test(adminReview[1])) return jsonResponse(await adminDecideReview(env, adminReview[1], await readJson<unknown>(req), now));
+  // 市政問題的後續進度：列表（scope=pending 等審核、done 處理過的）、處理 { action: approve | reject | title | delete, title? }
+  if (req.method === 'GET' && path === '/api/admin/issue-updates') return jsonResponse({ updates: await adminListUpdates(env, url.searchParams.get('scope')) });
+  const adminUpdate = /^\/api\/admin\/issue-updates\/(\d+)$/.exec(path);
+  if (req.method === 'POST' && adminUpdate) return jsonResponse(await adminDecideUpdate(env, Number(adminUpdate[1]), await readJson<unknown>(req), now));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });
@@ -1132,7 +1151,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {

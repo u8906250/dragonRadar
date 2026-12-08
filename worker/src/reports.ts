@@ -17,7 +17,7 @@ import { fetchOpentix, opentixPermalink, parseOpentixUrl, type OpentixLink } fro
 import { fetchPeatix, parsePeatixUrl, peatixPermalink, type PeatixLink } from './sources/peatix';
 import { fetchLuma, lumaPermalink, parseLumaUrl, type LumaLink } from './sources/luma';
 import { distKm } from './push';
-import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix, withLocationTag, type EmbedResult } from './sources/link';
+import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix, UNREADABLE_POST, withLocationTag, type EmbedResult } from './sources/link';
 import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
 import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLink } from './sources/youtube';
 import { sha1Hex } from './sources/text';
@@ -657,8 +657,7 @@ export async function checkSubmitLimits(env: Env, ip: string, now: number, devic
   if (all >= SUBMIT_GLOBAL_PER_HOUR) throw new ReportError(429, '目前回報的人太多，請稍後再試');
 }
 
-export const UNREADABLE_POST =
-  'Threads 不讓外部讀取這則貼文，雷達讀不到內容。可能是貼文已刪除、帳號是私人帳號，或貼文限制只有登入的人才能看（例如酒類貼文限成年人觀看）。';
+export { UNREADABLE_POST } from './sources/link';
 
 /**
  * Threads 貼文在這個雷達的貼文 id（v1.773 使用者說不同雷達同樣的 Threads 連結可以重複使用）：每個雷達各記一筆，各自判讀、確認、放上雷達。

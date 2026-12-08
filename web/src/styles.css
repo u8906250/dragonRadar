@@ -3146,6 +3146,22 @@ path.map-canal-flow { --p: 14px; }
 .bg-side button + button { border-left: 1.5px solid #15171c; }
 .bg-side button.on { background: #15171c; color: #fff; font-weight: 700; }
 /* 複製到其他雷達（2026-12-03，管理者）：卡片下面展開，選雷達（重新判讀）或選類型直接複製 */
+/* 市政問題的後續進度（2026-12-08）：時間軸，點標題開原貼文；「＋後續進度」的表單跟複製到其他雷達一樣是虛線框 */
+.issue-updates { margin: 10px 0; }
+.issue-updates-head { margin: 0 0 6px; font-weight: 700; }
+.issue-updates ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--muted); }
+.issue-updates li { position: relative; margin: 0 0 8px; line-height: 1.5; }
+.issue-updates li::before { content: ''; position: absolute; left: -20px; top: 0.5em; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.issue-updates a { color: var(--text); }
+.iu-date { margin-right: 6px; color: var(--muted); font-size: 13px; }
+.iu-who { margin-left: 6px; color: var(--muted); font-size: 12px; }
+.iu-del { margin-left: 6px; font-size: 12px; }
+.update-panel { margin-top: 10px; padding: 10px; border: 1.5px dashed var(--muted); border-radius: 10px; }
+.update-panel[hidden] { display: none; }
+.update-form { display: flex; flex-direction: column; gap: 6px; }
+.update-form p { margin: 0; }
+.update-form label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.update-form input { padding: 6px 8px; font: inherit; font-size: 14px; }
 .copy-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding: 10px; border: 1.5px dashed var(--muted); border-radius: 10px; }
 .copy-panel[hidden] { display: none; }
 .copy-panel p { margin: 0; }
