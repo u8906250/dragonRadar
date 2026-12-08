@@ -701,8 +701,11 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
         )?.id ??
         null)
       : p.kind === 'store'
-        ? // 店家沒有時間：同一家店（附近、店名一樣）才算重複，同一棟樓的別家店不算
-          await findSameStore(env, p.title, p.lat, p.lng, postId)
+        ? // 店家沒有時間：同一家店（附近、店名一樣）才算重複，同一棟樓的別家店不算。
+          // 景點規劃的一站（extra.plan）不比：雷達上已經有這個景點，規劃照樣要有這一站
+          isPlanStop(p.extra)
+          ? null
+          : await findSameStore(env, p.title, p.lat, p.lng, postId)
         : await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng, undefined, { postId });
     if (dup !== null) return { event: null, reason: `duplicate_of_${dup}` };
   }
@@ -1233,6 +1236,9 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
   const deadline = Date.now() + ADDRESS_BUDGET_MS;
   const iso = (t: number): string => new Date(t * 1000).toISOString();
   const items: PlanItem[] = [];
+  // 景點規劃（2026-12-08）：改過的、新加的店家照表單的順序重新編第幾站
+  const planTitle = module === 'sights' ? (before.map((b) => (parseExtra(b.plan?.extra)?.plan as { title?: unknown } | undefined)?.title).find((t): t is string => typeof t === 'string') ?? null) : null;
+  let stopNo = 0;
   for (const [group, a] of acts.entries()) {
     const p = a.ref !== null && a.ref !== undefined ? (before[a.ref]?.plan ?? null) : null;
     // 個人頁的回報都是店家（美食品味的也是）；寵物友善照表單那一筆的種類
@@ -1266,7 +1272,7 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
     if (kind === 'store') {
       // 店家：名稱、地點、營業時間、類型、細類照填的（營業時間重新讀成每週的時段；舊版網頁沒送細類就沿用判讀出來的，不是新類型的細類不收）
       const sub = a.storeSub !== undefined ? a.storeSub : extra.sub;
-      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags } };
+      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags, ...(planTitle ? { plan: { title: planTitle, n: ++stopNo } } : {}) } };
       items.push(...(await planStores(env, [store], now, group, [located])));
     } else if (kind === 'job') {
       const job: JobInfo = {
@@ -2400,6 +2406,13 @@ export async function planNotices(env: Env, post: PostRow, list: ExtractedEvent[
   return items;
 }
 
+/** 景點規劃的一站（2026-12-08，extra.plan = { title, n }）：不跟雷達上的景點、店家比重複，別人回報同一個景點也不算跟這一站重複 */
+export function isPlanStop(extra: string | Record<string, unknown> | null | undefined): boolean {
+  const x = typeof extra === 'string' || extra == null ? parseExtra(extra) : extra;
+  const plan = x?.plan as { title?: unknown; n?: unknown } | undefined;
+  return !!plan && typeof plan === 'object' && typeof plan.title === 'string' && typeof plan.n === 'number';
+}
+
 /** 店名比對用：小寫、拿掉空白和符號、臺台不分 */
 const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').replace(/臺/g, '台');
 
@@ -2410,7 +2423,7 @@ const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/
 export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
   const { results } = await env.DB.prepare(
     `SELECT e.id, e.title FROM events e JOIN posts p ON p.id = e.post_id
-     WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store'
+     WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store' AND (e.extra IS NULL OR e.extra NOT LIKE '%"plan":{%')
        AND e.lat BETWEEN ? AND ? AND e.lng BETWEEN ? AND ? AND e.post_id != ?
        AND p.module = ${module ? '?' : '(SELECT module FROM posts WHERE id = ?)'} LIMIT 50`,
   )

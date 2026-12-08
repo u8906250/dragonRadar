@@ -537,6 +537,46 @@ function issueWhen(ev: { post: { postedAt: number } }, now: number): string {
   const d = taipeiDay(ev.post.postedAt) - taipeiDay(now);
   return `${d === 0 ? '今天' : d === -1 ? '昨天' : dateFmt.format(new Date(ev.post.postedAt * 1000))}的貼文`;
 }
+/**
+ * 景點規劃（2026-12-08 使用者說景點雷達新增景點規劃分享，參考台南中西區散步紀錄）：照順序走的好幾站，
+ * 每一站是一個景點（店家那套），extra.plan 記規劃名稱、第幾站。不是規劃的是 null
+ */
+function planOf(ev: { extra?: Record<string, unknown> | null }): { title: string; n: number } | null {
+  if (!mod.sights) return null;
+  const p = ev.extra?.plan as { title?: unknown; n?: unknown } | undefined;
+  return p && typeof p.title === 'string' && typeof p.n === 'number' ? { title: p.title, n: p.n } : null;
+}
+/** 同一個景點規劃（同一則貼文）放得上雷達的每一站，照第幾站排 */
+interface PlanGroup {
+  postId: string;
+  title: string;
+  stops: Item[];
+}
+function planGroups(list: Item[]): PlanGroup[] {
+  const by = new Map<string, PlanGroup>();
+  for (const it of list) {
+    const p = planOf(it.ev);
+    if (!p) continue;
+    const g = by.get(it.ev.post.id) ?? { postId: it.ev.post.id, title: p.title, stops: [] };
+    g.stops.push(it);
+    by.set(it.ev.post.id, g);
+  }
+  for (const g of by.values()) g.stops.sort((a, b) => planOf(a.ev)!.n - planOf(b.ev)!.n);
+  return [...by.values()];
+}
+/** 卡片上的景點規劃：規劃名稱、這是第幾站，列出每一站（點了飛過去） */
+function planBoxHtml(ev: EventOut, items: Item[]): string {
+  const me = planOf(ev);
+  if (!me) return '';
+  const stops = planGroups(items).find((g) => g.postId === ev.post.id)?.stops ?? [];
+  return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・第 ${me.n} 站（${stops.length} 站）</p><ol class="plan-stops">${stops
+    .map((s) => {
+      const on = s.ev.id === ev.id;
+      return `<li><button type="button" class="plan-go${on ? ' on' : ''}" data-plan-go="${s.ev.id}"${on ? ' aria-current="true"' : ''}><span class="plan-n">${planOf(s.ev)!.n}</span><span class="plan-name">${esc(titleOf(s.ev))}</span><small>${esc(storeTypeLabel(s.ev))}</small></button></li>`;
+    })
+    .join('')}</ol></div>`;
+}
+
 /** 雷達、地圖、清單的顏色：店家跟活動一樣；寵物友善的走失協尋、送養也是（2026-12-03） */
 const blipKind = (ev: { kind: EventKind }): EventKind => (ev.kind === 'store' || ev.kind === 'notice' ? 'activity' : ev.kind);
 
@@ -4412,6 +4452,10 @@ function render(): void {
   const hqEx = hqVoyageAt !== null && hqDrawing() ? hqExtras(hqVoyageAt) : { reveals: [], icons: [], seams: [] };
   // 文化網（點 —— 線 —— 面）或政策圖層的「點 —— 面」，一次只有一個
   const hqNetNow = hqVoyageAt === null ? null : hqNetAt !== null ? hqNetwork(hqNetAt) : hqLayerNetwork();
+  // 景點規劃：每一站照順序用虛線連起來（2026-12-08，跟還沒出發的車掃一樣的虛線）
+  const planRoutes: RadarRoute[] = planGroups(drawn)
+    .filter((g) => g.stops.length >= 2)
+    .map((g) => ({ id: `plan-${g.postId}`, state: 'planned', points: g.stops.map((s) => toRadarAt([s.ev.lat, s.ev.lng])) }));
   // 稍後才開始的也畫（虛線框、淡色）
   radar.render(
     drawn.map((it) => ({
@@ -4441,13 +4485,16 @@ function render(): void {
       selected: it.ev.id === selectedId,
       // 稍後開始的越久越淡；還沒開始的都在光點下寫還有多久
       // 回報的車掃：寫還有多久經過（不是前 10 分鐘的開始）
-      ...(isUpcoming(it) && it.ev.kind !== 'store'
+      // 景點規劃的一站：光點下寫第幾站（2026-12-08）
+      ...(planOf(it.ev)
+        ? { badge: String(planOf(it.ev)!.n) }
+        : isUpcoming(it) && it.ev.kind !== 'store'
         ? { badge: startsInShort(reportedStop(it.ev)?.at ?? it.ev.startAt, now), ...(it.phase === 'later' ? { fade: clarityOf(it.ev, now) } : {}) }
         : officialStopAt(it.ev, now) !== null
           ? { badge: startsInShort(officialStopAt(it.ev, now)!, now) }
           : {}),
     })),
-    drawnRoutes(onMap, now, focused).map((r): RadarRoute => {
+    planRoutes.concat(drawnRoutes(onMap, now, focused).map((r): RadarRoute => {
       const toRadar = ([lat, lng]: [number, number]): { bearing: number; distanceKm: number } => ({ bearing: bearingDeg(origin, { lat, lng }), distanceKm: haversineKm(origin, { lat, lng }) });
       return {
         id: r.id,
@@ -4460,7 +4507,7 @@ function render(): void {
           : {}),
         points: r.segments.flatMap((sg) => sg.path).map(toRadar),
       };
-    }).concat(
+    })).concat(
       // 洋流總部的特效：洋流號只開一趟到台北市政府、到了放煙火（跟車掃一樣的水）
       hqVoyageAt === null || !hqDrawing() || !hq
         ? []
@@ -4723,7 +4770,12 @@ function renderList(items: Item[], now: number): void {
   // 換到別的雷達：藍綠分析收起來
   if (bgOn) closeBg();
   // 摘要和清單用同一套「列」來算：車掃路線的起點、加油點、終點合成一張卡片，只算一個
-  const rows = listRows(items, now);
+  // 景點規劃（2026-12-08）：同一個規劃的每一站合成一張卡片，列在最上面一段（範圍內的在前，再照最近一站的距離）
+  const plans = planGroups(items)
+    .map((g) => ({ g, near: Math.min(...g.stops.map((s) => s.distanceKm)), inScope: g.stops.some((s) => inScope(s.distanceKm)) }))
+    .sort((a, b) => Number(b.inScope) - Number(a.inScope) || a.near - b.near);
+  const planIds = new Set(plans.flatMap((p) => p.g.stops.map((s) => s.ev.id)));
+  const rows = listRows(items, now).filter((r) => !(r.it && planIds.has(r.it.ev.id)));
   const inRange = rows.filter((r) => r.inScope && r.inTime);
   // 時間範圍外（還要很久才開始）：放在範圍外前面，照開始時間排
   const laterRows = rows.filter((r) => r.inScope && !r.inTime).sort((a, b) => a.sortAt - b.sortAt || a.distanceKm - b.distanceKm);
@@ -4766,7 +4818,7 @@ function renderList(items: Item[], now: number): void {
     : searching && rows.length === 0
       ? `${searching}找不到`
       : !mod.current
-        ? `${searching}${moduleSummary(singles, spotsIn, postingRows) || mod.emptyText}${outText}`
+        ? `${searching}${[plans.length > 0 ? `景點規劃 ${plans.length} 個` : '', moduleSummary(singles, spotsIn, postingRows)].filter(Boolean).join('・') || mod.emptyText}${outText}`
         : singles.length === 0
           ? `${searching}${theme.emptyText}${spotText}${laterText}${outText}`
           : `${searching}${theme.summary(counts)}${spotText}${laterText}${outText}`;
@@ -4787,7 +4839,7 @@ function renderList(items: Item[], now: number): void {
   listEl.replaceChildren();
   emptyEl.hidden = items.length > 0;
   // 清單上的順序（活動卡片的上一個、下一個照這個；車掃路線的卡片不算）
-  listOrder = sections.flatMap((sec) => sec.rows.flatMap((r) => (r.route ? [] : [r.it.ev.id])));
+  listOrder = [...plans.flatMap((p) => p.g.stops.map((s) => s.ev.id)), ...sections.flatMap((sec) => sec.rows.flatMap((r) => (r.route ? [] : [r.it.ev.id])))];
   // 排序：清單有兩則以上才顯示
   sortGroup.hidden = rows.length < 2;
   for (const b of sortChips) {
@@ -4797,6 +4849,13 @@ function renderList(items: Item[], now: number): void {
   }
   // 「日期」每個雷達都有，這一排一直顯示
   filterRow.hidden = false;
+  if (plans.length > 0) {
+    const d = document.createElement('li');
+    d.className = 'ev-divider';
+    d.textContent = `景點規劃（${plans.length}）`;
+    listEl.appendChild(d);
+    for (const p of plans) listEl.appendChild(planCard(p.g, p.inScope));
+  }
   // 每一段的標題寫上數量，跟上面的摘要對得起來
   for (const sec of sections) {
     if (sec.rows.length === 0) continue;
@@ -4833,6 +4892,43 @@ function itemCard(it: Item, now: number): HTMLLIElement {
     else goToItem(it);
   });
   return li;
+}
+
+/** 清單上的景點規劃：規劃名稱、幾站、最近一站多遠，每一站的名稱照順序；點了選第一站、雷達拉到整個規劃剛好看得到 */
+function planCard(g: PlanGroup, inRange: boolean): HTMLLIElement {
+  const first = g.stops[0];
+  const near = g.stops.reduce((a, b) => (b.distanceKm < a.distanceKm ? b : a));
+  const li = document.createElement('li');
+  li.className = `ev plan-card kind-${blipKind(first.ev)}${inRange ? '' : ' out-of-range'}${g.stops.some((s) => s.ev.id === selectedId) ? ' selected' : ''}`;
+  li.dataset.id = String(first.ev.id);
+  li.innerHTML = `
+    <div class="ev-title"><span class="dot"></span><span class="kind-tag">景點規劃</span>${esc(g.title)}</div>
+    <div class="ev-meta">${g.stops.length} 站・最近的一站 ${near.ev.approxArea ? '約 ' : ''}${formatKm(near.distanceKm)} ${compassLabel(near.bearing)}</div>
+    <div class="ev-time plan-line">${g.stops.map((s) => `<span>${planOf(s.ev)!.n}. ${esc(titleOf(s.ev))}</span>`).join('<i aria-hidden="true"> → </i>')}</div>`;
+  li.addEventListener('click', () => {
+    beginSteps();
+    select(first.ev.id);
+    if (selectedId !== first.ev.id) return;
+    const go = (): void => {
+      if (selectedId === first.ev.id) fitPlan(g.stops);
+    };
+    if (shrinkPanel()) afterPanel(go);
+    else go();
+  });
+  return li;
+}
+/** 雷達拉到整個景點規劃剛好看得到（中心移到規劃的中間，跟點縣市一樣） */
+function fitPlan(stops: Item[]): void {
+  if (stops.length < 2) {
+    goToItem(stops[0]);
+    return;
+  }
+  const lats = stops.map((s) => s.ev.lat);
+  const lngs = stops.map((s) => s.ev.lng);
+  const center = { lat: (Math.min(...lats) + Math.max(...lats)) / 2, lng: (Math.min(...lngs) + Math.max(...lngs)) / 2 };
+  const kx = 111.32 * Math.cos((center.lat * Math.PI) / 180);
+  const pts = stops.map((s): [number, number] => [(s.ev.lng - center.lng) * kx, (s.ev.lat - center.lat) * 110.574]);
+  zoomToKm(Math.max(0.5, radar.fitKm(pts)), { ...center, source: 'manual' });
 }
 
 /** 清單的高度動畫（0.25 秒）結束再做；減少動態效果時沒有動畫，最多等 0.4 秒 */
@@ -6556,6 +6652,7 @@ function renderDetail(items: Item[], now: number): void {
       ${mod.sights && sightPhotoSeen.get(ev.post.id) !== false ? `<img class="sight-photo" src="${esc(sightPhotoUrl(ev.post.id))}" alt="" hidden>` : ''}
       ${nearbyHtml(it, items)}
       ${routeBoxHtml(ev, items, now)}
+      ${planBoxHtml(ev, items)}
       ${ev.kind === 'store' ? storeDetailHtml(it, now) : ev.kind === 'notice' ? noticeDetailHtml(it) : ev.kind === 'job' ? jobDetailHtml(it, now) : ev.kind === 'session' ? sessionDetailHtml(it, now) : ev.kind === 'food' ? foodDetailHtml(it, now) : `<p>類型：${it.spot ? `固定據點（${kindLabel(ev)}）` : kindLabel(ev)}<br>${ev.item ? `${ev.kind === 'activity' ? '物品' : '發放'}：${esc(ev.item)}<br>` : ''}${ev.keyword ? `關鍵字：#${esc(ev.keyword)}<br>` : ''}地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，地圖上是${esc(ev.approxArea)}的中心點，實際地點請看原文</span>` : ''}<br>時間：${it.spot ? esc(spotSchedule(it)) : ev.allDay ? `${dateFmt.format(new Date(ev.startAt * 1000))} ${allDayText(ev, false)}` : esc(eventTimeText(ev))}</p>`}
       ${sessionsHtml(it, now)}
       ${shownTags(ev).length > 0 ? `<p class="detail-tags">${tagsHtml(shownTags(ev), true)}</p>` : ''}
@@ -6622,6 +6719,16 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector('[data-act="feedback"]')?.addEventListener('click', () => openFeedback(ev));
   detailEl.querySelector('[data-act="share"]')?.addEventListener('click', () => void shareEvent(ev));
   detailEl.querySelector<HTMLButtonElement>('[data-act="copy"]')?.addEventListener('click', (e) => toggleCopyPanel(ev, e.currentTarget as HTMLButtonElement));
+  // 景點規劃的每一站：選它，雷達像點清單一樣飛過去
+  for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-plan-go]')) {
+    b.addEventListener('click', () => {
+      const id = Number(b.dataset.planGo);
+      const to = items.find((x) => x.ev.id === id);
+      if (!to || id === ev.id) return;
+      select(id);
+      goToItem(to);
+    });
+  }
   detailEl.querySelector<HTMLButtonElement>('[data-act="add-update"]')?.addEventListener('click', (e) => toggleUpdatePanel(ev, e.currentTarget as HTMLButtonElement));
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
@@ -11376,11 +11483,14 @@ function renderPreview(r: SubmitResult, fly = true): void {
     : `<button type="button" class="btn primary" data-act="confirm">${items.length > 0 && items.every((p) => p.update?.mode === 'attach') ? '對，附在這個據點' : '對，放上雷達'}</button>
       <button type="button" class="btn" data-act="more">補充資料</button>
       <button type="button" class="btn" data-act="wrong">不對</button>`;
+  // 景點規劃（2026-12-08）：預覽寫規劃名稱、每一站寫第幾站
+  const previewPlan = items.map((p) => planOf(p)).find(Boolean);
   setReportMsg(`${head}
+    ${previewPlan ? `<p class="plan-preview-head">景點規劃：<b>${esc(previewPlan.title)}</b>（${items.filter((p) => planOf(p)).length} 站，照順序編號、在雷達上用虛線連起來）</p>` : ''}
     <ul class="report-preview">${(r.routes ?? []).map(routePreviewHtml).join('')}${items
       .map(
         (p) => `<li>
-          <b>${p.kind === 'store' ? esc(storeTypeLabel(p)) : p.kind === 'notice' ? NOTICE_LABEL[noticeRole(p) ?? 'lost'] : p.kind === 'food' ? ({ vendor: '出攤', recommend: '推薦', meetup: '揪團' }[foodRole(p) ?? 'recommend'] ?? '推薦') : p.kind === 'session' ? sessionLabel(p) : p.kind === 'job' ? (isOffer(p) ? jobWords().offer : '徵人') : p.kind === 'activity' ? esc(topicOf(p) ?? '活動') : '發放'}${p.spot ? (p.kind === 'session' ? '・每週固定場' : p.kind === 'food' ? '・每週固定擺攤' : '・固定據點') : ''}｜${esc(p.title)}</b>
+          <b>${planOf(p) ? `第 ${planOf(p)!.n} 站・` : ''}${p.kind === 'store' ? esc(storeTypeLabel(p)) : p.kind === 'notice' ? NOTICE_LABEL[noticeRole(p) ?? 'lost'] : p.kind === 'food' ? ({ vendor: '出攤', recommend: '推薦', meetup: '揪團' }[foodRole(p) ?? 'recommend'] ?? '推薦') : p.kind === 'session' ? sessionLabel(p) : p.kind === 'job' ? (isOffer(p) ? jobWords().offer : '徵人') : p.kind === 'activity' ? esc(topicOf(p) ?? '活動') : '發放'}${p.spot ? (p.kind === 'session' ? '・每週固定場' : p.kind === 'food' ? '・每週固定擺攤' : '・固定據點') : ''}｜${esc(p.title)}</b>
           ${p.kind === 'job' && (jobOf(p).risks ?? []).some((r) => r !== 'no_employer') ? `<small class="preview-warn">⚠️ ${esc((jobOf(p).risks ?? []).map((r) => JOB_RISK_TEXT[r]).filter(Boolean).join('；'))}</small>` : ''}
           ${p.item ? `<small>${esc(p.item)}</small>` : ''}
           ${sessionPreviewHtml(p)}

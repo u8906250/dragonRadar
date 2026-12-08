@@ -3146,6 +3146,19 @@ path.map-canal-flow { --p: 14px; }
 .bg-side button + button { border-left: 1.5px solid #15171c; }
 .bg-side button.on { background: #15171c; color: #fff; font-weight: 700; }
 /* 複製到其他雷達（2026-12-03，管理者）：卡片下面展開，選雷達（重新判讀）或選類型直接複製 */
+/* 景點規劃（2026-12-08）：卡片列出每一站（第幾站的圓圈、名稱、類型），清單一個規劃一張卡片 */
+.plan-box { margin: 0 0 10px; }
+.plan-head { margin: 0 0 6px; }
+.plan-stops { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.plan-go { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.plan-go:hover { background: rgba(127, 127, 127, 0.12); }
+.plan-go.on { font-weight: 700; background: rgba(127, 127, 127, 0.16); cursor: default; }
+.plan-n { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700; }
+.plan-name { flex: 1; min-width: 0; }
+.plan-go small { color: var(--muted); font-size: 12px; }
+.plan-card .plan-line { display: flex; flex-wrap: wrap; }
+.plan-card .plan-line i { margin: 0 4px; font-style: normal; color: var(--muted); }
+.plan-preview-head { margin: 4px 0 6px; }
 /* 市政問題的後續進度（2026-12-08）：時間軸，點標題開原貼文；「＋後續進度」的表單跟複製到其他雷達一樣是虛線框 */
 .issue-updates { margin: 10px 0; }
 .issue-updates-head { margin: 0 0 6px; font-weight: 700; }

@@ -100,6 +100,9 @@ export const SIGHT_TYPES: Array<{ key: string; label: string }> = [
   { key: 'street', label: '老街夜市' },
   { key: 'farm', label: '農場觀光工廠' },
   { key: 'rail', label: '鐵道車站' },
+  // 景點規劃裡的餐廳、咖啡（2026-12-08）：跟台派、寵物友善共用 key
+  { key: 'eat', label: '餐廳' },
+  { key: 'cafe', label: '咖啡' },
   { key: 'other', label: '其他' },
 ];
 /**

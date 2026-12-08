@@ -455,7 +455,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 47：狗狗陪伴改成寵物友善：收寵物友善店家、寵物活動、照顧寵物、走失協尋與送養（2026-12-03）
 // 48：店家的餐廳、美容分細類（extra.sub，例如義式、美甲），台派雷達的冰品、早午餐改算餐廳（2026-12-03 使用者說餐廳、美容分細類）
 // 49：政黨雷達收市政問題的回報（只有管理者，2026-12-06）
-export const PLAN_VERSION = 49;
+// 50：景點雷達收景點規劃（照順序的好幾站，咖啡、餐廳也算一站，extra.plan；2026-12-08）
+export const PLAN_VERSION = 50;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

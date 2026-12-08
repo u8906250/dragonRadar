@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reportModules } from '../src/reports';
 import { SIGHT_TYPES, SIGHTS_SPEC, normalizeSights } from '../src/sights';
-import { moduleSpec } from '../src/events';
+import { isPlanStop, moduleSpec } from '../src/events';
 import { isStoreModule, MODULE_IDS } from '../src/modules';
 import { isStoreTypeOf, storeTypeName } from '../src/stores';
 import { STORE_TYPES } from '../src/taipai';
@@ -33,13 +33,21 @@ describe('景點雷達的判讀（2026-12-02）', () => {
   });
   it('keeps the reason when it is not a sight, and only takes sight types', () => {
     expect(normalizeSights({ is_event: false, reason: '是餐廳', tags: [], events: [{ name: 'x', type: 'nature', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })).toMatchObject({ is_event: false, reason: '是餐廳', events: [] });
-    expect(normalizeSights({ is_event: true, reason: null, tags: [], events: [{ name: 'x', type: 'cafe', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'other' });
+    expect(normalizeSights({ is_event: true, reason: null, tags: [], events: [{ name: 'x', type: 'book', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'other' });
   });
   it('has its own type keys (other is shared) and is a store radar that takes reports', () => {
-    for (const types of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES]) expect(Object.keys(SIGHT_TYPES).filter((k) => k !== 'other' && k in types)).toEqual([]);
+    // 景點規劃的餐廳、咖啡（2026-12-08）跟台派雷達共用 key，名稱一樣
+    const shared = ['eat', 'cafe', 'other'];
+    for (const types of [STORE_TYPES, BOOK_TYPES, FOOD_SHOP_TYPES]) {
+      for (const k of Object.keys(SIGHT_TYPES).filter((x) => x in types)) {
+        expect(shared).toContain(k);
+        expect(types[k]).toBe(SIGHT_TYPES[k]);
+      }
+    }
     expect(storeTypeName('temple')).toBe('廟宇');
     expect(isStoreTypeOf('sights', 'rail')).toBe(true);
-    expect(isStoreTypeOf('sights', 'cafe')).toBe(false);
+    expect(isStoreTypeOf('sights', 'cafe')).toBe(true);
+    expect(isStoreTypeOf('sights', 'book')).toBe(false);
     expect(isStoreTypeOf('taipai', 'rail')).toBe(false);
     expect(MODULE_IDS).toContain('sights');
     expect(isStoreModule('sights')).toBe(true);
@@ -48,8 +56,51 @@ describe('景點雷達的判讀（2026-12-02）', () => {
   });
   it('turns away restaurants, lodging and events', () => {
     expect(SIGHTS_SPEC.system).toContain('餐廳、小吃、咖啡廳、酒吧、商店（請到美食雷達、台派雷達）、民宿飯店等住宿');
-    expect(SIGHTS_SPEC.system).toContain('遊記、一日遊、推薦清單提到好幾個景點：每個景點各列一筆');
+    expect(SIGHTS_SPEC.system).toContain('不是照順序走的推薦清單提到好幾個景點：每個景點各列一筆');
     expect(JSON.stringify(SIGHTS_SPEC.schema)).toContain('"rail"');
+  });
+});
+
+describe('景點規劃（2026-12-08）', () => {
+  // 使用者給的參考：台南中西區散步紀錄，第一站杏源咖啡、第二站友愛牛肉湯、第三站蝸牛巷
+  const walk = {
+    is_event: true,
+    reason: null,
+    tags: ['散步', '咖啡'],
+    plan_title: '台南中西區散步',
+    events: [
+      { name: '杏源咖啡', type: 'cafe', hours: null, place_text: '中西區府前路一段342巷2號', place_query: '台南市中西區府前路一段342巷2號', confidence: 0.9 },
+      { name: '友愛牛肉湯', type: 'eat', hours: null, place_text: '中西區友愛街109號', place_query: '台南市中西區友愛街109號', confidence: 0.9 },
+      { name: '', type: 'other', hours: null, place_text: null, place_query: null, confidence: 0.9 },
+      { name: '蝸牛巷', type: 'street', hours: null, place_text: '蝸牛巷', place_query: '台南 蝸牛巷', confidence: 0.8 },
+    ],
+  };
+  it('numbers every stop in order, cafes and restaurants included', () => {
+    const r = normalizeSights(walk);
+    expect(r?.is_event).toBe(true);
+    expect(r?.events.map((e) => [e.title, e.extra?.type, e.extra?.plan])).toEqual([
+      ['杏源咖啡', 'cafe', { title: '台南中西區散步', n: 1 }],
+      ['友愛牛肉湯', 'eat', { title: '台南中西區散步', n: 2 }],
+      // 沒名稱也沒地點的不列，後面的照樣接著編
+      ['蝸牛巷', 'street', { title: '台南中西區散步', n: 3 }],
+    ]);
+  });
+  it('needs two stops and a title to be a plan', () => {
+    expect(normalizeSights({ ...walk, events: walk.events.slice(0, 1) })?.events[0].extra).not.toHaveProperty('plan');
+    expect(normalizeSights({ ...walk, plan_title: null })?.events[0].extra).not.toHaveProperty('plan');
+    expect(normalizeSights({ ...walk, plan_title: '一'.repeat(30) })?.events[0].extra?.plan).toMatchObject({ title: '一'.repeat(20) });
+  });
+  it('asks the model for the plan in walking order', () => {
+    expect(SIGHTS_SPEC.system).toContain('plan_title');
+    expect(SIGHTS_SPEC.system).toContain('規劃裡的每一站都要列、照走的順序，餐廳、小吃、咖啡、商店也算一站');
+    expect(JSON.stringify(SIGHTS_SPEC.schema)).toContain('"plan_title"');
+    expect(JSON.stringify(SIGHTS_SPEC.schema)).toContain('"eat"');
+  });
+  it('plan stops are not duplicates of other sights', () => {
+    expect(isPlanStop(JSON.stringify({ type: 'cafe', plan: { title: '台南中西區散步', n: 1 } }))).toBe(true);
+    expect(isPlanStop({ type: 'cafe', plan: { title: 'x', n: 2 } })).toBe(true);
+    expect(isPlanStop(JSON.stringify({ type: 'cafe' }))).toBe(false);
+    expect(isPlanStop(null)).toBe(false);
   });
 });
 
