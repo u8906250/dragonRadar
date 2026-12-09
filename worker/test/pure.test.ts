@@ -918,7 +918,10 @@ describe('notListedWhy', () => {
   });
   it('stays vague when the reasons are mixed or not about time', () => {
     expect(notListedWhy([{ group: 0, plan: null, reason: 'already_over', start: 1, end: 2 }, { group: 1, plan: null, reason: 'too_far_in_future', start: 3, end: 4 }])).toBeUndefined();
-    expect(notListedWhy([{ group: 0, plan: null, reason: 'low_confidence' }])).toBeUndefined();
+    expect(notListedWhy([{ group: 0, plan: null, reason: 'unlocated' }])).toBeUndefined();
+  });
+  it('says the AI was unsure, so the page can ask for the store name and place (2026-12-09)', () => {
+    expect(notListedWhy([{ group: 0, plan: null, reason: 'low_confidence' }])).toEqual({ reason: 'low_confidence' });
   });
 });
 

@@ -108,6 +108,33 @@ describe('planPost reads the store account bio', () => {
     expect(JSON.parse(r.items[0].plan!.extra!)).not.toHaveProperty('from_profile');
   }, 60_000);
 
+  it('reads the author bio when the store post only says 本店 and the AI is unsure (2026-12-09)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.startsWith('https://www.threads.com/@saladshop')) return new Response('<meta property="og:title" content="Namo (@saladshop) • Threads, Say more"><meta property="og:description" content="321 Followers • 青葉輕食沙拉\n台中市西屯區某某街 23 號">', { status: 200 });
+        if (url.includes('photon')) return Response.json({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [120.64, 24.17] }, properties: { type: 'house', street: '某某街', housenumber: '23', city: '臺中市', district: '西屯區' } }] });
+        return Response.json({ elements: [] });
+      }),
+    );
+    // 假的 AI：沒簡介只知道是「本店」、信心很低；有簡介讀出店名、地址
+    const run = vi.fn(async (_m: string, opts: { messages: Array<{ content: string }> }) => {
+      const bio = opts.messages.some((x) => x.content.includes('青葉輕食沙拉'));
+      const store = bio
+        ? { name: '青葉輕食沙拉', type: 'eat', hours: null, place_text: '台中市西屯區某某街 23 號', place_query: '台中市西屯區某某街 23 號', from_profile: ['name', 'place'], confidence: 0.8 }
+        : { name: '本店', type: 'other', hours: null, place_text: null, place_query: null, from_profile: [], confidence: 0.3 };
+      return { response: { is_event: true, taipai: true, reason: null, taipai_by: '台派表態', tags: [], events: [store] } };
+    });
+    const env = { DB: { prepare: () => stmt, batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const post = { id: 'link-w', module: 'taipai', text: '12/7～12/11 供本店顧客消費索取（天佑台灣 水晶貼），請主動索取', posted_at: 1_800_000_000, source: 'link', username: 'saladshop', supplement: null } as never;
+    const r = await planPost(env, post, 1_800_000_100);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(r.items[0].plan?.title).toBe('青葉輕食沙拉');
+    expect(r.items[0].plan?.lat).not.toBeNull();
+    expect(r.items[0].profileHint).toBe('@saladshop');
+  }, 60_000);
+
   /** 地圖查詢、帳號頁：bio 是帳號簡介（null 是讀不到帳號） */
   const stubFetch = (bio: string | null) =>
     vi.stubGlobal(

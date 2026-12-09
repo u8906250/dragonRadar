@@ -387,7 +387,7 @@ export function editItemsOf(items: PlanItem[], module: ModuleId = 'current'): Ed
 }
 
 export interface NotListedWhy {
-  reason: 'already_over' | 'too_far_in_future' | 'no_start_time' | 'incomplete' | 'long_term';
+  reason: 'already_over' | 'too_far_in_future' | 'no_start_time' | 'incomplete' | 'long_term' | 'low_confidence';
   /** reason = 'incomplete'（洋流的活動）：缺了哪些，照 內容、地點、開始 的順序 */
   missing?: ActivityPart[];
   /** 那一場的時間（已經結束的取最晚的一場，太久以後的取最早的一場） */
@@ -415,7 +415,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
   const reasons = new Set(failed.map((it) => it.reason));
   if (failed.length === 0 || reasons.size !== 1) return undefined;
   const reason = failed[0].reason;
-  if (reason === 'no_start_time' || reason === 'long_term') return { reason };
+  // low_confidence：模型不確定（店家貼文沒寫店名、地點常這樣），網頁照雷達講要補什麼（2026-12-09）
+  if (reason === 'no_start_time' || reason === 'long_term' || reason === 'low_confidence') return { reason };
   if (reason !== 'already_over' && reason !== 'too_far_in_future') return undefined;
   const timed = failed.filter((it): it is PlanItem & { start: number; end: number } => typeof it.start === 'number' && typeof it.end === 'number');
   // 固定據點的時段都過了：沒有單一時間，只說已經結束
@@ -464,7 +465,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 55：寵物友善收 Threads 個人頁，判讀說明多一條「【Threads 個人頁】」（只判斷店家，2026-12-09）
 // 56：餐廳的細類「冰品」也包括豆花、甜湯（台派的豆花、剉冰類型併進餐廳的冰品，2026-12-09）
 // 57：台派雷達的攤車、行動咖啡有寫固定落腳地點和營業時間的算實體店家（武喵咖啡「暫時落腳於大稻埕職人巷巷尾」被判成市集擺攤，2026-12-09）
-export const PLAN_VERSION = 57;
+// 58：店家雷達判讀很不確定（low_confidence）、沒有地點的，也看發文帳號的簡介再判讀一次（@namoh_haomi 的貼文只寫「本店」，2026-12-09）
+export const PLAN_VERSION = 58;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

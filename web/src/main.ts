@@ -11838,6 +11838,17 @@ function failuresHtml(fails: FailedItem[]): string {
 const canFixByNote = (fails: FailedItem[]): boolean => fails.some((f) => f.reason === 'incomplete' || f.reason === 'unlocated' || f.reason === 'approximate');
 
 /** 沒放上雷達、原因確定時直接講：「這場是 10/20（二）19:00 開始的，已經結束了」 */
+/** 店家的雷達（台派、書店、美食）：沒放上雷達的說法講店名、地點，不講活動的開始時間 */
+const storeLike = (): boolean => mod.id === 'taipai' || mod.id === 'books' || mod.id === 'food';
+function lowConfidenceText(): string {
+  if (mod.current) return '判讀不太確定這則是不是活動，所以沒有放上雷達。判斷錯了可以在下面補上活動內容、時間和地點。';
+  return storeLike()
+    ? '判讀不太確定是哪一家（貼文沒寫店名、地點，發文帳號的簡介也沒寫），所以沒有放上雷達。知道的話可以在下面補上店名和地點，再判讀一次。'
+    : '判讀不太確定這則的內容，所以沒有放上雷達。知道的話可以在下面補充，再判讀一次。';
+}
+/** 沒放上雷達、原因說不清楚的：店家這類的雷達不講活動的時間 */
+const notListedFallback = (): string =>
+  storeLike() ? '判讀不到完整的店名、地點，所以沒有放上雷達。知道的話可以在下面補上，再判讀一次。' : OUTCOME_TEXT.not_listed;
 function notListedText(w: NonNullable<SubmitResult['why']>): string | null {
   const tz = w.tz && w.tz !== 'Asia/Taipei' ? w.tz : null;
   const local = tz ? '（當地時間）' : '';
@@ -11845,6 +11856,8 @@ function notListedText(w: NonNullable<SubmitResult['why']>): string | null {
     return `判讀不到${missingText(w.missing)}，所以沒有放上雷達。活動要有內容、地點和開始時間才收；知道的話可以在下面補上。`;
   }
   if (w.reason === 'no_start_time') return '判讀不出時間（貼文沒寫哪天或幾點），所以沒有放上雷達。知道時間的話，可以在下面補充再判讀一次。';
+  // AI 不確定（2026-12-09 使用者說台派雷達出現「判讀不到完整的活動內容…」，店家的雷達不該講活動）
+  if (w.reason === 'low_confidence') return lowConfidenceText();
   // 其他雷達只收單次的（v1.617）
   if (w.reason === 'long_term') return '這是每週固定、長期的，或沒寫哪天，雷達只收單次的（寫了哪天幾點），所以沒有放上雷達。知道是哪一天的話，可以在下面補充再判讀一次。';
   if (w.reason === 'already_over') {
@@ -11873,7 +11886,8 @@ async function showReportResult(data: SubmitResult): Promise<void> {
         ? fails.length > 1
           ? `這則判讀出 ${fails.length} 場活動，都沒有放上雷達：`
           : '這則沒有放上雷達：'
-        : (outcome === 'not_listed' && data.why && notListedText(data.why)) || (outcome === 'not_event' ? mod.notEventText : outcome === 'no_place' ? mod.noPlaceText : OUTCOME_TEXT[outcome]);
+        : (outcome === 'not_listed' && data.why && notListedText(data.why)) ||
+          (outcome === 'not_event' ? mod.notEventText : outcome === 'no_place' ? mod.noPlaceText : outcome === 'not_listed' ? notListedFallback() : OUTCOME_TEXT[outcome]);
   const failHtml =
     fails.length > 0
       ? `${noneListed ? '' : '<p class="muted sheet-note">另外這些沒有放上雷達：</p>'}${failuresHtml(fails)}${

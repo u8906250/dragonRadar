@@ -773,7 +773,10 @@ export async function planPost(env: Env, post: PostRow, now = nowSec()): Promise
   const notTaipai = store && first.early === NOT_TAIPAI;
   // 貼文沒寫店名（v1.796 使用者說沒寫店名可以到簡介看）：店家自己帳號的名稱、簡介常寫了
   const noName = store && !first.early && first.items.some((it) => it.plan && parseExtra(it.plan.extra)?.no_name === true);
-  if (post.source !== 'link' || !(noPlace || noHours || notTaipai || noName)) return first;
+  // 店家自己帳號的貼文只寫「本店」、沒寫店名和地址：模型常給很低的信心（low_confidence），也到簡介看
+  // （2026-12-09 使用者說 @namoh_haomi 的水晶貼貼文加不進台派雷達，簡介寫了店名、地址）
+  const unsureStore = store && !first.early && located(first.items) === 0 && first.items.length > 0 && first.items.every((it) => !it.plan && it.reason === 'low_confidence');
+  if (post.source !== 'link' || !(noPlace || noHours || notTaipai || noName || unsureStore)) return first;
   const accounts = profileCandidates(post.text, post.username, store ? 3 : 2, store);
   if (accounts.length === 0) return first;
   const profiles = (await Promise.all(accounts.map((u) => fetchThreadsProfile(u)))).filter((p): p is ThreadsProfile => !!p);
