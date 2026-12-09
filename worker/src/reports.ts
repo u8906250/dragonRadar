@@ -1754,13 +1754,14 @@ const PAGE_SOURCES = ['accupass', 'opentix', 'peatix', 'luma', 'kktix'] as const
 /**
  * 定時重讀使用者回報的貼文：刪文就下架、改成「發完了」就結束、內容改了就重新判讀。
  * 審核通過的固定據點（spot-）只看有沒有刪文：內容以審核時填的為準，貼文常寫「送完為止」不能當成發完。
+ * Threads 個人頁（prof-）放上雷達後不再重讀（2026-12-09 使用者說不需要每天重讀，原本每天看帳號還在不在）
  */
 export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksResult> {
   // 寵物友善（2026-12-03 起也收店家）：還在雷達上的都是店家時跟台派一樣一天看一次，有活動、照顧寵物、協尋送養的照舊 30 分鐘
   const rows = await env.DB.prepare(
     `SELECT DISTINCT p.id, p.text, p.module FROM posts p JOIN events e ON e.post_id = p.id
-     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'kktix', 'profile') AND e.status IN ('upcoming', 'active')
-       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) OR p.source = 'profile'
+     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'kktix') AND e.status IN ('upcoming', 'active')
+       AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')})
          OR (p.module = 'dog' AND NOT EXISTS (SELECT 1 FROM events x WHERE x.post_id = p.id AND x.status IN ('upcoming', 'active') AND x.kind != 'store')) THEN ? ELSE ? END)
      ORDER BY p.checked_at ASC LIMIT ?`,
   )
@@ -1795,16 +1796,6 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
         peatixAt = Date.now();
       }
       await recheckEventPage(env, pg, row, now, out, endAll);
-      continue;
-    }
-    // Threads 個人頁（prof-）：帳號不見了（404）就下架；簡介改了不重新判讀（回報的人、管理者改過的資料留著）
-    if (row.id.startsWith('prof-')) {
-      const pr = await fetchProfilePage(profileUsernameOf(row.id));
-      await env.DB.prepare('UPDATE posts SET checked_at = ? WHERE id = ?').bind(now, row.id).run();
-      if (pr.status === 'gone') {
-        await endAll(row.id, 'deleted');
-        out.deleted++;
-      }
       continue;
     }
     // YouTube 社群貼文（yt-）跟 Threads 貼文一樣：刪文下架、改成結束了就結束、改了內容重新判讀
