@@ -18,7 +18,7 @@ import { fetchPeatix, parsePeatixUrl, peatixPermalink, type PeatixLink } from '.
 import { fetchLuma, lumaPermalink, parseLumaUrl, type LumaLink } from './sources/luma';
 import { fetchKktix, isKktixMainUrl, kktixPermalink, parseKktixUrl, type KktixLink } from './sources/kktix';
 import { distKm } from './push';
-import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix, UNREADABLE_POST, withLocationTag, type EmbedResult } from './sources/link';
+import { fetchThreadsPost, parseThreadsUrl, resolveThreadsLink, shortcodeToUnix, UNREADABLE_POST, withLocationTag, type EmbedResult } from './sources/link';
 import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
 import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLink } from './sources/youtube';
 import { sha1Hex } from './sources/text';
@@ -1750,6 +1750,8 @@ const PEATIX_DELAY_MS = 1100;
 const DORMANT_PAGE_SEC = 150 * 86400;
 const DORMANT_PAGE_BATCH = 5;
 const PAGE_SOURCES = ['accupass', 'opentix', 'peatix', 'luma', 'kktix'] as const;
+/** 一輪最多看幾家複製過去的店家的原貼文 */
+const COPY_RECHECK_BATCH = 10;
 
 /**
  * 定時重讀使用者回報的貼文：刪文就下架、改成「發完了」就結束、內容改了就重新判讀。
@@ -1778,11 +1780,30 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
     .bind(now - DORMANT_PAGE_SEC, now - RECHECK_STORE_SEC, DORMANT_PAGE_BATCH)
     .all<{ id: string; text: string; module?: string | null }>();
   for (const d of dormant.results ?? []) if (!rows.results.some((r) => r.id === d.id)) rows.results.push(d);
+  // 管理者從台派複製到其他雷達的店家（copy-，2026-12-09 使用者選）：原本是 Threads、YouTube 貼文的，一天看一次那則原貼文，刪了就一起下架（不重新判讀）
+  const copies = await env.DB.prepare(
+    `SELECT DISTINCT p.id, p.text, p.module, p.permalink FROM posts p JOIN events e ON e.post_id = p.id
+     WHERE p.source = 'copy' AND e.status IN ('upcoming', 'active') AND (p.permalink LIKE '%threads.%/post/%' OR p.permalink LIKE '%youtube.com/%')
+       AND (p.checked_at IS NULL OR p.checked_at <= ?)
+     ORDER BY p.checked_at ASC LIMIT ?`,
+  )
+    .bind(now - RECHECK_STORE_SEC, COPY_RECHECK_BATCH)
+    .all<{ id: string; text: string; module?: string | null; permalink: string | null }>();
   const out: RecheckLinksResult = { checked: 0, deleted: 0, ended: 0, edited: 0 };
   const endAll = (postId: string, reason: string) =>
     env.DB.prepare("UPDATE events SET status = 'ended', ended_reason = ?, updated_at = ? WHERE post_id = ? AND status IN ('upcoming', 'active', 'unlocated')")
       .bind(reason, now, postId)
       .run();
+
+  // 複製過去的店家：只看原貼文還在不在
+  for (const c of copies.results ?? []) {
+    out.checked++;
+    if (await originalGone(c.permalink)) {
+      await endAll(c.id, 'deleted');
+      out.deleted++;
+    }
+    await env.DB.prepare('UPDATE posts SET checked_at = ? WHERE id = ?').bind(now, c.id).run();
+  }
 
   // Peatix 的 robots.txt 要求每次讀隔 1 秒（Crawl-delay: 1）
   let peatixAt = 0;
@@ -1887,6 +1908,15 @@ async function recheckEventPage(env: Env, pg: { site: PageSite; id: string }, ro
     env.DB.prepare('UPDATE posts SET text = ? WHERE id = ?').bind(text, row.id),
   ]);
   await commitPlan(env, row.id, plan.items, now);
+}
+
+/** 複製過去的店家的原貼文（Threads、YouTube 貼文的網址）刪了：只有確定不見了才算，讀不到、看不懂的不算 */
+async function originalGone(permalink: string | null): Promise<boolean> {
+  const th = permalink ? parseThreadsUrl(permalink) : null;
+  const yt = !th && permalink ? parseYoutubePostUrl(permalink) : null;
+  if (!th && !yt) return false;
+  const r = th ? await fetchThreadsPost(th.code) : await fetchYoutubePost(yt!.id);
+  return r.status === 'gone';
 }
 
 /**
