@@ -6862,8 +6862,8 @@ async function removeIssueUpdate(b: HTMLButtonElement): Promise<void> {
 // ---- 複製到其他雷達（2026-12-03）----
 /**
  * 管理者把台派雷達的店家、活動雷達的活動複製到其他雷達（使用者說的，例如寵物友善；選了只有管理者、台派和活動雷達）：
- * 有原貼文連結的（Threads 貼文、YouTube、活動頁）切到那個雷達用回報那套照它的規則重新判讀，預覽確認了才放；
- * 名單、市民之夜、手動新增、個人頁這些沒有可以重新判讀的貼文的店家，直接複製資料（伺服器 copyStore），類型由管理者選
+ * 店家（2026-12-09 使用者說台派的不用再 AI 判斷）一律直接複製資料（伺服器 copyStore：店名、地點、位置、營業時間、關鍵字），類型由管理者選；
+ * 活動有原貼文連結的（Threads 貼文、YouTube、活動頁）切到那個雷達用回報那套照它的規則重新判讀，預覽確認了才放
  */
 const COPY_FROM: ReadonlySet<ModuleId> = new Set(['taipai', 'current']);
 /** 可以照原貼文重新判讀的來源 */
@@ -6873,14 +6873,26 @@ const COPY_STORE_TO: ReadonlySet<ModuleId> = new Set(['taipai', 'dog', 'books', 
 type CopyWay = { way: 'rejudge'; url: string; targets: ModuleDef[] } | { way: 'direct'; targets: ModuleDef[] };
 function copyWay(ev: EventOut): CopyWay | null {
   if (!lsGet(LS_ADMIN_TOKEN) || !COPY_FROM.has(mod.id) || routeOf(ev)) return null;
-  const url = ev.post.permalink;
-  if (url && REJUDGE_SOURCES.has(ev.post.source ?? 'threads')) {
-    const targets = MODULES.filter((m) => m.id !== mod.id && !m.election && (!reportModules || reportModules.includes(m.id)));
-    return targets.length > 0 ? { way: 'rejudge', url, targets } : null;
+  if (ev.kind === 'store') {
+    const targets = MODULES.filter((m) => m.id !== mod.id && COPY_STORE_TO.has(m.id));
+    return targets.length > 0 ? { way: 'direct', targets } : null;
   }
-  if (ev.kind !== 'store') return null;
-  const targets = MODULES.filter((m) => m.id !== mod.id && COPY_STORE_TO.has(m.id));
-  return targets.length > 0 ? { way: 'direct', targets } : null;
+  const url = ev.post.permalink;
+  if (!url || !REJUDGE_SOURCES.has(ev.post.source ?? 'threads')) return null;
+  const targets = MODULES.filter((m) => m.id !== mod.id && !m.election && (!reportModules || reportModules.includes(m.id)));
+  return targets.length > 0 ? { way: 'rejudge', url, targets } : null;
+}
+/** 複製過去預設選的類型：那個雷達有同一個類型就照舊，名稱一樣、代碼不同的換過去（台派的餐廳、咖啡是美食的 restaurant、coffee），都沒有選「其他」 */
+const COPY_TYPE_MAP: Partial<Record<ModuleId, Record<string, string>>> = {
+  food: { eat: 'restaurant', cafe: 'coffee' },
+  dog: { shop: 'goods' },
+  books: { book: 'general' },
+};
+function copyTypeFor(m: ModuleDef, own: string | undefined): string {
+  const types = typesOfModule(m);
+  const has = (k: string | undefined): k is string => !!k && types.some((t) => t.key === k);
+  const mapped = own ? COPY_TYPE_MAP[m.id]?.[own] : undefined;
+  return has(own) ? own : has(mapped) ? mapped : 'other';
 }
 /** 那個雷達的店家類型（台派、書店、景點是 storeTypes，美食、寵物友善是 shopTypes） */
 const typesOfModule = (m: ModuleDef): Array<{ key: string; label: string }> => m.storeTypes ?? m.shopTypes ?? [];
@@ -6913,10 +6925,10 @@ function toggleCopyPanel(ev: EventOut, btn: HTMLButtonElement): void {
     return;
   }
   const own = storeOf(ev).type;
-  panel.innerHTML = `<p class="muted small">這家沒有可以重新判讀的原貼文：店名、地點、營業時間直接複製過去，選這家在那個雷達的類型：</p>${w.targets
+  panel.innerHTML = `<p class="muted small">店名、地點、位置、營業時間、關鍵字直接複製過去（不再判讀），選這家在那個雷達的類型：</p>${w.targets
     .map((m) => {
       const types = typesOfModule(m);
-      const pick = types.some((t) => t.key === own) ? own : 'other';
+      const pick = copyTypeFor(m, own);
       return `<div class="copy-row"><b>${esc(m.name)}</b><select data-copy-type="${m.id}" aria-label="${esc(m.name)}的類型">${types
         .map((t) => `<option value="${esc(t.key)}"${t.key === pick ? ' selected' : ''}>${esc(t.label)}</option>`)
         .join('')}</select><button type="button" class="btn" data-copy-store="${m.id}">複製</button></div>`;
