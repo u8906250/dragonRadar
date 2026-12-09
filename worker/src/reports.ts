@@ -9,13 +9,14 @@ import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
 import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
-import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, postTags, type ActivityPart, type EventKind } from './extract';
+import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
 import { eventPageText, pageTime, type EventPage, type PageFetch, type PageSession } from './sources/eventpage';
 import { fetchOpentix, opentixPermalink, parseOpentixUrl, type OpentixLink } from './sources/opentix';
 import { fetchPeatix, parsePeatixUrl, peatixPermalink, type PeatixLink } from './sources/peatix';
 import { fetchLuma, lumaPermalink, parseLumaUrl, type LumaLink } from './sources/luma';
+import { fetchKktix, isKktixMainUrl, kktixPermalink, parseKktixUrl, type KktixLink } from './sources/kktix';
 import { distKm } from './push';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix, UNREADABLE_POST, withLocationTag, type EmbedResult } from './sources/link';
 import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
@@ -459,7 +460,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 51：景點規劃可以加同一個帳號的後續貼文（posts.plan_of、extra.plan.of，判讀時告訴 AI 是哪個規劃的後續；2026-12-08）
 // 52：活動雷達收線上活動（限時預購開賣、線上講座直播、線上連署徵件報名；extra.online，地點寫「線上」，2026-12-08）
 // 53：線上活動標題的例子不寫真實的單位名稱（AI 把例子的「台灣民主基金會」抄進文總貼文的關鍵字，2026-12-08）
-export const PLAN_VERSION = 53;
+// 54：收 90 天內開始的（原本 60 天）；活動頁的線上場次收進「線上」一段、加 KKTIX（2026-12-09）
+export const PLAN_VERSION = 54;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -757,7 +759,7 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   const yt = parseYoutubePostUrl(input);
   if (yt && isStoreModule(module)) throw new ReportError(400, module === 'sights' || module === 'party' ? `${module === 'party' ? '政黨雷達' : '景點雷達'}目前只收 Threads 貼文的連結` : `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
   if (yt) return submitYoutube(env, yt, ip, now, device, module, admin);
-  // 活動頁：ACCUPASS 活動通（v1.590）、OPENTIX（v1.591）、Peatix（v1.735）、Luma（v1.736）
+  // 活動頁：ACCUPASS 活動通（v1.590）、OPENTIX（v1.591）、Peatix（v1.735）、Luma（v1.736）、KKTIX（2026-12-09）
   const acc = parseAccupassUrl(input);
   if (acc) return submitEventPage(env, { site: 'accupass', link: acc }, ip, now, device, module, admin);
   const otx = parseOpentixUrl(input);
@@ -766,13 +768,16 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
   if (ptx) return submitEventPage(env, { site: 'peatix', link: ptx }, ip, now, device, module, admin);
   const lum = parseLumaUrl(input);
   if (lum) return submitEventPage(env, { site: 'luma', link: lum }, ip, now, device, module, admin);
+  const ktx = parseKktixUrl(input);
+  if (ktx) return submitEventPage(env, { site: 'kktix', link: ktx }, ip, now, device, module, admin);
+  if (isKktixMainUrl(input)) throw new ReportError(400, 'kktix.com/events/… 的網址讀不到，請貼主辦的活動頁（https://主辦名稱.kktix.cc/events/...，在活動頁網址列複製）');
   // Threads 個人頁（2026-11-30）：台派雷達、書店雷達、美食品味收，帳號的名稱、簡介判斷店家
   const profile = parseThreadsProfileUrl(input);
   if (profile && follow) throw new ReportError(400, FOLLOW_LINK_TEXT);
   if (profile) return submitProfile(env, profile, ip, now, device, module, admin);
   const link = await resolveThreadsLink(input);
   if (!link && follow) throw new ReportError(400, FOLLOW_LINK_TEXT);
-  if (!link) throw new ReportError(400, '找不到 Threads 貼文或活動頁的連結，請貼上 Threads 貼文（https://www.threads.com/@帳號/post/...）、YouTube 社群貼文（https://www.youtube.com/post/...）、活動通（https://www.accupass.com/event/...）、OPENTIX（https://www.opentix.life/event/...）、Peatix（https://peatix.com/event/...）或 Luma（https://luma.com/...）的網址');
+  if (!link) throw new ReportError(400, '找不到 Threads 貼文或活動頁的連結，請貼上 Threads 貼文（https://www.threads.com/@帳號/post/...）、YouTube 社群貼文（https://www.youtube.com/post/...）、活動通（https://www.accupass.com/event/...）、OPENTIX（https://www.opentix.life/event/...）、Peatix（https://peatix.com/event/...）、Luma（https://luma.com/...）或 KKTIX（https://主辦名稱.kktix.cc/events/...）的網址');
   const postId = await linkPostId(env, link.code, module);
 
   await waitForJudging(env, postId);
@@ -939,7 +944,7 @@ async function judgeReported(
 /**
  * 活動頁的網站（ACCUPASS 活動通、OPENTIX、Peatix、Luma）：貼文 id 的開頭、source、顯示的名字、活動頁網址、怎麼讀
  */
-type PageLink = { site: 'accupass'; link: AccupassLink } | { site: 'opentix'; link: OpentixLink } | { site: 'peatix'; link: PeatixLink } | { site: 'luma'; link: LumaLink };
+type PageLink = { site: 'accupass'; link: AccupassLink } | { site: 'opentix'; link: OpentixLink } | { site: 'peatix'; link: PeatixLink } | { site: 'luma'; link: LumaLink } | { site: 'kktix'; link: KktixLink };
 const PAGE_SITES = {
   accupass: { prefix: 'acc', name: '活動通', permalink: accupassPermalink, fetch: (l: PageLink['link']) => fetchAccupass(l as AccupassLink) },
   opentix: { prefix: 'otx', name: 'OPENTIX', permalink: opentixPermalink, fetch: (l: PageLink['link']) => fetchOpentix(l as OpentixLink) },
@@ -952,11 +957,13 @@ const PAGE_SITES = {
     // 主辦的日曆、城市頁也是 luma.com/名稱，讀不到單一活動
     gone: 'Luma 上找不到這場活動：可能已經刪除，或貼的是日曆、活動列表的網址（請貼單一活動的網址）',
   },
+  // KKTIX（2026-12-09）：多場次的頁面再一場一場讀（kktix.ts）
+  kktix: { prefix: 'ktx', name: 'KKTIX', permalink: kktixPermalink, fetch: (l: PageLink['link']) => fetchKktix(l as KktixLink) },
 } as const;
 type PageSite = keyof typeof PAGE_SITES;
 /** 貼文 id（acc-編號、otx-編號、ptx-編號、lum-代碼）→ 哪個網站、活動編號 */
 const pageOfPostId = (postId: string): { site: PageSite; id: string } | null => {
-  const m = /^(acc|otx|ptx|lum)-([\w-]+)$/.exec(postId);
+  const m = /^(acc|otx|ptx|lum|ktx)-([\w-]+)$/.exec(postId);
   if (!m) return null;
   const site = (Object.keys(PAGE_SITES) as PageSite[]).find((k) => PAGE_SITES[k].prefix === m[1])!;
   return { site, id: m[2] };
@@ -1002,23 +1009,37 @@ export function sessionActivities(ev: PageSession, now: number): PageActivity[] 
   return out.length > 0 ? out : [last ?? one(start, endAt)];
 }
 
+/** 線上的一場（2026-12-09 使用者選收進清單的「線上」一段）：地點寫「線上」、不查地圖、不拆成每天 */
+export function onlineSessionActivity(ev: PageSession): PageActivity | string {
+  const start = pageTime(ev.startDate);
+  if (!Number.isFinite(start)) return '活動頁沒有寫開始時間';
+  const end = pageTime(ev.endDate);
+  return { title: [...ev.name].slice(0, 60).join(''), startAt: start, endAt: Number.isFinite(end) && end > start ? end : null, place: ONLINE_PLACE, lat: null, lng: null, venue: null };
+}
+
 /**
- * 整頁 → 一場一場：取消的、只有線上的場次不收（OPENTIX 的巡演每個地點各一場），最多 MAX_EDIT_ITEMS 場；一場都不能收時回傳原因
+ * 整頁 → 一場一場：取消的不收（OPENTIX 的巡演每個地點各一場），線上的場次地點寫「線上」（2026-12-09 起收），最多 MAX_EDIT_ITEMS 場；
+ * 一場都不能收時回傳原因
  */
 export function pageActivities(page: EventPage, now: number): PageActivity[] | string {
   const live = page.sessions.filter((s) => !s.cancelled);
   if (live.length === 0) return '這場活動已經取消了';
-  const inPerson = live.filter((s) => !s.online);
-  if (inPerson.length === 0) return '這是線上活動，沒有實體地點；雷達只收可以到場參加的活動';
-  // Peatix 的時間沒寫時區：只收在台灣的
-  const offline = inPerson.filter((s) => !s.abroad);
-  if (offline.length === 0) return '這場活動不在台灣（Peatix 的活動頁沒寫時區，雷達只收在台灣的場次）';
+  // Peatix 的時間沒寫時區：實體的只收在台灣的，線上的不知道是哪裡的時間，不收
+  const online = live.filter((s) => s.online && !s.zoneless);
+  const offline = live.filter((s) => !s.online && !s.abroad);
+  if (online.length === 0 && offline.length === 0)
+    return live.every((s) => s.online) ? '這是線上活動，Peatix 的活動頁沒寫時區，雷達不收' : '這場活動不在台灣（Peatix 的活動頁沒寫時區，雷達只收在台灣的場次）';
   const acts: PageActivity[] = [];
   let why = '';
   for (const s of offline) {
     const a = sessionActivities(s, now);
     if (typeof a === 'string') why = a;
     else acts.push(...a);
+  }
+  for (const s of online) {
+    const a = onlineSessionActivity(s);
+    if (typeof a === 'string') why = a;
+    else acts.push(a);
   }
   if (acts.length === 0) return `${why}，雷達放不上去`;
   // 還沒結束的先，照時間排
@@ -1085,7 +1106,7 @@ async function pinByVenue(env: Env, acts: PageActivity[]): Promise<void> {
 
 /**
  * 回報活動頁（洋流的活動）：讀活動頁、照活動頁的時間地點排、定位，回傳預覽，回報的人確認才放上雷達（跟 Threads 一樣）；
- * 線上活動、已經取消的不收。貼文 id 是 acc-、otx-、ptx-、lum- 加活動編號，source 是網站（accupass、opentix、peatix、luma），原文連結是活動頁
+ * 已經取消的不收；線上的放「線上」一段（2026-12-09）。貼文 id 是 acc-、otx-、ptx-、lum-、ktx- 加活動編號，source 是網站（accupass、opentix、peatix、luma、kktix），原文連結是活動頁
  */
 async function submitEventPage(env: Env, p: PageLink, ip: string, now: number, device: string | null, module: ModuleId, admin = false): Promise<SubmitResult> {
   const site = PAGE_SITES[p.site];
@@ -1118,10 +1139,10 @@ async function submitEventPage(env: Env, p: PageLink, ip: string, now: number, d
 }
 
 /**
- * 使用者回報的貼文 id（確認、修改、補充、刪除我的回報都認這個）：Threads（link-）、沒有連結的（note-）、活動頁（acc-、otx-、ptx-、lum-）、
+ * 使用者回報的貼文 id（確認、修改、補充、刪除我的回報都認這個）：Threads（link-）、沒有連結的（note-）、活動頁（acc-、otx-、ptx-、lum-、ktx-）、
  * YouTube 社群貼文（yt-，v1.806 漏加，確認時都說代碼不對）、美食品味手動新增的店家（shop-，shops.ts）、Threads 個人頁（prof-），後面可能接 .雷達
  */
-export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|yt|shop|prof)-[\w-]+(?:\.[a-z]+)?$/;
+export const REPORT_POST_ID_RE = /^(?:link|note|acc|otx|ptx|lum|ktx|yt|shop|prof)-[\w-]+(?:\.[a-z]+)?$/;
 
 async function checkConfirm(env: Env, body: { postId?: unknown; token?: unknown }): Promise<PostRow> {
   const postId = typeof body.postId === 'string' ? body.postId : '';
@@ -1612,7 +1633,7 @@ export async function myReports(env: Env, device: string): Promise<MyReport[]> {
     `SELECT p.id, p.permalink, p.username, p.text, p.confirm_state, p.link_role, p.module, m.reported_at
        FROM (SELECT post_id, MAX(created_at) AS reported_at FROM submissions WHERE device = ? GROUP BY post_id) m
        CROSS JOIN posts p ON p.id = m.post_id
-      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop', 'profile') AND p.confirm_state = 'confirmed'
+      WHERE +p.source IN ('link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'kktix', 'shop', 'profile') AND p.confirm_state = 'confirmed'
         AND (p.link_role = 'related' OR EXISTS (SELECT 1 FROM events e WHERE e.post_id = p.id))
       ORDER BY m.reported_at DESC LIMIT 30`,
   )
@@ -1651,7 +1672,7 @@ export async function withdrawReport(env: Env, postId: string, device: string, n
   const owned = await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>();
   if (!owned) throw new ReportError(403, '只能刪除自己回報的貼文，而且要用回報時的同一個瀏覽器（30 天內）');
   const post = await getPost(env, postId);
-  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'shop', 'profile'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
+  if (!post || !['link', 'youtube', 'note', 'accupass', 'opentix', 'peatix', 'luma', 'kktix', 'shop', 'profile'].includes(post.source)) throw new ReportError(404, '找不到這則回報');
   if (post.confirm_state === 'withdrawn') return { ok: true, removed: 0 };
   const removed = (await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE post_id = ? AND status IN ('upcoming', 'active')").bind(postId).first<{ n: number }>())?.n ?? 0;
   const { results: prev } = await env.DB.prepare("SELECT id FROM posts WHERE linked_to = ? AND link_role = 'previous' ORDER BY posted_at DESC").bind(postId).all<{ id: string }>();
@@ -1718,10 +1739,16 @@ export interface RecheckLinksResult {
   deleted: number;
   ended: number;
   edited: number;
+  /** 活動頁後來才進到可以放的範圍、補放上去的場次 */
+  added?: number;
 }
 
-/** 連續讀 Peatix 活動頁的間隔（robots.txt 的 Crawl-delay 1 秒，多留一點） */
+/** 連續讀 Peatix 活動頁的間隔（robots.txt 的 Crawl-delay 1 秒，多留一點）；KKTIX 也一樣隔開 */
 const PEATIX_DELAY_MS = 1100;
+/** 活動頁雷達上的場次都結束了、後面還有場次的（之後才進到 90 天內）：放上去之後幾天內一天看一次 */
+const DORMANT_PAGE_SEC = 150 * 86400;
+const DORMANT_PAGE_BATCH = 5;
+const PAGE_SOURCES = ['accupass', 'opentix', 'peatix', 'luma', 'kktix'] as const;
 
 /**
  * 定時重讀使用者回報的貼文：刪文就下架、改成「發完了」就結束、內容改了就重新判讀。
@@ -1731,13 +1758,24 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
   // 寵物友善（2026-12-03 起也收店家）：還在雷達上的都是店家時跟台派一樣一天看一次，有活動、照顧寵物、協尋送養的照舊 30 分鐘
   const rows = await env.DB.prepare(
     `SELECT DISTINCT p.id, p.text, p.module FROM posts p JOIN events e ON e.post_id = p.id
-     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'profile') AND e.status IN ('upcoming', 'active')
+     WHERE p.source IN ('link', 'youtube', 'spot', 'accupass', 'opentix', 'peatix', 'luma', 'kktix', 'profile') AND e.status IN ('upcoming', 'active')
        AND (p.checked_at IS NULL OR p.checked_at <= CASE WHEN p.module IN (${STORE_MODULES.map((m) => `'${m}'`).join(', ')}) OR p.source = 'profile'
          OR (p.module = 'dog' AND NOT EXISTS (SELECT 1 FROM events x WHERE x.post_id = p.id AND x.status IN ('upcoming', 'active') AND x.kind != 'store')) THEN ? ELSE ? END)
      ORDER BY p.checked_at ASC LIMIT ?`,
   )
     .bind(now - RECHECK_STORE_SEC, now - RECHECK_LINK_SEC, RECHECK_LINK_BATCH)
     .all<{ id: string; text: string; module?: string | null }>();
+  // 活動頁雷達上的場次都結束了（2026-12-09）：後面可能還有之後才進到 90 天內的場次，一天看一次，補放上去
+  const dormant = await env.DB.prepare(
+    `SELECT p.id, p.text, p.module FROM posts p
+     WHERE p.source IN (${PAGE_SOURCES.map((x) => `'${x}'`).join(', ')}) AND p.confirm_state = 'confirmed' AND p.posted_at > ?
+       AND (p.checked_at IS NULL OR p.checked_at <= ?)
+       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.post_id = p.id AND e.status IN ('upcoming', 'active'))
+     ORDER BY p.checked_at ASC LIMIT ?`,
+  )
+    .bind(now - DORMANT_PAGE_SEC, now - RECHECK_STORE_SEC, DORMANT_PAGE_BATCH)
+    .all<{ id: string; text: string; module?: string | null }>();
+  for (const d of dormant.results ?? []) if (!rows.results.some((r) => r.id === d.id)) rows.results.push(d);
   const out: RecheckLinksResult = { checked: 0, deleted: 0, ended: 0, edited: 0 };
   const endAll = (postId: string, reason: string) =>
     env.DB.prepare("UPDATE events SET status = 'ended', ended_reason = ?, updated_at = ? WHERE post_id = ? AND status IN ('upcoming', 'active', 'unlocated')")
@@ -1750,7 +1788,7 @@ export async function recheckLinks(env: Env, now: number): Promise<RecheckLinksR
     out.checked++;
     const pg = pageOfPostId(row.id);
     if (pg) {
-      if (pg.site === 'peatix') {
+      if (pg.site === 'peatix' || pg.site === 'kktix') {
         const wait = peatixAt + PEATIX_DELAY_MS - Date.now();
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
         peatixAt = Date.now();
@@ -1835,7 +1873,12 @@ async function recheckEventPage(env: Env, pg: { site: PageSite; id: string }, ro
     return;
   }
   const text = eventPageText(r.page);
-  if (text === row.text) return;
+  if (text === row.text) {
+    // 活動頁沒改：之前超過 90 天、好幾天的只排了前幾天的場次，進到可以放的範圍就補放上去（2026-12-09 使用者選）
+    const added = await addNewSessions(env, row.id, r.page, text, now);
+    if (added > 0) out.added = (out.added ?? 0) + added;
+    return;
+  }
   out.edited++;
   let plan: StoredPlan;
   try {
@@ -1852,6 +1895,30 @@ async function recheckEventPage(env: Env, pg: { site: PageSite; id: string }, ro
     env.DB.prepare('UPDATE posts SET text = ? WHERE id = ?').bind(text, row.id),
   ]);
   await commitPlan(env, row.id, plan.items, now);
+}
+
+/**
+ * 活動頁的場次後來才進到可以放的範圍（90 天內；好幾天的展覽一次只排 6 天）：還沒放過的補放上去，已經放上去的不動（編號、分享連結照舊）。
+ * 放過的認開始時間（雷達上的、下架的、結束的、手動改過時間的原本時間都算）；分類、關鍵字照已經放上去的，不再問 AI。
+ * 有一場被管理者、回報問題下架過的（reported）、活動頁不見的（deleted）整則不補。回傳補了幾場
+ */
+export async function addNewSessions(env: Env, postId: string, page: EventPage, text: string, now: number): Promise<number> {
+  const acts = pageActivities(page, now);
+  if (typeof acts === 'string') return 0;
+  const [evs, fixes] = await Promise.all([
+    env.DB.prepare('SELECT start_at, extra, ended_reason FROM events WHERE post_id = ?').bind(postId).all<{ start_at: number; extra: string | null; ended_reason?: string | null }>(),
+    env.DB.prepare("SELECT at_key FROM manual_fixes WHERE post_id = ? AND kind = 'time'").bind(postId).all<{ at_key: number }>(),
+  ]);
+  if ((evs.results ?? []).some((e) => e.ended_reason === 'reported' || e.ended_reason === 'deleted' || e.ended_reason === 'rejected')) return 0;
+  const known = new Set([...(evs.results ?? []).map((e) => e.start_at), ...(fixes.results ?? []).map((f) => f.at_key)]);
+  const fresh = acts.filter((a) => !known.has(a.startAt) && a.startAt <= now + MAX_FUTURE_SEC && (a.endAt ?? a.startAt + 7200) > now);
+  if (fresh.length === 0) return 0;
+  const had = (evs.results ?? []).find((e) => topicOf(e.extra) || tagsOf(e.extra).length > 0)?.extra ?? null;
+  const [topic, tags] = [topicOf(had), tagsOf(had)];
+  await pinByVenue(env, fresh);
+  const items = await planManual(env, fresh.map(({ venue: _venue, ...a }) => ({ ...a, topic, tags })), now, text, null, tags);
+  const r = await commitPlan(env, postId, items, now);
+  return r.events.length;
 }
 
 /** 隱私權政策承諾：回報紀錄（IP 雜湊）最多留 30 天 */

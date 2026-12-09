@@ -58,12 +58,14 @@ describe('活動頁的資料', () => {
     expect(acts.map((a) => a.place)).toEqual(['桃園市桃園區中正路1188號', '苗栗縣苗栗市自治路50號']);
     expect(acts[0].startAt).toBe(Date.parse('2026-11-22T14:30:00+08:00') / 1000);
   });
-  it('skips cancelled and online-only sessions, and says why when nothing is left', () => {
+  it('skips cancelled sessions, puts online ones under 線上, and says why when nothing is left', () => {
     const two = parseEventPage(page(otx('2026-11-22', 'A 廳', '桃園市', '中正路1號', 'EventCancelled'), otx('2026-11-28', 'B 廳', '苗栗縣', '自治路50號')), '9', true)!;
     expect((pageActivities(two, now) as unknown[]).length).toBe(1);
     expect(pageActivities(parseEventPage(page({ ...acc, eventStatus: 'https://schema.org/EventCancelled' }), '1', false)!, now)).toBe('這場活動已經取消了');
     const online = parseEventPage(page({ ...acc, eventAttendanceMode: 'https://schema.org/OnlineEventAttendanceMode', location: { '@type': 'VirtualLocation', url: 'https://x' } }), '1', false)!;
-    expect(pageActivities(online, now)).toMatch(/線上活動/);
+    // 線上的（2026-12-09 起收）：地點寫「線上」、沒有位置、不拆成每天
+    const [o] = pageActivities(online, now) as Array<{ place: string; lat: number | null; venue: string | null }>;
+    expect([o.place, o.lat, o.venue]).toEqual(['線上', null, null]);
     expect(parseEventPage('<html>沒有資料</html>', '1', true)).toBeNull();
   });
 });

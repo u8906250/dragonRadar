@@ -1,5 +1,5 @@
 /**
- * 活動頁裡附的 schema.org Event 資料（ACCUPASS 活動通、OPENTIX 兩廳院售票、Luma 共用，v1.591）：名稱、每一場的開始結束時間、
+ * 活動頁裡附的 schema.org Event 資料（ACCUPASS 活動通、OPENTIX 兩廳院售票、Luma、KKTIX 共用，v1.591）：名稱、每一場的開始結束時間、
  * 活動狀態（取消）、實體或線上、場地名稱和地址、主辦、介紹。時間地點照這份資料，不用 AI 猜
  */
 import { decodeEntities } from './text';
@@ -23,6 +23,8 @@ export interface PageSession {
   lng?: number;
   /** 在台灣以外、時間又沒寫時區（Peatix）：不收 */
   abroad?: boolean;
+  /** 時間沒寫時區（Peatix）：線上的不知道是哪裡的時間，不收 */
+  zoneless?: boolean;
 }
 
 export interface EventPage {

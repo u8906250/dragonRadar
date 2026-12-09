@@ -61,6 +61,7 @@ export function parsePeatixPage(html: string, id: string): EventPage | null {
     address,
     ...(geo ? { lat, lng } : {}),
     abroad: geo && !(lat >= TAIWAN.s && lat <= TAIWAN.n && lng >= TAIWAN.w && lng <= TAIWAN.e),
+    zoneless: true,
   };
   const desc = /<meta\s+name="description"\s+content="([^"]*)"/i.exec(html)?.[1] ?? '';
   const description = (text(desc) ?? '').replace(/\s*powered by Peatix.*$/i, '').slice(0, 1500);

@@ -216,13 +216,15 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 #date-toggle svg { width: 13px; height: 13px; }
 .date-panel {
   position: fixed; z-index: 1030; width: min(300px, calc(100vw - 24px)); padding: 10px;
+  /* 90 天的月曆有 13、14 排：矮的螢幕放不下就在月曆裡捲 */
+  max-height: calc(100dvh - 16px);
   display: flex; flex-direction: column; gap: 10px; color: var(--text); background: var(--card);
   border: var(--border-w) solid var(--line); border-radius: var(--card-radius); box-shadow: var(--card-shadow);
 }
 .date-panel[hidden] { display: none; }
 .date-week { display: flex; flex-wrap: wrap; gap: 4px; }
 .date-week .chip { min-height: 30px; min-width: 30px; padding: 3px 7px; font-size: 13px; }
-.date-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.date-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .date-head { font-size: 11px; color: var(--muted); text-align: center; }
 .date-day {
   position: relative; min-height: 32px; padding: 0; font: inherit; font-size: 13px; color: var(--text); cursor: pointer;

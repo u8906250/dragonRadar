@@ -154,8 +154,8 @@ export interface RelatedPost {
 export const DEFAULT_DURATION_SEC = 2 * 3600;
 /** 洋流的活動：寫了哪天幾點開始、沒寫幾點結束的（畫面只寫幾點開始），雷達上從開始排這麼久 */
 export const OPEN_END_SEC = 2 * 3600;
-/** 收多久以後開始的（v1.851 使用者說從 21 天改成 60 天）；前端抓資料、日期選單也照這個 */
-export const MAX_FUTURE_SEC = 60 * 86400;
+/** 收多久以後開始的（v1.851 使用者說從 21 天改成 60 天，2026-12-09 改成 90 天）；前端抓資料、日期選單也照這個 */
+export const MAX_FUTURE_SEC = 90 * 86400;
 const LOOKBACK_SEC = 24 * 3600;
 export const MIN_CONFIDENCE = 0.5;
 /**
@@ -209,7 +209,7 @@ export interface NewPost {
   keyword: string | null;
   /** night：市民之夜直播派對的店家觀看點（2026-11-29 放到台派雷達，night.ts importNightShops） */
   /** list：台派店家名單（2026-12-01 管理者整理、地址網路查的，storeList.ts importListStores） */
-  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'night' | 'shop' | 'profile' | 'list' | 'copy';
+  source: 'threads' | 'manual' | 'news' | 'official' | 'link' | 'youtube' | 'spot' | 'accupass' | 'opentix' | 'peatix' | 'luma' | 'kktix' | 'night' | 'shop' | 'profile' | 'list' | 'copy';
   /** 哪個模組，沒給就是洋流 */
   module?: ModuleId;
 }
@@ -1970,7 +1970,7 @@ export async function reprocessPost(env: Env, id: string, now: number): Promise<
   // 新聞判讀後只留標題加摘要，重跑會因為內容不完整而判讀錯
   if (post.source === 'news') throw new Error('新聞只保存標題與摘要，不能重新判讀');
   // 活動頁的回報照活動頁排（每 30 分鐘重讀），AI 判讀內文會多出名稱、地點寫法不一樣的同一場
-  if (['accupass', 'opentix', 'peatix', 'luma'].includes(post.source)) throw new Error('活動頁的回報照活動頁排，不能重新判讀');
+  if (['accupass', 'opentix', 'peatix', 'luma', 'kktix'].includes(post.source)) throw new Error('活動頁的回報照活動頁排，不能重新判讀');
   // 管理者改過的標題：重新判讀後，同一個地點的照樣用
   const { results: manual } = await env.DB.prepare(
     "SELECT DISTINCT place_text, title FROM events WHERE post_id = ? AND title_manual = 1 AND status IN ('upcoming', 'active', 'unlocated')",
@@ -2644,7 +2644,7 @@ export interface BacklogResult {
 }
 
 /** 活動頁的回報（活動通、OPENTIX、Peatix、Luma）：時間地點照活動頁排、沒有 processed_at，不用 AI 判讀內文 */
-const PAGE_SOURCES_SQL = "'accupass', 'opentix', 'peatix', 'luma'";
+const PAGE_SOURCES_SQL = "'accupass', 'opentix', 'peatix', 'luma', 'kktix'";
 
 /** 重新處理之前沒成功抽取的貼文（例如 Workers AI 暫時出錯），只看最近 24 小時發的或收到的 */
 export async function processBacklog(env: Env, now = nowSec(), limit = 20): Promise<BacklogResult> {
@@ -2852,7 +2852,7 @@ export function noticeExcerpt(text: string): string {
 }
 
 /**
- * 一次最多回傳幾筆：固定據點每天一筆，20 個據點排 21 天就 400 多筆，200 筆時比較晚開始的活動會被擠掉（v1.851 起收 60 天內的，固定據點照舊最多排 14 天）。
+ * 一次最多回傳幾筆：固定據點每天一筆，20 個據點排 21 天就 400 多筆，200 筆時比較晚開始的活動會被擠掉（v1.851 起收 60 天內的、2026-12-09 起 90 天，固定據點照舊最多排 14 天）。
  * 回應有壓縮，1000 筆大約 50 KB
  */
 const LIST_LIMIT = 1000;
@@ -2968,7 +2968,7 @@ export async function listEvents(env: Env, q: ListQuery): Promise<EventOut[]> {
     .filter((r) => r.end_at > q.now && r.start_at <= q.now + q.horizonSec)
     // 線上活動沒有位置：不管在哪都列
     .filter((r) => !box || r.lat === null || (Math.abs((r.lat ?? 0) - box.lat) <= box.dLat && inLngRange(r.lng ?? 0, box.lng, box.dLng)))
-    .filter((r) => !kws || r.source === 'link' || r.source === 'youtube' || r.source === 'spot' || r.source === 'note' || r.source === 'accupass' || r.source === 'opentix' || r.source === 'peatix' || r.source === 'luma' || kws.some((k) => r.keyword?.toLowerCase() === k || r.text.toLowerCase().includes(k)))
+    .filter((r) => !kws || r.source === 'link' || r.source === 'youtube' || r.source === 'spot' || r.source === 'note' || r.source === 'accupass' || r.source === 'opentix' || r.source === 'peatix' || r.source === 'luma' || r.source === 'kktix' || kws.some((k) => r.keyword?.toLowerCase() === k || r.text.toLowerCase().includes(k)))
     .slice(0, LIST_LIMIT);
   const out = rows.map((row) => toEventOut(row, q.now));
   for (const e of out) {

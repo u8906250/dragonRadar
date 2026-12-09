@@ -4243,7 +4243,7 @@ function spotPostsHtml(list: RelatedPost[]): string {
 /** 講同一場官方活動的新聞與貼文，已經併進來、不另外顯示 */
 function relatedHtml(list: RelatedPost[]): string {
   if (list.length === 0) return '';
-  const label = (r: RelatedPost): string => (r.source === 'news' ? '新聞' : r.source === 'accupass' ? '活動通' : r.source === 'opentix' ? 'OPENTIX' : r.source === 'peatix' ? 'Peatix' : r.source === 'luma' ? 'Luma' : r.source === 'youtube' ? 'YouTube' : 'Threads');
+  const label = (r: RelatedPost): string => (r.source === 'news' ? '新聞' : r.source === 'accupass' ? '活動通' : r.source === 'opentix' ? 'OPENTIX' : r.source === 'peatix' ? 'Peatix' : r.source === 'luma' ? 'Luma' : r.source === 'kktix' ? 'KKTIX' : r.source === 'youtube' ? 'YouTube' : 'Threads');
   return `<details class="related"><summary>相關報導（${list.length}）</summary><ul>${list
     .map((r) => `<li><span class="kind-tag">${label(r)}</span>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}</li>`)
     .join('')}</ul><p class="muted">這些講的是同一場活動，時間地點以官方為準。</p></details>`;
@@ -6867,7 +6867,7 @@ async function removeIssueUpdate(b: HTMLButtonElement): Promise<void> {
  */
 const COPY_FROM: ReadonlySet<ModuleId> = new Set(['taipai', 'current']);
 /** 可以照原貼文重新判讀的來源 */
-const REJUDGE_SOURCES: ReadonlySet<string> = new Set(['link', 'threads', 'spot', 'youtube', 'accupass', 'opentix', 'peatix', 'luma']);
+const REJUDGE_SOURCES: ReadonlySet<string> = new Set(['link', 'threads', 'spot', 'youtube', 'accupass', 'opentix', 'peatix', 'luma', 'kktix']);
 /** 店家可以直接複製過去的雷達（有店家類型的，跟伺服器 COPY_STORE_TARGETS 一樣） */
 const COPY_STORE_TO: ReadonlySet<ModuleId> = new Set(['taipai', 'dog', 'books', 'food', 'sights']);
 type CopyWay = { way: 'rejudge'; url: string; targets: ModuleDef[] } | { way: 'direct'; targets: ModuleDef[] };
@@ -9446,7 +9446,7 @@ function setTime(setting: TimeSetting): void {
   render();
 }
 
-/** 日期選單：最多看 MAX_AHEAD_DAYS 天（資料只到這麼久，v1.851 21 → 60 天） */
+/** 日期選單：最多看 MAX_AHEAD_DAYS 天（資料只到這麼久，v1.851 21 → 60 天，2026-12-09 → 90 天） */
 const DATE_SPAN = MAX_AHEAD_DAYS;
 /** 只有店家的雷達（台派、書店）日期選單看一個月：店家照營業時間算到一個月後（itemDays） */
 const STORE_DATE_SPAN = 31;
@@ -9669,13 +9669,13 @@ function applyModule(): void {
   // 政黨雷達沒有可以篩的，只查地址
   searchInput.placeholder = mod.searchPlaceholder || '地址、地名、路名';
   reportIntro.textContent = mod.current ? CURRENT_REPORT_INTRO : mod.reportIntro;
-  // 活動通、OPENTIX、Peatix、Luma 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads；
+  // 活動通、OPENTIX、Peatix、Luma、KKTIX 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads；
   // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30）
   $('#report-title').textContent = mod.current ? '回報活動' : '回報貼文';
   // 寵物友善（2026-12-03）有店家類型但不收個人頁、不能手動新增店家：只有美食雷達（manualShops）
   const posts = mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
-  reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix 或 Luma 的連結' : posts;
-  reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix 或 Luma 活動頁的連結' : posts);
+  reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix、Luma 或 KKTIX 的連結' : posts;
+  reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix、Luma 或 KKTIX 活動頁的連結' : posts);
   if (!mod.current) bottleBtn.hidden = true;
   shopAdd.hidden = !mod.manualShops;
   shopAdd.open = false;
@@ -10035,6 +10035,7 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'opentix') return 'OPENTIX 兩廳院文化生活（大家回報）';
   if (ev.post.source === 'peatix') return 'Peatix（大家回報）';
   if (ev.post.source === 'luma') return 'Luma（大家回報）';
+  if (ev.post.source === 'kktix') return 'KKTIX（大家回報）';
   if (ev.post.source === 'youtube') return `YouTube${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
   const who = `Threads${ev.post.username ? `・@${ev.post.username}` : ''}`;
   // 政黨雷達的市政問題只有管理者能回報（2026-12-06）
@@ -10090,7 +10091,7 @@ function sourceLinkText(ev: EventOut): string {
   if (ev.post.source === 'shop') return shopSite(ev) ? `在 ${shopSite(ev)} 查看` : '在 Google 地圖查看';
   if (ev.post.source === 'news') return '看新聞原文';
   if (ev.post.source === 'official') return '看官方航線';
-  if (ev.post.source === 'accupass' || ev.post.source === 'opentix' || ev.post.source === 'peatix' || ev.post.source === 'luma') return '看活動頁';
+  if (ev.post.source === 'accupass' || ev.post.source === 'opentix' || ev.post.source === 'peatix' || ev.post.source === 'luma' || ev.post.source === 'kktix') return '看活動頁';
   if (ev.post.source === 'youtube') return '在 YouTube 查看';
   return '在 Threads 查看';
 }
@@ -10563,8 +10564,9 @@ function renderReportTips(): void {
     '放上雷達的回報，每一則拿到一枚順幣，滿 5 則拿到「古錐媽的肉乾」收集卡；每天最多算 20 則，超過的一樣會放上雷達，只是不算進收集。',
     `只收${l ? ` ${l.maxAgeDays} 天內` : ''}的公開貼文。每一場活動都要讀得到做什麼、在哪裡、哪天幾點開始，缺一個就不會放上雷達。`,
     '結束時間可以不寫：沒寫的只寫幾點開始，雷達上顯示到開始後兩小時。',
-    'ACCUPASS 活動通、OPENTIX：貼活動頁的網址（accupass.com/event/…、opentix.life/event/…）就好，時間、地點照活動頁寫的；OPENTIX 的巡演每個地點各一場，好幾天的展覽每天各算一場（最多 6 天），線上、取消的場次不收。活動頁刪除或標成取消，雷達會自動下架。',
-    'Luma：貼活動頁的網址（luma.com/… 或 lu.ma/…，主辦自訂的網址也可以），開始、結束時間、地點、位置照活動頁寫的；線上、取消的不收，活動頁刪除或標成取消會自動下架。',
+    'ACCUPASS 活動通、OPENTIX：貼活動頁的網址（accupass.com/event/…、opentix.life/event/…）就好，時間、地點照活動頁寫的；OPENTIX 的巡演每個地點各一場，好幾天的展覽每天各算一場（最多 6 天），取消的場次不收，線上的場次列在清單的「線上」一段。活動頁刪除或標成取消，雷達會自動下架；之後才進到 90 天內的場次會自動補上。',
+    'Luma：貼活動頁的網址（luma.com/… 或 lu.ma/…，主辦自訂的網址也可以），開始、結束時間、地點、位置照活動頁寫的；取消的不收，線上的列在清單的「線上」一段；活動頁刪除或標成取消會自動下架。',
+    'KKTIX：貼主辦的活動頁網址（主辦名稱.kktix.cc/events/…），開始、結束時間、地點照活動頁寫的；一頁列了好幾場的會一場一場讀、每一場各放一筆，之後才進到 90 天內的場次會自動補上；線上課、線上講座列在清單的「線上」一段；活動頁刪除會自動下架。kktix.com/events/… 的網址讀不到。',
     'YouTube 社群貼文：在貼文按「分享」複製連結（youtube.com/post/…）貼上，跟 Threads 貼文一樣判讀文字（圖片不讀）；只收社群貼文，影片不收。',
     'Peatix：貼活動頁的網址（peatix.com/event/…），開始時間、地點、位置照活動頁寫的；Peatix 的活動頁沒寫結束時間，雷達上顯示到開始後兩小時，需要的話按「補充資料」改。只收在台灣的實體活動（Peatix 的時間沒寫時區），線上的不收；活動頁刪除會自動下架。',
     '貼文寫了車掃、掃街、車隊，或騎車（順騎、單車）、健走，同一天又列了好幾站的，會合成一條路線：每一站從預計經過前 10 分鐘顯示到經過後 15 分鐘。各站沒寫時間、只寫出發時間的，照順序和距離推算（騎車時速 12 公里、健走 4 公里，每站停 10 分鐘），時間表寫「約」。只定位到鄉鎮區的站，要在雷達上標出位置才會放上雷達。',
@@ -11734,7 +11736,7 @@ async function submitReport(): Promise<void> {
   if (reportBusy || !reportsOpen) return;
   const url = reportInput.value.trim();
   if (!url) {
-    setReportMsg('<p class="msg error">請先貼上 Threads 貼文、YouTube 社群貼文，或活動通、OPENTIX、Peatix、Luma 活動頁的連結</p>');
+    setReportMsg('<p class="msg error">請先貼上 Threads 貼文、YouTube 社群貼文，或活動通、OPENTIX、Peatix、Luma、KKTIX 活動頁的連結</p>');
     return;
   }
   setReportBusy(true);
@@ -12060,7 +12062,7 @@ function sendSharedLink(link: string): void {
 
 function takeSharedLink(params: URLSearchParams): string | null {
   const text = [params.get('url'), params.get('text'), params.get('title')].filter(Boolean).join(' ');
-  return /threads\.(com|net)\/|(?:www\.|m\.)?youtube\.com\/(?:post\/|[^\s?#]+\/(?:community|posts)\?[^\s#]*lb=)|accupass\.com\/(event|go)\/|opentix\.life\/event\/|peatix\.com\/(?:[a-z]{2}\/)?event\/|(?:lu\.ma|luma\.com)\/(?!discover|user\/)[A-Za-z0-9_-]{3,}/i.test(text) ? text : null;
+  return /threads\.(com|net)\/|(?:www\.|m\.)?youtube\.com\/(?:post\/|[^\s?#]+\/(?:community|posts)\?[^\s#]*lb=)|accupass\.com\/(event|go)\/|opentix\.life\/event\/|peatix\.com\/(?:[a-z]{2}\/)?event\/|(?:lu\.ma|luma\.com)\/(?!discover|user\/)[A-Za-z0-9_-]{3,}|[a-z0-9-]+\.kktix\.cc\/events\/|kktix\.com\/events\//i.test(text) ? text : null;
 }
 
 function notifyOn(): boolean {
@@ -12828,8 +12830,8 @@ async function boot(): Promise<void> {
   if (shared) {
     // 分享進來的網址用過就清掉，重新整理才不會再送一次
     history.replaceState(null, '', location.pathname);
-    // 活動通、OPENTIX、Peatix、Luma 的活動頁只有活動雷達收：直接切到洋流送出；Threads 貼文先選要回報到哪個雷達
-    if (/accupass\.com\/(event|go)\/|opentix\.life\/event\/|peatix\.com\/(?:[a-z]{2}\/)?event\/|(?:lu\.ma|luma\.com)\/(?!discover|user\/)[A-Za-z0-9_-]{3,}/i.test(shared) && !/threads\.(com|net)\//i.test(shared)) {
+    // 活動通、OPENTIX、Peatix、Luma、KKTIX 的活動頁只有活動雷達收：直接切到洋流送出；Threads 貼文先選要回報到哪個雷達
+    if (/accupass\.com\/(event|go)\/|opentix\.life\/event\/|peatix\.com\/(?:[a-z]{2}\/)?event\/|(?:lu\.ma|luma\.com)\/(?!discover|user\/)[A-Za-z0-9_-]{3,}|[a-z0-9-]+\.kktix\.cc\/events\/|kktix\.com\/events\//i.test(shared) && !/threads\.(com|net)\//i.test(shared)) {
       switchModule('current');
       sendSharedLink(shared);
     } else {

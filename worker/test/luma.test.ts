@@ -43,9 +43,10 @@ describe('Luma 的活動頁', () => {
     const [a] = acts as Exclude<typeof acts, string>;
     expect([a.startAt, a.endAt, a.lat, a.lng]).toEqual([Date.parse('2026-11-28T21:00:00+08:00') / 1000, Date.parse('2026-11-29T02:00:00+08:00') / 1000, 25.0372682, 121.55177180000001]);
   });
-  it('turns away online and cancelled events', () => {
+  it('puts online events under 線上 (no pin), and turns away cancelled ones', () => {
     const online = taipei.replace('OfflineEventAttendanceMode', 'OnlineEventAttendanceMode');
-    expect(pageActivities(parseEventPage(online, 'x', false)!, now)).toMatch(/線上活動/);
+    const [o] = pageActivities(parseEventPage(online, 'x', false)!, now) as Array<{ place: string; lat: number | null; startAt: number }>;
+    expect([o.place, o.lat, o.startAt]).toEqual(['線上', null, Date.parse('2026-11-28T21:00:00+08:00') / 1000]);
     const cancelled = taipei.replace('EventScheduled', 'EventCancelled');
     expect(pageActivities(parseEventPage(cancelled, 'x', false)!, now)).toMatch(/取消/);
   });

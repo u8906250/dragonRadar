@@ -7,8 +7,8 @@ const PROD_API_BASE = 'https://dragon-radar.happybadminton.workers.dev';
 const isLocal = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || (isLocal ? 'http://localhost:8787' : PROD_API_BASE)).replace(/\/$/, '');
 
-/** 收多久以後開始的（跟伺服器的 MAX_FUTURE_SEC 一樣；v1.851 21 → 60 天） */
-export const MAX_AHEAD_DAYS = 60;
+/** 收多久以後開始的（跟伺服器的 MAX_FUTURE_SEC 一樣；v1.851 21 → 60 天，2026-12-09 → 90 天） */
+export const MAX_AHEAD_DAYS = 90;
 
 export async function fetchEvents(origin: LatLng, radiusKm: number, keywords: string[], module = 'current'): Promise<EventOut[]> {
   const u = new URL(`${API_BASE}/api/events`);
@@ -17,7 +17,7 @@ export async function fetchEvents(origin: LatLng, radiusKm: number, keywords: st
   u.searchParams.set('lng', origin.lng.toFixed(5));
   u.searchParams.set('radius_km', String(radiusKm));
   if (keywords.length > 0) u.searchParams.set('keywords', keywords.join(','));
-  // 官方行程常是幾天後的，清單列出 60 天內的（伺服器收 60 天內開始的，v1.851 從 21 天改成 60 天），雷達只畫快開始的
+  // 官方行程常是幾天後的，清單列出 90 天內的（伺服器收 90 天內開始的，v1.851 從 21 天改成 60 天、2026-12-09 改成 90 天），雷達只畫快開始的
   u.searchParams.set('horizon_h', String(MAX_AHEAD_DAYS * 24));
   const r = await fetch(u.toString());
   if (!r.ok) throw new Error(`API ${r.status}`);
@@ -446,7 +446,7 @@ export const locateFeedbackPlace = (eventId: number, place: string): Promise<Res
 export const reportBottle = (id: number, here?: BottleHere): Promise<Result<{ hidden: boolean }>> => deviceJson<{ hidden: boolean }>(`/api/bottles/${id}/report`, 'POST', hereBody(here));
 
 // 回報也帶裝置代碼：伺服器記下是哪個瀏覽器回報的，之後可以自己刪除
-/** 貼上 Threads 貼文，或活動通、OPENTIX、Peatix、Luma 活動頁的連結，後端讀取並判讀，可能要十幾秒 */
+/** 貼上 Threads 貼文，或活動通、OPENTIX、Peatix、Luma、KKTIX 活動頁的連結，後端讀取並判讀，可能要十幾秒 */
 /** adminToken：管理者帶管理 token，每小時可以回報 50 則（一般 20 則；v1.833） */
 /** planOf：景點規劃的後續貼文，加到哪個規劃（規劃其中一站的編號；2026-12-08） */
 export const submitLink = (url: string, module = 'current', adminToken?: string, planOf?: number): Promise<Result<SubmitResult>> =>

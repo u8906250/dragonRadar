@@ -80,7 +80,7 @@ const BOOK_SHELF = '<svg viewBox="0 0 40 40" width="34" height="34" aria-hidden=
 const BALLOT_BOX = '<svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect x="13" y="3.5" width="14" height="17" rx="1.4" fill="#fff" stroke="#8a93a6" stroke-width="1.2" transform="rotate(-8 20 12)"/><circle cx="20.4" cy="11" r="4.2" fill="none" stroke="#d6312b" stroke-width="1.6"/><path d="M20.4 7.9 v6.2 M20.4 10.6 l2.4 1.4" stroke="#d6312b" stroke-width="1.5" stroke-linecap="round"/><rect x="5" y="17" width="30" height="18.5" rx="2.4" fill="#4a6fa5"/><rect x="5" y="17" width="30" height="4.6" rx="2" fill="#3b5d8f"/><rect x="12" y="18.4" width="16" height="1.8" rx="0.9" fill="#1f3354"/><path d="M14.5 27.5 c-1.7 -1.1 -2.5 -2 -2.5 -3 a1.25 1.25 0 0 1 2.5 -0.4 a1.25 1.25 0 0 1 2.5 0.4 c0 1 -0.8 1.9 -2.5 3 z" fill="#fff" transform="translate(5.5 1.5)"/></svg>';
 
 /** 洋流的回報說明（改版後只判斷活動）；index.html 的 #report-intro 也是這段 */
-const REPORT_INTRO = '看到活動的 Threads 貼文、YouTube 社群貼文，或 ACCUPASS 活動通、OPENTIX、Peatix、Luma 的活動頁？貼上連結，雷達會判斷是什麼活動（遊行、講座、市集、表演…），讀出活動內容、地點、開始時間，三個都讀到才會標到雷達上給大家看；沒寫幾點開始的從發文的時間算，結束時間可以不寫。';
+const REPORT_INTRO = '看到活動的 Threads 貼文、YouTube 社群貼文，或 ACCUPASS 活動通、OPENTIX、Peatix、Luma、KKTIX 的活動頁？貼上連結，雷達會判斷是什麼活動（遊行、講座、市集、表演…），讀出活動內容、地點、開始時間，三個都讀到才會標到雷達上給大家看；沒寫幾點開始的從發文的時間算，結束時間可以不寫。';
 
 export const MODULES: ModuleDef[] = [
   {
