@@ -466,7 +466,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 56：餐廳的細類「冰品」也包括豆花、甜湯（台派的豆花、剉冰類型併進餐廳的冰品，2026-12-09）
 // 57：台派雷達的攤車、行動咖啡有寫固定落腳地點和營業時間的算實體店家（武喵咖啡「暫時落腳於大稻埕職人巷巷尾」被判成市集擺攤，2026-12-09）
 // 58：店家雷達判讀很不確定（low_confidence）、沒有地點的，也看發文帳號的簡介再判讀一次（@namoh_haomi 的貼文只寫「本店」，2026-12-09）
-export const PLAN_VERSION = 58;
+// 59：帳號名稱只有一個英文名字或暱稱（例如人名）、簡介寫了店名的，用簡介的店名（@namoh_haomi 名稱「Namo」、簡介寫店名，2026-12-09）
+export const PLAN_VERSION = 59;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
