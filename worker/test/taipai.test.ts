@@ -53,6 +53,10 @@ describe('normalizeTaipai', () => {
     expect(TAIPAI_SPEC.system).toMatch(/店家在店裡發飄帶（也寫成「漂帶」[^\n]*也算台派/);
     expect(TAIPAI_SPEC.system).toContain('或寫了店裡發飄帶，也算台派');
   });
+  it('counts a cart or mobile cafe with a fixed base and hours as a store, but not market-only stalls (2026-12-09)', () => {
+    expect(TAIPAI_SPEC.system).toContain('有寫固定的落腳地點（例如「暫時落腳於…」');
+    expect(TAIPAI_SPEC.system).toContain('只有跑市集、出攤看公告、沒有固定地點的照舊不收');
+  });
   it('unknown types become other', () => {
     expect(storeExtra('casino', null)).toEqual({ type: 'other', hours: null, open: null });
   });

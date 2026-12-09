@@ -463,7 +463,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 54：收 90 天內開始的（原本 60 天）；活動頁的線上場次收進「線上」一段、加 KKTIX（2026-12-09）
 // 55：寵物友善收 Threads 個人頁，判讀說明多一條「【Threads 個人頁】」（只判斷店家，2026-12-09）
 // 56：餐廳的細類「冰品」也包括豆花、甜湯（台派的豆花、剉冰類型併進餐廳的冰品，2026-12-09）
-export const PLAN_VERSION = 56;
+// 57：台派雷達的攤車、行動咖啡有寫固定落腳地點和營業時間的算實體店家（武喵咖啡「暫時落腳於大稻埕職人巷巷尾」被判成市集擺攤，2026-12-09）
+export const PLAN_VERSION = 57;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
