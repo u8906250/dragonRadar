@@ -1,9 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planPost } from '../src/events';
-import { nameInsteadOfHandle, profileOfPostText, storeNameOf } from '../src/sources/profile';
+import { bioNameInsteadOfPlainName, nameInsteadOfHandle, profileOfPostText, storeNameOf } from '../src/sources/profile';
 import { profilePostText } from '../src/reports';
 import { taipaiSpec } from '../src/taipai';
 import { BOOKS_SPEC } from '../src/books';
+
+describe('帳號名稱只是英文名字時用簡介第一行的店名（2026-12-09）', () => {
+  const namo = { username: 'saladshop', name: 'Amy', bio: '青葉輕食沙拉\n台中市西屯區某某街23號' };
+  it('uses the first bio line when the display name is only a person name', () => {
+    expect(bioNameInsteadOfPlainName('Amy', [namo])).toBe('青葉輕食沙拉');
+    expect(bioNameInsteadOfPlainName('阿明', [{ ...namo, name: '阿明 🌿' }])).toBe('青葉輕食沙拉');
+  });
+  it('keeps the title otherwise', () => {
+    // 判讀的店名不是帳號名稱、或本身就像店名
+    expect(bioNameInsteadOfPlainName('青葉沙拉', [namo])).toBeNull();
+    expect(bioNameInsteadOfPlainName('Amy Cafe', [{ ...namo, name: 'Amy Cafe' }])).toBeNull();
+    // 簡介第一行是一串介紹、地址、太短、看不出是店
+    expect(bioNameInsteadOfPlainName('Amy', [{ ...namo, bio: '咖啡 | 甜點 | 刨冰\n大稻埕' }])).toBeNull();
+    expect(bioNameInsteadOfPlainName('Amy', [{ ...namo, bio: '台中市西屯區某某街23號' }])).toBeNull();
+    expect(bioNameInsteadOfPlainName('Amy', [{ ...namo, bio: '喜歡旅行和拍照\n台中' }])).toBeNull();
+    expect(bioNameInsteadOfPlainName('Amy', [{ ...namo, bio: null }])).toBeNull();
+  });
+});
 
 describe('店名用帳號的名稱，不用 @ 帳號（2026-12-01）', () => {
   const chill = { username: 'chillman.coffee', name: 'Chillman Coffee ☕️｜板橋甜點', bio: null };

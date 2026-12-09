@@ -142,6 +142,23 @@ export function nameInsteadOfHandle(title: string, profiles: ThreadsProfile[]): 
   const sameLetters = n.length >= 4 && (t.includes(n) || n.includes(t));
   return STORE_NAME_RE.test(name) || sameLetters ? name : null;
 }
+/**
+ * 判讀把店名填成帳號的顯示名稱，可是顯示名稱只是一個英文名字或暱稱（看不出是店）、簡介第一行看起來是店名時，改用簡介第一行
+ * （2026-12-09 @namoh_haomi 名稱「Namo」、簡介第一行是店名、第二行是地址；判讀說明也寫了，模型還是用名稱）
+ */
+export function bioNameInsteadOfPlainName(title: string, profiles: ThreadsProfile[]): string | null {
+  const t = title.trim();
+  // 店名本身看起來就是店（有店、咖啡、食這些字）：不換
+  if (!t || STORE_NAME_RE.test(t)) return null;
+  // 只有一個英文名字（可以有空格、點），或兩三個字的中文暱稱
+  if (!/^[A-Za-z][A-Za-z.' -]{0,15}$/.test(t) && !/^\p{Script=Han}{1,3}$/u.test(t)) return null;
+  const p = profiles.find((x) => x.name && x.bio && storeNameOf(x.name) === t);
+  const line = p?.bio?.split(/\n/)[0]?.trim() ?? '';
+  // 第一行是一串介紹（｜、、隔開的）、地址、營業時間（有數字）、自我介紹的句子（我、喜歡、分享…）不算
+  if (/[｜|、,，・/]|\d/.test(line) || /我|喜歡|熱愛|分享|生活|日常|和|是/.test(line)) return null;
+  const name = storeNameOf(line);
+  return name && [...name].length >= 4 && [...name].length <= 20 && STORE_NAME_RE.test(name) ? name : null;
+}
 /** 個人頁回報的內容（reports.ts profilePostText）讀回帳號的名稱 */
 export function profileOfPostText(username: string, text: string): ThreadsProfile {
   const name = /^名稱：(.+)$/m.exec(text)?.[1]?.trim() ?? null;

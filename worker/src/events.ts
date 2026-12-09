@@ -1,5 +1,5 @@
 import type { Env } from './env';
-import { fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
+import { bioNameInsteadOfPlainName, fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
 import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
@@ -801,7 +801,7 @@ const storeHours = (extra: string | null | undefined): boolean => {
  */
 function useProfileName(it: PlanItem, profiles: ThreadsProfile[]): PlanItem {
   if (!it.plan || it.plan.kind !== 'store') return it;
-  const name = nameInsteadOfHandle(it.plan.title, profiles);
+  const name = nameInsteadOfHandle(it.plan.title, profiles) ?? bioNameInsteadOfPlainName(it.plan.title, profiles);
   return name ? { ...it, plan: { ...it.plan, title: name } } : it;
 }
 
