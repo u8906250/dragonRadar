@@ -461,7 +461,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 52：活動雷達收線上活動（限時預購開賣、線上講座直播、線上連署徵件報名；extra.online，地點寫「線上」，2026-12-08）
 // 53：線上活動標題的例子不寫真實的單位名稱（AI 把例子的「台灣民主基金會」抄進文總貼文的關鍵字，2026-12-08）
 // 54：收 90 天內開始的（原本 60 天）；活動頁的線上場次收進「線上」一段、加 KKTIX（2026-12-09）
-export const PLAN_VERSION = 54;
+// 55：寵物友善收 Threads 個人頁，判讀說明多一條「【Threads 個人頁】」（只判斷店家，2026-12-09）
+export const PLAN_VERSION = 55;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -866,7 +867,7 @@ async function submitYoutube(env: Env, yt: YoutubeLink, ip: string, now: number,
 }
 
 /** 收 Threads 個人頁的雷達（判斷店家） */
-export const PROFILE_MODULES: readonly ModuleId[] = ['taipai', 'books', 'food'];
+export const PROFILE_MODULES: readonly ModuleId[] = ['taipai', 'books', 'food', 'dog'];
 /** 個人頁回報的貼文 id：prof-帳號.雷達（帳號的「.」換成「-」，帳號不會有「-」；每個雷達各記一筆） */
 export const profilePostId = (username: string, module: ModuleId): string => `prof-${username.toLowerCase().replace(/\./g, '-')}.${module}`;
 /** 個人頁回報的帳號 */
@@ -882,7 +883,7 @@ export function profilePostText(p: ThreadsProfile): string {
  * 台派雷達簡介看不出台派的，照舊可以送給管理者判斷；帳號不見了（重讀時 404）自動下架
  */
 async function submitProfile(env: Env, username: string, ip: string, now: number, device: string | null, module: ModuleId, admin = false): Promise<SubmitResult> {
-  if (!PROFILE_MODULES.includes(module)) throw new ReportError(400, 'Threads 個人頁只有台派雷達、書店雷達、美食雷達收（判斷店家）；這個雷達請貼貼文的連結');
+  if (!PROFILE_MODULES.includes(module)) throw new ReportError(400, 'Threads 個人頁只有台派雷達、書店雷達、美食雷達、寵物友善收（判斷店家）；這個雷達請貼貼文的連結');
   const postId = profilePostId(username, module);
   await waitForJudging(env, postId);
   const earlier = await earlierReport(env, postId, module, now);

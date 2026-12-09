@@ -9670,10 +9670,10 @@ function applyModule(): void {
   searchInput.placeholder = mod.searchPlaceholder || '地址、地名、路名';
   reportIntro.textContent = mod.current ? CURRENT_REPORT_INTRO : mod.reportIntro;
   // 活動通、OPENTIX、Peatix、Luma、KKTIX 的活動頁只有活動雷達收；其他雷達收 Threads、YouTube 社群貼文（v1.806），台派、書店雷達只收 Threads；
-  // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30）
+  // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30），寵物友善也收（2026-12-09）
   $('#report-title').textContent = mod.current ? '回報活動' : '回報貼文';
-  // 寵物友善（2026-12-03）有店家類型但不收個人頁、不能手動新增店家：只有美食雷達（manualShops）
-  const posts = mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
+  // 寵物友善（2026-12-09 起）也收店家的個人頁，但不能手動新增店家（manualShops 只有美食雷達）
+  const posts = mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops || mod.id === 'dog' ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix、Luma 或 KKTIX 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix、Luma 或 KKTIX 活動頁的連結' : posts);
   if (!mod.current) bottleBtn.hidden = true;

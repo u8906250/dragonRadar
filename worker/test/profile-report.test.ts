@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planPost } from '../src/events';
 import { normalizeFoodShop } from '../src/food';
+import { normalizePetProfile } from '../src/pets';
 import { storeTypesOf } from '../src/stores';
 import { storeExtra } from '../src/taipai';
-import { parseEditItems, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
+import { parseEditItems, PROFILE_MODULES, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
 import { fetchProfilePage, parseThreadsProfileUrl } from '../src/sources/profile';
 
 describe('Threads 個人頁的連結（2026-11-30）', () => {
@@ -103,4 +104,34 @@ describe('美食品味的個人頁判斷是不是吃的店家', () => {
     expect(storeExtra('restaurant', it.hours ?? null, storeTypesOf('food'))).toMatchObject({ hours: '週一至週六 11:30–14:30、16:30–21:30，週日公休' });
     expect([...(parseEditItems([{ title: 'x', place: '復興南路一段 1 號', hours: '好'.repeat(600) }], 'taipai')[0].hours ?? '')]).toHaveLength(500);
   });
+});
+
+describe('寵物友善的個人頁只判斷店家（2026-12-09）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const store = (name: string) => ({ name, type: 'cafe', sub: null, hours: '週三至週一 11:00–19:00', place_text: '民生東路五段 100 號', place_query: '台北市松山區民生東路五段 100 號', confidence: 0.9 });
+  const raw = { is_event: true, reason: null, tags: ['寵物友善', '咖啡'], stores: [store('毛毛咖啡'), store('別家')], events: [{ topic: '聚會', title: '毛毛咖啡柯基聚會', start_at: '2026-12-20T14:00:00+08:00', end_at: null, place_text: '店裡', place_query: null, confidence: 0.8 }], jobs: [], notices: [] };
+
+  it('只留一家店，沒有店家的不收', () => {
+    expect(PROFILE_MODULES).toContain('dog');
+    const r = normalizePetProfile(raw);
+    expect(r?.events).toHaveLength(1);
+    expect(r?.events[0]).toMatchObject({ kind: 'store', title: '毛毛咖啡', extra: { type: 'cafe' } });
+    expect(normalizePetProfile({ ...raw, stores: [] })).toMatchObject({ is_event: false, reason: '不是寵物友善店家', events: [] });
+    expect(normalizePetProfile({ ...raw, is_event: false, reason: '沒寫歡迎寵物' })).toMatchObject({ is_event: false, reason: '沒寫歡迎寵物', events: [] });
+  });
+  it('用寵物友善的判讀說明（有個人頁那一條），排成店家', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [121.5636, 25.0597] }, properties: { type: 'house', street: '民生東路五段', housenumber: '100', city: '臺北市', district: '松山區' } }] })));
+    const run = vi.fn(async () => ({ response: raw }));
+    const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+    const env = { DB: { prepare: () => stmt, batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const text = profilePostText({ username: 'maomaocafe', name: '毛毛咖啡', bio: '寵物友善咖啡廳｜毛孩可落地｜民生東路五段 100 號' });
+    const post = { id: 'prof-maomaocafe.dog', module: 'dog', text, posted_at: 1_800_000_000, source: 'profile', username: 'maomaocafe', supplement: null } as never;
+    const r = await planPost(env, post, 1_800_000_100);
+    expect(r.early).toBeNull();
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0].plan).toMatchObject({ kind: 'store', title: '毛毛咖啡' });
+    const system = (run.mock.calls[0] as unknown as [string, { messages: Array<{ role: string; content: string }> }])[1].messages.find((m) => m.role === 'system')?.content ?? '';
+    expect(system).toContain('寵物友善雷達');
+    expect(system).toContain('【Threads 個人頁】');
+  }, 60_000);
 });

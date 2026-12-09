@@ -119,7 +119,8 @@ notices 每筆的欄位：
 - notices 只寫到區：area、area_text、title 都不要寫路名、巷弄、門牌、地標、社區名稱（保護隱私）。
 - 心得分享、萌照、新聞、寵物知識、沒寫地點也沒寫店名的，is_event 為 false，全部給空陣列。
 - 不要編造貼文裡沒有的店名、地點、時間、營業時間。
-- 貼文最後如果有「【帳號簡介】」，那是發文帳號、貼文標記的帳號的名稱和簡介。帳號是這家店自己的（帳號名稱或簡介跟店名對得上）時：貼文沒寫的店名、地址、營業時間可以用簡介寫的，貼文自己寫了以貼文為準；不是這家店自己的帳號（例如推薦的網友）時，簡介的地址、營業時間不要用。`;
+- 貼文最後如果有「【帳號簡介】」，那是發文帳號、貼文標記的帳號的名稱和簡介。帳號是這家店自己的（帳號名稱或簡介跟店名對得上）時：貼文沒寫的店名、地址、營業時間可以用簡介寫的，貼文自己寫了以貼文為準；不是這家店自己的帳號（例如推薦的網友）時，簡介的地址、營業時間不要用。
+- 內容開頭是「【Threads 個人頁】」時：回報的人貼的是帳號的個人頁，沒有貼文，下面的名稱、簡介就是這家店自己的帳號。只判斷這個帳號是不是寵物友善店家或寵物服務：stores 最多一筆，events、jobs、notices 都給空陣列。店名照 name 的寫法（先用「名稱」那一行），類型、地點、營業時間照簡介寫的；餐廳、咖啡、住宿、商店、戶外場地一樣要名稱或簡介寫出歡迎寵物才收，寵物醫院、寵物美容、寵物旅館、寵物用品店本身就收；個人、網紅、寵物自己的帳號、網拍、沒有實體店面的不收。`;
 
 const petSchema = (): Record<string, unknown> => ({
   type: 'object',
@@ -243,6 +244,17 @@ export function normalizePets(raw: unknown): Extraction | null {
   };
 }
 
+/**
+ * 寵物友善收 Threads 個人頁（2026-12-09 使用者說，例子是寵物友善咖啡廳的帳號）：跟台派、書店、美食一樣只判斷店家，
+ * 判讀說明同一份（「【Threads 個人頁】」那條），只留一家店；沒有店家就是不收
+ */
+export function normalizePetProfile(raw: unknown): Extraction | null {
+  const x = normalizePets(raw);
+  if (!x?.is_event) return x;
+  const stores = x.events.filter((e) => e.kind === 'store').slice(0, 1);
+  return stores.length > 0 ? { ...x, events: stores } : { ...x, is_event: false, events: [], reason: x.reason ?? '不是寵物友善店家' };
+}
+
 /** 寵物友善雷達的判讀：判讀時才組判讀說明、schema（管理者新增的店家類型隨時會變） */
 export const PET_SPEC: ExtractSpec = {
   get system() {
@@ -252,4 +264,15 @@ export const PET_SPEC: ExtractSpec = {
     return petSchema();
   },
   normalize: normalizePets,
+};
+
+/** 寵物友善的個人頁判讀：說明、schema 跟貼文同一份，只留店家 */
+export const PET_PROFILE_SPEC: ExtractSpec = {
+  get system() {
+    return petPrompt();
+  },
+  get schema() {
+    return petSchema();
+  },
+  normalize: normalizePetProfile,
 };

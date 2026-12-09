@@ -6,7 +6,7 @@ import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './a
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
 import { jobRisks, WORK_SPEC } from './jobs';
-import { PET_SPEC } from './pets';
+import { PET_PROFILE_SPEC, PET_SPEC } from './pets';
 import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
@@ -864,11 +864,12 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
   const base = post.supplement ? `${post.text}\n\n【回報的人補充】${post.supplement}` : post.text;
   const text = `${profileHint ? `${base}\n\n【帳號簡介】${profileHint}` : base}${planHint ? `\n\n${planHint}` : ''}`;
   const module = moduleOf(post.module);
-  // 美食品味貼的是個人頁：判斷是不是吃的店家（FOOD_SHOP_SPEC），不是出攤、推薦、揪團
+  // 美食品味貼的是個人頁：判斷是不是吃的店家（FOOD_SHOP_SPEC），不是出攤、推薦、揪團；寵物友善（2026-12-09）只判斷店家
   const foodShop = module === 'food' && post.source === 'profile';
+  const petShop = module === 'dog' && post.source === 'profile';
   // 使用者貼連結回報的，主要模型說不是活動時再問備用模型（只多等一下，量不大）
   // 洋流改版後只判斷活動（不再分發放、固定據點）；台派雷達照管理者決定的台派用詞
-  const spec = module === 'taipai' ? taipaiSpec(await taipaiWordLists(env)) : foodShop ? FOOD_SHOP_SPEC : moduleSpec(module);
+  const spec = module === 'taipai' ? taipaiSpec(await taipaiWordLists(env)) : foodShop ? FOOD_SHOP_SPEC : petShop ? PET_PROFILE_SPEC : moduleSpec(module);
   const { extraction, raw, garbled } = await extractFromPost(env, text, post.posted_at, now, { secondOpinion: post.source === 'link' || post.source === 'youtube' || post.source === 'profile', spec });
   await env.DB.prepare('UPDATE posts SET processed_at = ?, extraction = ? WHERE id = ?').bind(now, raw, post.id).run();
 
