@@ -465,8 +465,8 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-4.6 -3.5 h9.2 l-1.4 10.5 h-6.4 z" fill="${c}"/><path d="M-5.6 -3.5 h11.2" ${s} stroke-width="1.6"/><path d="M0.5 -3.5 L2.5 -8.5" ${s} stroke-width="1.5"/><circle cx="-1.6" cy="4.6" r="0.9" fill="#00000055"/><circle cx="1.4" cy="4.8" r="0.9" fill="#00000055"/>`;
     case 'restaurant': // 叉子和刀子（餐廳）
       return `<path d="M-4.5 -7.5 V-3 a1.8 1.8 0 0 0 3.6 0 V-7.5 M-2.7 -7.5 V-3" ${s} stroke-width="1.3"/><path d="M-2.7 -1.4 V7.2" ${s} stroke-width="1.9"/><path d="M4.4 7.2 V-7.6 C1.6 -6 1.4 -1.4 2.4 0.6 H4.4" fill="${c}"/><path d="M4.4 0 V7.2" ${s} stroke-width="1.9"/>`;
-    case 'snack': // 竹籤串（小吃）
-      return `<path d="M-6.8 6.8 L6.4 -6.4" ${s} stroke-width="1.3"/><circle cx="-2.6" cy="2.6" r="2.6" fill="${c}"/><circle cx="0.9" cy="-0.9" r="2.6" fill="${c}"/><circle cx="4.4" cy="-4.4" r="2.3" fill="${c}"/>`;
+    case 'snack': // 一碗滷肉飯：碗、白飯堆上面一層肉燥（滴下來的波浪邊）、半顆滷蛋（2026-12-10 使用者說台式小吃換成比較能代表的，選了滷肉飯；美食雷達的小吃一起換）
+      return `<path d="M-6.8 0.2 H6.8 C6.8 4.2 3.8 6.2 0 6.2 C-3.8 6.2 -6.8 4.2 -6.8 0.2 Z" fill="${c}"/><rect x="-2.6" y="6.2" width="5.2" height="1.5" rx="0.6" fill="${c}"/><path d="M-6 0.2 C-6 -4.4 -3 -6.6 0 -6.6 C3 -6.6 6 -4.4 6 0.2 Z" fill="${c}"/><path d="M-6.8 0.2 H6.8" stroke="#00000044" stroke-width="1"/><path d="M-5.4 -2.2 C-4.8 -5 -2.6 -6.4 0 -6.4 C2.6 -6.4 4.8 -5 5.4 -2.2 C4.2 -1 3.2 -2.6 1.8 -1.6 C0.6 -0.8 -0.6 -2.4 -2 -1.4 C-3.2 -0.6 -4.4 -1.4 -5.4 -2.2 Z" fill="#00000080"/><ellipse cx="-1.4" cy="-4" rx="2.9" ry="2.1" fill="${c}"/><circle cx="-1.4" cy="-4" r="1.15" fill="#00000055"/>`;
     case 'dessert': // 一塊蛋糕上面一顆櫻桃（甜點）
       return `<path d="M-7 6 V0 L6.5 -4.5 V6 Z" fill="${c}"/><path d="M-7 2.6 L6.5 -1.6" stroke="#00000055" stroke-width="1.1"/><circle cx="1.4" cy="-5.2" r="1.9" fill="${c}"/><path d="M1.6 -7 q0.8 -1.4 2.4 -1.5" ${s} stroke-width="1"/>`;
     case 'brunch': // 荷包蛋（早午餐）
@@ -480,8 +480,8 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M0 -4.5 C-2.5 -6.5 -5.5 -6.5 -7 -5.5 V5.5 C-5.5 4.5 -2.5 4.5 0 6.5 Z" fill="${c}"/><path d="M0 -4.5 C2.5 -6.5 5.5 -6.5 7 -5.5 V5.5 C5.5 4.5 2.5 4.5 0 6.5 Z" fill="${c}"/><path d="M0 -4.5 V6.5" stroke="#00000055" stroke-width="1"/>`;
     case 'shop': // 購物袋
       return `<rect x="-5.5" y="-2.5" width="11" height="9" rx="1.2" fill="${c}"/><path d="M-2.6 -2.5 v-1.5 a2.6 2.6 0 0 1 5.2 0 v1.5" ${s} stroke-width="1.5"/>`;
-    case 'beauty': // 剪刀
-      return `<circle cx="-3.6" cy="4.2" r="2.3" ${s} stroke-width="1.5"/><circle cx="3.6" cy="4.2" r="2.3" ${s} stroke-width="1.5"/><path d="M-2.2 2.4 L4 -7 M2.2 2.4 L-4 -7" ${s} stroke-width="1.6"/>`;
+    case 'beauty': // 口紅（斜切的口紅頭、環、管身；2026-12-10 使用者說剪刀給理髮、美容換一張圖）
+      return `<g transform="rotate(16)"><path d="M-2.4 -2 V-6.2 L2.4 -8.6 V-2 Z" fill="${c}"/><rect x="-3.2" y="-1.6" width="6.4" height="2.2" rx="0.5" fill="${c}"/><rect x="-3.8" y="1" width="7.6" height="7" rx="1.2" fill="${c}"/><path d="M-3.8 3.4 H3.8" stroke="#00000044" stroke-width="1"/><path d="M-1 -5.4 V-3" stroke="#00000044" stroke-width="1" stroke-linecap="round"/></g>`;
     case 'stay': // 床
       return `<path d="M-7 5.5 V-5 M7 5.5 V1 M-7 1 H7" ${s} stroke-width="1.6"/><rect x="-6.5" y="-2.8" width="4.6" height="3.2" rx="1.2" fill="${c}"/><path d="M-1.4 1 V-2 h6.6 a1.8 1.8 0 0 1 1.8 1.8 V1 z" fill="${c}"/>`;
     case 'clinic': // 十字
@@ -542,7 +542,7 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-6.6 5.8 C-1.6 6.6 3.6 3.2 4.8 -2.4 C5.2 -4.2 3.4 -5.2 2.4 -3.8 C0.6 -0.8 -2.6 2.2 -6.6 3.2 C-7.8 3.6 -7.8 5.6 -6.6 5.8 Z" fill="${c}"/><path d="M1.6 -3 C2 -5.2 4.8 -5.8 5.8 -3.6" ${s} stroke-width="1.5"/><path d="M3.8 -4.6 C3.8 -6.2 4.8 -7.4 6.6 -7.6" ${s} stroke-width="1.5"/>`;
     case 'c_chinese': // 包子（上面的摺）
       return `<path d="M-7.4 4.2 C-7.6 -0.8 -4 -5.6 0 -6.8 C4 -5.6 7.6 -0.8 7.4 4.2 C7.4 6 6 6.8 0 6.8 C-6 6.8 -7.4 6 -7.4 4.2 Z" fill="${c}"/><path d="M0 -6.2 L-3.6 -0.8 M0 -6.2 L0 -0.2 M0 -6.2 L3.6 -0.8" stroke="#00000044" stroke-width="1.2" stroke-linecap="round"/>`;
-    case 'c_taiwanese': // 竹籤串（台式小吃，跟美食雷達的小吃一樣）
+    case 'c_taiwanese': // 滷肉飯（台式小吃，跟美食雷達的小吃一樣）
       return glyphSvg('snack', c);
     case 'c_stirfry': // 炒鍋（拋起來的菜、長柄）
       return `<path d="M-7.6 -0.2 H4.4 C4.4 4 1.4 6.4 -1.6 6.4 C-4.6 6.4 -7.6 4 -7.6 -0.2 Z" fill="${c}"/><path d="M4.2 0.6 L7.8 -1.8" ${s} stroke-width="2"/><circle cx="-4.6" cy="-3" r="1.3" fill="${c}"/><circle cx="-1.6" cy="-5.4" r="1.3" fill="${c}"/><circle cx="1.6" cy="-3.4" r="1.3" fill="${c}"/><path d="M-5.2 -5.6 q0.6 -1.4 2 -1.8 M0.8 -6.6 q1.4 -0.4 2.6 0.6" ${s} stroke-width="1"/>`;
@@ -558,8 +558,8 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-6 7 V-1.4 C-8 -2 -8.2 -7.2 -3.8 -7.2 H3.8 C8.2 -7.2 8 -2 6 -1.4 V7 Z" fill="${c}"/><path d="M-4.4 5.6 V-2.4 C-6.2 -3 -6 -5.8 -3.4 -5.8 H3.4 C6 -5.8 6.2 -3 4.4 -2.4 V5.6 Z" stroke="#00000044" stroke-width="1" fill="none"/><circle cx="0" cy="0.6" r="2.5" fill="#00000055"/>`;
     case 'c_ice': // 一碗剉冰（尖尖的冰山、淋上的糖水、紅豆、碗）
       return `<path d="M-7 0.6 H7 C7 4.2 4.2 6 0 6 C-4.2 6 -7 4.2 -7 0.6 Z" fill="${c}"/><rect x="-2.6" y="6.4" width="5.2" height="1.4" rx="0.6" fill="${c}"/><path d="M-6.4 -0.4 C-5.4 -3 -2.4 -7.4 0 -7.4 C2.4 -7.4 5.4 -3 6.4 -0.4 Z" fill="${c}"/><path d="M-3.6 -4 C-2 -2.8 -0.6 -5 1 -3.8 C2.2 -3 3 -4.4 3.8 -3.8" stroke="#00000055" stroke-width="1.2" fill="none" stroke-linecap="round"/><circle cx="-2.4" cy="-1.6" r="0.9" fill="#00000055"/><circle cx="1" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="3.4" cy="-1.9" r="0.8" fill="#00000055"/>`;
-    case 'b_hair': // 吹風機（美髮、剪髮、理容；剪刀是美容這個類型的圖示）
-      return `<circle cx="-3" cy="-3.4" r="4.2" fill="${c}"/><path d="M-3 -7.2 H5.2 L7.6 -6.2 V-0.6 L5.2 0.4 H-3 Z" fill="${c}"/><circle cx="-3" cy="-3.4" r="1.6" fill="#00000055"/><path d="M-3.6 0.4 L-1.4 0.4 L0 7.2 L-3 7.2 Z" fill="${c}"/>`;
+    case 'b_hair': // 剪刀（理髮、美髮、剪髮；2026-12-10 使用者說理髮改成剪刀，原本是吹風機）
+      return `<circle cx="-3.6" cy="4.2" r="2.3" ${s} stroke-width="1.5"/><circle cx="3.6" cy="4.2" r="2.3" ${s} stroke-width="1.5"/><path d="M-2.2 2.4 L4 -7 M2.2 2.4 L-4 -7" ${s} stroke-width="1.6"/>`;
     case 'b_nail': // 指甲油（蓋子、瓶子、一道反光）
       return `<rect x="-1.9" y="-7.6" width="3.8" height="5.6" rx="0.9" fill="${c}"/><rect x="-5.4" y="-1.2" width="10.8" height="8.6" rx="2.8" fill="${c}"/><path d="M-3 1.4 V4.6" stroke="#00000044" stroke-width="1.3" stroke-linecap="round"/>`;
     case 'b_lash': // 眼睛和長睫毛
