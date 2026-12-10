@@ -15,7 +15,7 @@ import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
-import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
+import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
@@ -1660,7 +1660,8 @@ function updateStreets(): void {
   const zoomingNow = performance.now() - labelZoomAt < LABEL_ZOOM_SETTLE_MS;
   const scaleTag = zoomingNow ? `~${Math.round(Math.log2(scaleKm) * 2)}|${scaleKm > 1}|${scaleKm > 2}|${scaleKm > 5}|${scaleKm > 33}` : String(scaleKm);
   // 比例尺也算（國中、高中職照比例尺寫，視窗大小變了要重挑）
-  const labelKey = `${variant}|${streetTiles}|${scaleTag}|${radar.reach.toFixed(2)}|${trees}|${radar.scaleBarKm()}`;
+  // 捷運路線載入了：車站的小方塊照線的顏色，要重挑
+  const labelKey = `${variant}|${streetTiles}|${scaleTag}|${radar.reach.toFixed(2)}|${trees}|${radar.scaleBarKm()}|${!!metroMod}`;
   const moved = labelsAt ? Math.hypot((origin.lng - labelsAt.lng) * fr.kx, (origin.lat - labelsAt.lat) * ky) : Infinity;
   let labels = streetLines?.labels ?? [];
   let noLabel = streetLines?.noLabel;
@@ -1678,9 +1679,13 @@ function updateStreets(): void {
       noLabel = [[(w0 - fr.lng) * fr.kx, (s0 - fr.lat) * ky, (e0 - fr.lng) * fr.kx, (n0 - fr.lat) * ky]];
     }
   }
-  // 圖磚、地名都沒變：沿用同一份，雷達只照位移平移
-  const same = !!streetLines && streetLines.frame === fr.id && streetLines.labels === labels && streetLines.tiles.length === list.length && streetLines.tiles.every((t, i) => t === list[i]);
-  if (!same) streetLines = { frame: fr.id, tiles: list, labels, ...(noLabel ? { noLabel } : {}) };
+  // 捷運、輕軌路線（全螢幕外圈 METRO_KM 內，2026-12-10）：台灣附近才載入
+  const metroOn = greenOn && scaleKm <= METRO_KM && origin.lat > 21.8 && origin.lat < 25.4 && origin.lng > 119.9 && origin.lng < 122.1;
+  if (metroOn) loadMetro();
+  const metro = metroOn && metroMod ? metroPaths(fr, ky) : undefined;
+  // 圖磚、地名、路線都沒變：沿用同一份，雷達只照位移平移
+  const same = !!streetLines && streetLines.frame === fr.id && streetLines.labels === labels && streetLines.metro === metro && streetLines.tiles.length === list.length && streetLines.tiles.every((t, i) => t === list[i]);
+  if (!same) streetLines = { frame: fr.id, tiles: list, labels, ...(noLabel ? { noLabel } : {}), ...(metro ? { metro } : {}) };
   streetsFor = 'on';
   radar.setStreets(streetLines, shift);
   if (streetLines) shownStreets = { lines: streetLines, fr };
@@ -1778,6 +1783,72 @@ function decodePolyline(str: string): Float64Array {
     out.push(lat / 1e5, lng / 1e5);
   }
   return Float64Array.from(out);
+}
+
+/**
+ * 捷運、輕軌路線（2026-12-10 使用者說顯示車站的同時把紅線、藍線這些線路也畫出來，選了 16 km 內都畫）：
+ * metro-tw.ts（約 36 KB，OpenStreetMap）全螢幕外圈 METRO_KM 內才載入，載入好重畫道路和名稱
+ */
+const METRO_KM = 16;
+let metroMod: typeof import('./metro-tw') | null = null;
+let metroLoading = false;
+function loadMetro(): void {
+  if (metroMod || metroLoading) return;
+  metroLoading = true;
+  void import('./metro-tw')
+    .then((m) => {
+      metroMod = m;
+      streetsFor = '';
+      updateStreets();
+    })
+    .catch(() => {
+      metroLoading = false;
+    });
+}
+/** 錨點附近（METRO_REACH_KM 內碰得到）的路線，換錨點才重算：路徑是離錨點的公里（往東、往南） */
+const METRO_REACH_KM = 80;
+let metroPathsFor: { id: number; list: RadarMetro[] } | null = null;
+function metroPaths(fr: { id: number; lat: number; lng: number; kx: number }, ky: number): RadarMetro[] {
+  if (metroPathsFor?.id === fr.id) return metroPathsFor.list;
+  const list: RadarMetro[] = [];
+  for (const line of metroMod?.METRO_LINES ?? []) {
+    let d = '';
+    for (const p of line.paths) {
+      let near = false;
+      for (let i = 0; i < p.length && !near; i += 2) near = Math.abs((p[i + 1] - fr.lng) * fr.kx) < METRO_REACH_KM && Math.abs((p[i] - fr.lat) * ky) < METRO_REACH_KM;
+      if (!near) continue;
+      for (let i = 0; i < p.length; i += 2) d += `${i === 0 ? 'M' : 'L'}${((p[i + 1] - fr.lng) * fr.kx).toFixed(4)} ${(-(p[i] - fr.lat) * ky).toFixed(4)}`;
+    }
+    if (d) list.push({ color: line.color, d });
+  }
+  metroPathsFor = { id: fr.id, list };
+  return list;
+}
+/** 車站的小方塊用哪條線的顏色：STATION_LINE_M 內只有一條捷運線經過才用那條線的顏色（轉乘站、台鐵站用中性的深色） */
+const STATION_LINE_M = 80;
+function stationColor(lat: number, lng: number): string | undefined {
+  if (!metroMod) return undefined;
+  const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  const ky = 110574;
+  const colors = new Set<string>();
+  for (const line of metroMod.METRO_LINES) {
+    if (colors.has(line.color)) continue;
+    let hit = false;
+    for (const p of line.paths) {
+      for (let i = 0; i + 3 < p.length && !hit; i += 2) {
+        // 這一段離車站多遠（公尺，平面近似）
+        const [ax, ay] = [(p[i + 1] - lng) * kx, (p[i] - lat) * ky];
+        const [bx, by] = [(p[i + 3] - lng) * kx, (p[i + 2] - lat) * ky];
+        if (Math.min(ax, bx) > STATION_LINE_M || Math.max(ax, bx) < -STATION_LINE_M || Math.min(ay, by) > STATION_LINE_M || Math.max(ay, by) < -STATION_LINE_M) continue;
+        const [dx, dy] = [bx - ax, by - ay];
+        const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+        hit = Math.hypot(ax + t * dx, ay + t * dy) <= STATION_LINE_M;
+      }
+      if (hit) break;
+    }
+    if (hit) colors.add(line.color);
+  }
+  return colors.size === 1 ? [...colors][0] : undefined;
 }
 
 /** 地標（pois-tw.ts，約 100 KB）：全螢幕拉近到 5 km 內才載入，載入好重畫道路和名稱 */
@@ -2221,7 +2292,7 @@ function placeLabels(
   if (hqVoyageAt !== null || !radar.filling) return [];
   const km = scaleKm;
   const out: Array<RadarLabel & { pri: number; d: number }> = [];
-  const add = (lat: number, lng: number, text: string, kind: RadarLabel['kind'], pri: number, road: { pts: Float64Array; at: number } | null = null, id = text): void => {
+  const add = (lat: number, lng: number, text: string, kind: RadarLabel['kind'], pri: number, road: { pts: Float64Array; at: number } | null = null, id = text, color?: string): void => {
     const line = road?.pts ?? null;
     const x = (lng - origin.lng) * kx;
     const y = (lat - origin.lat) * ky;
@@ -2239,7 +2310,7 @@ function placeLabels(
         path[i + 1] = (line[i] - origin.lat) * ky + off[1];
       }
     }
-    out.push({ x: x + off[0], y: y + off[1], text, kind, key, pri, d: Math.hypot(x, y), ...(path ? { path, pathAt: road!.at } : {}) });
+    out.push({ x: x + off[0], y: y + off[1], text, kind, key, pri, d: Math.hypot(x, y), ...(path ? { path, pathAt: road!.at } : {}), ...(color ? { color } : {}) });
   };
   if (km > 33) for (const [n, lat, lng] of sm.TW_COUNTIES) add(lat, lng, n, 'county', 100);
   else if (km > 1) for (const [n, lat, lng] of sm.TW_TOWNS) add(lat, lng, n, 'town', 90);
@@ -2355,7 +2426,8 @@ function placeLabels(
       const b = base(st.name);
       if (seen.some((x) => x.base === b && haversineKm(x, st) < 0.8)) continue;
       seen.push({ base: b, lat: st.lat, lng: st.lng });
-      add(st.lat, st.lng, /站$/.test(st.name) ? st.name : `${st.name}站`, 'station', 75);
+      const text = /站$/.test(st.name) ? st.name : `${st.name}站`;
+      add(st.lat, st.lng, text, 'station', 75, null, text, stationColor(st.lat, st.lng));
     }
   }
   // 門牌（2026-12-02 使用者說地圖上顯示號，選了外圈 0.2 km 內、只寫數字）：最不重要，雷達另外算數量，擠不下的不寫；近的先
@@ -2380,7 +2452,7 @@ function placeLabels(
   }
   out.sort((a, b) => b.pri - a.pri || a.d - b.d);
   // 候選多留一點（v1.713：以前 80 個，拖曳時抓大一圈的範圍，畫面裡的小公園被遠處比較重要的擠出候選，移動時名字就不見）
-  return [...out.slice(0, 400), ...houseOut].map(({ x, y, text, kind, key, pri, path, pathAt }) => ({ x, y, text, kind, key, pri, ...(path ? { path, pathAt } : {}) }));
+  return [...out.slice(0, 400), ...houseOut].map(({ x, y, text, kind, key, pri, path, pathAt, color }) => ({ x, y, text, kind, key, pri, ...(path ? { path, pathAt } : {}), ...(color ? { color } : {}) }));
 }
 
 // ---- 中山公園（park.ts，跟汪星共用一份）：地球的雷達上第一次在公園附近才載入 ----

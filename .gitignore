@@ -12,3 +12,5 @@ web/scripts/.tiles/
 
 # 政黨雷達的中選會開票資料快取（web/scripts/fetch-election.py）
 web/scripts/.election/
+# 捷運路線的 OSM 快取（web/scripts/gen-metro.py）
+web/scripts/.metro/

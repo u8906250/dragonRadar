@@ -163,6 +163,12 @@ export interface RadarStreets {
   labels?: RadarLabel[];
   /** 名稱不能寫在上面的範圍（[西, 南, 東, 北]，離錨點的公里）：例如畫了樹冠、屋頂的中山公園 */
   noLabel?: Array<[number, number, number, number]>;
+  /** 捷運、輕軌路線（2026-12-10 使用者說畫出紅線、藍線這些線路）：每條線一個顏色，d 是 SVG 的路徑（離錨點的公里，往東、往南） */
+  metro?: RadarMetro[];
+}
+export interface RadarMetro {
+  color: string;
+  d: string;
 }
 
 /**
@@ -177,6 +183,8 @@ export interface RadarLabel {
   kind: 'county' | 'town' | 'road' | 'lane' | 'station' | 'poi' | 'house';
   /** 認同一個名稱用的（同名不同地方的地標要分開）；沒有就用種類和名稱 */
   key?: string;
+  /** 車站：小方塊的顏色（只有一條捷運線經過時是那條線的顏色；轉乘站、台鐵是 undefined，用中性的深色） */
+  color?: string;
   /** 重要的程度（大的先排，可以擠掉已經寫出來、比較不重要的）；沒有算 0 */
   pri?: number;
   /** 路名：那一段路的形狀（[往東, 往北, …]，跟 x、y 一樣離錨點的公里），沿著路一個字一個字寫，字保持正的（v1.722） */
@@ -235,6 +243,21 @@ function sizeStation(g: SVGGElement, fs: number): void {
   set(win, { x: -s * 0.19, y: -s * 0.22, width: s * 0.38, height: s * 0.16, rx: s * 0.04 });
   set(w1, { cx: -s * 0.14, cy: s * 0.3, r: s * 0.075 });
   set(w2, { cx: s * 0.14, cy: s * 0.3, r: s * 0.075 });
+}
+/**
+ * 車站小方塊的顏色（2026-12-10 畫了捷運路線）：只有一條線經過的用那條線的顏色、小火車白色（黃色、淺色的線小火車用深色），
+ * 沒有顏色的（轉乘站、台鐵）照 styles.css 用中性的深色
+ */
+function colorStation(g: SVGGElement, color: string | undefined): void {
+  const key = color ?? '';
+  if (g.dataset.color === key) return;
+  g.dataset.color = key;
+  const [badge, , win] = [...g.children] as SVGElement[];
+  for (const e of [badge, win]) e.style.fill = color ?? '';
+  g.classList.toggle('lined', !!color);
+  const m = color ? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color) : null;
+  const lum = m ? (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) / 255 : 0;
+  g.classList.toggle('light', lum > 0.68);
 }
 /** 字的大小（螢幕像素：雷達多大字都一樣大，電腦全螢幕不會變成大字） */
 const PLACE_LABEL_PX: Record<RadarLabel['kind'], number> = { county: 13, town: 12, road: 10.5, lane: 9.5, station: 11, poi: 11, house: 8.5 };
@@ -1148,6 +1171,9 @@ export class Radar {
   /** 地球上的中山公園（park.ts，跟汪星共用）：照雷達外圈的公里數畫成 SVG（北在上）；不在附近是 null */
   private parkDraw: ((scaleKm: number) => string) | null = null;
   private readonly parkLayer: SVGGElement;
+  /** 捷運、輕軌路線（畫在道路上面、名稱下面） */
+  private readonly metroLayer: SVGGElement;
+  private metroShown: RadarMetro[] | null = null;
   private landmarks: RadarLandmark[] = [];
   /** 你在哪一顆（搭火箭到汪星就在汪星）：在汪星時點地球只是看過去（跟別的星球一樣），不會回到你在地球的位置 */
   youOn: 'earth' | 'woof' | 'kepler22b' = 'earth';
@@ -1309,6 +1335,7 @@ export class Radar {
       <!-- 政黨雷達（v1.862）：各鄉鎮市區塗得票最高的政黨的顏色，在道路下面 -->
       <g class="election" clip-path="url(#rg-clip)"></g>
       <g class="streets" clip-path="url(#rg-clip)"><g></g></g>
+      <g class="metro" clip-path="url(#rg-clip)"><g></g></g>
       <g class="park" clip-path="url(#rg-clip)"></g>
       <g class="scale-labels"></g>
       <g class="outline" clip-path="url(#rg-clip)"></g>
@@ -1347,6 +1374,7 @@ export class Radar {
     // 裡面再一層：拖曳時平移這一層，裁切的圓（外面那層）不跟著動
     this.streetLayer = this.svg.querySelector('.streets > g') as SVGGElement;
     this.parkLayer = this.svg.querySelector('.park') as SVGGElement;
+    this.metroLayer = this.svg.querySelector('.metro > g') as SVGGElement;
     this.tripLayer = this.svg.querySelector('.trip') as SVGGElement;
     this.landmarkLayer = this.svg.querySelector('.landmarks') as SVGGElement;
     this.previewLayer = this.svg.querySelector('.previews') as SVGGElement;
@@ -2997,6 +3025,28 @@ export class Radar {
   private tileIndex = new WeakMap<RadarStreetTile, TileIndex>();
   private indexStamp = 0;
 
+  /**
+   * 捷運、輕軌路線：路徑是離錨點的公里，整層照比例、方向、位移放（線的粗細不跟著縮放，non-scaling-stroke）；
+   * 路線換了（換錨點、載入）才重建，平常只改 transform
+   */
+  private drawMetro(): void {
+    const list = this.inSpace ? null : (this.streets?.metro ?? null);
+    if (list !== this.metroShown) {
+      this.metroShown = list;
+      this.metroLayer.replaceChildren();
+      // 先畫每條線的白邊（跟地名一樣的外框色），再畫顏色：交會的地方顏色不會被別條線的白邊蓋住
+      for (const m of list ?? []) this.metroLayer.appendChild(el('path', { class: 'metro-casing', d: m.d }));
+      for (const m of list ?? []) this.metroLayer.appendChild(el('path', { class: 'metro-line', d: m.d, stroke: m.color }));
+    }
+    if (!list) {
+      this.metroLayer.removeAttribute('transform');
+      return;
+    }
+    const k = (R - 8) / this.scaleKm;
+    const [sx, sy] = this.streetShift;
+    this.metroLayer.setAttribute('transform', `translate(${C} ${C}) rotate(${(-this.heading).toFixed(2)}) scale(${k.toFixed(5)}) translate(${(-sx).toFixed(4)} ${sy.toFixed(4)})`);
+  }
+
   private drawStreets(): void {
     const s = this.streets;
     if (!s || this.inSpace) {
@@ -3488,7 +3538,10 @@ export class Radar {
         this.labelEls.set(key, t);
       }
       t.setAttribute('font-size', fs.toFixed(2));
-      if (station) sizeStation(t as SVGGElement, fs);
+      if (station) {
+        sizeStation(t as SVGGElement, fs);
+        colorStation(t as SVGGElement, lb.color);
+      }
       place(t, lb, got, fs);
       if (this.labelOff.delete(key)) t.classList.remove('off');
     }
@@ -4806,6 +4859,7 @@ export class Radar {
     const zoomMove = !slide && nowMs - this.blipZoomAt < BLIP_SETTLE_MS && !this.inSpace && !this.earthHidden;
     if (slide && built && shift) {
       this.drawStreets();
+      this.drawMetro();
       this.drawPark();
       this.drawOutline();
       this.drawElection();
@@ -4841,6 +4895,7 @@ export class Radar {
     for (const l of this.lit) l.el.style.filter = l.base;
     this.lit = [];
     this.drawStreets();
+    this.drawMetro();
     this.drawPark();
     this.drawOutline();
     this.drawElection();
