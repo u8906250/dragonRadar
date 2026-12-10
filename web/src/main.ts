@@ -12007,6 +12007,13 @@ function notListedText(w: NonNullable<SubmitResult['why']>): string | null {
   return null;
 }
 
+/**
+ * 雷達上已經有了（2026-12-10 起店家那套判讀完就比對）：店家寫「這家店」、景點「這個景點」、市政問題「這個市政問題」，活動照舊「這一場」
+ */
+function duplicateText(found: EventOut[]): string {
+  if (found.length === 0 || !found.every((ev) => ev.kind === 'store')) return OUTCOME_TEXT.duplicate;
+  return `雷達上已經有${mod.sights ? '這個景點' : mod.issues ? '這個市政問題' : '這家店'}了：`;
+}
 /** 判讀或確認後的結果：放上雷達的、重複的，點了跳到那一場 */
 async function showReportResult(data: SubmitResult): Promise<void> {
   const { outcome, events: found, existed } = data;
@@ -12024,7 +12031,7 @@ async function showReportResult(data: SubmitResult): Promise<void> {
           ? `這則判讀出 ${fails.length} 場活動，都沒有放上雷達：`
           : '這則沒有放上雷達：'
         : (outcome === 'not_listed' && data.why && notListedText(data.why)) ||
-          (outcome === 'not_event' ? mod.notEventText : outcome === 'no_place' ? mod.noPlaceText : outcome === 'not_listed' ? notListedFallback() : OUTCOME_TEXT[outcome]);
+          (outcome === 'not_event' ? mod.notEventText : outcome === 'no_place' ? mod.noPlaceText : outcome === 'not_listed' ? notListedFallback() : outcome === 'duplicate' ? duplicateText(found) : OUTCOME_TEXT[outcome]);
   const failHtml =
     fails.length > 0
       ? `${noneListed ? '' : '<p class="muted sheet-note">另外這些沒有放上雷達：</p>'}${failuresHtml(fails)}${
@@ -12043,7 +12050,15 @@ async function showReportResult(data: SubmitResult): Promise<void> {
       const ev = g[0];
       const day = (t: number): string => dateFmt.format(new Date(t * 1000));
       const last = g[g.length - 1];
-      const when = ev.spot
+      // 店家（2026-12-10 判讀完就比對已經在雷達上的）：寫營業時間，市政問題寫哪天的貼文；不寫光點用的那一段時間
+      const sw = storeWords();
+      const when = ev.kind === 'store'
+        ? mod.issues
+          ? issueWhen(ev, nowSec())
+          : storeOf(ev).hours
+            ? `${sw.hours} ${storeOf(ev).hours}`
+            : sw.noHours
+        : ev.spot
         ? `${spotHours(g)}・${day(ev.startAt)}${taipeiDay(last.startAt) !== taipeiDay(ev.startAt) ? ` 到 ${day(last.startAt)}` : ''}${last.untilOpen ? openEndTail(last) : ''}`
         : ev.allDay
           ? `${day(ev.startAt)} ${allDayText(ev, false)}`

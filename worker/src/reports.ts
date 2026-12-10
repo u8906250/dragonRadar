@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, isPlanStop, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -564,6 +564,24 @@ function mergeSlots(items: PreviewItem[]): PreviewItem[] {
 const sameDay = (a: number, b: number): boolean => Math.floor((a + 8 * 3600) / 86400) === Math.floor((b + 8 * 3600) / 86400);
 
 /**
+ * 店家那套（台派、書店、美食、寵物友善、景點、市政問題）判讀完就比對雷達上有沒有同一家
+ * （2026-12-10 使用者說判讀後就判斷出已經在地圖上，選了直接說已經有，跟活動一樣）：
+ * 同一個雷達、約 150 m 內、店名有包含關係（findSameStore，跟確認時寫進雷達的檢查一樣），有的話這一筆當成重複，不列在預覽、不用確認。
+ * 只改這次回給回報的人的結果，存的判讀結果不動（確認時照樣再查一次）；約略位置、景點規劃的一站不比（確認時也不比）
+ */
+export async function markKnownStores(env: Env, post: Pick<PostRow, 'id' | 'module'>, items: PlanItem[]): Promise<PlanItem[]> {
+  const module = moduleOf(post.module);
+  return Promise.all(
+    items.map(async (it) => {
+      const p = it.plan;
+      if (!p || p.kind !== 'store' || p.lat === null || p.lng === null || p.approx_area || isPlanStop(p.extra)) return it;
+      const dup = await findSameStore(env, p.title, p.lat, p.lng, post.id, module);
+      return dup === null ? it : { ...it, plan: null, reason: `duplicate_of_${dup}` };
+    }),
+  );
+}
+
+/**
  * 有預覽就請回報的人確認；什麼都放不上去（找不到地點、不是發放、已結束）就直接回傳原因。
  * 兩種都附確認代碼：貼文沒寫地點或時間時，回報的人可以補充資料再判讀一次。
  */
@@ -580,23 +598,32 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
     ...(judge ? { judge } : {}),
   };
   const note = plan.note ? { note: plan.note } : {};
-  // 台派雷達看不出是台派：讀出來的店家照預覽列出來，回報的人可以改、送給管理者判斷
+  if (plan.early && plan.early !== NOT_TAIPAI) return { ...base, outcome: summarize([plan.early]), reasons: [plan.early], events: [], ...note };
+  // 雷達上已經有的店家當成重複
+  const items = await markKnownStores(env, post, plan.items);
+  const known = items.filter((it) => !it.plan && it.reason.startsWith('duplicate_of_'));
+  // 台派雷達看不出是台派：讀出來的店家照預覽列出來，回報的人可以改、送給管理者判斷；
+  // 讀出來的店家都已經在台派雷達上了（別人回報過、名單匯入的）：直接說已經有，不用送管理者
   if (plan.early === NOT_TAIPAI) {
-    const failures = plan.items.flatMap((it) => (!it.plan && it.fail ? [it.fail] : []));
-    return { ...base, outcome: 'needs_review', reasons: [NOT_TAIPAI], events: [], preview: previewOf(plan.items, now), ...(failures.length > 0 ? { failures } : {}), ...note };
+    if (known.length > 0 && items.every((it) => !it.plan)) {
+      const reasons = known.map((it) => it.reason);
+      return { ...base, outcome: 'duplicate', reasons, events: await eventsForResult(env, post.id, reasons, now), ...note };
+    }
+    const failures = items.flatMap((it) => (!it.plan && it.fail ? [it.fail] : []));
+    const events = known.length > 0 ? await eventsForResult(env, post.id, known.map((it) => it.reason), now) : [];
+    return { ...base, outcome: 'needs_review', reasons: [NOT_TAIPAI], events, preview: previewOf(items, now), ...(failures.length > 0 ? { failures } : {}), ...note };
   }
-  if (plan.early) return { ...base, outcome: summarize([plan.early]), reasons: [plan.early], events: [], ...note };
-  const reasons = plan.items.filter((it) => !it.plan).map((it) => it.reason);
+  const reasons = items.filter((it) => !it.plan).map((it) => it.reason);
   const events = await eventsForResult(env, post.id, reasons, now);
   // 車掃路線的站另外列（一條路線一塊），不在一般的預覽、沒放上雷達的清單裡
-  const single = plan.items.filter((it) => !it.route);
+  const single = items.filter((it) => !it.route);
   const preview = previewOf(single, now);
-  const routes = routePreviews(plan.items);
+  const routes = routePreviews(items);
   const failures = single.flatMap((it) => (!it.plan && it.fail ? [it.fail] : []));
   const fails = { ...(failures.length > 0 ? { failures } : {}), ...(routes.length > 0 ? { routes } : {}) };
   if (preview.length === 0 && !routes.some((r) => r.stops.some((st) => st.status === 'listed'))) {
     const outcome = summarize(reasons);
-    const why = outcome === 'not_listed' ? notListedWhy(plan.items) : undefined;
+    const why = outcome === 'not_listed' ? notListedWhy(items) : undefined;
     return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails };
   }
   return { ...base, outcome: 'preview', reasons, events, preview, ...fails };
