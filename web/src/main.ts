@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addIssueUpdate, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -511,7 +511,10 @@ const storeWords = (): { open: string; hours: string; opens: string; soon: strin
 function storeLine(it: Item, now: number): string {
   const { ev } = it;
   // 政黨雷達的市政問題沒有營業時間：寫哪天的貼文
-  if (mod.issues) return `${issueWhen(ev, now)}${ev.updates?.length ? `・後續進度 ${ev.updates.length} 則` : ''}`;
+  if (mod.issues) {
+    const closedAt = issueClosedAt(ev);
+    return `${closedAt ? `${dateFmt.format(new Date(closedAt * 1000))}結案・` : ''}${issueWhen(ev, now)}${ev.updates?.length ? `・後續進度 ${ev.updates.length} 則` : ''}`;
+  }
   const x = storeOf(ev);
   const w = storeWords();
   if (!storeSlots(ev)) return x.hours ? `${w.hours} ${x.hours}` : w.noHours;
@@ -526,11 +529,22 @@ const profileWords = (x: StoreExtra): string => (x.from_profile ?? []).map((f) =
 /** 台派雷達的詳細資料：類型、營業時間（現在有沒有開）、地點；從店家帳號簡介讀的寫出來 */
 function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
-  if (mod.issues) return `<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；可能已經改善，請看原文和後續進度。</p>`;
+  if (mod.issues) {
+    const closedAt = issueClosedAt(ev);
+    return `${closedAt ? `<p class="issue-closed-note">已結案・${esc(dateFmt.format(new Date(closedAt * 1000)))}</p>` : ''}<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；${closedAt ? '管理者已經結案，' : '可能已經改善，'}請看原文和後續進度。</p>`;
+  }
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
   const w = storeWords();
   return `<p>類型：${esc(storeTypeLabel(ev))}<br>${w.hours}：${esc(x.hours ?? '沒寫')}${x.hours && x.hours_from ? `<small class="muted">（資料：${esc(x.hours_from)}）</small>` : ''}${storeSlots(ev) ? `<br>現在：${esc(storeLine(it, now))}` : ''}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}</p>${fromBio}<p class="muted small">${w.hours}可能有變動，出發前請先確認。</p>`;
+}
+/**
+ * 市政問題結案的時間（2026-12-10 使用者說管理員可以結案，結案後雷達上灰階、卡片收在「市政問題結案」）：
+ * 伺服器在 extra.closed_at 記結案的時間；沒結案是 null
+ */
+function issueClosedAt(ev: { extra?: Record<string, unknown> | null }): number | null {
+  const t = ev.extra?.closed_at;
+  return typeof t === 'number' && t > 0 ? t : null;
 }
 /** 市政問題（政黨雷達，2026-12-06）是哪天的貼文：「12/5（週五）的貼文」「今天的貼文」 */
 function issueWhen(ev: { post: { postedAt: number } }, now: number): string {
@@ -1661,7 +1675,7 @@ function updateStreets(): void {
   const scaleTag = zoomingNow ? `~${Math.round(Math.log2(scaleKm) * 2)}|${scaleKm > 1}|${scaleKm > 2}|${scaleKm > 5}|${scaleKm > 33}` : String(scaleKm);
   // 比例尺也算（國中、高中職照比例尺寫，視窗大小變了要重挑）
   // 捷運路線載入了：車站的小方塊照線的顏色，要重挑
-  const labelKey = `${variant}|${streetTiles}|${scaleTag}|${radar.reach.toFixed(2)}|${trees}|${radar.scaleBarKm()}|${!!metroMod}`;
+  const labelKey = `${variant}|${streetTiles}|${scaleTag}|${radar.reach.toFixed(2)}|${trees}|${radar.scaleBarKm()}|${!!metroMod && !mod.election}`;
   const moved = labelsAt ? Math.hypot((origin.lng - labelsAt.lng) * fr.kx, (origin.lat - labelsAt.lat) * ky) : Infinity;
   let labels = streetLines?.labels ?? [];
   let noLabel = streetLines?.noLabel;
@@ -1679,8 +1693,8 @@ function updateStreets(): void {
       noLabel = [[(w0 - fr.lng) * fr.kx, (s0 - fr.lat) * ky, (e0 - fr.lng) * fr.kx, (n0 - fr.lat) * ky]];
     }
   }
-  // 捷運、輕軌路線（全螢幕外圈 METRO_KM 內，2026-12-10）：台灣附近才載入
-  const metroOn = greenOn && scaleKm <= METRO_KM && origin.lat > 21.8 && origin.lat < 25.4 && origin.lng > 119.9 && origin.lng < 122.1;
+  // 捷運、輕軌路線（全螢幕外圈 METRO_KM 內，2026-12-10）：台灣附近才載入；政黨雷達不畫（2026-12-10 使用者說的）
+  const metroOn = greenOn && !mod.election && scaleKm <= METRO_KM && origin.lat > 21.8 && origin.lat < 25.4 && origin.lng > 119.9 && origin.lng < 122.1;
   if (metroOn) loadMetro();
   const metro = metroOn && metroMod ? metroPaths(fr, ky) : undefined;
   // 圖磚、地名、路線都沒變：沿用同一份，雷達只照位移平移
@@ -1827,7 +1841,8 @@ function metroPaths(fr: { id: number; lat: number; lng: number; kx: number }, ky
 /** 車站的小方塊用哪條線的顏色：STATION_LINE_M 內只有一條捷運線經過才用那條線的顏色（轉乘站、台鐵站用中性的深色） */
 const STATION_LINE_M = 80;
 function stationColor(lat: number, lng: number): string | undefined {
-  if (!metroMod) return undefined;
+  // 政黨雷達沒畫路線，車站照舊用中性的深色
+  if (!metroMod || mod.election) return undefined;
   const kx = 111320 * Math.cos((lat * Math.PI) / 180);
   const ky = 110574;
   const colors = new Set<string>();
@@ -3796,20 +3811,43 @@ function zoomToCounty(m: typeof import('./election'), c: { name: string; towns: 
  */
 function renderIssueRows(): void {
   const now = nowSec();
-  const rows = lastShown.filter((it) => inScope(it.distanceKm)).sort((a, b) => a.distanceKm - b.distanceKm);
-  listOrder = rows.map((it) => it.ev.id);
-  if (rows.length === 0) return;
-  const d = document.createElement('li');
-  d.className = 'ev-divider';
-  d.textContent = `市政問題（${rows.length}）`;
-  listEl.appendChild(d);
-  for (const it of rows) listEl.appendChild(itemCard(it, now));
+  const all = lastShown.filter((it) => inScope(it.distanceKm)).sort((a, b) => a.distanceKm - b.distanceKm);
+  // 結案的（2026-12-10）收在下面一段「市政問題結案」，預設收起來；選到結案的那一則（點了雷達上灰色的光點）自動打開
+  const rows = all.filter((it) => issueClosedAt(it.ev) === null);
+  const closed = all.filter((it) => issueClosedAt(it.ev) !== null);
+  const openClosed = issuesClosedOpen || closed.some((it) => it.ev.id === selectedId);
+  listOrder = [...rows, ...(openClosed ? closed : [])].map((it) => it.ev.id);
+  if (all.length === 0) return;
+  if (rows.length > 0) {
+    const d = document.createElement('li');
+    d.className = 'ev-divider';
+    d.textContent = `市政問題（${rows.length}）`;
+    listEl.appendChild(d);
+    for (const it of rows) listEl.appendChild(itemCard(it, now));
+  }
+  if (closed.length > 0) {
+    const d = document.createElement('li');
+    d.className = 'ev-divider issue-closed-divider';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('aria-expanded', String(openClosed));
+    b.textContent = `市政問題結案（${closed.length}）${openClosed ? '▾' : '▸'}`;
+    b.addEventListener('click', () => {
+      issuesClosedOpen = !openClosed;
+      renderElectionList();
+    });
+    d.appendChild(b);
+    listEl.appendChild(d);
+    if (openClosed) for (const it of closed) listEl.appendChild(itemCard(it, now));
+  }
   const c = document.createElement('li');
   c.className = 'ev-divider';
   c.textContent = '各縣市';
   listEl.appendChild(c);
 }
 
+/** 「市政問題結案」那一段打開了沒（預設收起來，不記住） */
+let issuesClosedOpen = false;
 /** 清單：22 個縣市的當選人（照中選會的順序），點了把雷達拉到那個縣市 */
 function renderElectionList(): void {
   const m = electionMod;
@@ -4560,6 +4598,8 @@ function render(): void {
       spot: !!it.spot,
       office: !!it.spot && isOffice(it.ev),
       approx: !!it.ev.approxArea,
+      // 結案的市政問題（2026-12-10）：灰階
+      gray: issueClosedAt(it.ev) !== null,
       // 全螢幕鋪滿時範圍外、還在畫面裡的照真的位置畫（雷達自己把畫面外的貼在邊上）
       outside: !inScope(radar.filling ? 0 : it.distanceKm),
       distanceKm: it.distanceKm,
@@ -4981,7 +5021,7 @@ function timeLineHtml(it: Item, now: number): string {
 
 function itemCard(it: Item, now: number): HTMLLIElement {
   const li = document.createElement('li');
-  li.className = `ev phase-${it.phase} kind-${blipKind(it.ev)}${it.spot ? ' spot' : ''}${it.spot && isOffice(it.ev) ? ' office' : ''}${inScope(it.distanceKm) ? '' : ' out-of-range'}${it.ev.id === selectedId ? ' selected' : ''}`;
+  li.className = `ev phase-${it.phase} kind-${blipKind(it.ev)}${it.spot ? ' spot' : ''}${it.spot && isOffice(it.ev) ? ' office' : ''}${inScope(it.distanceKm) ? '' : ' out-of-range'}${it.ev.id === selectedId ? ' selected' : ''}${issueClosedAt(it.ev) ? ' issue-closed' : ''}`;
   li.dataset.id = String(it.ev.id);
   li.innerHTML = `
     <div class="ev-title"><span class="dot"></span><span class="kind-tag">${tagLabel(it)}</span>${esc(titleOf(it.ev))}${it.ev.item ? ` <span class="muted">· ${esc(it.ev.item)}</span>` : ''}${it.ev.kind === 'job' && jobRisky(it.ev) ? '<span class="risk-tag">⚠️ 注意</span>' : ''}${followed().length > 1 && it.ev.keyword ? `<span class="ev-kw">#${esc(it.ev.keyword)}</span>` : ''}</div>
@@ -6780,6 +6820,7 @@ function renderDetail(items: Item[], now: number): void {
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
         ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
+        ${mod.issues && ev.kind === 'store' && lsGet(LS_ADMIN_TOKEN) ? `<button type="button" class="btn" data-act="close-issue">${issueClosedAt(ev) ? '重新開啟' : '結案'}</button>` : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>
         ${copyWay(ev) && !isOnlineEv(ev) ? '<button type="button" class="btn" data-act="copy" aria-expanded="false">複製到其他雷達</button>' : ''}
       </div>
@@ -6828,6 +6869,7 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector('[data-act="feedback"]')?.addEventListener('click', () => openFeedback(ev));
   detailEl.querySelector('[data-act="share"]')?.addEventListener('click', () => void shareEvent(ev));
   detailEl.querySelector<HTMLButtonElement>('[data-act="copy"]')?.addEventListener('click', (e) => toggleCopyPanel(ev, e.currentTarget as HTMLButtonElement));
+  detailEl.querySelector<HTMLButtonElement>('[data-act="close-issue"]')?.addEventListener('click', (e) => void toggleIssueClosed(ev, e.currentTarget as HTMLButtonElement));
   // 景點規劃加後續貼文：打開回報，送出的連結加到這個規劃
   detailEl.querySelector<HTMLButtonElement>('[data-act="plan-more"]')?.addEventListener('click', () => {
     const p = planOf(ev);
@@ -6930,6 +6972,28 @@ async function removeIssueUpdate(b: HTMLButtonElement): Promise<void> {
   }
   showBanner(bannerEl, '已刪掉這筆後續進度', 3000);
   void refresh();
+}
+
+// ---- 市政問題結案（2026-12-10）----
+/**
+ * 使用者說政黨雷達的市政問題提供管理員結案：結案後雷達上灰階、卡片收在「市政問題結案」；按「重新開啟」改回來。
+ * 結案的照樣在雷達上，不用確認（可以重新開啟）
+ */
+async function toggleIssueClosed(ev: EventOut, btn: HTMLButtonElement): Promise<void> {
+  const token = lsGet(LS_ADMIN_TOKEN);
+  if (!token) return;
+  const closing = issueClosedAt(ev) === null;
+  btn.disabled = true;
+  btn.textContent = closing ? '結案中…' : '重新開啟中…';
+  const r = await closeIssue(ev.id, closing, token);
+  if (!r.ok) {
+    btn.disabled = false;
+    btn.textContent = closing ? '結案' : '重新開啟';
+    showBanner(bannerEl, r.message, 4000);
+    return;
+  }
+  showBanner(bannerEl, !r.data.changed ? '這則已經不在雷達上了' : closing ? '已結案，卡片收在「市政問題結案」' : '已重新開啟', 3000);
+  await refresh();
 }
 
 // ---- 複製到其他雷達（2026-12-03）----

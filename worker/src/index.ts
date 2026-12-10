@@ -1,7 +1,7 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -804,6 +804,16 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     if (typeof type !== 'string' || storeTypeName(type) === undefined) throw new HttpError(400, 'type 要是店家類型的 key');
     if (sub !== undefined && sub !== null && typeof sub !== 'string') throw new HttpError(400, 'sub 要是細類的 key');
     return jsonResponse({ changed: await setStoreType(env, Number(storeTypeMatch[1]), type, now, sub === '' ? null : (sub as string | null | undefined)) });
+  }
+
+  // 管理者把政黨雷達的市政問題結案、重新開啟（2026-12-10）：{ closed: true | false }；結案的照樣在雷達上（灰階），卡片收在「市政問題結案」
+  const closeMatch = /^\/api\/admin\/events\/(\d+)\/close$/.exec(path);
+  if (req.method === 'POST' && closeMatch) {
+    const { closed } = await readJson<{ closed?: unknown }>(req);
+    if (typeof closed !== 'boolean') throw new HttpError(400, 'closed 要是 true 或 false');
+    const changed = await setIssueClosed(env, Number(closeMatch[1]), closed, now);
+    if (changed === 0) throw new HttpError(404, '找不到這個市政問題（只有政黨雷達的市政問題可以結案）');
+    return jsonResponse({ changed, closed });
   }
 
   // 管理者補店家的營業時間（同一則貼文、同一個地點的一起改）：{ hours, from }（from 是資料來源，卡片上寫，例如 OpenStreetMap）

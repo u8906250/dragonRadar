@@ -4,6 +4,9 @@ import { glyphSvg, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, subGlyph, 
 import { DOME_SVG, idlePhase, isSceneKind, PATROL_SVG, sceneSvg, SCOOTER_SVG, SOCCER_SVG, TRUCK_SVG, WALKER_SVG, windSvg, type SceneKind } from './hq-scenes';
 import { alongLine, BOAT_SVG, crackSvg, FITBUS_BODY, FITBUS_SVG, hqMotionKm, HQ_NET_LABEL_KM, BIKE_SVG, HIKER_SVG, PETWALK_SVG, FISH_SVG, WETLAND_BIRDS, MUSIC_NOTES, bikePhase, fitbusPhase, fitbusStopSvg, cultureSvg, regrowSvg, serviceSvg, stitchSvg, BOAT_TITLE, boatPhase, fireworksSvg, FIREWORKS_MS, flowOut, HQ_VOYAGE_MS, RAINBOW_FLOW_TOTAL, RAINBOW_STAGGER_MS, riverHalfWidth, surge, SURGE_TOTAL, voyagePhase, voyageTimeOf } from './flow';
 
+/** 灰階的光點（結案的市政問題，2026-12-10）用的灰色 */
+const GRAY_TINT = '#9a9a9a';
+
 export interface RadarItem {
   id: number;
   kind: EventKind;
@@ -18,6 +21,8 @@ export interface RadarItem {
   office?: boolean;
   /** 約略位置，畫成空心 */
   approx?: boolean;
+  /** 灰階（2026-12-10 結案的市政問題）：圓點、小圖示底色、名稱都是灰色 */
+  gray?: boolean;
   /** 不在範圍內（全螢幕鋪滿時畫面角落、外圈外面的）：畫小、畫淡 */
   outside?: boolean;
   /** 還沒開始的清楚程度：1 快開始了（清楚）… 0 一週以上（淡、模糊）；沒給就照原樣 */
@@ -1085,6 +1090,7 @@ function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
       x.spot !== y.spot ||
       x.office !== y.office ||
       x.approx !== y.approx ||
+      !!x.gray !== !!y.gray ||
       x.outside !== y.outside ||
       x.flag !== y.flag ||
       x.topic !== y.topic ||
@@ -4663,7 +4669,7 @@ export class Radar {
   private buildBlip(it: RadarItem, out: boolean, v: BlipLook): SVGGElement {
     const { glyph, tint, shrink, img } = v;
     const node = el('g', {
-      class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
+      class: `blip phase-${it.phase} kind-${it.kind}${it.store ? ' store' : ''}${it.spot ? ' spot' : ''}${it.approx ? ' approx' : ''}${it.gray ? ' gray' : ''}${out ? ' out' : ''}${it.selected ? ' selected' : ''}`,
       tabindex: 0,
       role: 'button',
     });
@@ -4713,7 +4719,7 @@ export class Radar {
     const glyph = !out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
     // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
     // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
-    const tint = typeColor(glyph);
+    const tint = it.gray ? GRAY_TINT : typeColor(glyph);
     const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
     // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
     const big = (it.phase === 'active' && !out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
@@ -4722,7 +4728,7 @@ export class Radar {
     // 店家的細類（2026-12-03）：圖示畫細類的，顏色、大小照上面類型的
     const icon = glyph && storeColor(glyph) ? (subGlyph(it.sub) ?? glyph) : glyph;
     const img = icon && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(icon, ink, () => this.draw()) : null;
-    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, out, it.selected, it.flag ?? '', icon ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, !!it.gray, out, it.selected, it.flag ?? '', icon ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
     return { glyph: icon, tint, shrink, big, img, look };
   }
 

@@ -1694,7 +1694,8 @@ export async function setRouteStopTime(env: Env, postId: string, title: string, 
 
 /** 管理者處理回報時手動改的地點、時間、類型、店家的關鍵字（manual_fixes）：重新判讀時套回去 */
 export interface ManualFix {
-  kind: 'place' | 'time' | 'topic' | 'tags';
+  /** closed：管理者把政黨雷達的市政問題結案（2026-12-10），startAt 是結案的時間 */
+  kind: 'place' | 'time' | 'topic' | 'tags' | 'closed';
   /** 判讀出來的地點文字（去掉空白） */
   placeKey: string;
   /** 改時間：判讀出來的開始時間（車掃的站是預計經過時間） */
@@ -1720,7 +1721,7 @@ async function manualFixesOf(env: Env, postId: string): Promise<ManualFix[]> {
     .bind(postId)
     .all<{ kind: string; place_key: string; at_key: number; lat: number | null; lng: number | null; place_text: string | null; start_at: number | null; end_at: number | null; topic: string | null; sub?: string | null; tags: string | null }>();
   return results.map((r) => ({
-    kind: r.kind === 'time' || r.kind === 'topic' || r.kind === 'tags' ? r.kind : 'place',
+    kind: r.kind === 'time' || r.kind === 'topic' || r.kind === 'tags' || r.kind === 'closed' ? r.kind : 'place',
     placeKey: r.place_key,
     atKey: r.at_key,
     lat: r.lat,
@@ -1775,6 +1776,9 @@ export function applyManualFixes(ex: ExtractedEvent, fixes: ManualFix[], module?
   }
   const tags = fixes.find((f) => f.kind === 'tags' && f.tags && keys.includes(f.placeKey));
   if (tags?.tags) ex.extra = { ...(ex.extra ?? {}), tags: tags.tags };
+  // 市政問題結案了（2026-12-10）：重新判讀照樣是結案的
+  const closed = fixes.find((f) => f.kind === 'closed' && f.startAt !== null && keys.includes(f.placeKey));
+  if (closed?.startAt) ex.extra = { ...(ex.extra ?? {}), closed_at: closed.startAt };
   return {
     point: place && place.lat !== null && place.lng !== null ? { lat: place.lat, lng: place.lng, displayName: ex.place_text ?? '' } : null,
     placeFrom: place?.placeText && from && placeKeyOf(from) !== placeKeyOf(place.placeText) ? from : null,
@@ -2065,6 +2069,36 @@ export async function setStoreType(env: Env, eventId: number, type: string, now:
        ON CONFLICT(post_id, kind, place_key, at_key) DO UPDATE SET topic = excluded.topic, sub = COALESCE(excluded.sub, manual_fixes.sub), created_at = excluded.created_at`,
     ).bind(ev.post_id, placeKeyOf(ev.place_text), type, given === undefined ? null : (given ?? ''), now),
   ]);
+  return r.meta.changes ?? 0;
+}
+
+/**
+ * 市政問題結案、重新開啟（2026-12-10 使用者說政黨雷達的市政問題提供管理員結案，結案後雷達上改成灰階、卡片收在「市政問題結案」）：
+ * 照樣留在雷達上，extra.closed_at 記結案的時間（重新開啟拿掉），同一則貼文、同一個地點還沒下架的一起改；
+ * 記在 manual_fixes（kind 'closed'，start_at 是結案時間），重新判讀照樣是結案的。只有政黨雷達的市政問題（店家那套）可以
+ */
+export async function setIssueClosed(env: Env, eventId: number, closed: boolean, now: number): Promise<number> {
+  const ev = await env.DB.prepare('SELECT e.post_id, e.place_text, e.kind, p.module FROM events e LEFT JOIN posts p ON p.id = e.post_id WHERE e.id = ?')
+    .bind(eventId)
+    .first<{ post_id: string; place_text: string; kind: string; module?: string | null }>();
+  if (!ev || ev.kind !== 'store' || moduleOf(ev.module) !== 'party') return 0;
+  const base = "COALESCE(NULLIF(extra, ''), '{}')";
+  const where = "post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated')";
+  const key = placeKeyOf(ev.place_text);
+  const [r] = await env.DB.batch(
+    closed
+      ? [
+          env.DB.prepare(`UPDATE events SET extra = json_set(${base}, '$.closed_at', ?), updated_at = ? WHERE ${where}`).bind(now, now, ev.post_id, ev.place_text),
+          env.DB.prepare(
+            `INSERT INTO manual_fixes (post_id, kind, place_key, at_key, start_at, created_at) VALUES (?, 'closed', ?, 0, ?, ?)
+             ON CONFLICT(post_id, kind, place_key, at_key) DO UPDATE SET start_at = excluded.start_at, created_at = excluded.created_at`,
+          ).bind(ev.post_id, key, now, now),
+        ]
+      : [
+          env.DB.prepare(`UPDATE events SET extra = json_remove(${base}, '$.closed_at'), updated_at = ? WHERE ${where}`).bind(now, ev.post_id, ev.place_text),
+          env.DB.prepare("DELETE FROM manual_fixes WHERE post_id = ? AND kind = 'closed' AND place_key = ?").bind(ev.post_id, key),
+        ],
+  );
   return r.meta.changes ?? 0;
 }
 

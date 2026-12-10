@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyFeedback, feedbackMessage, removeSightPhotoDirect, SELF_HOURS_NOTE, SELF_PHOTO_NOTE, SELF_TAGS_NOTE, SELF_TYPE_NOTE, setStoreHoursDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from '../src/feedback';
-import { applyManualFixes, setStoreHours, type ManualFix } from '../src/events';
+import { applyManualFixes, setIssueClosed, setStoreHours, type ManualFix } from '../src/events';
 import { PushError } from '../src/push';
 
 /** 假的 D1：照 SQL 回答；記下跑過的寫入（batch 的也記） */
@@ -265,5 +265,32 @@ describe('景點的照片不對（2026-12-02 回報問題加「照片不對」�
     const env = { DB: { prepare: (q: string) => stmt(q) }, BOTTLE_PHOTOS: p.bucket } as never;
     expect(await applyFeedback(env, 3, { action: 'photo' }, 1000)).toMatchObject({ ok: true, action: 'photo' });
     expect(p.put).toEqual([{ key: 'sight/link-abc.sights', size: 0, meta: { removed: '1' } }]);
+  });
+});
+
+describe('市政問題結案（2026-12-10）', () => {
+  it('marks every event of the issue closed and records it so re-judging keeps it', async () => {
+    const { env, writes } = envWith({ status: 'active', module: 'party' });
+    expect(await setIssueClosed(env, 7, true, 1000)).toBe(2);
+    expect(writes.some((w) => /UPDATE events SET extra = json_set/.test(w.q) && w.q.includes("'$.closed_at'") && w.b[0] === 1000)).toBe(true);
+    expect(writes.some((w) => /INSERT INTO manual_fixes/.test(w.q) && w.q.includes("'closed'") && w.b.includes(1000))).toBe(true);
+  });
+  it('reopens by removing the mark and the record', async () => {
+    const { env, writes } = envWith({ status: 'active', module: 'party' });
+    expect(await setIssueClosed(env, 7, false, 1000)).toBe(2);
+    expect(writes.some((w) => /json_remove/.test(w.q) && w.q.includes("'$.closed_at'"))).toBe(true);
+    expect(writes.some((w) => /DELETE FROM manual_fixes/.test(w.q) && w.q.includes("'closed'"))).toBe(true);
+  });
+  it('only works on the party radar issues', async () => {
+    const { env, writes } = envWith({ status: 'active', module: 'taipai' });
+    expect(await setIssueClosed(env, 7, true, 1000)).toBe(0);
+    expect(writes).toEqual([]);
+    expect(await setIssueClosed(envWith({ status: 'active', module: 'party', kind: 'activity' }).env, 7, true, 1000)).toBe(0);
+  });
+  it('re-judging keeps the closed mark', () => {
+    const e = { kind: 'store', title: '某路口號誌故障', place_text: '台北市中正區某路口', place_query: null, start_at: null, end_at: null, confidence: 0.9, extra: { type: 'traffic' } } as never as Parameters<typeof applyManualFixes>[0];
+    const fix: ManualFix = { kind: 'closed', placeKey: '台北市中正區某路口', atKey: 0, lat: null, lng: null, placeText: null, startAt: 1234, endAt: null };
+    applyManualFixes(e, [fix]);
+    expect(e.extra).toMatchObject({ type: 'traffic', closed_at: 1234 });
   });
 });

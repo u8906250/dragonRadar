@@ -318,6 +318,8 @@ export const addFoodShop = (body: ShopForm, adminToken?: string): Promise<Result
   directFix('/api/food/shops', body, adminToken);
 
 /** 管理者在回報問題直接改（2026-11-30）：標題／店名、活動類型（名稱）、時間（unix 秒，end null 是沒寫結束）、下架 */
+/** 政黨雷達的市政問題結案、重新開啟（2026-12-10，只有管理者） */
+export const closeIssue = (id: number, closed: boolean, adminToken: string): Promise<Result<{ changed: number; closed: boolean }>> => directFix(`/api/admin/events/${id}/close`, { closed }, adminToken);
 export const fixEventTitle = (id: number, title: string, adminToken: string): Promise<Result<{ changed: number }>> => directFix(`/api/admin/events/${id}/title`, { title }, adminToken);
 export const fixEventTopic = (id: number, topic: string, adminToken: string): Promise<Result<{ changed: number }>> => directFix(`/api/admin/events/${id}/topic`, { topic }, adminToken);
 export const fixEventTime = (id: number, start: number, end: number | null, adminToken: string): Promise<Result<{ changed: number }>> =>
