@@ -204,6 +204,38 @@ export function labelSpanEm(text: string): number {
   if (units.length < 2) return 0;
   return Math.max(...[true, false].map((flat) => unitOffsets(unitEms(units, flat)).pop()!));
 }
+/**
+ * 車站（2026-12-10 使用者說車站、捷運站標示清楚一點）：站的位置畫一個小圓角方塊、裡面一節小火車，名稱寫在旁邊（右邊，擠不下寫左邊），
+ * 方塊是名稱字高的幾倍；名稱和方塊離多遠（字高的幾倍）
+ */
+const STATION_ICON_EM = 1.45;
+const STATION_GAP_EM = 0.3;
+/** 車站跟別的名稱至少留多少（字的大小的幾倍）：左右、上下（別的名稱是 PLACE_LABEL_GAP） */
+const STATION_LABEL_GAP = [1, 0.6];
+/** 車站的名稱和小方塊（一組）：大小跟著字的大小（fs）設定，換了才重設 */
+function stationLabel(text: string): SVGGElement {
+  const g = el('g', { class: 'place-label pl-station' }) as SVGGElement;
+  const t = el('text', {}) as SVGTextElement;
+  t.textContent = text;
+  g.append(el('rect', { class: 'st-badge' }), el('rect', { class: 'st-car' }), el('rect', { class: 'st-win' }), el('circle', { class: 'st-wheel' }), el('circle', { class: 'st-wheel' }), t);
+  return g;
+}
+function sizeStation(g: SVGGElement, fs: number): void {
+  const key = fs.toFixed(2);
+  if (g.dataset.fs === key) return;
+  g.dataset.fs = key;
+  const s = fs * STATION_ICON_EM;
+  const [badge, car, win, w1, w2] = [...g.children] as SVGElement[];
+  const set = (e: SVGElement, a: Record<string, number>): void => {
+    for (const [n, v] of Object.entries(a)) e.setAttribute(n, v.toFixed(2));
+  };
+  set(badge, { x: -s / 2, y: -s / 2, width: s, height: s, rx: s * 0.3 });
+  // 一節小火車：圓圓的車身、一排窗、兩個輪子
+  set(car, { x: -s * 0.27, y: -s * 0.3, width: s * 0.54, height: s * 0.5, rx: s * 0.12 });
+  set(win, { x: -s * 0.19, y: -s * 0.22, width: s * 0.38, height: s * 0.16, rx: s * 0.04 });
+  set(w1, { cx: -s * 0.14, cy: s * 0.3, r: s * 0.075 });
+  set(w2, { cx: s * 0.14, cy: s * 0.3, r: s * 0.075 });
+}
 /** 字的大小（螢幕像素：雷達多大字都一樣大，電腦全螢幕不會變成大字） */
 const PLACE_LABEL_PX: Record<RadarLabel['kind'], number> = { county: 13, town: 12, road: 10.5, lane: 9.5, station: 11, poi: 11, house: 8.5 };
 /**
@@ -3183,7 +3215,7 @@ export class Radar {
    */
   private labelShown = new Map<string, [number, number]>();
   private labelHidden = new Map<string, [number, number]>();
-  private labelEls = new Map<string, SVGTextElement>();
+  private labelEls = new Map<string, SVGTextElement | SVGGElement>();
   /** 門牌上次排的時候的位置、比例、方向（拖曳中門牌整層平移，不一個一個重排；2026-12-02 門牌 150 個，一格一格排拖起來會卡） */
   private houseAt: { sx: number; sy: number; k: number; heading: number; unit: number } | null = null;
   /** 淡出中的（什麼時候開始淡出），淡完才拿掉 */
@@ -3359,7 +3391,17 @@ export class Radar {
       return pos;
     };
     // 位置直接寫在 x、y（沿著路的一個字一個）：試過 transform（樣式要重算）、一個字一個 <text>（元素太多），都比較慢
-    const place = (t: SVGTextElement, lb: RadarLabel, off: [number, number], fs: number): void => {
+    const place = (t: SVGTextElement | SVGGElement, lb: RadarLabel, off: [number, number], fs: number): void => {
+      // 車站：小方塊畫在站的位置，名稱在右邊（off 往右）或左邊；一整組用 transform 移（車站不多）
+      if (lb.kind === 'station') {
+        const [ax, ay] = at(lb, [0, 0]);
+        t.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)})`);
+        const txt = t.lastElementChild as SVGTextElement;
+        const right = off[0] >= 0;
+        txt.setAttribute('x', ((right ? 1 : -1) * fs * (STATION_ICON_EM / 2 + STATION_GAP_EM)).toFixed(1));
+        txt.setAttribute('text-anchor', right ? 'start' : 'end');
+        return;
+      }
       const pos = along(lb, fs);
       if (pos) {
         t.setAttribute('x', pos.map((p) => p[0].toFixed(1)).join(' '));
@@ -3377,21 +3419,29 @@ export class Radar {
     const houseMax = Math.max(HOUSE_LABEL_MIN, Math.min(HOUSE_LABEL_MAX, Math.round(areaPx / HOUSE_LABEL_PER_PX2)));
     let n = 0;
     let nh = 0;
+    // 車站另外算數量（2026-12-10）：手機外圈 2 km 一個畫面只寫得下 19 個名稱，區名、公園先佔滿，市區的站常常寫不出來；
+    // 車站跟其他名稱一樣多就好，一樣要讓開別的名稱
+    let ns = 0;
     // 整層平移中的門牌：寫出來的照舊留著（位置不動，整層跟著移）
     if (houseSlide) for (const [key, pos] of this.labelShown) if (key.startsWith('house|') && this.labelEls.has(key)) shown.set(key, pos);
     for (const [key, lb, prev] of queue) {
       const house = lb.kind === 'house';
-      if (house ? nh >= houseMax : n >= max) {
+      if (house ? nh >= houseMax : lb.kind === 'station' ? ns >= max : n >= max) {
         if (prev && moving) hidden.set(key, prev);
         continue;
       }
       const fs = PLACE_LABEL_PX[lb.kind] * unit;
       // 門牌的數字比中文字窄（其他名稱照舊一個字一個字寬）
-      const w = (house ? [...lb.text].reduce((a, ch) => a + (/[0-9]/.test(ch) ? DIGIT_EM : 1), 0) : [...lb.text].length) * fs + 4;
-      const h = fs + 4;
+      const station = lb.kind === 'station';
+      const tw = (house ? [...lb.text].reduce((a, ch) => a + (/[0-9]/.test(ch) ? DIGIT_EM : 1), 0) : [...lb.text].length) * fs + 4;
+      // 車站：小方塊加旁邊的名稱算一整塊
+      const w = station ? tw + fs * (STATION_ICON_EM + STATION_GAP_EM) : tw;
+      const h = station ? fs * STATION_ICON_EM + 4 : fs + 4;
       // 縣市、鄉鎮市區、地標的點被蓋住（常常就是你所在的那一區、你旁邊的大巨蛋）：往上、往下挪一行，再往左右挪試試；路名、車站要寫在原地
       const area = lb.kind === 'county' || lb.kind === 'town' || lb.kind === 'poi';
-      const base: Array<[number, number]> = area ? [[0, 0], [0, -(h + 4)], [0, h + 4], [-(w / 2 + 12), 0], [w / 2 + 12, 0]] : [[0, 0]];
+      // 車站的小方塊固定在站的位置：名稱寫右邊，擋住了寫左邊（整塊的中心往右、往左挪）
+      const side = (w - fs * STATION_ICON_EM) / 2;
+      const base: Array<[number, number]> = area ? [[0, 0], [0, -(h + 4)], [0, h + 4], [-(w / 2 + 12), 0], [w / 2 + 12, 0]] : station ? [[side, 0], [-side, 0]] : [[0, 0]];
       // 寫過的：移動中只試原本的位置（不跳），停下來才試別的
       const tries = prev ? (moving ? [prev] : [prev, ...base]) : base;
       const [x, y] = at(lb, [0, 0]);
@@ -3412,7 +3462,8 @@ export class Radar {
         const bx = { l: x + ox - w / 2, r: x + ox + w / 2, t: y + oy - h / 2, b: y + oy + h / 2 };
         if (inView(bx.l, bx.t) && inView(bx.r, bx.t) && inView(bx.l, bx.b) && inView(bx.r, bx.b) && !taken.some((q) => !(prev && q.you) && q.l < bx.r && bx.l < q.r && q.t < bx.b && bx.t < q.b)) {
           // 別的名稱要離這個遠一點（光點、你的位置那些不用）；門牌之間只留一點
-          const [gx, gy] = house ? [HOUSE_LABEL_GAP * fs, HOUSE_LABEL_GAP * fs] : [PLACE_LABEL_GAP[0] * fs, PLACE_LABEL_GAP[1] * fs];
+          // 車站有小方塊、藍色，跟別的名稱分得開：留的空少一點（2 km 內市區的站常常只隔幾百公尺）
+          const [gx, gy] = house ? [HOUSE_LABEL_GAP * fs, HOUSE_LABEL_GAP * fs] : station ? [STATION_LABEL_GAP[0] * fs, STATION_LABEL_GAP[1] * fs] : [PLACE_LABEL_GAP[0] * fs, PLACE_LABEL_GAP[1] * fs];
           taken.push({ l: bx.l - gx, r: bx.r + gx, t: bx.t - gy, b: bx.b + gy });
           got = [ox, oy];
           break;
@@ -3424,15 +3475,20 @@ export class Radar {
       }
       shown.set(key, got);
       if (house) nh++;
+      else if (station) ns++;
       else n++;
       let t = this.labelEls.get(key);
       if (!t) {
-        t = el('text', { class: `place-label pl-${lb.kind}` }) as SVGTextElement;
-        t.textContent = lb.text;
+        if (station) t = stationLabel(lb.text);
+        else {
+          t = el('text', { class: `place-label pl-${lb.kind}` }) as SVGTextElement;
+          t.textContent = lb.text;
+        }
         (house ? hg : g).appendChild(t);
         this.labelEls.set(key, t);
       }
       t.setAttribute('font-size', fs.toFixed(2));
+      if (station) sizeStation(t as SVGGElement, fs);
       place(t, lb, got, fs);
       if (this.labelOff.delete(key)) t.classList.remove('off');
     }

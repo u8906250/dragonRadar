@@ -35,7 +35,7 @@
   --radar-me: #15171c; --radar-text: #5d5850; --radar-rose: #15171c;
   --blip: #ea611d; --blip-stroke: #15171c; --blip-stroke-w: 2; --blip-core: #ffffff;
   --blip-activity: #03615a; --blip-spot: #1d4e89; --blip-soon: #ffe08a; --blip-soon-stroke: #15171c; --blip-selected: #03615a;
-  --label: #15171c; --label-halo: #fbf7ef;
+  --label: #15171c; --label-halo: #fbf7ef; --station: #1d64a8;
 }
 
 :root[data-theme='dragon'] {
@@ -61,7 +61,7 @@
   --radar-me: #3cff8a; --radar-text: #7fa58f; --radar-rose: #7fa58f;
   --blip: #ffd43b; --blip-stroke: #6b4e00; --blip-stroke-w: 1; --blip-core: #ffffff;
   --blip-activity: #5ad1ff; --blip-spot: #ff8c42; --blip-soon: #8fd3a8; --blip-soon-stroke: #2c5a3c; --blip-selected: #ffffff;
-  --label: #d8f5e3; --label-halo: #052016;
+  --label: #d8f5e3; --label-halo: #052016; --station: #7cc4ff;
 }
 
 :root[data-theme='treasure'] {
@@ -87,7 +87,7 @@
   --radar-me: #b8322a; --radar-text: #7a5c3a; --radar-rose: #5b3a1e;
   --blip: #b8322a; --blip-stroke: #b8322a; --blip-stroke-w: 0; --blip-core: #f7eed9;
   --blip-activity: #2f5d8a; --blip-spot: #4f7a28; --blip-soon: #8a5a2b; --blip-soon-stroke: #8a5a2b; --blip-selected: #3b2612;
-  --label: #3b2612; --label-halo: #f3e7c9;
+  --label: #3b2612; --label-halo: #f3e7c9; --station: #2c5d8a;
 }
 
 :root[data-theme='neon'] {
@@ -113,7 +113,7 @@
   --radar-me: #2ef2ff; --radar-text: #a88fc4; --radar-rose: #a88fc4;
   --blip: #ff3fa4; --blip-stroke: #ffffff; --blip-stroke-w: 1; --blip-core: #ffffff;
   --blip-activity: #b388ff; --blip-spot: #39ff88; --blip-soon: #2ef2ff; --blip-soon-stroke: #ffffff; --blip-selected: #ffffff;
-  --label: #ffffff; --label-halo: #0b0612;
+  --label: #ffffff; --label-halo: #0b0612; --station: #6fd0ff;
 }
 
 /* ========== 基本 ========== */
@@ -1404,7 +1404,12 @@ path.map-seam-walkers { --p: 15px; }
 .radar .pl-lane { opacity: 0.5; }
 /* 門牌（2026-12-02）：最淡、最小，不搶路名 */
 .radar .pl-house { opacity: 0.42; stroke: none; }
-.radar .pl-station { font-weight: 600; opacity: 0.6; }
+.radar .pl-station { font-weight: 700; opacity: 0.92; }
+/* 車站（2026-12-10 使用者說車站、捷運站標示清楚一點）：站的位置一個小圓角方塊、裡面一節小火車，名稱寫在旁邊，都用藍色（--station） */
+.radar .pl-station text { fill: var(--station); dominant-baseline: central; }
+.radar .pl-station .st-badge { fill: var(--station); }
+.radar .pl-station .st-car, .radar .pl-station .st-wheel { fill: var(--label-halo); stroke: none; }
+.radar .pl-station .st-win { fill: var(--station); stroke: none; }
 /* 地標（大巨蛋、公園…，v1.698）：跟車站一樣粗、淡一點 */
 .radar .pl-poi { font-weight: 600; opacity: 0.55; }
 /* 16 km 內的海岸線（從街道圖磚來，v1.640）：實線（v1.641 使用者說近距離的邊界直接用實線）；顏色跟遠的海岸線一樣 */
@@ -2270,7 +2275,7 @@ path.map-seam-walkers { --p: 15px; }
 .radar-stack.night {
   --radar-face-1: #15233b; --radar-face-2: #0a1324; --radar-face-stroke: #2b4469;
   --radar-grid: #a9c2e6; --park-fill: #132a22; --water-fill: #0f2c45; --water-line: #24577f;
-  --label: #c9d8ee; --label-halo: #0a1324; --radar-text: #8ea4c4; --radar-rose: #8ea4c4; --radar-me: #ffffff;
+  --label: #c9d8ee; --label-halo: #0a1324; --station: #8fc2ff; --radar-text: #8ea4c4; --radar-rose: #8ea4c4; --radar-me: #ffffff;
   --blip-halo: #0a1324; --accent: #4f8fc4;
 }
 .night-panel .night-info { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; width: max-content; max-width: min(250px, calc(100vw - 110px)); padding: 6px 10px; background: var(--card); color: var(--text); border: 1.5px solid #15171c; border-radius: 10px; box-shadow: 2px 2px 0 #15171c; font-size: 12.5px; text-align: right; }

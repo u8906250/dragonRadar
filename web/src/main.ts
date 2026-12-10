@@ -2346,7 +2346,8 @@ function placeLabels(
   }
   // 九棚的國家發射場（v1.760）：畫出來的時候（外圈 3 km 內）寫名字，還沒蓋所以寫「規劃中」
   if (nearLaunch()) add(LAUNCH_NEAR.lat, LAUNCH_NEAR.lng, '國家發射場（規劃中）', 'poi', 70);
-  if (km <= 1) {
+  // 車站（2026-12-10 使用者說車站、捷運站標示清楚一點）：外圈 2 km 內就寫（以前 1 km），雷達上畫成小方塊加名稱
+  if (km <= 2) {
     // 同一站常有好幾筆（捷運、台鐵，「台北」「臺北車站」，大站的幾筆可以離好幾百公尺）：800 m 內名字一樣的只寫一次，名字補上「站」
     const base = (n: string): string => n.replace(/台/g, '臺').replace(/(車站|站)$/, '');
     const seen: Array<{ base: string; lat: number; lng: number }> = [];
