@@ -9822,7 +9822,8 @@ function applyModule(): void {
   // 台派、書店雷達、美食品味也收店家的 Threads 個人頁（2026-11-30），寵物友善也收（2026-12-09）
   $('#report-title').textContent = mod.current ? '回報活動' : '回報貼文';
   // 寵物友善（2026-12-09 起）也收店家的個人頁，但不能手動新增店家（manualShops 只有美食雷達）
-  const posts = mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops || mod.id === 'dog' ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
+  // 景點雷達、政黨雷達的市政問題不收個人頁（伺服器 PROFILE_MODULES），只寫貼文
+  const posts = mod.sights || mod.issues ? 'Threads 貼文的連結' : mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops || mod.id === 'dog' ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix、Luma 或 KKTIX 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix、Luma 或 KKTIX 活動頁的連結' : posts);
   if (!mod.current) bottleBtn.hidden = true;
@@ -10641,6 +10642,9 @@ let reportModules: string[] | null = null;
 const REPORTS_LOCKED_TEXT = '回報功能改版中，暫時關閉';
 
 function applyReportsOpen(): void {
+  // 政黨雷達的回報只有管理者看得到（2026-12-06；v1.967 拿掉，2026-12-11 使用者說加回來；伺服器也只收管理者的）：
+  // 瀏覽器存了管理 token 才顯示回報按鈕（CSS 照 data-admin）
+  document.documentElement.toggleAttribute('data-admin', !!lsGet(LS_ADMIN_TOKEN));
   const open = reportModules ? reportModules.includes(mod.id) : reportsAll;
   reportsOpen = open;
   reportBtn.textContent = open ? '＋回報' : '回報暫停';
