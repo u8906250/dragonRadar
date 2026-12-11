@@ -207,6 +207,15 @@ async function reportedBy(env: Env, postId: string, device: string): Promise<boo
   return !!(await env.DB.prepare('SELECT 1 AS ok FROM submissions WHERE post_id = ? AND device = ? LIMIT 1').bind(postId, device).first<{ ok: number }>());
 }
 
+/**
+ * 台派雷達（2026-12-11 使用者說回報的人自己改也要先給管理者審核）：只有管理者可以直接改位置、類型、營業時間、關鍵字，
+ * 回報的人也跟其他人一樣用「回報問題」送給管理者
+ */
+async function assertSelfFixAllowed(env: Env, postId: string, what: string): Promise<void> {
+  const p = await env.DB.prepare('SELECT module FROM posts WHERE id = ?').bind(postId).first<{ module: string | null }>();
+  if (moduleOf(p?.module) === 'taipai') throw new PushError(403, `台派雷達只有管理者可以直接${what}；請用「回報問題」送給管理者確認`);
+}
+
 /** 這個裝置一小時內自己改了幾次（note 開頭是 SELF_MOVE_NOTE、SELF_TYPE_NOTE、SELF_HOURS_NOTE 或 SELF_TAGS_NOTE） */
 async function selfFixes(env: Env, device: string, note: string, now: number): Promise<number> {
   return (await env.DB.prepare("SELECT COUNT(*) AS n FROM event_feedback WHERE device = ? AND note LIKE ? || '%' AND created_at > ?").bind(device, note, now - 3600).first<{ n: number }>())?.n ?? 0;
@@ -232,6 +241,7 @@ export async function moveEventPlace(env: Env, eventId: number, body: unknown, a
   if (route) throw new PushError(400, '車掃路線的站請用「回報問題」選地點錯誤，送給管理者');
   if (!admin) {
     if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    await assertSelfFixAllowed(env, ev.post_id, '移動位置');
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這則的人（同一個瀏覽器或帳號，30 天內）可以直接移動位置；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_MOVE_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '移動太多次了，請過一陣子再試');
   }
@@ -264,6 +274,7 @@ export async function setStoreTypeDirect(env: Env, eventId: number, body: unknow
   if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
   if (!admin) {
     if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    await assertSelfFixAllowed(env, ev.post_id, '改類型');
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改類型；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_TYPE_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
   }
@@ -298,6 +309,7 @@ export async function setStoreHoursDirect(env: Env, eventId: number, body: unkno
   if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
   if (!admin) {
     if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    await assertSelfFixAllowed(env, ev.post_id, '改營業時間');
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改營業時間；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_HOURS_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
   }
@@ -332,6 +344,7 @@ export async function setStoreTagsDirect(env: Env, eventId: number, body: unknow
   if (!['upcoming', 'active', 'unlocated'].includes(ev.status)) throw new PushError(409, '這家店已經下架了');
   if (!admin) {
     if (!device) throw new PushError(400, '缺少裝置代碼，請重新整理頁面');
+    await assertSelfFixAllowed(env, ev.post_id, '改關鍵字');
     if (!(await reportedBy(env, ev.post_id, device))) throw new PushError(403, '只有回報這家店的人（同一個瀏覽器或帳號，30 天內）可以直接改關鍵字；請用「回報問題」送給管理者');
     if ((await selfFixes(env, device, SELF_TAGS_NOTE, now)) >= MOVES_PER_HOUR) throw new PushError(429, '改太多次了，請過一陣子再試');
   }

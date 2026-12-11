@@ -4,7 +4,7 @@ import { applyManualFixes, setIssueClosed, setStoreHours, type ManualFix } from 
 import { PushError } from '../src/push';
 
 /** 假的 D1：照 SQL 回答；記下跑過的寫入（batch 的也記） */
-function envWith(o: { status?: string; kind?: string; module?: string; owner?: string | null; fixes?: number; tags?: string[] }): { env: never; writes: Array<{ q: string; b: unknown[] }> } {
+function envWith(o: { status?: string; kind?: string; module?: string; owner?: string | null; fixes?: number; tags?: string[]; postModule?: string }): { env: never; writes: Array<{ q: string; b: unknown[] }> } {
   const writes: Array<{ q: string; b: unknown[] }> = [];
   const extra = JSON.stringify({ type: 'cafe', ...(o.tags ? { tags: o.tags } : {}) });
   const ev = o.status === undefined ? null : { id: 7, post_id: 'link-abc.taipai', kind: o.kind ?? 'store', title: '角公園咖啡', place_text: '台北市大安區', status: o.status, module: o.module ?? 'taipai', extra };
@@ -13,6 +13,8 @@ function envWith(o: { status?: string; kind?: string; module?: string; owner?: s
     b,
     bind: (...x: unknown[]) => stmt(q, x),
     async first() {
+      // 這則貼文是哪個雷達的（台派雷達只有管理者直接改，2026-12-11）
+      if (/SELECT module FROM posts WHERE id/.test(q)) return { module: o.postModule ?? null };
       if (/FROM events e LEFT JOIN posts p/.test(q) || /FROM events e WHERE e\.id/.test(q)) return ev;
       if (/SELECT post_id, place_text, kind FROM events WHERE id/.test(q)) return ev;
       if (/FROM submissions/.test(q)) return o.owner && b[1] === o.owner ? { ok: 1 } : null;
@@ -292,5 +294,27 @@ describe('市政問題結案（2026-12-10）', () => {
     const fix: ManualFix = { kind: 'closed', placeKey: '台北市中正區某路口', atKey: 0, lat: null, lng: null, placeText: null, startAt: 1234, endAt: null };
     applyManualFixes(e, [fix]);
     expect(e.extra).toMatchObject({ type: 'traffic', closed_at: 1234 });
+  });
+});
+
+/** 台派雷達：回報的人自己改也要先給管理者（2026-12-11 使用者說的），只有管理者直接改 */
+describe('台派雷達只有管理者直接改', () => {
+  it('refuses the reporter on the taipai radar and lets the admin through', async () => {
+    const taipai = () => envWith({ status: 'active', owner: 'dev1', postModule: 'taipai' }).env;
+    for (const r of [
+      setStoreTypeDirect(taipai(), 7, { type: 'eat' }, false, 'dev1', 'ip', 1000),
+      setStoreHoursDirect(taipai(), 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000),
+      setStoreTagsDirect(taipai(), 7, { tags: ['咖啡'] }, false, 'dev1', 'ip', 1000),
+    ]) {
+      const e = await r.then(() => null, (x: unknown) => x);
+      expect(e).toBeInstanceOf(PushError);
+      expect((e as PushError).status).toBe(403);
+      expect((e as Error).message).toContain('台派雷達只有管理者');
+    }
+    expect(await setStoreHoursDirect(taipai(), 7, { hours: '每天 10:00–20:00' }, true, null, 'ip', 1000)).toMatchObject({ ok: true, changed: 1 });
+  });
+  it('still lets the reporter fix stores on other radars', async () => {
+    const { env } = envWith({ status: 'active', owner: 'dev1', postModule: 'books' });
+    expect(await setStoreHoursDirect(env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000)).toMatchObject({ ok: true, changed: 1 });
   });
 });

@@ -7733,7 +7733,8 @@ async function submitFeedback(): Promise<void> {
 /** 雷達、地圖上標記的名字：太長的切掉 */
 const shortLabel = (s: string): string => ([...s].length > 16 ? `${[...s].slice(0, 15).join('')}…` : s);
 // 寵物友善的走失協尋、撿到、送養只標到區（保護隱私，2026-12-03），不能直接拖到確切的位置
-const canMoveDirect = (ev: EventOut): boolean => !routeOf(ev) && ev.kind !== 'notice' && (myReportIds.has(ev.post.id) || !!lsGet(LS_ADMIN_TOKEN));
+// 台派雷達只有管理者直接改（2026-12-11 使用者說回報的人自己改也要先給管理者審核；伺服器 feedback.ts assertSelfFixAllowed）
+const canMoveDirect = (ev: EventOut): boolean => !routeOf(ev) && ev.kind !== 'notice' && (!!lsGet(LS_ADMIN_TOKEN) || (myReportIds.has(ev.post.id) && mod.id !== 'taipai'));
 
 /**
  * 移位置中：回報問題收起來，雷達（或地圖）拉近到這一則，畫一個可以拖的標記（點空白的地方也會移過去），
