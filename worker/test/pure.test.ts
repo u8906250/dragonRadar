@@ -246,6 +246,14 @@ describe('placeFidelity', () => {
   it('is low for garbled output', () => {
     expect(placeFidelity(ev('越車政園给行 2号 出口'), text)).toBeLessThan(0.7);
   });
+  // 2026-12-11：線上活動的地點「線上」是程式填的，貼文沒寫「線上」也不算亂碼（運動部抽籤直播判讀失敗）
+  it('ignores the 線上 place filled in for online events', () => {
+    const live = '抽籤時間：12/22(二) 11:00，直播平臺：運動部YouTube';
+    const online = { is_event: true, events: [{ ...ev('線上').events[0], extra: { online: true } }] };
+    expect(placeFidelity(online, live)).toBe(1);
+    // 不是線上活動、模型自己寫的「線上」照樣要對得到原文
+    expect(placeFidelity(ev('線上'), live)).toBe(0);
+  });
 });
 
 describe('approxRank', () => {

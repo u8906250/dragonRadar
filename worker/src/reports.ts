@@ -473,7 +473,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 58：店家雷達判讀很不確定（low_confidence）、沒有地點的，也看發文帳號的簡介再判讀一次（@namoh_haomi 的貼文只寫「本店」，2026-12-09）
 // 59：帳號名稱只有一個英文名字或暱稱（例如人名）、簡介寫了店名的，用簡介的店名（@namoh_haomi 名稱「Namo」、簡介寫店名，2026-12-09）
 // 60：店名是只有英文名字的帳號名稱、簡介第一行是店名的，換成簡介第一行（bioNameInsteadOfPlainName，2026-12-09）
-export const PLAN_VERSION = 60;
+// 61：線上活動的地點「線上」不再被當成亂碼（運動部抽籤直播判讀失敗，2026-12-11；之前判讀失敗的再貼會重新判讀）
+export const PLAN_VERSION = 61;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

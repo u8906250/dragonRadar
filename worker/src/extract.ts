@@ -1079,10 +1079,13 @@ const HAN = /\p{Script=Han}/u;
 /**
  * 判讀結果裡的地點文字，有多少漢字真的出現在原文。
  * 模型亂碼時（例如「捷運市政府站」變成「越車政園给行」）比例會很低。
+ * 線上活動的地點是程式自己填的「線上」（ONLINE_PLACE），貼文不一定寫這兩個字，不算
+ * （2026-12-11 使用者回報運動部抽籤直播判讀失敗：地點「線上」對不到原文被當成亂碼）
  */
 export function placeFidelity(ex: Extraction, text: string): number {
   let worst = 1;
   for (const e of ex.events) {
+    if (e.extra?.online === true && e.place_text === ONLINE_PLACE) continue;
     const han = [...(e.place_text ?? '')].filter((c) => HAN.test(c));
     if (han.length === 0) continue;
     const hit = han.filter((c) => text.includes(c)).length / han.length;
