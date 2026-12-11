@@ -16,7 +16,7 @@ import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
-import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
+import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
@@ -1237,13 +1237,12 @@ function startsInShort(startAt: number, now: number): string {
 }
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
-/** 離開始越近越清楚：快開始是 1，到時間範圍的盡頭是 0（「全部」算一週；取對數，近的差別看得出來） */
+/** 離開始越近越清楚：快開始（再 30 分鐘就算即將開始）是 1，到時間範圍的盡頭是 0（「全部」算一週；radar.ts startClarity） */
 const FADE_FULL_SEC = 7 * 24 * 3600;
 function clarityOf(ev: EventOut, now: number): number {
   const span = Math.min(TIME_SEC[timeSetting], FADE_FULL_SEC);
   if (span <= 0) return 1;
-  const t = Math.max(0, ev.startAt - now);
-  return 1 - Math.min(1, Math.log1p(t / 600) / Math.log1p(span / 600));
+  return startClarity(ev.startAt - now, span, SOON_SEC);
 }
 
 /** 還沒開始的單次發放、活動（即將開始、稍後開始），回報的車掃的每一站也算；固定據點、官方車掃路線另外處理 */

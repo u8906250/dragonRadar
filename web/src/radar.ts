@@ -10,10 +10,31 @@ const GRAY_TINT = '#9a9a9a';
  * 稍後才開始的活動：主題色往灰色混一半（2026-12-11 使用者說即將開始跟稍後開始分不出來；
  * 即將開始的清楚、外面一圈黃色環，稍後開始的偏灰、淡）。用算好的顏色、不用 CSS filter（光點多的時候 filter 很慢）
  */
-function mutedTint(hex: string | null): string | null {
+function mutedTint(hex: string | null, gray = 0.5): string | null {
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
-  const mix = (i: number): string => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.5 + 0xa8 * 0.5).toString(16).padStart(2, '0');
+  const mix = (i: number): string => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - gray) + 0xa8 * gray).toString(16).padStart(2, '0');
   return `#${mix(1)}${mix(3)}${mix(5)}`;
+}
+
+/**
+ * 稍後開始的越近越清楚（2026-12-11 使用者說時間越近圖示越清楚，選「連續變化、差距加大」）：
+ * clarity 是 0（一週以上）到 1（剛好再 30 分鐘就算即將開始）；回傳混多少灰、整個光點的透明度。
+ * 最清楚也混兩成灰、不是全不透明，跟即將開始（原色＋黃環）分得開
+ */
+export function laterLook(clarity: number): { gray: number; opacity: number } {
+  const c = Math.max(0, Math.min(1, clarity));
+  return { gray: 0.2 + 0.55 * (1 - c), opacity: 0.35 + 0.5 * c };
+}
+
+/**
+ * 離開始越近越清楚：left 是離開始還有幾秒，span 是時間範圍（「全部」算一週）。從即將開始（30 分鐘）那一刻算起取對數、一小時為單位，
+ * 近的幾個小時變化最多：再 1 小時 0.92、3 小時 0.76、半天 0.51、一天 0.38、三天 0.16、一週以上 0
+ */
+export function startClarity(left: number, span: number, soon = 30 * 60): number {
+  const range = span - soon;
+  if (!(range > 0)) return 1;
+  const t = Math.max(0, left - soon);
+  return 1 - Math.min(1, Math.log1p(t / 3600) / Math.log1p(range / 3600));
 }
 
 export interface RadarItem {
@@ -4711,8 +4732,8 @@ export class Radar {
       }
     } else this.appendMark(body, out, it.spot, it.office);
     // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）；
-    // 稍後開始的最清楚也比即將開始淡（2026-12-11 使用者說兩種分不出來）
-    if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.5 + 0.3 * it.fade).toFixed(2)}`);
+    // 稍後開始的最清楚也比即將開始淡（2026-12-11 使用者說兩種分不出來）；越近越清楚、差距拉大（laterLook）
+    if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${laterLook(it.fade).opacity.toFixed(2)}`);
     else if (it.fade !== undefined && !it.selected) {
       const blur = ((1 - it.fade) * 1.5).toFixed(2);
       body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
@@ -4731,7 +4752,7 @@ export class Radar {
     const glyph = !out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
     // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
     // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
-    const tint = it.gray ? GRAY_TINT : it.phase === 'later' && !it.selected ? mutedTint(typeColor(glyph)) : typeColor(glyph);
+    const tint = it.gray ? GRAY_TINT : it.phase === 'later' && !it.selected ? mutedTint(typeColor(glyph), it.fade === undefined ? 0.5 : laterLook(it.fade).gray) : typeColor(glyph);
     const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
     // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
     const big = (it.phase === 'active' && !out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;
