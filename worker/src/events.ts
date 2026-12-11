@@ -42,7 +42,7 @@ export interface PostRow {
   supplement?: string | null;
   /**
    * 使用者回報的確認狀態：null（排程搜尋到的、舊資料）、pending、confirmed、rejected、withdrawn（回報的人刪除了）；
-   * 台派雷達看不出是台派的：review 送給管理者判斷、refused 管理者判斷不是台派（review_note 是原因）
+   * 台派雷達：review 送給管理者審核（2026-12-11 起管理者以外的回報都是）、refused 審核沒通過（review_note 是原因）
    */
   confirm_state?: 'pending' | 'confirmed' | 'rejected' | 'withdrawn' | 'review' | 'refused' | null;
   confirm_plan?: string | null;

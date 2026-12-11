@@ -274,7 +274,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   // 回報的人確認判讀沒錯就放上雷達：{ postId, token }；說判讀錯了：{ postId, token, note? }
   if (req.method === 'POST' && path === '/api/reports/confirm') {
-    const result = await confirmLink(env, await readJson<{ postId?: unknown; token?: unknown }>(req), now, await deviceId(env, req), isAdmin(req, env));
+    const body = await readJson<{ postId?: unknown; token?: unknown }>(req);
+    const result = await confirmLink(env, body, now, await deviceId(env, req), isAdmin(req, env));
+    // 台派雷達管理者以外的回報送去審核了（2026-12-11）：推到管理者的手機（再按一次的不再推）
+    if (result.outcome === 'in_review' && !result.existed) ctx.waitUntil(notifyReview(env, String(body.postId), now).catch((e) => console.warn('notify review failed', e)));
     await mergeIntoOfficial(env, now).catch((e) => console.warn('merge failed', e));
     return jsonResponse(result);
   }
@@ -315,7 +318,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/reports/reject') {
     return jsonResponse(await rejectLink(env, await readJson<{ postId?: unknown; token?: unknown; note?: unknown }>(req)));
   }
-  // 台派雷達看不出是台派的店家：送給管理者判斷 { postId, token, note? }，推播給管理者（再送一次的不再推）
+  // 台派雷達看不出是台派的店家：送給管理者判斷 { postId, token, note? }，推播給管理者（再送一次的不再推）；
+  // 判成台派的，管理者以外的人按確認（/api/reports/confirm）也是送審核
   if (req.method === 'POST' && path === '/api/reports/review') {
     const body = await readJson<{ postId?: unknown; token?: unknown; note?: unknown }>(req);
     const result = await requestReview(env, body, now);

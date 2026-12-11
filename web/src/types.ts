@@ -225,7 +225,8 @@ export interface KeywordInfo {
 }
 
 /**
- * 台派雷達看不出是台派的店家：needs_review 可以送給管理者判斷（preview 是讀出來的店家）、in_review 送出了還沒處理、refused 管理者判斷不是台派
+ * 台派雷達看不出是台派的店家：needs_review 可以送給管理者判斷（preview 是讀出來的店家）；
+ * in_review 送給管理者審核了還沒處理（2026-12-11 起台派雷達管理者以外的回報按確認也是送審核）、refused 管理者審核沒通過
  */
 export type LinkOutcome = 'preview' | 'added' | 'duplicate' | 'attached' | 'no_place' | 'not_listed' | 'not_event' | 'needs_review' | 'in_review' | 'refused' | 'failed';
 
@@ -292,8 +293,10 @@ export interface SubmitResult {
   failures?: FailedItem[];
   /** 判讀成不是活動（台派雷達：看不出是台派）時，AI 說的理由 */
   note?: string;
-  /** 管理者判斷不是台派店家的原因（沒寫就沒有） */
+  /** 管理者審核沒通過的原因（沒寫就沒有） */
   reviewNote?: string;
+  /** outcome = 'preview'：按確認是送給管理者審核，通過才放上雷達（台派雷達管理者以外的人，2026-12-11 使用者說的） */
+  reviewFirst?: boolean;
   /** 洋流的活動：補充資料表單預先填好的每一場，回報的人直接改 */
   edit?: EditItem[];
   /** 車掃、掃街、車隊合成的路線：每一站的時間、會不會放上雷達 */

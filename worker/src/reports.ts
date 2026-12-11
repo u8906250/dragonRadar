@@ -142,7 +142,7 @@ export type LinkOutcome =
   | 'needs_review'
   /** 台派雷達：已經送給管理者判斷，還沒處理 */
   | 'in_review'
-  /** 台派雷達：管理者判斷不是台派店家（reviewNote 是原因） */
+  /** 台派雷達：管理者審核沒通過（reviewNote 是原因） */
   | 'refused'
   | 'failed';
 
@@ -200,8 +200,13 @@ export interface SubmitResult {
   failures?: FailedItem[];
   /** 判讀成不是活動（台派雷達：看不出是台派）時，AI 說的理由 */
   note?: string;
-  /** 管理者判斷不是台派店家的原因（沒寫就沒有） */
+  /** 管理者審核沒通過的原因（沒寫就沒有） */
   reviewNote?: string;
+  /**
+   * outcome = 'preview' 時：按確認是送給管理者審核，通過才放上雷達（台派雷達，2026-12-11 使用者說非管理員的回報一律先給管理員審核）。
+   * 管理者看的（adminView）沒有
+   */
+  reviewFirst?: boolean;
   /** 洋流的活動：補充資料表單預先填好的每一場（判讀出來的、沒放上雷達的），回報的人直接改 */
   edit?: EditItem[];
   /** 車掃、掃街、車隊：合成路線的（每一站的時間、會不會放上雷達），這些站不在 preview、failures 裡 */
@@ -626,8 +631,11 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
     const why = outcome === 'not_listed' ? notListedWhy(items) : undefined;
     return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails };
   }
-  return { ...base, outcome: 'preview', reasons, events, preview, ...fails };
+  return { ...base, outcome: 'preview', reasons, events, preview, ...fails, ...(reviewsReports(post) ? { reviewFirst: true } : {}) };
 }
+
+/** 台派雷達：管理者以外的回報一律先送給管理者審核，通過才放上雷達（2026-12-11 使用者說的；管理者自己回報的直接放） */
+const reviewsReports = (post: PostRow): boolean => moduleOf(post.module) === 'taipai';
 
 const readPlan = (post: PostRow): StoredPlan | null => {
   try {
@@ -723,7 +731,7 @@ export const youtubeIdOf = (postId: string): string => postId.replace(/^yt-/, ''
  */
 async function earlierReport(env: Env, postId: string, module: ModuleId, now: number): Promise<{ existing: PostRow | null; result: SubmitResult | null }> {
   const existing = await getPost(env, postId);
-  // 台派雷達送給管理者判斷的：講現在的狀態（管理者判斷不是台派的，從別的雷達貼可以重新判讀）
+  // 台派雷達送給管理者審核的：講現在的狀態（審核沒通過的，從別的雷達貼可以重新判讀）
   const decided = reviewResult(existing, module);
   if (decided) return { existing, result: decided };
   // 之前有人貼過但還沒確認（或說判讀錯了）：再給這個人看一次預覽，讓他確認；回報的人刪掉的，重新判讀
@@ -1190,8 +1198,8 @@ async function checkConfirm(env: Env, body: { postId?: unknown; token?: unknown 
 /** 還能補充、修改嗎：已經放上雷達的不行；沒有連結的回報（貼文字、截圖、自己填）已經停止收件 */
 function assertEditable(post: PostRow, what: string): void {
   if (post.confirm_state === 'confirmed') throw new ReportError(409, `這則已經放上雷達了，不能再${what}`);
-  if (post.confirm_state === 'review') throw new ReportError(409, `這則已經送給管理者判斷了，不能再${what}`);
-  if (post.confirm_state === 'refused') throw new ReportError(409, `管理者判斷這則不是台派店家，不能再${what}`);
+  if (post.confirm_state === 'review') throw new ReportError(409, `這則已經送給管理者審核了，不能再${what}`);
+  if (post.confirm_state === 'refused') throw new ReportError(409, `管理者審核沒有通過這則，不能再${what}`);
   if (post.source === 'note') throw new ReportError(410, NOTES_CLOSED);
 }
 
@@ -1200,7 +1208,12 @@ function assertEditable(post: PostRow, what: string): void {
  * 管理者送的回報、補充資料、修改（2026-12-02 使用者說管理員手動加入的台派店家不用再送給管理員判斷）：
  * 看不出是台派的照一般預覽回，管理者按「對，放上雷達」直接放（confirmLink 的 admin）；reasons 留著 not_taipai，網頁寫一句 AI 看不出是台派
  */
-export const adminView = (r: SubmitResult): SubmitResult => (r.outcome === 'needs_review' && r.reasons.includes(NOT_TAIPAI) ? { ...r, outcome: 'preview' } : r);
+export const adminView = (r: SubmitResult): SubmitResult => {
+  // 管理者按確認直接放上雷達，不用送審核（reviewFirst 拿掉）
+  const out: SubmitResult = { ...r };
+  delete out.reviewFirst;
+  return out.outcome === 'needs_review' && out.reasons.includes(NOT_TAIPAI) ? { ...out, outcome: 'preview' } : out;
+};
 
 /** admin：帶了管理 token 的，看不出是台派的也可以直接放上雷達（管理者自己就是判斷的人） */
 export async function confirmLink(env: Env, body: { postId?: unknown; token?: unknown }, now: number, device: string | null = null, admin = false): Promise<SubmitResult> {
@@ -1217,6 +1230,8 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   if (post.source === 'note') throw new ReportError(410, NOTES_CLOSED);
   // 看不出是台派的只能送給管理者判斷（管理者自己可以直接放）
   if (plan.early === NOT_TAIPAI && !admin) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
+  // 台派雷達：管理者以外的人按確認是送給管理者審核，通過才放上雷達（2026-12-11 使用者說的）
+  if (reviewsReports(post) && !admin) return sendToReview(env, post, plan, null, now, device);
   // 景點規劃的後續貼文：放上去的時候照規劃現在最後一站再編一次（同時有好幾則後續貼文等確認，號碼才不會重複）
   let items = plan.items;
   if (post.plan_of && moduleOf(post.module) === 'sights') {
@@ -1517,7 +1532,7 @@ export async function rejectLink(env: Env, body: { postId?: unknown; token?: unk
 const REVIEW_NOTE_MAX = 300;
 const reviewText = (v: unknown): string => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, REVIEW_NOTE_MAX).join('') : '');
 
-/** 台派雷達送給管理者判斷的：還沒處理是 in_review，判斷不是台派是 refused（從別的雷達貼的不算，那邊重新判讀） */
+/** 台派雷達送給管理者審核的：還沒處理是 in_review，沒通過是 refused（從別的雷達貼的不算，那邊重新判讀） */
 function reviewResult(post: PostRow | null, module: ModuleId): SubmitResult | null {
   if (!post) return null;
   const base = { existed: true, reasons: [], events: [], permalink: post.permalink ?? '' };
@@ -1527,7 +1542,8 @@ function reviewResult(post: PostRow | null, module: ModuleId): SubmitResult | nu
 }
 
 /**
- * 台派雷達：看不出是台派的店家，回報的人送給管理者判斷（note 是為什麼是台派，選填）。
+ * 台派雷達：看不出是台派的店家，回報的人送給管理者判斷（note 是為什麼是台派，選填）；
+ * 判成台派的由 confirmLink 送（2026-12-11 起管理者以外的回報一律審核）。
  * 要有放得上雷達的店家（查得到位置）；送過的再送一次只回現在的狀態
  */
 export async function requestReview(env: Env, body: { postId?: unknown; token?: unknown; note?: unknown }, now: number): Promise<SubmitResult> {
@@ -1537,13 +1553,21 @@ export async function requestReview(env: Env, body: { postId?: unknown; token?: 
   assertEditable(post, '送給管理者判斷');
   const plan = readPlan(post);
   if (moduleOf(post.module) !== 'taipai' || plan?.early !== NOT_TAIPAI) throw new ReportError(409, '這則不用送給管理者判斷，請重新貼一次連結');
+  return sendToReview(env, post, plan, reviewText(body.note) || null, now, null);
+}
+
+/**
+ * 送給管理者審核（台派雷達）：要有放得上雷達的店家（查得到位置）。
+ * device：按確認的裝置，補在這則最後一筆回報上（通過時算這個裝置一則回報；舊版網頁送出時沒帶裝置代碼）
+ */
+async function sendToReview(env: Env, post: PostRow, plan: StoredPlan, note: string | null, now: number, device: string | null): Promise<SubmitResult> {
   if (!plan.items.some((it) => it.plan && it.plan.lat !== null)) throw new ReportError(400, '店家還沒有位置，請先在「補充資料」補上地址或在雷達上標出位置');
-  const note = reviewText(body.note);
   // fetched_at 改成送出的時間：管理頁照這個排，貼文也從這時候起再留 30 天（沒放上雷達的貼文 30 天後刪）
   const r = await env.DB.prepare("UPDATE posts SET confirm_state = 'review', confirm_note = ?, review_note = NULL, reviewed_at = NULL, fetched_at = ? WHERE id = ? AND confirm_state = 'pending'")
-    .bind(note || null, now, post.id)
+    .bind(note, now, post.id)
     .run();
   if (!r.meta.changes) throw new ReportError(409, '這則的狀態改變了，請重新貼一次連結');
+  if (device) await env.DB.prepare(`UPDATE submissions SET device = COALESCE(device, ?) WHERE id = (SELECT MAX(id) FROM submissions WHERE post_id = ? AND ${NOT_SUPPLEMENT})`).bind(device, post.id).run();
   return { existed: false, outcome: 'in_review', reasons: [], events: [], permalink: post.permalink ?? '' };
 }
 
@@ -1554,7 +1578,7 @@ export async function notifyReview(env: Env, postId: string, now: number): Promi
   if (!post || !first) return 0;
   const waiting = (await env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE confirm_state = 'review'").first<{ n: number }>())?.n ?? 1;
   return pushAdmins(env, {
-    title: `台派店家等你判斷${waiting > 1 ? `（${waiting} 家）` : ''}`,
+    title: `台派店家等你審核${waiting > 1 ? `（${waiting} 則）` : ''}`,
     body: `${first.title}｜${first.place_text}`.replace(/\s+/g, ' ').slice(0, 100),
     tag: 'taipai-review',
     url: './admin.html#taipai',
@@ -1573,6 +1597,10 @@ export interface AdminReview {
   reason: string | null;
   /** AI 為什麼看不出是台派 */
   aiNote: string | null;
+  /** AI 判斷是台派（2026-12-11 起一般人的回報都送審核）；false 是看不出是台派、回報的人送來判斷的 */
+  aiTaipai: boolean;
+  /** AI 判成台派的依據（「挺台」「飄帶」這種說法） */
+  taipaiWord: string | null;
   /** AI 抓的可能是台派的說法，和現在台派用詞裡的狀態（沒記過是 null） */
   hints: Array<{ word: string; status: TaipaiWordStatus | null }>;
   requestedAt: number;
@@ -1593,6 +1621,8 @@ export async function adminListReviews(env: Env, now: number): Promise<AdminRevi
       supplement: post.supplement ?? null,
       reason: post.confirm_note ?? null,
       aiNote: plan?.note ?? null,
+      aiTaipai: !!plan && plan.early !== NOT_TAIPAI,
+      taipaiWord: plan?.taipaiWord ?? null,
       hints: (plan?.taipaiHints ?? []).map((word) => ({ word, status: statuses.get(word) ?? null })),
       requestedAt: post.fetched_at,
       preview: previewOf(plan?.items ?? [], now),
@@ -1601,7 +1631,7 @@ export async function adminListReviews(env: Env, now: number): Promise<AdminRevi
 }
 
 /**
- * 管理者判斷：approve 是台派，放上雷達（算回報的人一則）；refuse 不是（reason 選填，再貼這個連結的人看得到）。
+ * 管理者審核：approve 通過，放上雷達（算回報的人一則）；refuse 不通過（reason 選填，再貼這個連結的人看得到）。
  * approve 帶 word（按了 AI 抓的說法「採用」）：這個詞也採用成台派用詞，之後貼文寫到就算台派。
  * 先改狀態再寫進雷達：同時按兩次只會放一次
  */

@@ -10782,8 +10782,8 @@ const OUTCOME_TEXT: Record<SubmitResult['outcome'], string> = {
   not_listed: `判讀不到完整的活動內容、地點、開始時間，或是已經結束、超過 ${MAX_AHEAD_DAYS} 天後才開始，所以沒有放上雷達。`,
   not_event: '這則看起來不是活動。貼文要寫出做什麼、在哪裡、什麼時候舉辦，雷達才會收。',
   needs_review: '讀得出店家，但看不出是台派店家。覺得是的話，可以送給管理者判斷，通過才會放上雷達；也可以按「補充資料」寫為什麼是台派，讓雷達再判讀一次。',
-  in_review: '這則已經送給管理者判斷是不是台派店家，通過後會放上雷達。之後再貼一次這個連結可以看結果。',
-  refused: '管理者判斷這則不是台派店家，沒有放上雷達。',
+  in_review: '這則已經送給管理者審核，通過後會放上雷達。之後再貼一次這個連結可以看結果。',
+  refused: '管理者審核沒有通過，這則沒有放上雷達。',
   failed: '判讀暫時失敗，請稍後再貼一次。',
 };
 /** 有讀出來的資料、要給回報的人看一次的：一般的預覽、台派雷達看不出是台派的店家 */
@@ -11423,6 +11423,9 @@ function wireEditTags(card: HTMLElement, tags: string[]): void {
   });
 }
 
+/** 台派雷達管理者以外的人：回報按確認是送給管理者審核（2026-12-11 使用者說的；伺服器的預覽也會寫 reviewFirst） */
+const reviewsReports = (): boolean => mod.id === 'taipai' && !lsGet(LS_ADMIN_TOKEN);
+
 function editFormHtml(items: EditItem[], hidden: boolean): string {
   editShop = items.some((it) => it.storeType !== undefined);
   const list = items.length > 0 ? items.slice(0, MAX_EDIT_ITEMS) : [null];
@@ -11430,7 +11433,7 @@ function editFormHtml(items: EditItem[], hidden: boolean): string {
   return `<form class="preview-more edit-form"${hidden ? ' hidden' : ''} novalidate>
       <p class="muted sheet-note">直接改${what}、地點、關鍵字；位置不對可以按「在雷達上標位置」，在雷達上拖標記或點一下。${mod.current ? '' : '其他資料照原本判讀的。'}</p>
       <div class="edit-items">${list.map((it) => editCardHtml(it)).join('')}</div>
-      <div class="sheet-actions"><button type="submit" class="btn">用這些資料預覽</button><button type="button" class="btn primary" data-act="direct">直接放上雷達</button>${hidden ? '<button type="button" class="btn" data-act="less">回上一步</button>' : ''}</div>
+      <div class="sheet-actions"><button type="submit" class="btn">用這些資料預覽</button><button type="button" class="btn primary" data-act="direct">${reviewsReports() ? '直接送給管理者審核' : '直接放上雷達'}</button>${hidden ? '<button type="button" class="btn" data-act="less">回上一步</button>' : ''}</div>
       <p class="muted sheet-note small">改過的地方放上雷達後會寫明是回報的人改的。請只填你確定的資訊。</p>
     </form>`;
 }
@@ -11649,7 +11652,7 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
       showBanner(bannerEl, read, 3000);
       return;
     }
-    setReportBusy(true, direct ? '放上雷達中…' : '更新預覽中…', form.querySelector(direct ? '[data-act="direct"]' : '[type="submit"]'));
+    setReportBusy(true, direct ? (reviewsReports() ? '送出中…' : '放上雷達中…') : '更新預覽中…', form.querySelector(direct ? '[data-act="direct"]' : '[type="submit"]'));
     const res = await editReport(c, read, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
@@ -11781,14 +11784,14 @@ function renderPreview(r: SubmitResult, fly = true): void {
   const review = r.outcome === 'needs_review';
   const head = review
     ? `<p class="msg">${OUTCOME_TEXT.needs_review}</p>${r.note ? `<p class="muted sheet-note">AI 的判斷：${esc(r.note)}</p>` : ''}`
-    : `<p class="msg">${OUTCOME_TEXT.preview}對的話才會放上雷達。</p>${
+    : `<p class="msg">${OUTCOME_TEXT.preview}${r.reviewFirst ? '對的話送給管理者審核，通過才會放上雷達。' : '對的話才會放上雷達。'}</p>${
         // 管理者回報、手動填的台派店家（2026-12-02 使用者說不用再送給管理者判斷）：伺服器照一般預覽回，這裡寫一句
         r.reasons.includes('not_taipai') ? `<p class="muted sheet-note">AI 看不出是台派${r.note ? `（${esc(r.note)}）` : ''}；你是管理者，確認了就直接放上雷達。</p>` : ''
       }`;
   const buttons = review
     ? `<button type="button" class="btn primary" data-act="review"${items.some((p) => p.lat !== null && p.lng !== null) ? '' : ' disabled'}>送給管理者判斷</button>
       <button type="button" class="btn" data-act="more">補充資料</button>`
-    : `<button type="button" class="btn primary" data-act="confirm">${items.length > 0 && items.every((p) => p.update?.mode === 'attach') ? '對，附在這個據點' : '對，放上雷達'}</button>
+    : `<button type="button" class="btn primary" data-act="confirm">${r.reviewFirst ? '對，送給管理者審核' : items.length > 0 && items.every((p) => p.update?.mode === 'attach') ? '對，附在這個據點' : '對，放上雷達'}</button>
       <button type="button" class="btn" data-act="more">補充資料</button>
       <button type="button" class="btn" data-act="wrong">不對</button>`;
   // 景點規劃（2026-12-08）：預覽寫規劃名稱、每一站寫第幾站
@@ -11840,7 +11843,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
   const actions = reportResult.querySelector<HTMLElement>('.sheet-actions');
   reportResult.querySelector('[data-act="confirm"]')?.addEventListener('click', async (e) => {
     if (reportBusy) return;
-    setReportBusy(true, '放上雷達中…', e.currentTarget as Element);
+    setReportBusy(true, r.reviewFirst ? '送出中…' : '放上雷達中…', e.currentTarget as Element);
     const res = await confirmReport(c, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
     if (!res.ok) {
       showBanner(bannerEl, res.message, 3500);
@@ -12086,7 +12089,7 @@ async function showReportResult(data: SubmitResult): Promise<void> {
           canFixByNote(fails) ? '<p class="muted sheet-note">活動要有內容、地點和開始時間才收（結束時間可以不寫）；知道的話可以在下面補上。</p>' : ''
         }`
       : '';
-  // 判讀成不是活動：附上 AI 的理由，判斷錯了可以補充；台派雷達管理者判斷不是台派的：附上管理者寫的原因
+  // 判讀成不是活動：附上 AI 的理由，判斷錯了可以補充；台派雷達審核沒通過的：附上管理者寫的原因
   const noteHtml =
     outcome === 'not_event' && data.note
       ? `<p class="muted sheet-note">AI 的判斷：${esc(data.note)}。${mod.current ? '如果判斷錯了，可以在下面直接填活動內容、時間和地點。' : '如果判斷錯了，可以在下面補充說明，再判讀一次。'}</p>`
