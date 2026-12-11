@@ -9932,13 +9932,14 @@ async function loadModuleCounts(): Promise<boolean> {
   const now = nowSec();
   if (moduleCounts && moduleCounts.key === key && now - moduleCounts.at < 120) return false;
   const counts = new Map<string, number>();
-  const live = (evs: EventOut[]): number => new Set(evs.filter((ev) => ev.endAt > now).map((ev) => ev.id)).size;
+  // 公民雷達（原政黨雷達）只算市政問題、結案的不算（2026-12-11 使用者說市政問題的筆數放在選單）；選舉資料不算筆數
+  const live = (evs: EventOut[], issues = false): number => new Set(evs.filter((ev) => ev.endAt > now && !(issues && issueClosedAt(ev))).map((ev) => ev.id)).size;
   await Promise.all(
     MODULES.map(async (m) => {
       const kws = m.current ? followed() : [];
-      if ((m.current && kws.length === 0) || m.election) return;
+      if ((m.current && kws.length === 0) || (m.election && !m.issues)) return;
       try {
-        counts.set(m.id, live(m.id === mod.id ? events : await fetchEvents(origin, radius, kws, m.id)));
+        counts.set(m.id, live(m.id === mod.id ? events : await fetchEvents(origin, radius, kws, m.id), !!m.issues));
       } catch {
         /* 抓不到就不寫 */
       }

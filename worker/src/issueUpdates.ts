@@ -123,7 +123,7 @@ export async function addIssueUpdate(env: Env, eventId: number, body: unknown, a
     .bind(eventId)
     .first<IssueRow>();
   if (!ev) throw new PushError(404, '找不到這個市政問題，可能已經下架了');
-  if (ev.module !== 'party' || ev.kind !== 'store') throw new PushError(400, '只有政黨雷達的市政問題可以加後續進度');
+  if (ev.module !== 'party' || ev.kind !== 'store') throw new PushError(400, '只有公民雷達的市政問題可以加後續進度');
   const input = typeof b.url === 'string' ? b.url.trim().slice(0, 500) : '';
   if (!input) throw new PushError(400, '請貼後續進度的 Threads 貼文連結');
   const link = await (deps.resolve ?? resolveThreadsLink)(input);

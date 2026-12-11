@@ -294,9 +294,10 @@ MODULES.push({
 // 2026-12-03 使用者說政黨雷達放到最後一個
 MODULES.push({
   id: 'party',
-  name: '政黨雷達',
-  short: '政黨雷達',
-  tagline: '縣市長、議員、總統、立委選舉：各區得票最高的政黨',
+  // 2026-12-11 使用者說加了市政問題，名稱改「公民雷達」（只改網頁顯示，代碼照舊 party；判讀說明的舊名不動）
+  name: '公民雷達',
+  short: '公民雷達',
+  tagline: '各區選舉得票（縣市長、議員、總統、立委），和市政問題',
   emoji: '🗳️',
   icon: BALLOT_BOX,
   current: false,

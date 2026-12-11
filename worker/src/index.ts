@@ -816,7 +816,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     const { closed } = await readJson<{ closed?: unknown }>(req);
     if (typeof closed !== 'boolean') throw new HttpError(400, 'closed 要是 true 或 false');
     const changed = await setIssueClosed(env, Number(closeMatch[1]), closed, now);
-    if (changed === 0) throw new HttpError(404, '找不到這個市政問題（只有政黨雷達的市政問題可以結案）');
+    if (changed === 0) throw new HttpError(404, '找不到這個市政問題（只有公民雷達的市政問題可以結案）');
     return jsonResponse({ changed, closed });
   }
 

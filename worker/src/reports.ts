@@ -84,7 +84,7 @@ export function reportModules(v: string | undefined): ModuleId[] {
 
 export const REPORTS_LOCKED = '回報功能改版中，暫時關閉';
 /** 只有管理者能回報的雷達（政黨雷達）：一般人送出時 */
-export const ADMIN_ONLY_TEXT = '政黨雷達的市政問題只開放管理者回報';
+export const ADMIN_ONLY_TEXT = '公民雷達的市政問題只開放管理者回報';
 
 /** 這個模組的回報鎖住了：貼連結、確認、補充、說判讀錯、回報已發完、意見回饋都不收 */
 export function assertReportsOpen(env: Env, module: unknown): void {
@@ -793,13 +793,13 @@ export async function submitLink(env: Env, input: string, ip: string, now: numbe
         : module === 'sights'
           ? '景點雷達收的是景點，請貼介紹景點的 Threads 貼文連結（活動請到活動雷達回報）'
           : module === 'party'
-            ? '政黨雷達收的是某個地點的市政問題，請貼講這個問題的 Threads 貼文連結'
+            ? '公民雷達收的是某個地點的市政問題，請貼講這個問題的 Threads 貼文連結'
             : '台派雷達收的是店家，請貼介紹台派店家的 Threads 貼文或店家個人頁的連結',
     );
   }
   // YouTube 社群貼文（v1.806）：台派、書店雷達先不收（店家那套要讀 Threads 帳號的簡介）
   const yt = parseYoutubePostUrl(input);
-  if (yt && isStoreModule(module)) throw new ReportError(400, module === 'sights' || module === 'party' ? `${module === 'party' ? '政黨雷達' : '景點雷達'}目前只收 Threads 貼文的連結` : `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
+  if (yt && isStoreModule(module)) throw new ReportError(400, module === 'sights' || module === 'party' ? `${module === 'party' ? '公民雷達' : '景點雷達'}目前只收 Threads 貼文的連結` : `${module === 'books' ? '書店雷達' : '台派雷達'}目前只收 Threads 貼文、個人頁的連結`);
   if (yt) return submitYoutube(env, yt, ip, now, device, module, admin);
   // 活動頁：ACCUPASS 活動通（v1.590）、OPENTIX（v1.591）、Peatix（v1.735）、Luma（v1.736）、KKTIX（2026-12-09）
   const acc = parseAccupassUrl(input);
