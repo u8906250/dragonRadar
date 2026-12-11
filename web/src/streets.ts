@@ -391,7 +391,7 @@ export function decodeTile(
   classes: Classes,
   coast: boolean,
   names: { roads?: string[]; stations?: boolean; green?: boolean; houses?: boolean } = {},
-): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; waterways: WaterLine[]; houses: HouseNo[] } {
+): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; ocean: GreenArea[]; waterways: WaterLine[]; houses: HouseNo[] } {
   const tile = new Pbf(buf);
   const housesOut: HouseNo[] = [];
   const coastOut: CoastLine[] = [];
@@ -399,6 +399,8 @@ export function decodeTile(
   const stationsOut: StationName[] = [];
   const greenOut: GreenArea[] = [];
   const waterOut: GreenArea[] = [];
+  /** 沒拿海岸線的那一級（z9，16～33 km）的海：不塗，拉近時下一級的圖磚還沒到先拿來替那一格塗海（2026-12-11） */
+  const oceanOut: GreenArea[] = [];
   const waterwaysOut: WaterLine[] = [];
   const nameClasses = new Set(names.roads ?? []);
   const anyClass = Object.keys(classes).length > 0;
@@ -483,6 +485,10 @@ export function decodeTile(
         const { tags, type, geom } = readFeature(f);
         if (type !== 3) continue;
         const cls = tagsOf(tags).class;
+        if (!coast && cls === 'ocean' && z >= 9) {
+          polygonsOf(geomParts(geom, toLatLng), oceanOut);
+          continue;
+        }
         if (!WATER_CLASSES.has(cls) && !(coast && cls === 'ocean')) continue;
         const from = waterOut.length;
         polygonsOf(geomParts(geom, toLatLng), waterOut);
@@ -595,7 +601,7 @@ export function decodeTile(
     linesOut = out;
     if (!whole) break;
   }
-  return { lines: linesOut, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, water: waterOut, waterways: waterwaysOut, houses: housesOut };
+  return { lines: linesOut, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, water: waterOut, ocean: oceanOut, waterways: waterwaysOut, houses: housesOut };
 }
 
 /**
@@ -691,7 +697,7 @@ function tileTemplate(): Promise<string | null> {
   return template;
 }
 
-type TileData = { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; waterways: WaterLine[] };
+type TileData = { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; water: GreenArea[]; waterways: WaterLine[]; ocean?: GreenArea[] };
 const tiles = new Map<string, TileData | 'loading'>();
 
 /**
@@ -712,6 +718,28 @@ export interface LoadedTile extends TileData {
   box: [number, number, number, number];
 }
 
+/**
+ * 還沒抓到的那一格（「z/x/y」）拉遠一級、已經抓到的圖磚裡的海（2026-12-11 使用者說海邊縮放時海的顏色會不見）：
+ * z13 的先找 z11、再找 z9，z11 的找 z9；那張圖磚沒有海是空陣列（那一格是陸地），都還沒抓到是 null
+ */
+export function coarserSea(key: string): GreenArea[] | null {
+  const m = /^(\d+)\/(\d+)\/(\d+)$/.exec(key);
+  if (!m) return null;
+  const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (const pz of [11, 9]) {
+    if (pz >= z) continue;
+    const d = tiles.get(`${pz}/${x >> (z - pz)}/${y >> (z - pz)}`);
+    if (d && d !== 'loading') return [...d.water.filter((a) => a.sea), ...(d.ocean ?? [])];
+  }
+  return null;
+}
+
+/** 還沒抓到的一張圖磚（2026-12-11：雷達先用上一級圖磚的海、或台灣的海岸線替那一格塗海）：key 跟 LoadedTile 一樣，box 是範圍 [南, 西, 北, 東] */
+export interface WaitingTile {
+  key: string;
+  box: [number, number, number, number];
+}
+
 /** 圖磚的經緯度範圍 [南, 西, 北, 東] */
 export function tileBounds(z: number, x: number, y: number): [number, number, number, number] {
   const n = 2 ** z;
@@ -725,7 +753,7 @@ export function streetTiles(
   km: number,
   rangeKm: number,
   onLoad: () => void,
-): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; pending: number; tiles: LoadedTile[] } {
+): { lines: StreetLine[]; coast: CoastLine[]; roads: RoadName[]; stations: StationName[]; green: GreenArea[]; pending: number; tiles: LoadedTile[]; waiting: WaitingTile[] } {
   // 河、湖跟綠地一起讀（green 那幾級）
   const tier = tierOf(rangeKm);
   const { classes, regional, coast, names, stations, green } = tier;
@@ -735,10 +763,10 @@ export function streetTiles(
   // 拉遠：畫面碰到的那個地方（台灣、荷蘭…），只抓它範圍裡的圖磚；碰到好幾個的用雷達中心所在的那個（都不在就用前面的）；都沒碰到就不畫
   const hits = regional ? REGIONS.filter((r) => !(n < r.box.s || s > r.box.n || e < r.box.w || w > r.box.e)) : [];
   const region = hits.find((r) => r.has(lat, lng)) ?? hits[0];
-  if (regional && !region) return { lines: [], coast: [], roads: [], stations: [], green: [], pending: 0, tiles: [] };
+  if (regional && !region) return { lines: [], coast: [], roads: [], stations: [], green: [], pending: 0, tiles: [], waiting: [] };
   if (region) [s, w, n, e] = [Math.max(s, region.box.s), Math.max(w, region.box.w), Math.min(n, region.box.n), Math.min(e, region.box.e)];
   const zoom = region?.far?.filter((f) => rangeKm > f.km).pop()?.zoom ?? tier.zoom;
-  if (s > n || w > e) return { lines: [], coast: [], roads: [], stations: [], green: [], pending: 0, tiles: [] };
+  if (s > n || w > e) return { lines: [], coast: [], roads: [], stations: [], green: [], pending: 0, tiles: [], waiting: [] };
   const a = tileOf(n, w, zoom);
   const b = tileOf(s, e, zoom);
   const out: StreetLine[] = [];
@@ -747,6 +775,7 @@ export function streetTiles(
   const stationsOut: StationName[] = [];
   const greenOut: GreenArea[] = [];
   const tileList: LoadedTile[] = [];
+  const waiting: WaitingTile[] = [];
   let pending = 0;
   for (let x = a.x; x <= b.x; x++) {
     for (let y = a.y; y <= b.y; y++) {
@@ -759,6 +788,7 @@ export function streetTiles(
       const got = tiles.get(key);
       if (got === 'loading') {
         pending++;
+        waiting.push({ key, box: tileBounds(zoom, x, y) });
         continue;
       }
       if (got) {
@@ -775,13 +805,14 @@ export function streetTiles(
       }
       tiles.set(key, 'loading');
       pending++;
+      waiting.push({ key, box: tileBounds(zoom, x, y) });
       void tileTemplate()
         .then((t) => (t ? fetch(t.replace('{z}', String(zoom)).replace('{x}', String(x)).replace('{y}', String(y))) : null))
         .then((r) => (r?.ok ? r.arrayBuffer() : null))
         .then((ab) => {
           if (!ab) throw new Error('no tile');
           const got = decodeTile(new Uint8Array(ab), x, y, zoom, classes, !!coast, { roads: names, stations, green });
-          const data: TileData = { lines: got.lines, coast: got.coast, roads: got.roads, stations: got.stations, green: got.green, water: got.water, waterways: got.waterways };
+          const data: TileData = { lines: got.lines, coast: got.coast, roads: got.roads, stations: got.stations, green: got.green, water: got.water, waterways: got.waterways, ...(got.ocean.length > 0 ? { ocean: got.ocean } : {}) };
           tiles.set(key, region ? region.keep(data) : data);
           while (tiles.size > MAX_TILES) tiles.delete(tiles.keys().next().value as string);
           onLoad();
@@ -789,7 +820,7 @@ export function streetTiles(
         .catch(() => tiles.delete(key));
     }
   }
-  return { lines: out, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, pending, tiles: tileList };
+  return { lines: out, coast: coastOut, roads: roadsOut, stations: stationsOut, green: greenOut, pending, tiles: tileList, waiting };
 }
 
 /**

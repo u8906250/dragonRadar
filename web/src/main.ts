@@ -4,6 +4,7 @@ import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreT
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
+import { clipAreasToBox, padBox, seaRingsInBox } from './sea-fill';
 import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, launchNow, tripSvg } from './rocket-art';
 import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
@@ -1431,6 +1432,43 @@ let shownStreets: { lines: RadarStreets; fr: StreetFrame } | null = null;
 const STREET_SWAP_MS = 1500;
 /** 換算好的圖磚（錨點、綠地、中國範圍、公園外框 | 圖磚）→ 雷達的一張圖磚 */
 const streetTileCache = new Map<string, RadarStreetTile>();
+/**
+ * 圖磚還沒到的那一格先塗海（2026-12-11 使用者說靠近海岸線放大縮小、比例尺 1～2 km 時海的顏色會不見）：
+ * 16 km 內的海是圖磚裡的，拉近跨過 16 km（16 km 以上的海是另外畫的，這時拿掉）、或縮放到新的範圍時，圖磚還沒到的那幾格整片是陸地的底色。
+ * 還沒到的那一格先用上一級（拉遠一級）已經抓到的圖磚裡的海（streets.ts coarserSea）裁到那一格塗上去；上一級也還沒有的，
+ * 台灣附近（TAIWAN_RINGS 有的地方：本島、澎湖、綠島、蘭嶼）用台灣的海岸線（taiwan.ts，簡化到約 400 m）算那一格的海。圖磚到了換成圖磚的。
+ * 馬祖、金門附近會碰到中國，那裡圖磚的海本來就不塗
+ */
+const SEA_STAND_IN_BOX = { s: 21.7, w: 119.2, n: 25.7, e: 122.2 };
+const seaStandIns = new Map<string, RadarStreetTile>();
+function seaStandIn(t: import('./streets').WaitingTile, fr: StreetFrame, parent: import('./streets').GreenArea[] | null): RadarStreetTile {
+  const key = `${fr.id}|${t.key}|${parent ? 'p' : 't'}`;
+  const hit = seaStandIns.get(key);
+  if (hit) return hit;
+  const ky = 110.574;
+  const [s0, w0, n0, e0] = t.box;
+  const box = padBox(t.box);
+  const toXy = (r: Array<[number, number]>): Float64Array => Float64Array.from(r.flatMap(([lat, lng]) => [(lng - fr.lng) * fr.kx, (lat - fr.lat) * ky]));
+  // 上一級的圖磚到了用它的海（精細）；沒有用台灣的海岸線（簡化到約 400 m）
+  const water = parent ? clipAreasToBox(parent, box).map((a) => a.map(toXy)) : [seaRingsInBox(box, TAIWAN_RINGS).map(toXy)];
+  const rt: RadarStreetTile = { key: `sea:${t.key}`, box: [(w0 - fr.lng) * fr.kx, (s0 - fr.lat) * ky, (e0 - fr.lng) * fr.kx, (n0 - fr.lat) * ky], major: [], minor: [], lane: [], path: [], coast: [], green: [], water, rivers: [], streams: [] };
+  seaStandIns.set(key, rt);
+  while (seaStandIns.size > 200) seaStandIns.delete(seaStandIns.keys().next().value as string);
+  return rt;
+}
+/** 還沒到的這幾格的替代：上一級的圖磚到了用它的海，沒有的話台灣附近用台灣的海岸線，其他地方不塗 */
+function seaStandInsFor(waiting: import('./streets').WaitingTile[], fr: StreetFrame): RadarStreetTile[] {
+  const sm = streetsMod;
+  if (!sm) return [];
+  const tw = seaStandInHere();
+  const out: RadarStreetTile[] = [];
+  for (const t of waiting) {
+    const parent = sm.coarserSea(t.key);
+    if (parent || tw) out.push(seaStandIn(t, fr, parent));
+  }
+  return out;
+}
+const seaStandInHere = (): boolean => origin.lat > SEA_STAND_IN_BOX.s && origin.lat < SEA_STAND_IN_BOX.n && origin.lng > SEA_STAND_IN_BOX.w && origin.lng < SEA_STAND_IN_BOX.e;
 let streetLines: RadarStreets | null = null;
 /** 地名是照哪些條件、在哪一點挑的：移動超過範圍的 1/4 才重新挑 */
 let labelsFor = '';
@@ -1596,7 +1634,9 @@ function updateStreets(): void {
   // 拖曳中多抓外面一圈的圖磚（快拖時前面的先準備好）
   const get = reach * (panFrom ? 1.6 : 1.25);
   // 16 km 內多拿圖磚裡的海岸線（v1.640 使用者說「不管放大到什麼程度都要有邊界」；再大用 updateOutline 的海岸線）
-  const { roads, stations, tiles, pending } = streetsMod.streetTiles(origin.lat, origin.lng, get, scaleKm, onStreetTile);
+  const { roads, stations, tiles, pending, waiting } = streetsMod.streetTiles(origin.lat, origin.lng, get, scaleKm, onStreetTile);
+  // 圖磚還沒到的那幾格先塗海（seaStandIn：上一級圖磚的海或台灣的海岸線）：16 km 內有圖磚的海的那兩級、全螢幕、不碰到中國
+  const standIn = greenOn && !mask && !!streetsMod.tierOf(scaleKm).coast;
   // 巷弄的名字（v1.783 使用者說想看到巷弄）：全螢幕拉近到 NAME_KM 內另外抓 z14 的路名，一張不小，只抓畫面碰到的
   const near = greenOn && scaleKm <= streetsMod.NAME_KM ? streetsMod.nameTilesAround(origin.lat, origin.lng, reach, onStreetTile) : null;
   // 巷弄的名字只寫在畫出來的巷子上（z13 的上一層圖磚到了才寫巷弄，有名字的巷子約 4% 沒畫）
@@ -1615,7 +1655,10 @@ function updateStreets(): void {
   // 最多等 STREET_SWAP_MS；以前新的圖磚到之前整片空白一下
   const old = shownStreets;
   if (pending > 0 && old && old.fr.zoom !== fr.zoom && performance.now() - fr.at < STREET_SWAP_MS) {
-    radar.setStreets(old.lines, [(origin.lng - old.fr.lng) * old.fr.kx, (origin.lat - old.fr.lat) * ky]);
+    // 上一級沒有海（16 km 以上的那幾級，海是另外畫的、這時已經拿掉）：新的一級還沒到的那幾格先塗海
+    const oldSea = streetsMod.STREET_TIERS.some((t) => t.zoom === old.fr.zoom && t.coast);
+    const keep = standIn && !oldSea ? { ...old.lines, tiles: [...old.lines.tiles, ...seaStandInsFor(waiting, old.fr)] } : old.lines;
+    radar.setStreets(keep, [(origin.lng - old.fr.lng) * old.fr.kx, (origin.lat - old.fr.lat) * ky]);
     return;
   }
   // 公園綠地塗淡綠：只有全螢幕（v1.705 使用者說的），洋流總部特效播放時不塗（特效自己會把台北染淡綠）；
@@ -1663,6 +1706,7 @@ function updateStreets(): void {
     while (streetTileCache.size > 300) streetTileCache.delete(streetTileCache.keys().next().value as string);
     return rt;
   });
+  if (standIn) list.push(...seaStandInsFor(waiting, fr));
   // 地名：條件變了、圖磚到了、移動超過範圍的 1/4（停著時有移動就重挑）才重新挑；座標一樣是離錨點的公里。
   // 縮放中範圍只看到半個 2 倍（v1.723 路名要照字的長度找兩個路口中間，每一格都重挑太慢），停了 LABEL_ZOOM_SETTLE_MS 再照實際的範圍挑一次
   if (scaleKm !== labelScaleKm) {
