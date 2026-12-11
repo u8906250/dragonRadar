@@ -1919,6 +1919,9 @@ let poisMod: typeof import('./pois-tw') | null = null;
 const SPORT_KM = 2;
 /** 全螢幕拉近到外圈幾公里內，每個光點都寫名稱（v1.917，跟運動中心一樣） */
 const TITLE_KM = 2;
+/** 活動雷達：全螢幕的比例尺到這麼短就每個光點都寫名稱（2026-12-11 使用者說比例尺 0.5 km 就可以顯示標題；其他雷達照 TITLE_KM） */
+const ACTIVITY_TITLE_BAR_KM = 0.5;
+const showAllTitles = (): boolean => radar.filling && (scaleKm <= TITLE_KM || (mod.current && radar.scaleBarKm() <= ACTIVITY_TITLE_BAR_KM * 1.001));
 let poisLoading = false;
 function loadPois(): void {
   if (poisMod || poisLoading) return;
@@ -4635,7 +4638,8 @@ function render(): void {
   const planRoutes: RadarRoute[] = planGroups(drawn)
     .filter((g) => g.stops.length >= 2)
     .map((g) => ({ id: `plan-${g.postId}`, state: 'planned', points: g.stops.map((s) => toRadarAt([s.ev.lat, s.ev.lng])) }));
-  // 稍後才開始的也畫（虛線框、淡色）
+  // 稍後才開始的也畫（淡色、實線框；2026-12-11 起虛線只給約略位置）
+  const allTitles = showAllTitles();
   radar.render(
     drawn.map((it) => ({
       id: it.ev.id,
@@ -4662,7 +4666,7 @@ function render(): void {
       sub: it.ev.kind === 'store' ? storeSubOf(it.ev) : null,
       // 名稱：選取的寫全名；全螢幕拉近到外圈 TITLE_KM 內每個都寫（v1.917 使用者說放大到某個程度顯示標題，選了 2 km、只有全螢幕、標題優先：
       // 雷達寫前 8 個字、不重疊，擠不下的不寫，路名、地標讓開）；一般雷達、拉遠只寫選取的，光點一多標題會蓋成一片
-      showLabel: it.ev.id === selectedId || (radar.filling && scaleKm <= TITLE_KM),
+      showLabel: it.ev.id === selectedId || allTitles,
       selected: it.ev.id === selectedId,
       // 稍後開始的越久越淡；還沒開始的都在光點下寫還有多久
       // 回報的車掃：寫還有多久經過（不是前 10 分鐘的開始）

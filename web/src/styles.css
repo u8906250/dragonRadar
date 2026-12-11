@@ -1465,10 +1465,10 @@ path.map-seam-walkers { --p: 15px; }
 .radar .blip.phase-soon .dot { fill: var(--blip-soon); stroke: var(--blip-soon-stroke); opacity: 0.85; }
 .radar .blip.phase-soon .mark { stroke: var(--blip-soon); opacity: 0.85; }
 .radar .blip.out .dot, .radar .blip.out .mark { opacity: 0.5; }
-/* 稍後才開始（30 分鐘以後）：淡色、虛線框，不閃 */
-.radar .blip.phase-later .dot { fill-opacity: 0.55; stroke: var(--blip); stroke-width: 2; stroke-dasharray: 3 2; }
+/* 稍後才開始（30 分鐘以後）：淡色、實線框，不閃（2026-12-11 使用者說虛線框會以為位置不準：虛線只留給約略位置、還沒確認的位置） */
+.radar .blip.phase-later .dot { fill-opacity: 0.55; stroke: var(--blip); stroke-width: 2; }
 .radar .blip.phase-later.kind-activity .dot { stroke: var(--blip-activity); }
-.radar .blip.phase-later .mark { opacity: 0.45; stroke-dasharray: 3 2; }
+.radar .blip.phase-later .mark { opacity: 0.45; }
 .radar .blip.phase-later .core, .radar .blip.phase-later .ping { display: none; }
 /* 分得出主題的活動：大一點的圓點裡畫白色小圖示（v1.672 全螢幕、v1.674 一般雷達也有，跟地圖一樣）；淡黃底用深色 */
 .radar .blip .glyph { color: #ffffff; pointer-events: none; }
