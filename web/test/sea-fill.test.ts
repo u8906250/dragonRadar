@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { clipRingToBox, ringSign, seaRingsInBox } from '../src/sea-fill';
 import { TAIWAN_RINGS } from '../src/taiwan';
+import { chinaMask } from '../src/eastasia';
 
 /** 照 nonzero 算一點有沒有塗到（經度當 x、緯度當 y） */
 function filled(rings: Array<Array<[number, number]>>, lat: number, lng: number): boolean {
@@ -59,5 +60,19 @@ describe('一格裡的海', () => {
     expect(rings.length).toBeGreaterThan(1);
     expect(filled(rings, 24.85, 120.82)).toBe(true);
     expect(filled(rings, 24.8, 121.0)).toBe(false);
+  });
+});
+
+/** 圖磚的海只在真的碰到中國時才不塗（2026-12-11 使用者說嘉義布袋 1～2 km 海的顏色不見） */
+describe('碰到中國的範圍', () => {
+  it('does not count the Taiwan Strait west of 120°E', () => {
+    // 嘉義布袋外海、澎湖
+    expect(chinaMask.touchesBox(23.0, 119.6, 23.7, 120.4)).toBe(false);
+    expect(chinaMask.touchesBox(23.3, 119.2, 23.9, 119.9)).toBe(false);
+  });
+  it('counts boxes that reach the mainland near Kinmen and Xiamen', () => {
+    expect(chinaMask.touchesBox(24.2, 117.9, 24.7, 118.6)).toBe(true);
+    // 整個框在中國裡面
+    expect(chinaMask.touchesBox(30.0, 110.0, 30.01, 110.01)).toBe(true);
   });
 });

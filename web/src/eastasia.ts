@@ -72,6 +72,20 @@ export class RegionMask {
     return inside;
   }
 
+  /**
+   * 方框 [南, 西, 北, 東] 有沒有碰到這個範圍（2026-12-11 嘉義布袋、澎湖拉近時海不見：原本看經度 120 度以西就當成可能碰到中國，整片圖磚的海不塗）：
+   * 框裡有一格有範圍的邊，或框的中心在範圍裡面就算碰到（框很大時格子太多，直接當成碰到）
+   */
+  touchesBox(s: number, w: number, n: number, e: number): boolean {
+    const [bs, bw, bn, be] = this.box;
+    if (n < bs || s > bn || e < bw || w > be) return false;
+    const C = RegionMask.CELL;
+    const [y0, y1, x0, x1] = [Math.floor(s / C), Math.floor(n / C), Math.floor(w / C), Math.floor(e / C)];
+    if ((y1 - y0 + 1) * (x1 - x0 + 1) > 4000) return true;
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) if (this.cells.has(RegionMask.key(cy, cx))) return true;
+    return this.contains((s + n) / 2, (w + e) / 2);
+  }
+
   contains(lat: number, lng: number): boolean {
     const [s, w, n, e] = this.box;
     if (lat < s || lat > n || lng < w || lng > e) return false;

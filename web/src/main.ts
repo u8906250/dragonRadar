@@ -1636,7 +1636,10 @@ function updateStreets(): void {
   // 16 km 內多拿圖磚裡的海岸線（v1.640 使用者說「不管放大到什麼程度都要有邊界」；再大用 updateOutline 的海岸線）
   const { roads, stations, tiles, pending, waiting } = streetsMod.streetTiles(origin.lat, origin.lng, get, scaleKm, onStreetTile);
   // 圖磚還沒到的那幾格先塗海（seaStandIn：上一級圖磚的海或台灣的海岸線）：16 km 內有圖磚的海的那兩級、全螢幕、不碰到中國
-  const standIn = greenOn && !mask && !!streetsMod.tierOf(scaleKm).coast;
+  // 圖磚的海：抓的這幾張圖磚真的碰到中國才整片不塗（mask 只是「可能碰到」：經度 120 度以西就算，嘉義布袋、澎湖拉近時海整片不見）
+  const tileBoxes = [...tiles, ...waiting].map((t) => t.box);
+  const seaOff = !!mask && tileBoxes.length > 0 && mask.touchesBox(Math.min(...tileBoxes.map((b) => b[0])), Math.min(...tileBoxes.map((b) => b[1])), Math.max(...tileBoxes.map((b) => b[2])), Math.max(...tileBoxes.map((b) => b[3])));
+  const standIn = greenOn && !seaOff && !!streetsMod.tierOf(scaleKm).coast;
   // 巷弄的名字（v1.783 使用者說想看到巷弄）：全螢幕拉近到 NAME_KM 內另外抓 z14 的路名，一張不小，只抓畫面碰到的
   const near = greenOn && scaleKm <= streetsMod.NAME_KM ? streetsMod.nameTilesAround(origin.lat, origin.lng, reach, onStreetTile) : null;
   // 巷弄的名字只寫在畫出來的巷子上（z13 的上一層圖磚到了才寫巷弄，有名字的巷子約 4% 沒畫）
@@ -1664,7 +1667,7 @@ function updateStreets(): void {
   // 公園綠地塗淡綠：只有全螢幕（v1.705 使用者說的），洋流總部特效播放時不塗（特效自己會把台北染淡綠）；
   // 2 km 內再加自己整理的公園外框（v1.706：圖磚不收太小的，例如通化公園），這時才載入
   const parkShapes = greenOn && scaleKm <= 2 ? parkAreas() : [];
-  const variant = `${fr.id}|${greenOn}|${!!mask}|${parkShapes.length}`;
+  const variant = `${fr.id}|${greenOn}|${!!mask}|${seaOff}|${parkShapes.length}`;
   const toXy = (pts: Float64Array): Float64Array => {
     const xy = new Float64Array(pts.length);
     for (let i = 0; i < pts.length; i += 2) {
@@ -1699,7 +1702,7 @@ function updateStreets(): void {
         return mask.contains(pts[pts.length - 2], pts[pts.length - 1]);
       };
       // 海（16 km 內）：可能碰到中國時整片不塗（圖磚的海一格一格的，碰到對岸的那幾格不塗會變成方塊，而且海的邊就是對岸詳細的海岸線）
-      for (const a of t.water) if (!(a.sea && mask) && !touchesChina(a.rings[0])) rt.water.push(a.rings.map(toXy));
+      for (const a of t.water) if (!(a.sea && seaOff) && !touchesChina(a.rings[0])) rt.water.push(a.rings.map(toXy));
       for (const l of t.waterways) if (!touchesChina(l.pts)) (l.cls === 'river' ? rt.rivers : rt.streams).push(toXy(l.pts));
     }
     streetTileCache.set(ck, rt);
