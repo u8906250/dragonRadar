@@ -241,6 +241,8 @@ export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
   // 2026-12-05 使用者說新增豆花跟剉冰類型
   { key: 'douhua', label: '豆花' },
   { key: 'shavedice', label: '剉冰' },
+  // 2026-12-11 使用者說政黨雷達的「食品安全」換圖（原本用豆花）
+  { key: 'foodsafe', label: '食品安全' },
 ];
 const customs = new Map<string, CustomType>();
 /** 新增的類型（照新增的順序） */
@@ -608,6 +610,8 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M6.2 -3.4 A7 7 0 1 1 3.4 -6.2 A2.6 2.6 0 0 0 6.2 -3.4 Z" fill="${c}"/><circle cx="-2.6" cy="-2" r="1.2" fill="#00000055"/><circle cx="1.8" cy="1.2" r="1.2" fill="#00000055"/><circle cx="-2.2" cy="3.4" r="1" fill="#00000055"/><circle cx="3.6" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="-4.6" cy="0.8" r="0.8" fill="#00000055"/>`;
     case 'douhua': // 一碗豆花：碗口下一道弧線是滑滑的豆花面，上面三顆芋圓、粉圓，右邊斜插一支湯匙
       return `<path d="M-7.4 -0.6 H7.4 C7.4 4 4 6.4 0 6.4 C-4 6.4 -7.4 4 -7.4 -0.6 Z" fill="${c}"/><rect x="-2.6" y="6.6" width="5.2" height="1.3" rx="0.6" fill="${c}"/><path d="M-5.6 1.2 C-2.4 2.6 2.4 2.6 5.6 1.2" stroke="#00000044" stroke-width="1.1" fill="none" stroke-linecap="round"/><circle cx="-3.8" cy="-2.6" r="1.9" fill="${c}"/><circle cx="-0.2" cy="-3.2" r="2" fill="${c}"/><circle cx="-2" cy="-5.6" r="1.4" fill="${c}"/><path d="M2.6 -1.4 L6.6 -7.4" ${s} stroke-width="1.5"/><ellipse cx="2.2" cy="-1.2" rx="1.6" ry="1" transform="rotate(-56 2.2 -1.2)" fill="${c}"/>`;
+    case 'foodsafe': // 食品安全：一碗飯（上面一球白飯），右下角一個小盾牌、裡面打勾；盾牌外一圈深色細縫跟碗分開
+      return `<path d="M-6.4 -1.8 C-6 -5.6 -1 -6.8 1.6 -3.6 C2.4 -2.8 2.6 -2.2 2.6 -1.8 Z" fill="${c}"/><path d="M-7.8 -1 H3.8 C3.8 3.4 0.6 5.6 -2 5.6 C-4.6 5.6 -7.8 3.4 -7.8 -1 Z" fill="${c}"/><rect x="-4.4" y="5.8" width="4.8" height="1.3" rx="0.6" fill="${c}"/><path d="M4.4 -2.8 L8 -1.3 V2 C8 4.9 6.2 6.8 4.4 7.7 C2.6 6.8 0.8 4.9 0.8 2 V-1.3 Z" fill="${c}" stroke="#00000066" stroke-width="1.3" paint-order="stroke"/><path d="M2.6 2.1 L3.9 3.5 L6.2 0.6" stroke="#00000088" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'shavedice': // 一碗剉冰（跟餐廳細類「冰品」同一個圖）
       return glyphSvg('c_ice', c);
     case 'bread': // 一條麵包，上面三道割紋
