@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_ONLY_TEXT, editSummary, reportModules, submitLink } from '../src/reports';
+import { editSummary, reportModules, submitLink } from '../src/reports';
 import { ISSUE_TYPES, PARTY_SPEC, normalizeParty } from '../src/party';
 import { moduleSpec } from '../src/events';
-import { ADMIN_ONLY_MODULES, isStoreModule, MODULE_IDS } from '../src/modules';
+import { ADMIN_ONLY_MODULES, isStoreModule, MODULE_IDS, REVIEW_MODULES } from '../src/modules';
 import { isStoreTypeOf, storeTypeName } from '../src/stores';
 import { STORE_TYPES } from '../src/taipai';
 import { BOOK_TYPES } from '../src/books';
@@ -57,11 +57,12 @@ describe('政黨雷達的市政問題（2026-12-06）', () => {
     expect(editSummary([], after as never, [true], '家')).toContain('店名「台北101西南角遮陽傘」');
     expect(editSummary([], after as never, [true], '家')).toContain('營業時間（拿掉）');
   });
-  it('only admins can report to the party radar', async () => {
-    expect(ADMIN_ONLY_MODULES).toEqual(['party']);
+  // 2026-12-11 使用者說公民雷達的回報開放給所有人，一樣送給管理者審核（confirmLink 送審核另外測，admin-taipai.test.ts）
+  it('lets anyone report to the party radar, and sends non-admin reports to review', async () => {
+    expect(ADMIN_ONLY_MODULES).not.toContain('party');
+    expect(REVIEW_MODULES).toContain('party');
     const env = { REPORTS_ENABLED: 'true' } as never;
-    await expect(submitLink(env, 'https://www.threads.com/@someone/post/ABC123', 'ip', 0, 'dev', 'party', false)).rejects.toMatchObject({ status: 403, message: ADMIN_ONLY_TEXT });
-    // 管理者照常往下走（這裡沒有資料庫，走到讀貼文才失敗，不是 403）
-    await expect(submitLink(env, 'https://example.com/x', 'ip', 0, 'dev', 'party', true)).rejects.not.toMatchObject({ status: 403 });
+    // 一般人、管理者都照常往下走（這裡沒有資料庫，走到讀貼文才失敗，不是 403）
+    for (const admin of [false, true]) await expect(submitLink(env, 'https://example.com/x', 'ip', 0, 'dev', 'party', admin)).rejects.not.toMatchObject({ status: 403 });
   });
 });

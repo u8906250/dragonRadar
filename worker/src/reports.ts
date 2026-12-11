@@ -6,7 +6,7 @@
  * 台派雷達看不出是台派的店家（outcome = 'needs_review'）：回報的人按「送給管理者判斷」（requestReview），管理者通過才寫進雷達。
  */
 import type { Env } from './env';
-import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, STORE_MODULES, type ModuleId } from './modules';
+import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
 import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, isPlanStop, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
@@ -83,8 +83,8 @@ export function reportModules(v: string | undefined): ModuleId[] {
 }
 
 export const REPORTS_LOCKED = '回報功能改版中，暫時關閉';
-/** 只有管理者能回報的雷達（政黨雷達）：一般人送出時 */
-export const ADMIN_ONLY_TEXT = '公民雷達的市政問題只開放管理者回報';
+/** 只有管理者能回報的雷達（ADMIN_ONLY_MODULES，2026-12-11 起沒有）：一般人送出時 */
+export const ADMIN_ONLY_TEXT = '這個雷達只開放管理者回報';
 
 /** 這個模組的回報鎖住了：貼連結、確認、補充、說判讀錯、回報已發完、意見回饋都不收 */
 export function assertReportsOpen(env: Env, module: unknown): void {
@@ -635,7 +635,7 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
 }
 
 /** 台派雷達：管理者以外的回報一律先送給管理者審核，通過才放上雷達（2026-12-11 使用者說的；管理者自己回報的直接放） */
-const reviewsReports = (post: PostRow): boolean => moduleOf(post.module) === 'taipai';
+const reviewsReports = (post: PostRow): boolean => REVIEW_MODULES.includes(moduleOf(post.module));
 
 const readPlan = (post: PostRow): StoredPlan | null => {
   try {
@@ -782,7 +782,7 @@ async function waitForJudging(env: Env, postId: string): Promise<void> {
 export async function submitLink(env: Env, input: string, ip: string, now: number, device: string | null = null, module: ModuleId = DEFAULT_MODULE, admin = false, planOf: number | null = null): Promise<SubmitResult> {
   assertReportsOpen(env, module);
   const follow = planOf !== null ? await followTarget(env, planOf, module) : null;
-  // 政黨雷達的市政問題只有管理者能回報（2026-12-06 使用者說的）
+  // 只有管理者能回報的雷達（2026-12-06 政黨雷達；2026-12-11 公民雷達開放所有人回報、送管理者審核，現在沒有）
   if (ADMIN_ONLY_MODULES.includes(module) && !admin) throw new ReportError(403, ADMIN_ONLY_TEXT);
   // 台派雷達、書店雷達收的是店家，不收活動頁
   if (isStoreModule(module) && (parseAccupassUrl(input) || parseOpentixUrl(input) || parsePeatixUrl(input) || parseLumaUrl(input))) {
@@ -1230,7 +1230,7 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   if (post.source === 'note') throw new ReportError(410, NOTES_CLOSED);
   // 看不出是台派的只能送給管理者判斷（管理者自己可以直接放）
   if (plan.early === NOT_TAIPAI && !admin) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
-  // 台派雷達：管理者以外的人按確認是送給管理者審核，通過才放上雷達（2026-12-11 使用者說的）
+  // 台派雷達、公民雷達：管理者以外的人按確認是送給管理者審核，通過才放上雷達（2026-12-11 使用者說的）
   if (reviewsReports(post) && !admin) return sendToReview(env, post, plan, null, now, device);
   // 景點規劃的後續貼文：放上去的時候照規劃現在最後一站再編一次（同時有好幾則後續貼文等確認，號碼才不會重複）
   let items = plan.items;
@@ -1557,11 +1557,11 @@ export async function requestReview(env: Env, body: { postId?: unknown; token?: 
 }
 
 /**
- * 送給管理者審核（台派雷達）：要有放得上雷達的店家（查得到位置）。
+ * 送給管理者審核（台派雷達、公民雷達的市政問題）：要有放得上雷達的店家、問題（查得到位置）。
  * device：按確認的裝置，補在這則最後一筆回報上（通過時算這個裝置一則回報；舊版網頁送出時沒帶裝置代碼）
  */
 async function sendToReview(env: Env, post: PostRow, plan: StoredPlan, note: string | null, now: number, device: string | null): Promise<SubmitResult> {
-  if (!plan.items.some((it) => it.plan && it.plan.lat !== null)) throw new ReportError(400, '店家還沒有位置，請先在「補充資料」補上地址或在雷達上標出位置');
+  if (!plan.items.some((it) => it.plan && it.plan.lat !== null)) throw new ReportError(400, `${moduleOf(post.module) === 'party' ? '市政問題' : '店家'}還沒有位置，請先在「補充資料」補上地址或在雷達上標出位置`);
   // fetched_at 改成送出的時間：管理頁照這個排，貼文也從這時候起再留 30 天（沒放上雷達的貼文 30 天後刪）
   const r = await env.DB.prepare("UPDATE posts SET confirm_state = 'review', confirm_note = ?, review_note = NULL, reviewed_at = NULL, fetched_at = ? WHERE id = ? AND confirm_state = 'pending'")
     .bind(note, now, post.id)
@@ -1571,14 +1571,14 @@ async function sendToReview(env: Env, post: PostRow, plan: StoredPlan, note: str
   return { existed: false, outcome: 'in_review', reasons: [], events: [], permalink: post.permalink ?? '' };
 }
 
-/** 有台派店家送來判斷：推到管理者的手機（跟回報問題、許願同一組訂閱） */
+/** 有台派店家、市政問題送來審核：推到管理者的手機（跟回報問題、許願同一組訂閱） */
 export async function notifyReview(env: Env, postId: string, now: number): Promise<number> {
   const post = await getPost(env, postId);
   const first = post ? readPlan(post)?.items.find((it) => it.plan)?.plan : undefined;
   if (!post || !first) return 0;
   const waiting = (await env.DB.prepare("SELECT COUNT(*) AS n FROM posts WHERE confirm_state = 'review'").first<{ n: number }>())?.n ?? 1;
   return pushAdmins(env, {
-    title: `台派店家等你審核${waiting > 1 ? `（${waiting} 則）` : ''}`,
+    title: `${moduleOf(post.module) === 'party' ? '市政問題' : '台派店家'}等你審核${waiting > 1 ? `（${waiting} 則）` : ''}`,
     body: `${first.title}｜${first.place_text}`.replace(/\s+/g, ' ').slice(0, 100),
     tag: 'taipai-review',
     url: './admin.html#taipai',
@@ -1589,6 +1589,8 @@ export async function notifyReview(env: Env, postId: string, now: number): Promi
 /** 管理頁：等判斷的台派店家（店家照預覽的樣子給；貼文、理由是任何人都能寫的，只當參考） */
 export interface AdminReview {
   id: string;
+  /** 哪個雷達（taipai 台派店家、party 公民雷達的市政問題） */
+  module: string;
   permalink: string;
   username: string | null;
   text: string;
@@ -1615,6 +1617,7 @@ export async function adminListReviews(env: Env, now: number): Promise<AdminRevi
     const plan = plans[i];
     return {
       id: post.id,
+      module: moduleOf(post.module),
       permalink: post.permalink ?? '',
       username: post.username,
       text: post.text,

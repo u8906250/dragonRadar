@@ -18,6 +18,8 @@ export const moduleOf = (v: unknown): ModuleId => (isModule(v) ? v : DEFAULT_MOD
 
 /** 收店家的雷達：一家店一筆（名稱、地點、營業時間、類型），不是單次的，放上雷達後一年內都顯示 */
 export const STORE_MODULES: readonly ModuleId[] = ['taipai', 'books', 'sights', 'party'];
-/** 只有管理者能回報的雷達（2026-12-06 使用者說政黨雷達的回報只開放管理員） */
-export const ADMIN_ONLY_MODULES: readonly ModuleId[] = ['party'];
+/** 只有管理者能回報的雷達（2026-12-06 使用者說政黨雷達的回報只開放管理員；2026-12-11 使用者說公民雷達開放給所有人、送管理者審核，現在沒有） */
+export const ADMIN_ONLY_MODULES: readonly ModuleId[] = [];
+/** 管理者以外的回報按確認是送給管理者審核、通過才放上雷達（台派 2026-12-11；公民雷達的市政問題 2026-12-11 開放所有人回報時） */
+export const REVIEW_MODULES: readonly ModuleId[] = ['taipai', 'party'];
 export const isStoreModule = (m: ModuleId): boolean => STORE_MODULES.includes(m);

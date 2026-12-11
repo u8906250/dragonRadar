@@ -47,7 +47,7 @@ describe('台派雷達的回報先審核', () => {
       all: async () => ({ results: [] }),
       run: async () => (writes.push({ q, args }), { meta: { changes: 1 } }),
     });
-    const env = { DB: { prepare: (q: string) => stmt(q), batch: async (l: unknown[]) => l.map(() => ({ meta: { changes: 1 } })) }, REPORTS_ENABLED: 'current,taipai,books' } as never;
+    const env = { DB: { prepare: (q: string) => stmt(q), batch: async (l: unknown[]) => l.map(() => ({ meta: { changes: 1 } })) }, REPORTS_ENABLED: 'current,taipai,books,party' } as never;
     return { env, postId, writes };
   };
   const located = [{ reason: 'ok', plan: { lat: 25.03, lng: 121.5, title: '小店', place_text: '台北市', extra: '{}' } }];
@@ -67,6 +67,17 @@ describe('台派雷達的回報先審核', () => {
     const { env, postId } = setup('taipai', []);
     const token = await sha1Hex(`confirm|${postId}|salt`, 20);
     await expect(confirmLink(env, { postId, token }, 1000, 'dev1')).rejects.toThrow('店家還沒有位置');
+  });
+
+  it('sends civic issues (公民雷達) from non-admins to review too', async () => {
+    const { env, postId, writes } = setup('party', located);
+    const token = await sha1Hex(`confirm|${postId}|salt`, 20);
+    expect(await confirmLink(env, { postId, token }, 1000, 'dev1')).toMatchObject({ outcome: 'in_review', existed: false });
+    expect(writes.some((w) => /SET confirm_state = 'review'/.test(w.q) && w.args.includes(postId))).toBe(true);
+    expect(writes.some((w) => /INSERT INTO events/.test(w.q))).toBe(false);
+    const empty = setup('party', []);
+    const t2 = await sha1Hex(`confirm|${empty.postId}|salt`, 20);
+    await expect(confirmLink(empty.env, { postId: empty.postId, token: t2 }, 1000, 'dev1')).rejects.toThrow('市政問題還沒有位置');
   });
 
   it('lets the admin confirm directly, and leaves other radars alone', async () => {

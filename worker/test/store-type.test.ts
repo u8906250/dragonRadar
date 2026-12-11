@@ -313,6 +313,11 @@ describe('台派雷達只有管理者直接改', () => {
     }
     expect(await setStoreHoursDirect(taipai(), 7, { hours: '每天 10:00–20:00' }, true, null, 'ip', 1000)).toMatchObject({ ok: true, changed: 1 });
   });
+  it('treats 公民雷達 the same way', async () => {
+    const e = await setStoreTagsDirect(envWith({ status: 'active', owner: 'dev1', postModule: 'party' }).env, 7, { tags: ['坑洞'] }, false, 'dev1', 'ip', 1000).then(() => null, (x: unknown) => x);
+    expect((e as PushError).status).toBe(403);
+    expect((e as Error).message).toContain('公民雷達只有管理者');
+  });
   it('still lets the reporter fix stores on other radars', async () => {
     const { env } = envWith({ status: 'active', owner: 'dev1', postModule: 'books' });
     expect(await setStoreHoursDirect(env, 7, { hours: '每天 10:00–20:00' }, false, 'dev1', 'ip', 1000)).toMatchObject({ ok: true, changed: 1 });

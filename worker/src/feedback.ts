@@ -213,7 +213,9 @@ async function reportedBy(env: Env, postId: string, device: string): Promise<boo
  */
 async function assertSelfFixAllowed(env: Env, postId: string, what: string): Promise<void> {
   const p = await env.DB.prepare('SELECT module FROM posts WHERE id = ?').bind(postId).first<{ module: string | null }>();
-  if (moduleOf(p?.module) === 'taipai') throw new PushError(403, `台派雷達只有管理者可以直接${what}；請用「回報問題」送給管理者確認`);
+  // 公民雷達（2026-12-11 開放所有人回報、送管理者審核）也一樣
+  const m = moduleOf(p?.module);
+  if (m === 'taipai' || m === 'party') throw new PushError(403, `${m === 'party' ? '公民雷達' : '台派雷達'}只有管理者可以直接${what}；請用「回報問題」送給管理者確認`);
 }
 
 /** 這個裝置一小時內自己改了幾次（note 開頭是 SELF_MOVE_NOTE、SELF_TYPE_NOTE、SELF_HOURS_NOTE 或 SELF_TAGS_NOTE） */

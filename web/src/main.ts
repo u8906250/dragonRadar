@@ -532,7 +532,7 @@ function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
   if (mod.issues) {
     const closedAt = issueClosedAt(ev);
-    return `${closedAt ? `<p class="issue-closed-note">已結案・${esc(dateFmt.format(new Date(closedAt * 1000)))}</p>` : ''}<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">管理者回報的市政問題，內容照原貼文；${closedAt ? '管理者已經結案，' : '可能已經改善，'}請看原文和後續進度。</p>`;
+    return `${closedAt ? `<p class="issue-closed-note">已結案・${esc(dateFmt.format(new Date(closedAt * 1000)))}</p>` : ''}<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">大家回報、管理者審核過的市政問題，內容照原貼文；${closedAt ? '管理者已經結案，' : '可能已經改善，'}請看原文和後續進度。</p>`;
   }
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
@@ -7732,8 +7732,8 @@ async function submitFeedback(): Promise<void> {
 /** 雷達、地圖上標記的名字：太長的切掉 */
 const shortLabel = (s: string): string => ([...s].length > 16 ? `${[...s].slice(0, 15).join('')}…` : s);
 // 寵物友善的走失協尋、撿到、送養只標到區（保護隱私，2026-12-03），不能直接拖到確切的位置
-// 台派雷達只有管理者直接改（2026-12-11 使用者說回報的人自己改也要先給管理者審核；伺服器 feedback.ts assertSelfFixAllowed）
-const canMoveDirect = (ev: EventOut): boolean => !routeOf(ev) && ev.kind !== 'notice' && (!!lsGet(LS_ADMIN_TOKEN) || (myReportIds.has(ev.post.id) && mod.id !== 'taipai'));
+// 台派雷達、公民雷達只有管理者直接改（2026-12-11 使用者說回報的人自己改也要先給管理者審核；伺服器 feedback.ts assertSelfFixAllowed）
+const canMoveDirect = (ev: EventOut): boolean => !routeOf(ev) && ev.kind !== 'notice' && (!!lsGet(LS_ADMIN_TOKEN) || (myReportIds.has(ev.post.id) && mod.id !== 'taipai' && mod.id !== 'party'));
 
 /**
  * 移位置中：回報問題收起來，雷達（或地圖）拉近到這一則，畫一個可以拖的標記（點空白的地方也會移過去），
@@ -10240,8 +10240,8 @@ function sourceLabel(ev: EventOut): string {
   if (ev.post.source === 'kktix') return 'KKTIX（大家回報）';
   if (ev.post.source === 'youtube') return `YouTube${ev.post.username ? `・@${ev.post.username}` : ''}（大家回報）`;
   const who = `Threads${ev.post.username ? `・@${ev.post.username}` : ''}`;
-  // 政黨雷達的市政問題只有管理者能回報（2026-12-06）
-  return ev.post.source === 'link' ? `${who}（${mod.issues ? '管理者回報' : '大家回報'}）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
+  // 公民雷達的市政問題：2026-12-11 起大家都能回報、管理者審核過才放上（之前只有管理者回報）
+  return ev.post.source === 'link' ? `${who}（${mod.issues ? '大家回報・已審核' : '大家回報'}）` : ev.post.source === 'spot' ? `${who}（大家回報・已審核）` : who;
 }
 
 /** 手動新增的店家填的連結是哪個網站（Instagram、Facebook、Threads）；沒填是 null */
@@ -10694,8 +10694,7 @@ let reportModules: string[] | null = null;
 const REPORTS_LOCKED_TEXT = '回報功能改版中，暫時關閉';
 
 function applyReportsOpen(): void {
-  // 政黨雷達的回報只有管理者看得到（2026-12-06；v1.967 拿掉，2026-12-11 使用者說加回來；伺服器也只收管理者的）：
-  // 瀏覽器存了管理 token 才顯示回報按鈕（CSS 照 data-admin）
+  // 存了管理 token 的瀏覽器標 data-admin（2026-12-11 起公民雷達的回報按鈕大家都看得到，CSS 不再照這個藏）
   document.documentElement.toggleAttribute('data-admin', !!lsGet(LS_ADMIN_TOKEN));
   const open = reportModules ? reportModules.includes(mod.id) : reportsAll;
   reportsOpen = open;
@@ -11431,8 +11430,8 @@ function wireEditTags(card: HTMLElement, tags: string[]): void {
   });
 }
 
-/** 台派雷達管理者以外的人：回報按確認是送給管理者審核（2026-12-11 使用者說的；伺服器的預覽也會寫 reviewFirst） */
-const reviewsReports = (): boolean => mod.id === 'taipai' && !lsGet(LS_ADMIN_TOKEN);
+/** 台派雷達、公民雷達管理者以外的人：回報按確認是送給管理者審核（2026-12-11 使用者說的；伺服器的預覽也會寫 reviewFirst） */
+const reviewsReports = (): boolean => (mod.id === 'taipai' || mod.id === 'party') && !lsGet(LS_ADMIN_TOKEN);
 
 function editFormHtml(items: EditItem[], hidden: boolean): string {
   editShop = items.some((it) => it.storeType !== undefined);
