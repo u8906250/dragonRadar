@@ -6,6 +6,15 @@ import { alongLine, BOAT_SVG, crackSvg, FITBUS_BODY, FITBUS_SVG, hqMotionKm, HQ_
 
 /** 灰階的光點（結案的市政問題，2026-12-10）用的灰色 */
 const GRAY_TINT = '#9a9a9a';
+/**
+ * 稍後才開始的活動：主題色往灰色混一半（2026-12-11 使用者說即將開始跟稍後開始分不出來；
+ * 即將開始的清楚、外面一圈黃色環，稍後開始的偏灰、淡）。用算好的顏色、不用 CSS filter（光點多的時候 filter 很慢）
+ */
+function mutedTint(hex: string | null): string | null {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const mix = (i: number): string => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.5 + 0xa8 * 0.5).toString(16).padStart(2, '0');
+  return `#${mix(1)}${mix(3)}${mix(5)}`;
+}
 
 export interface RadarItem {
   id: number;
@@ -4679,6 +4688,8 @@ export class Radar {
     const body = el('g', { class: 'body' });
     // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
     if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: glyph ? 12.5 : 9 }));
+    // 即將開始（30 分鐘內）：外面一圈黃色實線環，不會動（2026-12-11 使用者選的；減少動態也看得到），跟著光點大小縮放
+    if (it.phase === 'soon' && !out && !it.flag && !it.store) body.appendChild(el('circle', { class: 'soon-ring', r: glyph ? 12.4 : 8.6 }));
     if (it.flag) {
       const f = el('text', { class: 'flag' });
       f.textContent = it.flag;
@@ -4699,8 +4710,9 @@ export class Radar {
         }
       }
     } else this.appendMark(body, out, it.spot, it.office);
-    // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）
-    if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.6 + 0.4 * it.fade).toFixed(2)}`);
+    // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）；
+    // 稍後開始的最清楚也比即將開始淡（2026-12-11 使用者說兩種分不出來）
+    if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${(0.5 + 0.3 * it.fade).toFixed(2)}`);
     else if (it.fade !== undefined && !it.selected) {
       const blur = ((1 - it.fade) * 1.5).toFixed(2);
       body.setAttribute('style', `opacity:${(0.35 + 0.65 * it.fade).toFixed(2)};filter:blur(${blur}px)`);
@@ -4719,7 +4731,7 @@ export class Radar {
     const glyph = !out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
     // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
     // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
-    const tint = it.gray ? GRAY_TINT : typeColor(glyph);
+    const tint = it.gray ? GRAY_TINT : it.phase === 'later' && !it.selected ? mutedTint(typeColor(glyph)) : typeColor(glyph);
     const shrink = storeColor(glyph) ? storeIconScale(this.scaleKm) : 1;
     // 進行中的大一點（BLIP_ACTIVE_PX，跟地圖頁一樣）
     const big = (it.phase === 'active' && !out ? BLIP_ACTIVE_PX / BLIP_PX : 1) * shrink;

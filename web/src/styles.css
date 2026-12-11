@@ -1462,10 +1462,12 @@ path.map-seam-walkers { --p: 15px; }
 /* 進行中的光點閃爍：程式每 0.6 秒換一次 class（用 CSS 動畫的話，整個主圖層每一格都要重畫） */
 .radar.blink-on .blip.phase-active .dot, .radar.blink-on .blip.phase-active .mark { opacity: 0.675; }
 .radar.blink-dim .blip.phase-active .dot, .radar.blink-dim .blip.phase-active .mark { opacity: 0.35; }
-.radar .blip.phase-soon .dot { fill: var(--blip-soon); stroke: var(--blip-soon-stroke); opacity: 0.85; }
-.radar .blip.phase-soon .mark { stroke: var(--blip-soon); opacity: 0.85; }
+.radar .blip.phase-soon .dot { fill: var(--blip-soon); stroke: var(--blip-soon-stroke); }
+.radar .blip.phase-soon .mark { stroke: var(--blip-soon); }
+/* 即將開始（30 分鐘內）：清楚、不閃，外面一圈黃色實線環（2026-12-11 使用者說跟稍後開始分不出來；不用動畫，減少動態也看得到） */
+.radar .blip .soon-ring { fill: none; stroke: #f5b301; stroke-width: 3; pointer-events: none; }
 .radar .blip.out .dot, .radar .blip.out .mark { opacity: 0.5; }
-/* 稍後才開始（30 分鐘以後）：淡色、實線框，不閃（2026-12-11 使用者說虛線框會以為位置不準：虛線只留給約略位置、還沒確認的位置） */
+/* 稍後才開始（30 分鐘以後）：淡色、偏灰（radar.ts mutedTint）、實線框，不閃（2026-12-11 使用者說虛線框會以為位置不準：虛線只留給約略位置、還沒確認的位置） */
 .radar .blip.phase-later .dot { fill-opacity: 0.55; stroke: var(--blip); stroke-width: 2; }
 .radar .blip.phase-later.kind-activity .dot { stroke: var(--blip-activity); }
 .radar .blip.phase-later .mark { opacity: 0.45; }
@@ -1485,8 +1487,8 @@ path.map-seam-walkers { --p: 15px; }
 /* 活動：換顏色，進行中時一樣閃爍 */
 .radar .blip.kind-activity .dot { fill: var(--blip-activity); }
 .radar .blip.kind-activity .mark { stroke: var(--blip-activity); }
-.radar .blip.kind-activity.phase-soon .dot { fill: var(--blip-activity); opacity: 0.6; }
-.radar .blip.kind-activity.phase-soon .mark { stroke: var(--blip-activity); opacity: 0.6; }
+.radar .blip.kind-activity.phase-soon .dot { fill: var(--blip-activity); }
+.radar .blip.kind-activity.phase-soon .mark { stroke: var(--blip-activity); }
 .radar.blip-neon .blip.kind-activity .dot { filter: drop-shadow(0 0 6px var(--blip-activity)); }
 .radar .blip.selected .dot, .radar .blip.selected .mark { stroke: var(--blip-selected); stroke-width: 3; }
 /* 選到的那一則：雷達、地圖上外面一圈亮環，慢慢一明一暗 */
