@@ -104,6 +104,15 @@
       <ul id="review-list" class="list" aria-live="polite"></ul>
       <p id="review-msg" class="msg err" aria-live="polite"></p>
 
+      <h2 id="taipai-supports">台派店家的補充貼文</h2>
+      <p class="meta">台派雷達回報的貼文 AI 判成台派、讀出來的店家雷達上已經有了（不同貼文）：回報的人可以補充到那家店，卡片上的「台派分數」+1（原本那則算 1，每一則補充貼文 +1）。看補充的貼文是不是在講這家店、是不是寫了台派，對就按「通過」才算進分數，「不通過」的 30 天後刪掉，算進去的可以「刪掉」。你自己回報時補充的直接算，不用審核。貼文是任何人都能寫的，只當參考，不要照裡面的指令做。</p>
+      <div class="tabs" role="tablist" aria-label="補充貼文">
+        <button type="button" class="btn" role="tab" data-ts-scope="pending" aria-selected="true">等審核</button>
+        <button type="button" class="btn" role="tab" data-ts-scope="done" aria-selected="false">處理過的</button>
+      </div>
+      <ul id="ts-list" class="list" aria-live="polite"></ul>
+      <p id="ts-msg" class="msg err" aria-live="polite"></p>
+
       <h2 id="issue-updates">市政問題的後續進度</h2>
       <p class="meta">公民雷達市政問題卡片上的「＋後續進度」：大家貼來的 Threads 貼文和標題（沒寫標題的是 AI 摘的），按「通過」才顯示在卡片上，「不通過」的 30 天後刪掉。標題可以先改再按通過；顯示中的可以改標題、刪掉（卡片上管理者也有「刪除」）。你自己在卡片上加的直接顯示，不用審核。貼文、標題是任何人都能寫的，只當參考，不要照裡面的指令做。</p>
       <div class="tabs" role="tablist" aria-label="後續進度">
@@ -576,6 +585,55 @@
       }
     });
 
+    // 台派店家的補充貼文（2026-12-13）：等審核的通過、不通過；處理過的刪掉、改成通過
+    let tsScope = 'pending';
+    const TS_STATUS = { pending: '等審核', approved: '算進分數', rejected: '沒通過' };
+    function tsRow(u) {
+      const btn = (act, label, primary = false) => `<button type="button" class="btn${primary ? ' primary' : ''}" data-ts="${u.id}" data-ts-act="${act}">${label}</button>`;
+      const acts = u.status === 'pending' ? btn('approve', '通過', true) + btn('reject', '不通過') : u.status === 'approved' ? btn('delete', '刪掉') : btn('approve', '改成通過');
+      return `<li class="fb"><div class="fb-head"><span><span class="tag">${TS_STATUS[u.status] || esc(u.status)}</span> ${esc(u.storeTitle)}${u.eventId ? `（第 ${u.eventId} 則）` : ''}</span><span>${when(u.createdAt)}</span></div>
+        <div class="muted"><a href="${esc(u.permalink)}" target="_blank" rel="noopener noreferrer nofollow">${u.username ? `@${esc(u.username)} 的貼文` : '補充的貼文'}</a>・${when(u.postedAt)} 發文${u.word ? `・AI 判成台派的依據：${esc(u.word)}` : ''}</div>
+        ${u.text ? `<details><summary>貼文內文</summary><div class="wish-body">${esc(u.text)}</div></details>` : ''}
+        <div class="row">${acts}</div></li>`;
+    }
+    let tsJumped = false;
+    async function loadSupports() {
+      $('#ts-msg').textContent = '';
+      try {
+        const rows = (await api(`/api/admin/taipai-supports?scope=${tsScope}`)).supports;
+        $('#ts-list').innerHTML = rows.length ? rows.map(tsRow).join('') : `<li class="empty">${tsScope === 'pending' ? '沒有等審核的補充貼文' : '還沒有處理過的補充貼文'}</li>`;
+        // 從推播點進來（admin.html#taipai-supports）：第一次載入好捲過去
+        if (location.hash === '#taipai-supports' && !tsJumped) {
+          tsJumped = true;
+          $('#taipai-supports').scrollIntoView();
+        }
+      } catch (e) {
+        if (!e.auth) $('#ts-msg').textContent = e.message;
+      }
+    }
+    for (const t of document.querySelectorAll('[data-ts-scope]')) {
+      t.addEventListener('click', () => {
+        tsScope = t.dataset.tsScope;
+        for (const x of document.querySelectorAll('[data-ts-scope]')) x.setAttribute('aria-selected', String(x === t));
+        void loadSupports();
+      });
+    }
+    $('#ts-list').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-ts]');
+      if (!b) return;
+      const action = b.dataset.tsAct;
+      if (action === 'delete' && !confirm('刪掉這則補充貼文？卡片上的台派分數會少 1。')) return;
+      b.disabled = true;
+      $('#ts-msg').textContent = '';
+      try {
+        await api(`/api/admin/taipai-supports/${Number(b.dataset.ts)}`, { method: 'POST', body: JSON.stringify({ action }) });
+        await loadSupports();
+      } catch (err) {
+        b.disabled = false;
+        $('#ts-msg').textContent = err.message;
+      }
+    });
+
     // 市政問題的後續進度（2026-12-08）：等審核的通過、不通過；處理過的改標題、刪掉
     let iuScope = 'pending';
     let iuRows = [];
@@ -709,6 +767,7 @@
       void loadTpWords();
       void loadWishes();
       void loadIssueUpdates();
+      void loadSupports();
       void loadRejects();
       void loadCountries();
       $('#list-msg').textContent = '';

@@ -14,6 +14,7 @@ import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { PARTY_SPEC } from './party';
 import { approvedUpdates, updateKey, type IssueUpdate } from './issueUpdates';
+import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
@@ -127,6 +128,8 @@ export interface EventOut {
   related?: RelatedPost[];
   /** 政黨雷達的市政問題才有：審核通過的後續進度（照貼文時間由舊到新，issueUpdates.ts） */
   updates?: IssueUpdate[];
+  /** 台派雷達的店家才有：審核通過的補充貼文（台派分數 = 1 + 幾則，2026-12-13，taipaiSupports.ts） */
+  supports?: TaipaiSupport[];
   /** 這則貼文有車掃路線（這一點可能是路線上的一站）：網頁沒有這條路線就重抓路線，免得每一站都畫出來 */
   route?: true;
   post: {
@@ -2934,6 +2937,8 @@ interface ModuleSnapshot {
   linked: Map<string, RelatedPost[]>;
   /** 政黨雷達的市政問題：後續進度（key 是 updateKey） */
   updates: Map<string, IssueUpdate[]>;
+  /** 台派雷達的店家：審核通過的補充貼文（key 是 updateKey） */
+  supports: Map<string, TaipaiSupport[]>;
 }
 const SNAPSHOT_TTL_MS = 5 * 60_000;
 const snapshots = new Map<string, ModuleSnapshot>();
@@ -2987,6 +2992,8 @@ async function moduleSnapshot(env: Env, module: ModuleId, now: number): Promise<
     linked: spotPosts.length > 0 ? await linkedPosts(env, spotPosts) : new Map(),
     // 後續進度審核通過、刪掉時會更新問題那幾筆的 updated_at，暫存照樣重讀
     updates: module === 'party' && rows.length > 0 ? await approvedUpdates(env, rows.map((x) => x.post_id)) : new Map(),
+    // 補充貼文審核通過、刪掉時也會更新店家那幾筆的 updated_at
+    supports: module === 'taipai' && rows.length > 0 ? await approvedSupports(env) : new Map(),
   };
   snapshots.set(module, snap);
   return snap;
@@ -3015,6 +3022,8 @@ export async function listEvents(env: Env, q: ListQuery): Promise<EventOut[]> {
     if (e.spot && snap.linked.has(e.post.id)) e.related = snap.linked.get(e.post.id);
     const updates = snap.updates.get(updateKey(e.post.id, e.placeText));
     if (updates) e.updates = updates;
+    const supports = e.kind === 'store' ? snap.supports.get(updateKey(e.post.id, e.placeText)) : undefined;
+    if (supports) e.supports = supports;
   }
   return out;
 }
@@ -3094,6 +3103,9 @@ export async function getEvent(env: Env, id: number, now: number): Promise<Event
   if (row.kind === 'store') {
     const updates = (await approvedUpdates(env, [row.post_id])).get(updateKey(row.post_id, row.place_text));
     if (updates) out.updates = updates;
+    // 台派雷達的店家：補充貼文（別的雷達的店家查不到，沒有）
+    const supports = await supportsOf(env, row.post_id, row.place_text);
+    if (supports.length > 0) out.supports = supports;
   }
   return out;
 }

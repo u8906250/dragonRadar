@@ -24,6 +24,22 @@ export interface IssueUpdate {
   postedAt: number;
 }
 
+/** 台派雷達店家的一則補充貼文（2026-12-13）：審核通過的才有，台派分數 = 1 + 幾則 */
+export interface TaipaiSupport {
+  id: number;
+  permalink: string;
+  username: string | null;
+  postedAt: number;
+  /** AI 判成台派的依據（「飄帶」「台派」） */
+  word: string | null;
+}
+
+/** 回報結果：這則可以補充到雷達上已經有的哪一家店、現在的狀態 */
+export interface SupportOffer {
+  eventId: number;
+  status: 'new' | 'pending' | 'approved' | 'rejected';
+}
+
 export interface EventOut {
   id: number;
   kind: EventKind;
@@ -63,6 +79,8 @@ export interface EventOut {
   related?: RelatedPost[];
   /** 政黨雷達的市政問題才有：審核通過的後續進度（照貼文時間由舊到新） */
   updates?: IssueUpdate[];
+  /** 台派雷達的店家：審核通過的補充貼文（台派分數 = 1 + 幾則，2026-12-13） */
+  supports?: TaipaiSupport[];
   /** 這則貼文有車掃路線（這一點可能是路線上的一站） */
   route?: boolean;
   post: {
@@ -323,6 +341,8 @@ export interface SubmitResult {
   };
   /** 用哪個模型判讀、花了幾秒（v1.831；活動頁、舊的回報沒有） */
   judge?: { model: string; seconds: number | null };
+  /** 台派雷達：判成台派、雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13） */
+  supports?: SupportOffer[];
 }
 
 /** 預覽上的一條車掃路線 */

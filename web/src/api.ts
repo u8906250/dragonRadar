@@ -460,6 +460,13 @@ export const confirmReport = (c: { postId: string; token: string }, adminToken?:
 /** 貼文沒寫地點或時間：補充後再判讀一次 */
 export const supplementReport = (c: { postId: string; token: string }, note: string, adminToken?: string): Promise<Result<SubmitResult>> =>
   deviceJson<SubmitResult>('/api/reports/supplement', 'POST', { ...c, note }, false, adminAuth(adminToken));
+/** 台派雷達：判成台派、雷達上已經有的店家，把這則補充到那家店（管理者直接算進台派分數，其他人送審核；2026-12-13） */
+export const supportStore = (
+  c: { postId: string; token: string },
+  eventId: number,
+  adminToken?: string,
+): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; event: EventOut | null }>> =>
+  deviceJson('/api/reports/support', 'POST', { ...c, eventId }, false, adminAuth(adminToken));
 /** 洋流的活動：直接改每一場的標題、時間、地點、地圖位置，回傳新的預覽。時間是活動當地的（localTimes），伺服器看地點換算 */
 export const editReport = (c: { postId: string; token: string }, items: EditInput[], adminToken?: string): Promise<Result<SubmitResult>> =>
   deviceJson<SubmitResult>('/api/reports/edit', 'POST', { ...c, items, localTimes: true }, false, adminAuth(adminToken));

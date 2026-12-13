@@ -1,6 +1,6 @@
 import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
 import { TAIWAN_RINGS } from './taiwan';
@@ -20,7 +20,7 @@ import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, st
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
-import type { BottleOut, BottleProof, EventKind, EventOut, IssueUpdate, Item, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
+import type { BottleOut, BottleProof, EventKind, EventOut, IssueUpdate, Item, SupportOffer, TaipaiSupport, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
 // 主程式跑起來了：index.html 的檢查（主程式載不起來就不用快取重抓一次）看這個（v1.919）
 (window as unknown as { __drBooted?: boolean }).__drBooted = true;
@@ -6858,6 +6858,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
+      ${taipaiScoreHtml(ev)}
       <div class="sheet-actions">
         ${
           isOnlineEv(ev)
@@ -6958,6 +6959,23 @@ function issueUpdatesHtml(ev: EventOut): string {
     .map(
       (u: IssueUpdate) =>
         `<li><span class="iu-date">${esc(dateFmt.format(new Date(u.postedAt * 1000)))}</span><a href="${esc(u.permalink)}" target="_blank" rel="noopener">${esc(u.title)}</a>${u.username ? `<span class="iu-who">@${esc(u.username)}</span>` : ''}${admin ? `<button type="button" class="chip iu-del" data-iu-del="${u.id}" aria-label="刪除這筆後續進度">刪除</button>` : ''}</li>`,
+    )
+    .join('')}</ol></div>`;
+}
+
+/**
+ * 台派雷達店家的台派分數（2026-12-13 使用者說回報的時候如果重複但不同貼文，就可以補充進去並增加台派分數；
+ * 選了算貼文則數）：原本那則算 1，每一則審核通過的補充貼文 +1，列出補充的貼文（點了開原貼文）
+ */
+function taipaiScoreHtml(ev: EventOut): string {
+  if (mod.id !== 'taipai' || ev.kind !== 'store') return '';
+  const list = ev.supports ?? [];
+  const head = `<p class="issue-updates-head">台派分數 ${list.length + 1}<span class="muted small">（${list.length > 0 ? `原本的貼文＋${list.length} 則補充貼文` : '原本的貼文'}）</span></p>`;
+  if (list.length === 0) return `<div class="taipai-score">${head}<p class="muted small">別的貼文也寫了這家是台派的話，按「＋回報」貼那則的連結，可以補充進來、台派分數 +1。</p></div>`;
+  return `<div class="issue-updates taipai-score">${head}<ol>${list
+    .map(
+      (u: TaipaiSupport) =>
+        `<li><span class="iu-date">${esc(dateFmt.format(new Date(u.postedAt * 1000)))}</span><a href="${esc(u.permalink)}" target="_blank" rel="noopener">${u.username ? `@${esc(u.username)} 的貼文` : '補充的貼文'}</a>${u.word ? `<span class="iu-who">${esc(u.word)}</span>` : ''}</li>`,
     )
     .join('')}</ol></div>`;
 }
@@ -11830,7 +11848,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
       .join('')}</ul>
     ${items.some((p) => p.lat !== null && p.lng !== null && p.kind !== 'notice') ? '<p class="muted sheet-note small">📍 位置可能不準，不對就把虛線圈拖到正確的地方</p>' : ''}
     ${judgeNoteHtml(r)}
-    ${dups}${r.failures?.length ? `<p class="muted sheet-note">${r.failures.length > 1 ? `下面 ${r.failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(r.failures) ? '，知道的話可以按「補充資料」補上' : ''}：</p>${failuresHtml(r.failures)}` : ''}
+    ${dups}${supportOffersHtml(r)}${r.failures?.length ? `<p class="muted sheet-note">${r.failures.length > 1 ? `下面 ${r.failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(r.failures) ? '，知道的話可以按「補充資料」補上' : ''}：</p>${failuresHtml(r.failures)}` : ''}
     ${review && !items.some((p) => p.lat !== null && p.lng !== null) ? '<p class="muted sheet-note">店家還沒有位置，請先按「補充資料」補上地址或在雷達上標出位置，再送給管理者判斷。</p>' : ''}
     <div class="sheet-actions">
       ${buttons}
@@ -11846,6 +11864,7 @@ function renderPreview(r: SubmitResult, fly = true): void {
       if (Number.isFinite(lat) && Number.isFinite(lng)) lookAtPin(lat, lng);
     });
   }
+  wireSupportOffers(r);
   const wrongForm = reportResult.querySelector<HTMLFormElement>('.preview-wrong');
   const actions = reportResult.querySelector<HTMLElement>('.sheet-actions');
   reportResult.querySelector('[data-act="confirm"]')?.addEventListener('click', async (e) => {
@@ -12072,6 +12091,52 @@ function duplicateText(found: EventOut[]): string {
   if (found.length === 0 || !found.every((ev) => ev.kind === 'store')) return OUTCOME_TEXT.duplicate;
   return `雷達上已經有${mod.sights ? '這個景點' : mod.issues ? '這個市政問題' : '這家店'}了：`;
 }
+/**
+ * 台派雷達：這則判成台派、雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13）；
+ * 管理者直接算進去，其他人送給管理者審核。每一家一塊，按了換成現在的狀態
+ */
+function supportOfferText(o: SupportOffer, title: string): string {
+  const t = `「${esc(title)}」`;
+  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數。`;
+  if (o.status === 'approved') return `這則貼文已經補充到${t}，算進台派分數了。`;
+  if (o.status === 'rejected') return `管理者審核沒有通過這則補充到${t}。`;
+  return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${lsGet(LS_ADMIN_TOKEN) ? '' : '（管理者審核通過才算）'}。`;
+}
+function supportOffersHtml(r: SubmitResult): string {
+  return (r.supports ?? [])
+    .map((o) => {
+      const ev = r.events.find((x) => x.id === o.eventId);
+      if (!ev) return '';
+      const admin = !!lsGet(LS_ADMIN_TOKEN);
+      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, titleOf(ev))}</p>${
+        o.status === 'new' ? `<div class="sheet-actions"><button type="button" class="btn${r.outcome === 'duplicate' ? ' primary' : ''}" data-support="${o.eventId}">${admin ? '補充到這家店' : '補充，送給管理者審核'}</button></div>` : ''
+      }</div>`;
+    })
+    .join('');
+}
+function wireSupportOffers(r: SubmitResult): void {
+  const c = r.confirm;
+  if (!c) return;
+  for (const b of reportResult.querySelectorAll<HTMLButtonElement>('[data-support]')) {
+    b.addEventListener('click', async () => {
+      if (reportBusy) return;
+      const id = Number(b.dataset.support);
+      setReportBusy(true, '送出中…', b);
+      const res = await supportStore(c, id, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
+      if (!res.ok) {
+        showBanner(bannerEl, res.message, 3500);
+        return;
+      }
+      const box = reportResult.querySelector<HTMLElement>(`[data-offer="${id}"]`);
+      const ev = r.events.find((x) => x.id === id);
+      if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle)}</p>`;
+      r.supports = (r.supports ?? []).map((o) => (o.eventId === id ? { ...o, status: res.data.status } : o));
+      // 管理者補充的直接算進去：卡片上的台派分數要重抓
+      if (res.data.status === 'approved') await refresh();
+    });
+  }
+}
+
 /** 判讀或確認後的結果：放上雷達的、重複的，點了跳到那一場 */
 async function showReportResult(data: SubmitResult): Promise<void> {
   const { outcome, events: found, existed } = data;
@@ -12127,7 +12192,7 @@ async function showReportResult(data: SubmitResult): Promise<void> {
   // 還沒放上雷達（找不到地點、判讀不出時間）：可以補充資料再判讀一次
   const canSupplement = !!data.confirm && (outcome === 'no_place' || outcome === 'not_listed' || outcome === 'not_event');
   setReportMsg(
-    `<p class="msg">${esc(head)}</p>${list ? `<ul class="report-events">${list}</ul>` : ''}${failHtml}${noteHtml}${judgeNoteHtml(data)}${
+    `<p class="msg">${esc(head)}</p>${list ? `<ul class="report-events">${list}</ul>` : ''}${supportOffersHtml(data)}${failHtml}${noteHtml}${judgeNoteHtml(data)}${
       !canSupplement
         ? ''
         : useEditForm(data.edit)
@@ -12139,6 +12204,7 @@ async function showReportResult(data: SubmitResult): Promise<void> {
     if (useEditForm(data.edit)) wireEdit(data.confirm, data.edit ?? [], null);
     else wireSupplement(data.confirm, null);
   }
+  wireSupportOffers(data);
   for (const b of reportResult.querySelectorAll<HTMLButtonElement>('[data-id]')) {
     b.addEventListener('click', () => {
       reportSheet.hidden = true;

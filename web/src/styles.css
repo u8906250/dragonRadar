@@ -3207,6 +3207,11 @@ path.map-canal-flow { --p: 14px; }
 .issue-updates li { position: relative; margin: 0 0 8px; line-height: 1.5; }
 .issue-updates li::before { content: ''; position: absolute; left: -20px; top: 0.5em; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .issue-updates a { color: var(--text); }
+/* 台派雷達店家的台派分數（2026-12-13）：有補充貼文的跟後續進度一樣列，沒有的只寫分數和怎麼補充 */
+.taipai-score { margin: 10px 0; }
+.taipai-score .issue-updates-head .muted { font-weight: 400; margin-left: 4px; }
+.taipai-score > p.muted { margin: 0; }
+.support-offer { margin: 8px 0; }
 .iu-date { margin-right: 6px; color: var(--muted); font-size: 13px; }
 .iu-who { margin-left: 6px; color: var(--muted); font-size: 12px; }
 .iu-del { margin-left: 6px; font-size: 12px; }

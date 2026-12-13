@@ -14,6 +14,7 @@ import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
 import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
 import { addIssueUpdate, adminDecideUpdate, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
+import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
 import { importListStores, listImportDeps } from './storeList';
@@ -25,7 +26,7 @@ import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
 import { PUSH_RADIUS_KM, PushError, b64urlEncode, deleteSubscription, encryptPayload, purgeSubscriptions, pushStarted, saveSubscription, sendPush, vapidKeys } from './push';
-import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, withdrawReport } from './reports';
+import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, supportStore, withdrawReport } from './reports';
 import { D1Meter, isTransient, withResilientDb } from './db';
 import { addressCacheKey, geocodeAddress, parseTwAddress } from './address';
 import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejects, moderate, moderatePhoto, purgeBottleReads, purgeBottleRejects, BOTTLE_MAX_WEIGHT, bottleInfo, bottlePhoto, bottlesEnabled, photosEnabled, readBottle, SEE_RADIUS_KM, deleteBottle, DRIFT_EVERY_SEC, driftBottles, dropBottle, listBottles, myBottles, PER_DEVICE_PER_DAY, PICK_RADIUS_M, pickBottle, proofFor, purgeBottles, reportBottle, SEA_AFTER_SEC, uncollectLetter, verifyProof, WOOF_STAY_SEC } from './bottles';
@@ -290,6 +291,13 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 修改表單先查填的地點，在小地圖上標出來：{ postId, token, place }
   if (req.method === 'POST' && path === '/api/reports/locate') {
     return jsonResponse(await locateForEdit(env, await readJson<{ postId?: unknown; token?: unknown; place?: unknown }>(req), now));
+  }
+  // 台派雷達的補充貼文（2026-12-13）：{ postId, token, eventId }，判成台派、雷達上已經有這家店的回報補充到那家店（台派分數 +1）；
+  // 管理者的直接算，其他人的推給管理者審核
+  if (req.method === 'POST' && path === '/api/reports/support') {
+    const r = await supportStore(env, await readJson<{ postId?: unknown; token?: unknown; eventId?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req), isAdmin(req, env));
+    if (r.status === 'pending') ctx.waitUntil(notifyPendingSupport(env, r.storeTitle, now).catch((e) => console.warn('support push failed', e)));
+    return jsonResponse(r);
   }
   if (req.method === 'POST' && path === '/api/reports/supplement') {
     const r = await finishEvenIfGone(ctx, supplementLink(env, await readJson<{ postId?: unknown; token?: unknown; note?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req)));
@@ -937,6 +945,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
       env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
       env.DB.prepare('DELETE FROM manual_fixes WHERE post_id = ?').bind(id),
       env.DB.prepare('DELETE FROM issue_updates WHERE post_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM taipai_supports WHERE post_id = ?').bind(id),
     ]);
     return jsonResponse({ deleted_events: r[0].meta.changes ?? 0, deleted_posts: r[1].meta.changes ?? 0 });
   }
@@ -1082,6 +1091,10 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'GET' && path === '/api/admin/issue-updates') return jsonResponse({ updates: await adminListUpdates(env, url.searchParams.get('scope')) });
   const adminUpdate = /^\/api\/admin\/issue-updates\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminUpdate) return jsonResponse(await adminDecideUpdate(env, Number(adminUpdate[1]), await readJson<unknown>(req), now));
+  // 台派雷達的補充貼文（2026-12-13）：列表（scope=pending 等審核、done 處理過的）、處理 { action: approve | reject | delete }
+  if (req.method === 'GET' && path === '/api/admin/taipai-supports') return jsonResponse({ supports: await adminListSupports(env, url.searchParams.get('scope')) });
+  const adminSupport = /^\/api\/admin\/taipai-supports\/(\d+)$/.exec(path);
+  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });
@@ -1167,7 +1180,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {

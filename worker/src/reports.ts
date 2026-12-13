@@ -24,6 +24,7 @@ import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLi
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
+import { addSupport, supportOffers, type AddSupportResult, type SupportOffer } from './taipaiSupports';
 import { HOURS_TEXT_MAX } from './hours';
 import { customTypesSig } from './customTypes';
 import { isStoreTypeOf, storeTypeName } from './stores';
@@ -215,6 +216,11 @@ export interface SubmitResult {
   reward?: ReportReward;
   /** 用哪個模型判讀、花了幾秒（v1.831；活動頁、舊的回報沒記的沒有） */
   judge?: JudgeInfo;
+  /**
+   * 台派雷達：這則判成台派、讀出來的店家雷達上已經有了（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13，taipaiSupports.ts）；
+   * 每一家現在的狀態（還沒補充、等審核、已經算進去、沒通過）
+   */
+  supports?: SupportOffer[];
 }
 
 export interface JudgeInfo {
@@ -621,6 +627,9 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   }
   const reasons = items.filter((it) => !it.plan).map((it) => it.reason);
   const events = await eventsForResult(env, post.id, reasons, now);
+  // 台派雷達判成台派、雷達上已經有這家店（不同貼文）：可以補充到那家店，台派分數 +1（2026-12-13）
+  const offers = await taipaiOffers(env, post, plan, known, events);
+  const supports = offers.length > 0 ? { supports: offers } : {};
   // 車掃路線的站另外列（一條路線一塊），不在一般的預覽、沒放上雷達的清單裡
   const single = items.filter((it) => !it.route);
   const preview = previewOf(single, now);
@@ -630,9 +639,44 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   if (preview.length === 0 && !routes.some((r) => r.stops.some((st) => st.status === 'listed'))) {
     const outcome = summarize(reasons);
     const why = outcome === 'not_listed' ? notListedWhy(items) : undefined;
-    return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails };
+    return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails, ...supports };
   }
-  return { ...base, outcome: 'preview', reasons, events, preview, ...fails, ...(reviewsReports(post) ? { reviewFirst: true } : {}) };
+  return { ...base, outcome: 'preview', reasons, events, preview, ...fails, ...(reviewsReports(post) ? { reviewFirst: true } : {}), ...supports };
+}
+
+/**
+ * 台派雷達的補充貼文（2026-12-13 使用者說回報的時候如果重複但不同貼文，就可以補充進去並增加台派分數）：
+ * 這則判成台派（看不出是台派的照舊只說已經有了）、讀出來的店家雷達上已經有了，列出可以補充到哪幾家、現在的狀態
+ */
+async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, known: PlanItem[], events: EventOut[]): Promise<SupportOffer[]> {
+  if (moduleOf(post.module) !== 'taipai' || plan.early !== null || known.length === 0 || !post.permalink) return [];
+  const ids = new Set(known.map((it) => Number(it.reason.slice('duplicate_of_'.length))));
+  return supportOffers(env, post.id, events.filter((ev) => ids.has(ev.id) && ev.kind === 'store'));
+}
+
+/**
+ * 回報的人按「補充到這家店」{ postId, token, eventId }：這則要判成台派、讀出來的店家就是雷達上的這一家（跟預覽一樣再比對一次）；
+ * 管理者的直接算進台派分數，其他人的送給管理者審核（taipaiSupports.ts）。回傳那家店現在的樣子（卡片上的台派分數）
+ */
+export async function supportStore(
+  env: Env,
+  body: { postId?: unknown; token?: unknown; eventId?: unknown },
+  ip: string,
+  now: number,
+  device: string | null,
+  admin: boolean,
+): Promise<AddSupportResult & { event: EventOut | null }> {
+  const post = await checkConfirm(env, body);
+  if (moduleOf(post.module) !== 'taipai') throw new ReportError(400, '只有台派雷達的店家可以補充貼文');
+  const eventId = typeof body.eventId === 'number' && Number.isSafeInteger(body.eventId) && body.eventId > 0 ? body.eventId : 0;
+  if (!eventId) throw new ReportError(400, '要補充到哪一家店？');
+  const plan = readPlan(post);
+  if (!plan) throw new ReportError(409, '找不到這則的判讀結果，請重新貼一次連結');
+  if (plan.early !== null) throw new ReportError(409, '這則貼文看不出是台派，不能補充台派分數');
+  const items = await markKnownStores(env, post, plan.items);
+  if (!items.some((it) => !it.plan && it.reason === `duplicate_of_${eventId}`)) throw new ReportError(409, '這則貼文讀出來的店家不是這一家，請重新貼一次連結');
+  const r = await addSupport(env, eventId, { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text }, plan.taipaiWord ?? null, admin, device, ip, now);
+  return { ...r, event: await getEvent(env, eventId, now) };
 }
 
 /** 台派雷達：管理者以外的回報一律先送給管理者審核，通過才放上雷達（2026-12-11 使用者說的；管理者自己回報的直接放） */
