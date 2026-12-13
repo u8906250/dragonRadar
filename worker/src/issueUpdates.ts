@@ -270,6 +270,38 @@ export async function adminDecideUpdate(env: Env, id: number, body: unknown, now
   return { ok: true, id, status };
 }
 
+/**
+ * 重新判讀後卡片的地點換了（2026-12-13 同一件事好幾個地點合成一點，原本附在其中一點的後續進度會對不到）：
+ * 對不到卡片的後續進度搬到還在的卡片——其他地點（extra.more_places）寫了原本那個地點的就搬過去（地點去掉空白後一個包含另一個），
+ * 這則貼文只剩一個點時全部搬過去；都對不到的不動（之後地點改回來還對得到）。回傳搬了幾筆
+ */
+export async function rekeyIssueUpdates(env: Env, postId: string): Promise<number> {
+  const { results: cards } = await env.DB.prepare("SELECT id, place_text, extra FROM events WHERE post_id = ? AND status IN ('upcoming', 'active')")
+    .bind(postId)
+    .all<{ id: number; place_text: string; extra: string | null }>();
+  if (cards.length === 0) return 0;
+  const { results: keys } = await env.DB.prepare('SELECT DISTINCT place_key FROM issue_updates WHERE post_id = ?').bind(postId).all<{ place_key: string }>();
+  const have = new Set(cards.map((c) => placeKeyOfIssue(c.place_text)));
+  const morePlaces = (extra: string | null): string[] => {
+    try {
+      const v = extra ? (JSON.parse(extra) as { more_places?: unknown }).more_places : null;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const near = (a: string, b: string): boolean => [...a].length >= 4 && [...b].length >= 4 && (a.includes(b) || b.includes(a));
+  let moved = 0;
+  for (const { place_key: k } of keys) {
+    if (have.has(k)) continue;
+    const to = cards.find((c) => morePlaces(c.extra).some((p) => near(placeKeyOfIssue(p), k))) ?? (cards.length === 1 ? cards[0] : null);
+    if (!to) continue;
+    const r = await env.DB.prepare('UPDATE issue_updates SET place_key = ?, event_id = ? WHERE post_id = ? AND place_key = ?').bind(placeKeyOfIssue(to.place_text), to.id, postId, k).run();
+    moved += r.meta.changes ?? 0;
+  }
+  return moved;
+}
+
 /** 問題的貼文刪了：後續進度一起刪 */
 export async function deleteIssueUpdates(env: Env, postId: string): Promise<number> {
   const r = await env.DB.prepare('DELETE FROM issue_updates WHERE post_id = ?').bind(postId).run();

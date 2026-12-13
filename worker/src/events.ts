@@ -13,7 +13,7 @@ import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { PARTY_SPEC } from './party';
-import { approvedUpdates, updateKey, type IssueUpdate } from './issueUpdates';
+import { approvedUpdates, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
@@ -1293,7 +1293,9 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
     if (kind === 'store') {
       // 店家：名稱、地點、營業時間、類型、細類照填的（營業時間重新讀成每週的時段；舊版網頁沒送細類就沿用判讀出來的，不是新類型的細類不收）
       const sub = a.storeSub !== undefined ? a.storeSub : extra.sub;
-      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags, ...(planTitle ? { plan: { title: planTitle, n: ++stopNo } } : {}) } };
+      // 公民雷達同一件事的其他地點（2026-12-13）照判讀的留著
+      const more = Array.isArray(extra.more_places) ? { more_places: extra.more_places } : {};
+      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags, ...more, ...(planTitle ? { plan: { title: planTitle, n: ++stopNo } } : {}) } };
       items.push(...(await planStores(env, [store], now, group, [located])));
     } else if (kind === 'job') {
       const job: JobInfo = {
@@ -2001,6 +2003,8 @@ export async function reprocessPost(env: Env, id: string, now: number): Promise<
     );
   }
   await env.DB.prepare("UPDATE posts SET confirm_state = 'confirmed', confirm_plan = NULL WHERE id = ? AND confirm_state IS NOT NULL").bind(id).run();
+  // 公民雷達：重新判讀後地點換了（例如同一件事好幾個地點合成一點），後續進度搬到還在的那一點
+  if (moduleOf(post.module) === 'party') await rekeyIssueUpdates(env, id);
   return result;
 }
 

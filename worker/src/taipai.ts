@@ -168,7 +168,15 @@ export function profileFields(v: unknown): { from_profile?: string[] } {
  * types 是這個雷達的店家類型，fallback 是沒寫店名時的名稱，fromProfile 是這一家哪些資料是從帳號簡介讀的；
  * module 有給的雷達讀細類（sub，2026-12-03 台派、美食、寵物友善的餐廳、美容），不是那個類型的細類不收
  */
-export function storeEvents(raw: unknown, types: Record<string, string>, fallback: string, fromProfile: (e: Record<string, unknown>) => unknown, module?: ModuleId): ExtractedEvent[] {
+export function storeEvents(
+  raw: unknown,
+  types: Record<string, string>,
+  fallback: string,
+  fromProfile: (e: Record<string, unknown>) => unknown,
+  module?: ModuleId,
+  /** 這個雷達自己多記的欄位（公民雷達同一件事的其他地點，2026-12-13） */
+  more?: (e: Record<string, unknown>) => Record<string, unknown>,
+): ExtractedEvent[] {
   const list = Array.isArray(raw) ? raw.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && !Array.isArray(e)).slice(0, MAX_STORES) : [];
   return list.flatMap((e): ExtractedEvent[] => {
     const name = str(e.name);
@@ -190,7 +198,7 @@ export function storeEvents(raw: unknown, types: Record<string, string>, fallbac
         spot: false,
         until: null,
         // 沒寫店名（標題是地點或「台派店家」）：記著，回報的貼文會再去讀店家帳號的簡介找店名（v1.796 使用者說沒寫店名可以到簡介看）
-        extra: { ...storeExtra(type, cleanHours(e.hours), types, module ? e.sub : null, module), ...profileFields(fromProfile(e)), ...(name ? {} : { no_name: true }) },
+        extra: { ...storeExtra(type, cleanHours(e.hours), types, module ? e.sub : null, module), ...profileFields(fromProfile(e)), ...(name ? {} : { no_name: true }), ...(more ? more(e) : {}) },
       },
     ];
   });

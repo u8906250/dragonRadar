@@ -9,6 +9,31 @@ import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { MAX_STORES, storeEvents } from './taipai';
 
+/** 同一件事最多再列幾個其他地點（卡片上列出來） */
+export const MAX_OTHER_PLACES = 10;
+/** 其他地點一個最多幾個字 */
+const OTHER_PLACE_MAX = 80;
+const placeKeyOf = (s: string): string => s.replace(/\s+/g, '');
+
+/**
+ * 同一件事的其他地點（2026-12-13 使用者說公民雷達的遮陽傘是同一個問題，合成一個點；選了以後同一個問題都合成一點、點放在最主要的地點）：
+ * 整理成短字串、去掉重複和跟主要地點一樣的，最多 MAX_OTHER_PLACES 個
+ */
+export function otherPlaces(v: unknown, main: unknown): string[] {
+  const mainKey = typeof main === 'string' ? placeKeyOf(main) : '';
+  const seen = new Set<string>(mainKey ? [mainKey] : []);
+  const out: string[] = [];
+  for (const x of Array.isArray(v) ? v : []) {
+    if (typeof x !== 'string') continue;
+    const t = [...x.replace(/\s+/g, ' ').trim()].slice(0, OTHER_PLACE_MAX).join('');
+    const k = placeKeyOf(t);
+    if ([...k].length < 2 || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out.slice(0, MAX_OTHER_PLACES);
+}
+
 /** 市政問題的類型（雷達的小圖示、類型照這個分；跟網頁的 topic-icons.ts ISSUE_TYPES 一樣）。key 不跟其他雷達的類型、活動主題重複，「其他」共用 */
 export const ISSUE_TYPES: Record<string, string> = {
   road: '道路人行道',
@@ -41,11 +66,13 @@ events 每筆的欄位：
 - type: 問題類型，只能選一個：road（道路人行道：坑洞、路面不平、人行道、騎樓、標線、施工後沒修好）、traffic（交通停車：號誌、危險路口、違規停車、停車位、公車站、自行車道）、clean（環境清潔：垃圾、髒亂、廢棄物、病媒、動物屍體）、flood（淹水排水：積水、淹水、水溝、下水道、排水不良）、green（公園綠地：公園設施、遊具、行道樹、砍樹、綠地）、safety（公共安全：路燈不亮、危樓、工地、治安、危險設施）、noise（噪音污染：噪音、空氣污染、異味、光害、震動）${customTypeOptions('party')}、other（其他）
 - place_text: 貼文原文中的地點（路名、路口、地址、公園、學校、車站、地標）
 - place_query: 給地圖搜尋用：有地址就用地址；路口寫成「縣市 A路 B路口」；貼文寫了縣市、區才加，例如「台北市大安區 新生南路三段」；沒寫地址時用地點名稱（加上貼文寫的區或地標），例如「青年公園」「萬華 西園路一段」；沒寫則 null
+- other_places: 同一件事的其他地點（見下面的規則），照貼文原文抄，不含 place_text 那個，最多 ${MAX_OTHER_PLACES} 個；只有一個地點填 []
 - confidence: 0 到 1 的信心分數
 
 規則：
 - 只收寫得出具體地點的問題（路名、路口、地址、公園、學校、車站、地標都可以）；只談整個城市、整個區的政策（例如托育補助、預算、交通政策）不收。
-- 同一則貼文講好幾個地點的問題：每個地點各列一筆（最多 ${MAX_STORES} 筆）；同一個地點的好幾個問題合成一筆，標題寫最主要的。
+- 同一件事分布在好幾個地點（同一個採購案、標案、工程、政策，或同一種設施在好幾處，例如同一個工程在 5 個路口裝的設施）：合成一筆。name 寫整件事（可以寫幾處，例如「人行道遮陽設施工程（5 處）」）；place_text、place_query 用最主要的地點（貼文最先寫的、或講最多的那個）；other_places 照原文列其他地點。
+- 各自要處理的不同問題（例如三個路段各有坑洞、兩座公園的遊具各自壞掉）：每個地點各列一筆（最多 ${MAX_STORES} 筆），other_places 填 []；同一個地點的好幾個問題合成一筆，標題寫最主要的。
 - 標題只寫地點和問題本身，不寫誰提出、不評論、不寫政黨。
 - 不要編造貼文裡沒有的地點、問題。`;
 
@@ -65,9 +92,10 @@ const partySchema = (): Record<string, unknown> => ({
           type: { type: 'string', enum: Object.keys(issueTypes()) },
           place_text: { type: ['string', 'null'] },
           place_query: { type: ['string', 'null'] },
+          other_places: { type: 'array', maxItems: MAX_OTHER_PLACES, items: { type: 'string' } },
           confidence: { type: 'number' },
         },
-        required: ['name', 'type', 'place_text', 'place_query', 'confidence'],
+        required: ['name', 'type', 'place_text', 'place_query', 'other_places', 'confidence'],
       },
     },
   },
@@ -81,7 +109,11 @@ export function normalizeParty(raw: unknown): Extraction | null {
   const isEvent = o.is_event === true || o.is_event === 'true';
   // 市政問題沒有營業時間、不讀帳號簡介
   const list = Array.isArray(o.events) ? o.events.map((e) => (e && typeof e === 'object' ? { ...(e as Record<string, unknown>), hours: null } : e)) : [];
-  const events = storeEvents(list, issueTypes(), '市政問題', () => null);
+  // 同一件事的其他地點記在 extra.more_places（卡片列出來；雷達只畫最主要的地點那一點）
+  const events = storeEvents(list, issueTypes(), '市政問題', () => null, undefined, (e) => {
+    const more = otherPlaces(e.other_places, e.place_text);
+    return more.length > 0 ? { more_places: more } : {};
+  });
   return {
     is_event: isEvent,
     reason: isEvent ? null : (str(o.reason)?.slice(0, 60) ?? null),

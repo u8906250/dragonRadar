@@ -514,7 +514,8 @@ function storeLine(it: Item, now: number): string {
   // 政黨雷達的市政問題沒有營業時間：寫哪天的貼文
   if (mod.issues) {
     const closedAt = issueClosedAt(ev);
-    return `${closedAt ? `${dateFmt.format(new Date(closedAt * 1000))}結案・` : ''}${issueWhen(ev, now)}${ev.updates?.length ? `・後續進度 ${ev.updates.length} 則` : ''}`;
+    const more = morePlacesOf(ev).length;
+    return `${closedAt ? `${dateFmt.format(new Date(closedAt * 1000))}結案・` : ''}${issueWhen(ev, now)}${more ? `・${more + 1} 個地點` : ''}${ev.updates?.length ? `・後續進度 ${ev.updates.length} 則` : ''}`;
   }
   const x = storeOf(ev);
   const w = storeWords();
@@ -522,6 +523,13 @@ function storeLine(it: Item, now: number): string {
   if (it.phase === 'active') return ev.endAt - now > 3 * 86400 ? `${w.open}・24 小時` : `${w.open}・開到 ${storeClock(ev.endAt, now)}`;
   const at = `${dayWord(ev.startAt, now) === '今天' ? '' : `${dayWord(ev.startAt, now)} `}${fmtTime(ev.startAt)}`;
   return it.phase === 'soon' ? `${w.soon}・${at} ${w.opens}` : `休息中・${at} ${w.opens}`;
+}
+/**
+ * 公民雷達同一件事的其他地點（2026-12-13 使用者說遮陽傘是同一個問題、合成一個點）：雷達只畫最主要的地點，卡片列出其他地點
+ */
+function morePlacesOf(ev: { extra?: Record<string, unknown> | null }): string[] {
+  const v = ev.extra?.more_places;
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [];
 }
 /** 從帳號簡介讀的那幾項怎麼寫 */
 const PROFILE_WORD: Record<string, string> = { taipai: '台派', name: '店名', hours: '營業時間', place: '地點' };
@@ -532,7 +540,9 @@ function storeDetailHtml(it: Item, now: number): string {
   const { ev } = it;
   if (mod.issues) {
     const closedAt = issueClosedAt(ev);
-    return `${closedAt ? `<p class="issue-closed-note">已結案・${esc(dateFmt.format(new Date(closedAt * 1000)))}</p>` : ''}<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}<br>${esc(issueWhen(ev, now))}</p><p class="muted small">大家回報、管理者審核過的市政問題，內容照原貼文；${closedAt ? '管理者已經結案，' : '可能已經改善，'}請看原文和後續進度。</p>`;
+    return `${closedAt ? `<p class="issue-closed-note">已結案・${esc(dateFmt.format(new Date(closedAt * 1000)))}</p>` : ''}<p>類型：${esc(storeTypeLabel(ev))}<br>地點：${esc(placeOf(ev))}${ev.approxArea ? `<br><span class="approx-note">約略位置：只知道在${esc(ev.approxArea)}，實際地點請看原文</span>` : ''}${
+      morePlacesOf(ev).length > 0 ? `<br>其他地點（同一件事，雷達上只標上面這個）：${esc(morePlacesOf(ev).join('、'))}` : ''
+    }<br>${esc(issueWhen(ev, now))}</p><p class="muted small">大家回報、管理者審核過的市政問題，內容照原貼文；${closedAt ? '管理者已經結案，' : '可能已經改善，'}請看原文和後續進度。</p>`;
   }
   const x = storeOf(ev);
   const fromBio = profileWords(x) && x.profile_from ? `<p class="muted small">${esc(profileWords(x))}是 ${esc(x.profile_from)} 的帳號簡介寫的（貼文沒寫）。</p>` : '';
@@ -4539,7 +4549,7 @@ function searchable(it: Item): string {
     t = foldText(
       // 寵物友善的走失協尋（2026-12-03）：「走失協尋」「撿到待認領」和特徵也找得到
       // 店家的細類（2026-12-03）：「餐廳｜義式」在 kindLabel，再加細類的補充說明（義大利麵、披薩），搜「披薩」也找得到
-      [ev.title, titleOf(ev), ev.item, ev.placeText, ev.approxArea, ev.keyword, ev.post.username, ev.post.text, ev.post.supplement, kindLabel(ev), ev.kind === 'store' ? subHint(ev) : '', it.spot ? '固定據點' : '', routeOf(ev)?.title, tagsOf(ev).join(' '), weekdayWords(it), ...(ev.kind === 'notice' ? [NOTICE_TYPE_TEXT[noticeRole(ev) ?? 'lost'], noticeOf(ev).features, noticeOf(ev).animal] : [])]
+      [ev.title, titleOf(ev), ev.item, ev.placeText, ev.approxArea, ev.keyword, ev.post.username, ev.post.text, ev.post.supplement, kindLabel(ev), ev.kind === 'store' ? subHint(ev) : '', ev.kind === 'store' ? morePlacesOf(ev).join(' ') : '', it.spot ? '固定據點' : '', routeOf(ev)?.title, tagsOf(ev).join(' '), weekdayWords(it), ...(ev.kind === 'notice' ? [NOTICE_TYPE_TEXT[noticeRole(ev) ?? 'lost'], noticeOf(ev).features, noticeOf(ev).animal] : [])]
         .filter(Boolean)
         .join(' '),
     );
