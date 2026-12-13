@@ -302,6 +302,42 @@ export async function rekeyIssueUpdates(env: Env, postId: string): Promise<numbe
   return moved;
 }
 
+/** 合併到的那一點（mergeIssues）：問題那則貼文、地點、卡片編號、問題的標題 */
+export interface MergeTarget {
+  postId: string;
+  placeText: string;
+  eventId: number;
+  issueTitle: string;
+}
+
+/**
+ * 別則貼文的市政問題合進來（2026-12-14 使用者說營養午餐那兩則也合成一個點）：那則貼文當成一則審核過的後續進度，
+ * 標題用它原本的標題、連到它的原文；已經是這一點的後續進度的不再加
+ */
+export async function addMergedPost(env: Env, to: MergeTarget, from: { postId: string; title: string; permalink: string | null; username: string | null; postedAt: number }, now: number): Promise<boolean> {
+  if (!from.permalink) return false;
+  const code = issuePostCode(from.postId) ?? from.postId;
+  const placeKey = placeKeyOfIssue(to.placeText);
+  const dup = await env.DB.prepare("SELECT id FROM issue_updates WHERE post_id = ? AND place_key = ? AND code = ? AND status IN ('pending', 'approved') LIMIT 1").bind(to.postId, placeKey, code).first<{ id: number }>();
+  if (dup) return false;
+  const title = cleanUpdateTitle(from.title) ?? '同一個問題的另一則貼文';
+  await env.DB.prepare(
+    `INSERT INTO issue_updates (post_id, place_key, event_id, issue_title, code, permalink, username, text, posted_at, title, title_ai, status, device, ip, created_at, reviewed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, 'approved', NULL, NULL, ?, ?)`,
+  )
+    .bind(to.postId, placeKey, to.eventId, to.issueTitle, code, from.permalink, from.username, from.postedAt, title, now, now)
+    .run();
+  return true;
+}
+
+/** 別則貼文的後續進度搬到合併到的那一點，回傳搬了幾筆 */
+export async function moveIssueUpdates(env: Env, fromPostId: string, to: MergeTarget): Promise<number> {
+  const r = await env.DB.prepare('UPDATE issue_updates SET post_id = ?, place_key = ?, event_id = ?, issue_title = ? WHERE post_id = ?')
+    .bind(to.postId, placeKeyOfIssue(to.placeText), to.eventId, to.issueTitle, fromPostId)
+    .run();
+  return r.meta.changes ?? 0;
+}
+
 /** 問題的貼文刪了：後續進度一起刪 */
 export async function deleteIssueUpdates(env: Env, postId: string): Promise<number> {
   const r = await env.DB.prepare('DELETE FROM issue_updates WHERE post_id = ?').bind(postId).run();

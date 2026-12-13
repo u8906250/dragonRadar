@@ -108,10 +108,26 @@ describe('管理者把已經分成好幾點的市政問題合成一點', () => {
     expect(writes.find((w) => w.q.startsWith('UPDATE issue_updates'))?.args.slice(0, 2)).toEqual(['台北市信義區遠雄金融中心南側', 2514]);
   });
 
-  it('only merges live civic issues of the same post', async () => {
+  it('only merges live civic issues', async () => {
     const { mergeIssues } = await import('../src/events');
     await expect(mergeIssues(fake().env, 2514, [9999], null, 1)).rejects.toThrow('找不到');
-    await expect(mergeIssues(fake([rows[0], { ...rows[1], post_id: 'link-other' }]).env, 2514, [2516], null, 1)).rejects.toThrow('同一則貼文');
-    await expect(mergeIssues(fake([rows[0], { ...rows[1], module: 'taipai' }]).env, 2514, [2516], null, 1)).rejects.toThrow('同一則貼文');
+    await expect(mergeIssues(fake([rows[0], { ...rows[1], module: 'taipai' }]).env, 2514, [2516], null, 1)).rejects.toThrow('只能合併公民雷達');
+  });
+
+  // 2026-12-14 使用者說營養午餐那兩則（兩則貼文）也合成一個點
+  it('turns a point from another post into a follow-up of the kept point and moves its follow-ups', async () => {
+    const { mergeIssues } = await import('../src/events');
+    const lunch = [
+      { id: 2623, post_id: 'link-Dgw7Oa0mFwN', kind: 'store', title: '北市大附小營養午餐食安問題', place_text: '臺北市立大學附設實驗國民小學（臺北市中正區公園路29號）', extra: '{"type":"u_mz1fb"}', module: 'party', permalink: 'https://www.threads.com/@a/post/Dgw7Oa0mFwN', username: 'a', posted_at: 100 },
+      { id: 2641, post_id: 'link-DgwxgDvE7H4', kind: 'store', title: '仁愛國小營養午餐食安疑慮', place_text: '臺北市大安區敦安里安和路一段60號', extra: '{"type":"u_mz1fb"}', module: 'party', permalink: 'https://www.threads.com/@b/post/DgwxgDvE7H4', username: 'b', posted_at: 90 },
+    ];
+    const { env, writes } = fake(lunch as never);
+    const r = await mergeIssues(env, 2623, [2641], '北市大附小、仁愛國小營養午餐食安問題', 1797000000);
+    expect(r.morePlaces).toEqual(['臺北市大安區敦安里安和路一段60號']);
+    const ins = writes.find((w) => w.q.startsWith('INSERT INTO issue_updates'));
+    // 留下那一點的貼文、地點、編號、問題標題、那則貼文的代碼、原文、帳號、發文時間、標題
+    expect(ins?.args).toEqual(['link-Dgw7Oa0mFwN', '臺北市立大學附設實驗國民小學（臺北市中正區公園路29號）', 2623, '北市大附小、仁愛國小營養午餐食安問題', 'DgwxgDvE7H4', 'https://www.threads.com/@b/post/DgwxgDvE7H4', 'b', 90, '仁愛國小營養午餐食安疑慮', 1797000000, 1797000000]);
+    const move = writes.find((w) => w.q.startsWith('UPDATE issue_updates SET post_id'));
+    expect(move?.args).toEqual(['link-Dgw7Oa0mFwN', '臺北市立大學附設實驗國民小學（臺北市中正區公園路29號）', 2623, '北市大附小、仁愛國小營養午餐食安問題', 'link-DgwxgDvE7H4']);
   });
 });

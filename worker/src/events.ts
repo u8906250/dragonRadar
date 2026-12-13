@@ -13,7 +13,7 @@ import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { otherPlaces, PARTY_SPEC } from './party';
-import { approvedUpdates, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
+import { addMergedPost, approvedUpdates, moveIssueUpdates, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
@@ -2177,23 +2177,25 @@ export async function takeDown(env: Env, eventId: number, scope: 'event' | 'post
 
 /**
  * 管理者把同一件事的幾個市政問題合成一個點（2026-12-13 使用者說公民雷達的遮陽傘是同一個問題、合成一個點，點放在最主要的地點；
- * 新判讀的照 party.ts 的規則自己合，這個給已經放上雷達、分成好幾點的）：只能合同一則貼文的。
+ * 新判讀的照 party.ts 的規則自己合，這個給已經放上雷達、分成好幾點的）。
  * 留 keepId 那一點，其他點的地點（和它們的其他地點）寫進留下那一點的 extra.more_places，其他點下架（ended_reason merged），
- * 附在其他點的後續進度搬到留下的那一點；title 有給一起改標題（管理者改的標題）
+ * 附在其他點的後續進度搬到留下的那一點；title 有給一起改標題（管理者改的標題）。
+ * 別則貼文的點（2026-12-14 使用者說營養午餐那兩則也合成一個點，是兩則貼文）：那則貼文變成留下那一點的一則後續進度（標題用它原本的標題、連到它的原文），
+ * 它自己的後續進度也搬過來
  */
 export async function mergeIssues(env: Env, keepId: number, ids: number[], title: string | null, now: number): Promise<{ kept: number; merged: number; morePlaces: string[]; movedUpdates: number }> {
   const all = [...new Set([keepId, ...ids])];
   const { results: rows } = await env.DB.prepare(
-    `SELECT e.id, e.post_id, e.kind, e.place_text, e.extra, p.module FROM events e JOIN posts p ON p.id = e.post_id
+    `SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.extra, p.module, p.permalink, p.username, p.posted_at FROM events e JOIN posts p ON p.id = e.post_id
       WHERE e.id IN (${all.map(() => '?').join(',')}) AND e.status IN ('upcoming', 'active')`,
   )
     .bind(...all)
-    .all<{ id: number; post_id: string; kind: string; place_text: string; extra: string | null; module: string | null }>();
+    .all<{ id: number; post_id: string; kind: string; title: string; place_text: string; extra: string | null; module: string | null; permalink: string | null; username: string | null; posted_at: number }>();
   const keep = rows.find((r) => r.id === keepId);
   if (!keep) throw new Error('找不到要留下的那一點，可能已經下架了');
   const others = rows.filter((r) => r.id !== keepId);
   if (others.length === 0 || others.length !== all.length - 1) throw new Error('要合併的點有的找不到（可能已經下架了）');
-  if (rows.some((r) => moduleOf(r.module) !== 'party' || r.kind !== 'store' || r.post_id !== keep.post_id)) throw new Error('只能合併同一則貼文的市政問題');
+  if (rows.some((r) => moduleOf(r.module) !== 'party' || r.kind !== 'store')) throw new Error('只能合併公民雷達的市政問題');
   const moreOf = (extra: string | null): string[] => {
     const v = parseExtra(extra)?.more_places;
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
@@ -2205,7 +2207,15 @@ export async function mergeIssues(env: Env, keepId: number, ids: number[], title
     env.DB.prepare(`UPDATE events SET status = 'ended', ended_reason = 'merged', updated_at = ? WHERE id IN (${others.map(() => '?').join(',')})`).bind(now, ...others.map((o) => o.id)),
   ]);
   if (title) await setManualTitle(env, keepId, title, now);
-  const movedUpdates = await rekeyIssueUpdates(env, keep.post_id);
+  const to = { postId: keep.post_id, placeText: keep.place_text, eventId: keepId, issueTitle: title ?? keep.title };
+  let movedUpdates = 0;
+  // 別則貼文的點：那則貼文當成一則後續進度（同一則貼文的點不用，原文就是同一則），它的後續進度也搬過來
+  for (const postId of [...new Set(others.filter((o) => o.post_id !== keep.post_id).map((o) => o.post_id))]) {
+    const o = others.find((x) => x.post_id === postId)!;
+    await addMergedPost(env, to, { postId, title: o.title, permalink: o.permalink, username: o.username, postedAt: o.posted_at }, now);
+    movedUpdates += await moveIssueUpdates(env, postId, to);
+  }
+  movedUpdates += await rekeyIssueUpdates(env, keep.post_id);
   return { kept: keepId, merged: others.length, morePlaces: more, movedUpdates };
 }
 
