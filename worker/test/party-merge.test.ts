@@ -131,3 +131,31 @@ describe('管理者把已經分成好幾點的市政問題合成一點', () => {
     expect(move?.args).toEqual(['link-Dgw7Oa0mFwN', '臺北市立大學附設實驗國民小學（臺北市中正區公園路29號）', 2623, '北市大附小、仁愛國小營養午餐食安問題', 'link-DgwxgDvE7H4']);
   });
 });
+
+describe('管理頁「合併市政問題」的清單（2026-12-14）', () => {
+  it('lists live civic issues with their other places and closed state', async () => {
+    const { adminListIssues } = await import('../src/issueUpdates');
+    let sql = '';
+    const env = {
+      DB: {
+        prepare: (q: string) => ({
+          all: async () => (
+            (sql = q),
+            {
+              results: [
+                { id: 2514, title: '遮陽傘', place_text: '遠雄金融中心南側', post_id: 'link-C', extra: '{"more_places":["市政大樓東北角"],"closed_at":5}', username: 'c', permalink: 'https://x', posted_at: 9 },
+                { id: 2623, title: '午餐', place_text: '公園路29號', post_id: 'link-A', extra: 'bad json', username: null, permalink: null, posted_at: 8 },
+              ],
+            }
+          ),
+        }),
+      },
+    } as unknown as Env;
+    expect(await adminListIssues(env)).toEqual([
+      { id: 2514, title: '遮陽傘', placeText: '遠雄金融中心南側', postId: 'link-C', username: 'c', permalink: 'https://x', postedAt: 9, morePlaces: ['市政大樓東北角'], closed: true },
+      { id: 2623, title: '午餐', placeText: '公園路29號', postId: 'link-A', username: null, permalink: null, postedAt: 8, morePlaces: [], closed: false },
+    ]);
+    expect(sql).toContain("p.module = 'party'");
+    expect(sql).toContain("e.status IN ('upcoming', 'active')");
+  });
+});

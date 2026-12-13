@@ -13,7 +13,7 @@ import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
 import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
-import { addIssueUpdate, adminDecideUpdate, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
+import { addIssueUpdate, adminDecideUpdate, adminListIssues, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
 import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, storeNightVenues, syncNightVenues } from './night';
@@ -800,6 +800,8 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     return jsonResponse({ removed: await takeDown(env, Number(downMatch[1]), body.scope === 'post' ? 'post' : 'event', 'feedback', now) });
   }
 
+  // 管理頁「合併市政問題」的清單（2026-12-14）：雷達上還在的市政問題
+  if (req.method === 'GET' && path === '/api/admin/issues') return jsonResponse({ issues: await adminListIssues(env) });
   // 公民雷達同一件事的幾個點合成一點（2026-12-13）：{ ids: [其他點的編號], title? }，留網址上的那一點（events.ts mergeIssues）
   const mergeMatch = /^\/api\/admin\/events\/(\d+)\/merge$/.exec(path);
   if (req.method === 'POST' && mergeMatch) {

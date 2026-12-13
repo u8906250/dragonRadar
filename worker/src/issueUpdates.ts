@@ -302,6 +302,39 @@ export async function rekeyIssueUpdates(env: Env, postId: string): Promise<numbe
   return moved;
 }
 
+/** 管理頁「合併市政問題」列的一個問題（雷達上還在的） */
+export interface AdminIssue {
+  id: number;
+  title: string;
+  placeText: string;
+  postId: string;
+  username: string | null;
+  permalink: string | null;
+  postedAt: number;
+  /** 已經合進來的其他地點 */
+  morePlaces: string[];
+  /** 結案了（灰階）的也可以合 */
+  closed: boolean;
+}
+
+/** 管理頁「合併市政問題」（2026-12-14 使用者說管理頁加一個合併市政問題的按鈕）：雷達上還在的市政問題，新的在前 */
+export async function adminListIssues(env: Env): Promise<AdminIssue[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT e.id, e.title, e.place_text, e.post_id, e.extra, p.username, p.permalink, p.posted_at FROM events e JOIN posts p ON p.id = e.post_id
+      WHERE p.module = 'party' AND e.kind = 'store' AND e.status IN ('upcoming', 'active') ORDER BY p.posted_at DESC, e.id LIMIT 300`,
+  ).all<{ id: number; title: string; place_text: string; post_id: string; extra: string | null; username: string | null; permalink: string | null; posted_at: number }>();
+  return results.map((r) => {
+    let x: Record<string, unknown> = {};
+    try {
+      x = r.extra ? (JSON.parse(r.extra) as Record<string, unknown>) : {};
+    } catch {
+      x = {};
+    }
+    const more = Array.isArray(x.more_places) ? x.more_places.filter((v): v is string => typeof v === 'string') : [];
+    return { id: r.id, title: r.title, placeText: r.place_text, postId: r.post_id, username: r.username, permalink: r.permalink, postedAt: r.posted_at, morePlaces: more, closed: typeof x.closed_at === 'number' };
+  });
+}
+
 /** 合併到的那一點（mergeIssues）：問題那則貼文、地點、卡片編號、問題的標題 */
 export interface MergeTarget {
   postId: string;
