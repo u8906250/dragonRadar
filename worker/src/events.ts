@@ -12,7 +12,7 @@ import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
-import { PARTY_SPEC } from './party';
+import { otherPlaces, PARTY_SPEC } from './party';
 import { approvedUpdates, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
@@ -2173,6 +2173,40 @@ export async function takeDown(env: Env, eventId: number, scope: 'event' | 'post
         ? await env.DB.prepare(`UPDATE events SET status = 'ended', ended_reason = ?, updated_at = ? WHERE post_id = ? AND place_text = ? AND ${live}`).bind(reason, now, ev.post_id, ev.place_text).run()
         : await env.DB.prepare(`UPDATE events SET status = 'ended', ended_reason = ?, updated_at = ? WHERE id = ? AND ${live}`).bind(reason, now, ev.id).run();
   return r.meta.changes ?? 0;
+}
+
+/**
+ * 管理者把同一件事的幾個市政問題合成一個點（2026-12-13 使用者說公民雷達的遮陽傘是同一個問題、合成一個點，點放在最主要的地點；
+ * 新判讀的照 party.ts 的規則自己合，這個給已經放上雷達、分成好幾點的）：只能合同一則貼文的。
+ * 留 keepId 那一點，其他點的地點（和它們的其他地點）寫進留下那一點的 extra.more_places，其他點下架（ended_reason merged），
+ * 附在其他點的後續進度搬到留下的那一點；title 有給一起改標題（管理者改的標題）
+ */
+export async function mergeIssues(env: Env, keepId: number, ids: number[], title: string | null, now: number): Promise<{ kept: number; merged: number; morePlaces: string[]; movedUpdates: number }> {
+  const all = [...new Set([keepId, ...ids])];
+  const { results: rows } = await env.DB.prepare(
+    `SELECT e.id, e.post_id, e.kind, e.place_text, e.extra, p.module FROM events e JOIN posts p ON p.id = e.post_id
+      WHERE e.id IN (${all.map(() => '?').join(',')}) AND e.status IN ('upcoming', 'active')`,
+  )
+    .bind(...all)
+    .all<{ id: number; post_id: string; kind: string; place_text: string; extra: string | null; module: string | null }>();
+  const keep = rows.find((r) => r.id === keepId);
+  if (!keep) throw new Error('找不到要留下的那一點，可能已經下架了');
+  const others = rows.filter((r) => r.id !== keepId);
+  if (others.length === 0 || others.length !== all.length - 1) throw new Error('要合併的點有的找不到（可能已經下架了）');
+  if (rows.some((r) => moduleOf(r.module) !== 'party' || r.kind !== 'store' || r.post_id !== keep.post_id)) throw new Error('只能合併同一則貼文的市政問題');
+  const moreOf = (extra: string | null): string[] => {
+    const v = parseExtra(extra)?.more_places;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  };
+  const more = otherPlaces([...moreOf(keep.extra), ...others.flatMap((o) => [o.place_text, ...moreOf(o.extra)])], keep.place_text);
+  const extra = { ...(parseExtra(keep.extra) ?? {}), more_places: more };
+  await env.DB.batch([
+    env.DB.prepare('UPDATE events SET extra = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(extra), now, keepId),
+    env.DB.prepare(`UPDATE events SET status = 'ended', ended_reason = 'merged', updated_at = ? WHERE id IN (${others.map(() => '?').join(',')})`).bind(now, ...others.map((o) => o.id)),
+  ]);
+  if (title) await setManualTitle(env, keepId, title, now);
+  const movedUpdates = await rekeyIssueUpdates(env, keep.post_id);
+  return { kept: keepId, merged: others.length, morePlaces: more, movedUpdates };
 }
 
 /** 職缺沒寫工作期間時，在雷達上留幾天；有寫也最多留到發文後幾天（貼文最多存 30 天） */

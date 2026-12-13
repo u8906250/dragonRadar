@@ -68,3 +68,50 @@ describe('公民雷達同一件事好幾個地點合成一點', () => {
     expect(writes).toEqual([]);
   });
 });
+
+describe('管理者把已經分成好幾點的市政問題合成一點', () => {
+  const rows = [
+    { id: 2514, post_id: 'link-DcYejd6kr8D', kind: 'store', place_text: '台北市信義區 遠雄金融中心南側', extra: '{"type":"road","tags":["遮陽傘"]}', module: 'party' },
+    { id: 2516, post_id: 'link-DcYejd6kr8D', kind: 'store', place_text: '台北市信義區 市政大樓東北角', extra: '{"type":"road"}', module: 'party' },
+    { id: 2518, post_id: 'link-DcYejd6kr8D', kind: 'store', place_text: '台北市信義區 台北101西南角（信義路五段 7 號）', extra: '{"type":"road"}', module: 'party' },
+  ];
+  const fake = (list = rows) => {
+    const writes: Array<{ q: string; args: unknown[] }> = [];
+    let extraNow = list[0].extra;
+    const stmt = (q: string, args: unknown[] = []): Record<string, unknown> => ({
+      bind: (...a: unknown[]) => stmt(q, a),
+      all: async () => {
+        if (q.includes('FROM events e JOIN posts p')) return { results: list.filter((r) => args.includes(r.id)) };
+        if (q.startsWith('SELECT id, place_text, extra FROM events')) return { results: [{ id: 2514, place_text: list[0].place_text, extra: extraNow }] };
+        if (q.startsWith('SELECT DISTINCT place_key FROM issue_updates')) return { results: [{ place_key: '台北市信義區台北101西南角（信義路五段7號）' }] };
+        return { results: [] };
+      },
+      first: async () => (q.startsWith('SELECT post_id, place_text FROM events') ? { post_id: list[0].post_id, place_text: list[0].place_text } : null),
+      run: async () => {
+        writes.push({ q, args });
+        if (q.startsWith('UPDATE events SET extra')) extraNow = args[0] as string;
+        return { meta: { changes: 3 } };
+      },
+    });
+    const env = { DB: { prepare: (q: string) => stmt(q), batch: async (l: Array<{ run: () => Promise<unknown> }>) => Promise.all(l.map((x) => x.run())) } } as unknown as Env;
+    return { env, writes };
+  };
+
+  it('keeps one point, lists the others, takes them down, retitles and moves follow-ups', async () => {
+    const { mergeIssues } = await import('../src/events');
+    const { env, writes } = fake();
+    const r = await mergeIssues(env, 2514, [2516, 2518], '信義區行人遮陽傘（5 處 8 座）', 1797000000);
+    expect(r).toEqual({ kept: 2514, merged: 2, morePlaces: ['台北市信義區 市政大樓東北角', '台北市信義區 台北101西南角（信義路五段 7 號）'], movedUpdates: 3 });
+    expect(JSON.parse(writes.find((w) => w.q.startsWith('UPDATE events SET extra'))!.args[0] as string)).toMatchObject({ type: 'road', tags: ['遮陽傘'], more_places: r.morePlaces });
+    expect(writes.find((w) => w.q.includes("ended_reason = 'merged'"))?.args).toEqual([1797000000, 2516, 2518]);
+    expect(writes.some((w) => w.q.startsWith('UPDATE events SET title') && w.args[0] === '信義區行人遮陽傘（5 處 8 座）')).toBe(true);
+    expect(writes.find((w) => w.q.startsWith('UPDATE issue_updates'))?.args.slice(0, 2)).toEqual(['台北市信義區遠雄金融中心南側', 2514]);
+  });
+
+  it('only merges live civic issues of the same post', async () => {
+    const { mergeIssues } = await import('../src/events');
+    await expect(mergeIssues(fake().env, 2514, [9999], null, 1)).rejects.toThrow('找不到');
+    await expect(mergeIssues(fake([rows[0], { ...rows[1], post_id: 'link-other' }]).env, 2514, [2516], null, 1)).rejects.toThrow('同一則貼文');
+    await expect(mergeIssues(fake([rows[0], { ...rows[1], module: 'taipai' }]).env, 2514, [2516], null, 1)).rejects.toThrow('同一則貼文');
+  });
+});

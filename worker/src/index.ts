@@ -1,7 +1,7 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -798,6 +798,19 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'POST' && downMatch) {
     const body = await readJson<{ scope?: unknown }>(req);
     return jsonResponse({ removed: await takeDown(env, Number(downMatch[1]), body.scope === 'post' ? 'post' : 'event', 'feedback', now) });
+  }
+
+  // 公民雷達同一件事的幾個點合成一點（2026-12-13）：{ ids: [其他點的編號], title? }，留網址上的那一點（events.ts mergeIssues）
+  const mergeMatch = /^\/api\/admin\/events\/(\d+)\/merge$/.exec(path);
+  if (req.method === 'POST' && mergeMatch) {
+    const body = await readJson<{ ids?: unknown; title?: unknown }>(req);
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0).slice(0, 20) : [];
+    const title = typeof body.title === 'string' ? body.title.replace(/\s+/g, ' ').trim() : '';
+    if (ids.length === 0) throw new HttpError(400, 'ids 要是要合併進來的點的編號');
+    if (title && [...title].length > 40) throw new HttpError(400, '標題要 1 到 40 個字');
+    return jsonResponse(await mergeIssues(env, Number(mergeMatch[1]), ids, title || null, now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    }));
   }
 
   // 管理者改活動的主題（「講座」「市集」，雷達、地圖的小圖示照這個；同一則貼文、同一個地點還沒結束的一起改）：{ topic }
