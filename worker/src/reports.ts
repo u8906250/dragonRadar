@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, isPlanStop, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -580,15 +580,19 @@ const sameDay = (a: number, b: number): boolean => Math.floor((a + 8 * 3600) / 8
  * 店家那套（台派、書店、美食、寵物友善、景點、市政問題）判讀完就比對雷達上有沒有同一家
  * （2026-12-10 使用者說判讀後就判斷出已經在地圖上，選了直接說已經有，跟活動一樣）：
  * 同一個雷達、約 150 m 內、店名有包含關係（findSameStore，跟確認時寫進雷達的檢查一樣），有的話這一筆當成重複，不列在預覽、不用確認。
- * 只改這次回給回報的人的結果，存的判讀結果不動（確認時照樣再查一次）；約略位置、景點規劃的一站不比（確認時也不比）
+ * 只改這次回給回報的人的結果，存的判讀結果不動（確認時照樣再查一次）；景點規劃的一站不比（確認時也不比）。
+ * 沒有位置、只有約略位置的（貼文沒寫地址）只比店名，同一個雷達上剛好一家同名的才算（findSameStoreByName，2026-12-14）
  */
 export async function markKnownStores(env: Env, post: Pick<PostRow, 'id' | 'module'>, items: PlanItem[]): Promise<PlanItem[]> {
   const module = moduleOf(post.module);
   return Promise.all(
     items.map(async (it) => {
       const p = it.plan;
-      if (!p || p.kind !== 'store' || p.lat === null || p.lng === null || p.approx_area || isPlanStop(p.extra)) return it;
-      const dup = await findSameStore(env, p.title, p.lat, p.lng, post.id, module);
+      if (!p || p.kind !== 'store' || isPlanStop(p.extra)) return it;
+      const located = p.lat !== null && p.lng !== null && !p.approx_area;
+      // 公民雷達的標題是問題的描述（「民生東路三段人行道坑洞」），不是店名，不只比名稱
+      if (!located && module === 'party') return it;
+      const dup = located ? await findSameStore(env, p.title, p.lat!, p.lng!, post.id, module) : await findSameStoreByName(env, p.title, post.id, module);
       return dup === null ? it : { ...it, plan: null, reason: `duplicate_of_${dup}` };
     }),
   );

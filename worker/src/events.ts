@@ -2596,6 +2596,39 @@ export async function findSameStore(env: Env, title: string, lat: number, lng: n
   })?.id ?? null;
 }
 
+/** 只比店名時，一個包含另一個的話短的那個至少幾個字（「咖啡」「小店」這種太短的不算） */
+const NAME_ONLY_MIN = 4;
+/**
+ * 店名一樣嗎（只比店名、不比位置時用）：一樣的、或一個包含另一個而且短的那個至少 NAME_ONLY_MIN 個字
+ * （「hytta kaffe 咖啡」和「hytta kaffe」算一樣）
+ */
+export function sameStoreName(a: string, b: string): boolean {
+  const x = storeKey(a);
+  const y = storeKey(b);
+  if ([...x].length < 2 || [...y].length < 2) return false;
+  if (x === y) return true;
+  const [short, long] = [...x].length <= [...y].length ? [x, y] : [y, x];
+  return [...short].length >= NAME_ONLY_MIN && long.includes(short);
+}
+
+/**
+ * 判讀出來的店家沒有位置（貼文沒寫地址、只定位到鄉鎮區）時，只比店名找同一個雷達上的同一家
+ * （2026-12-14 使用者說 @obshui 寫 hytta kaffe 的貼文判讀之後沒辦法立刻判斷重複：沒有位置就不會比）：
+ * 店名一樣（sameStoreName）的剛好一家才算，好幾家同名的不算（分不出是哪一家）；不算這則貼文自己的
+ */
+export async function findSameStoreByName(env: Env, title: string, postId: string, module: ModuleId): Promise<number | null> {
+  if ([...storeKey(title)].length < 2) return null;
+  const { results } = await env.DB.prepare(
+    `SELECT e.id, e.title FROM events e JOIN posts p ON p.id = e.post_id
+     WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store' AND (e.extra IS NULL OR e.extra NOT LIKE '%"plan":{%')
+       AND e.post_id != ? AND p.module = ? LIMIT 2000`,
+  )
+    .bind(postId, module)
+    .all<{ id: number; title: string }>();
+  const hits = results.filter((r) => sameStoreName(title, r.title));
+  return hits.length === 1 ? hits[0].id : null;
+}
+
 /** extra 欄位（JSON）讀出來；壞掉的當沒有 */
 /** 洋流的活動的關鍵字（events.extra 的 tags）；沒有是空的 */
 export function tagsOf(extra: Record<string, unknown> | string | null | undefined): string[] {
