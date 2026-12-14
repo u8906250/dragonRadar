@@ -320,11 +320,11 @@ MODULES.push({
 });
 
 /**
- * 切換選單的順序（2026-12-08 使用者說景點雷達放到活動雷達下面，寵物友善、書店、美食、工作、羽球放到最下面、統一收在「其他雷達」裡面）：
- * 活動、景點、台派、政黨，最下面「其他雷達」展開才看得到這幾個
+ * 切換選單的順序（2026-12-08 使用者說景點雷達放到活動雷達下面，寵物友善、書店、美食、工作、羽球放到最下面、統一收在「其他雷達」裡面；
+ * 2026-12-14 使用者說景點雷達也放到其他雷達裡面）：活動、台派、公民，最下面「其他雷達」展開才看得到景點和這幾個
  */
-export const OTHER_MODULES: readonly ModuleId[] = ['dog', 'books', 'food', 'work', 'badminton'];
-const MENU_ORDER: readonly ModuleId[] = ['current', 'sights', 'taipai', 'party', ...OTHER_MODULES];
+export const OTHER_MODULES: readonly ModuleId[] = ['sights', 'dog', 'books', 'food', 'work', 'badminton'];
+const MENU_ORDER: readonly ModuleId[] = ['current', 'taipai', 'party', ...OTHER_MODULES];
 MODULES.sort((a, b) => MENU_ORDER.indexOf(a.id) - MENU_ORDER.indexOf(b.id));
 
 export const DEFAULT_MODULE: ModuleId = 'current';
