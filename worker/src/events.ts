@@ -2605,19 +2605,54 @@ const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/
  */
 export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
   const { results } = await env.DB.prepare(
-    `SELECT e.id, e.title FROM events e JOIN posts p ON p.id = e.post_id
+    `SELECT e.id, e.title, e.lat, e.lng, p.username FROM events e JOIN posts p ON p.id = e.post_id
      WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store' AND (e.extra IS NULL OR e.extra NOT LIKE '%"plan":{%')
        AND e.lat BETWEEN ? AND ? AND e.lng BETWEEN ? AND ? AND e.post_id != ?
        AND p.module = ${module ? '?' : '(SELECT module FROM posts WHERE id = ?)'} LIMIT 50`,
   )
     .bind(lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, postId, module ?? postId)
-    .all<{ id: number; title: string }>();
+    .all<{ id: number; title: string; lat: number; lng: number; username: string | null }>();
   const k = storeKey(title);
   if (!k) return null;
-  return results.find((r) => {
+  const byName = results.find((r) => {
     const o = storeKey(r.title);
     return !!o && (o.includes(k) || k.includes(o));
-  })?.id ?? null;
+  });
+  if (byName) return byName.id;
+  if (results.length === 0) return null;
+  // 店名對不上的（2026-12-14 使用者說 Miss Mini 判讀時沒發現重複：貼文把「Miss Mimi」打成「Miss Mini」，有標 @miss.mimi2.0）：
+  // 這則貼文標了店家自己的帳號（或就是那個帳號發的）、附近剛好一家是那個帳號放上雷達的；
+  // 或位置幾乎一樣（約 50 m 內）、店名只差一個字（打錯字）的剛好一家
+  const handles = await postHandles(env, postId);
+  const byHandle = results.filter((r) => r.username && handles.has(r.username.toLowerCase()));
+  if (byHandle.length === 1) return byHandle[0].id;
+  const typo = results.filter((r) => Math.abs(r.lat - lat) <= TYPO_NEAR_DEG && Math.abs(r.lng - lng) <= TYPO_NEAR_DEG && oneTypoApart(k, storeKey(r.title)));
+  return typo.length === 1 ? typo[0].id : null;
+}
+
+/** 店名只差一個字也算同一家的距離（約 50 m，同一個地址查出來的位置） */
+const TYPO_NEAR_DEG = 0.00045;
+/** 店名只差一個字（多一個、少一個、換一個）：兩個都至少 6 個字才算（短的差一個字多半是不同的店） */
+export function oneTypoApart(a: string, b: string): boolean {
+  const x = [...a];
+  const y = [...b];
+  if (a === b || x.length < 6 || y.length < 6 || Math.abs(x.length - y.length) > 1) return false;
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  const tail = (dx: number, dy: number): boolean => x.slice(i + dx).join('') === y.slice(i + dy).join('');
+  return x.length === y.length ? tail(1, 1) : x.length > y.length ? tail(1, 0) : tail(0, 1);
+}
+
+/** 貼文標的帳號（「@miss.mimi2.0」，email 不算）和發文的帳號，小寫 */
+async function postHandles(env: Env, postId: string): Promise<Set<string>> {
+  const post = await env.DB.prepare('SELECT text, username FROM posts WHERE id = ?').bind(postId).first<{ text: string | null; username: string | null }>();
+  const out = new Set<string>();
+  if (post?.username) out.add(post.username.toLowerCase());
+  for (const m of (post?.text ?? '').matchAll(/(?<![\w.@])@([A-Za-z0-9._]{1,30})/g)) {
+    const h = m[1].replace(/\.+$/, '').toLowerCase();
+    if (h) out.add(h);
+  }
+  return out;
 }
 
 /** 只比店名時，一個包含另一個的話短的那個至少幾個字（「咖啡」「小店」這種太短的不算） */

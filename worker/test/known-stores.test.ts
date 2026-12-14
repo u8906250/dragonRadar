@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { markKnownStores } from '../src/reports';
-import { sameStoreName, type PlanItem } from '../src/events';
+import { oneTypoApart, sameStoreName, type PlanItem } from '../src/events';
 
-/** 假的 D1：雷達上同一個雷達、附近的店家（findSameStore 的查詢） */
-function envWith(onRadar: Array<{ id: number; title: string }>): { env: never; asked: unknown[][] } {
+/** 假的 D1：雷達上同一個雷達、附近的店家（findSameStore 的查詢）；reporting 是回報的那則貼文（標的帳號） */
+function envWith(
+  onRadar: Array<{ id: number; title: string; lat?: number; lng?: number; username?: string | null }>,
+  reporting: { text: string; username: string | null } | null = null,
+): { env: never; asked: unknown[][] } {
   const asked: unknown[][] = [];
   const stmt = (q: string) => ({
     bind: (...b: unknown[]) => ({
@@ -13,6 +16,9 @@ function envWith(onRadar: Array<{ id: number; title: string }>): { env: never; a
           return { results: onRadar };
         }
         return { results: [] };
+      },
+      async first() {
+        return /FROM posts WHERE id/.test(q) ? reporting : null;
       },
     }),
   });
@@ -49,6 +55,40 @@ describe('判讀完就比對雷達上有沒有同一家（2026-12-10）', () => 
     ];
     expect(await markKnownStores(env, post, items)).toEqual(items);
     expect(asked).toEqual([]);
+  });
+});
+
+/** 2026-12-14 使用者說 Miss Mini 判讀時沒發現重複：貼文把「Miss Mimi」打成「Miss Mini」，有標店家的帳號 */
+describe('附近店名對不上的', () => {
+  const at = { lat: 22.66889, lng: 120.29983 };
+  const mimi = { id: 2527, title: 'Miss Mimi', lat: 22.668894, lng: 120.2998528, username: 'miss.mimi2.0' };
+  const text = '最後決定到Miss Mini @miss.mimi2.0\n在店裡內用看這面壯觀的飄帶牆';
+  const other = { id: 'link-Dg4f3PzERN4.taipai', module: 'taipai' };
+  it('matches the store whose own account the post tags', async () => {
+    const { env } = envWith([{ id: 1, title: '隔壁早餐店', ...at, username: 'x' }, { ...mimi, lat: 22.6698, title: 'Mimi 早午餐' }], { text, username: 'lllleanllll' });
+    expect((await markKnownStores(env, other, [store('Miss Mini', at)]))[0]).toMatchObject({ plan: null, reason: 'duplicate_of_2527' });
+  });
+  it('matches a one-letter typo at almost the same spot', async () => {
+    const { env } = envWith([mimi], { text: '最後決定到Miss Mini', username: 'someone' });
+    expect((await markKnownStores(env, other, [store('Miss Mini', at)]))[0]).toMatchObject({ reason: 'duplicate_of_2527' });
+  });
+  it('does not guess: typos further away, short names, two stores of the same account, emails', async () => {
+    const far = envWith([{ ...mimi, lat: 22.6698 }], { text: 'Miss Mini', username: 'someone' });
+    expect((await markKnownStores(far.env, other, [store('Miss Mini', at)]))[0].plan).not.toBeNull();
+    const short = envWith([{ id: 3, title: '老王麵店', ...at }], { text: '老張麵店', username: 'someone' });
+    expect((await markKnownStores(short.env, other, [store('老張麵店', at)]))[0].plan).not.toBeNull();
+    const two = envWith([{ ...mimi, title: '分店一號' }, { ...mimi, id: 2528, title: '分店二號' }], { text, username: 'someone' });
+    expect((await markKnownStores(two.env, other, [store('新店', at)]))[0].plan).not.toBeNull();
+    const mail = envWith([{ ...mimi, title: '別的店名', username: 'gmail.com' }], { text: '寫信到 abc@gmail.com', username: 'someone' });
+    expect((await markKnownStores(mail.env, other, [store('新店', at)]))[0].plan).not.toBeNull();
+  });
+  it('counts one added, missing or changed letter only on names of 6 or more', () => {
+    expect(oneTypoApart('missmini', 'missmimi')).toBe(true);
+    expect(oneTypoApart('missmimi', 'missmimii')).toBe(true);
+    expect(oneTypoApart('武喵咖啡廳本店', '武喵咖啡本店')).toBe(true);
+    expect(oneTypoApart('missmimi', 'missmimi')).toBe(false);
+    expect(oneTypoApart('missmini', 'mossmimi')).toBe(false);
+    expect(oneTypoApart('老王麵店', '老張麵店')).toBe(false);
   });
 });
 

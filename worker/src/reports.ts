@@ -581,7 +581,8 @@ const sameDay = (a: number, b: number): boolean => Math.floor((a + 8 * 3600) / 8
  * （2026-12-10 使用者說判讀後就判斷出已經在地圖上，選了直接說已經有，跟活動一樣）：
  * 同一個雷達、約 150 m 內、店名有包含關係（findSameStore，跟確認時寫進雷達的檢查一樣），有的話這一筆當成重複，不列在預覽、不用確認。
  * 只改這次回給回報的人的結果，存的判讀結果不動（確認時照樣再查一次）；景點規劃的一站不比（確認時也不比）。
- * 沒有位置、只有約略位置的（貼文沒寫地址）只比店名，同一個雷達上剛好一家同名的才算（findSameStoreByName，2026-12-14）
+ * 沒有位置、只有約略位置的（貼文沒寫地址）只比店名，同一個雷達上剛好一家同名的才算（findSameStoreByName，2026-12-14）；
+ * 附近店名對不上的，貼文標了那家店自己的帳號、或位置幾乎一樣店名只差一個字也算（findSameStore，2026-12-14 Miss Mini）
  */
 export async function markKnownStores(env: Env, post: Pick<PostRow, 'id' | 'module'>, items: PlanItem[]): Promise<PlanItem[]> {
   const module = moduleOf(post.module);
