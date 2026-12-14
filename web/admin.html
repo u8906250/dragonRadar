@@ -63,6 +63,7 @@
     .wish-parent { font-size: 13px; color: #5d5850; }
     .wish-parent summary { cursor: pointer; }
     .wish-parent div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+    .ts-tag { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; white-space: nowrap; }
     #mi-form { flex-wrap: wrap; align-items: center; margin-top: 10px; }
     #mi-form .wish-reply { flex: 1 1 260px; width: auto; margin-top: 0; }
     .wish-reply { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; resize: vertical; margin-top: 8px; }
@@ -667,7 +668,13 @@
       const acts = u.status === 'pending' ? btn('approve', '通過', true) + btn('reject', '不通過') : u.status === 'approved' ? btn('delete', '刪掉') : btn('approve', '改成通過');
       return `<li class="fb"><div class="fb-head"><span><span class="tag">${TS_STATUS[u.status] || esc(u.status)}</span> ${esc(u.storeTitle)}${u.eventId ? `（第 ${u.eventId} 則）` : ''}</span><span>${when(u.createdAt)}</span></div>
         <div class="muted"><a href="${esc(u.permalink)}" target="_blank" rel="noopener noreferrer nofollow">${u.username ? `@${esc(u.username)} 的貼文` : '補充的貼文'}</a>・${when(u.postedAt)} 發文${u.word ? `・AI 判成台派的依據：${esc(u.word)}` : ''}</div>
-        ${(u.tags || []).length ? `<div class="muted">這則讀到的標籤：${u.tags.map((t) => `#${esc(t)}`).join(' ')}${u.status === 'pending' ? '（通過時店家沒有的會補上，最多 8 個）' : ''}</div>` : ''}
+        ${
+          (u.tags || []).length
+            ? u.status === 'pending'
+              ? `<div class="muted">這則讀到的標籤（通過時店家沒有的會補上，最多 8 個；不適合的取消勾選）：${u.tags.map((t) => `<label class="ts-tag"><input type="checkbox" data-ts-tag="${u.id}" value="${esc(t)}" checked> #${esc(t)}</label>`).join(' ')}</div>`
+              : `<div class="muted">這則讀到的標籤：${u.tags.map((t) => `#${esc(t)}`).join(' ')}</div>`
+            : ''
+        }
         ${u.text ? `<details><summary>貼文內文</summary><div class="wish-body">${esc(u.text)}</div></details>` : ''}
         <div class="row">${acts}</div></li>`;
     }
@@ -703,7 +710,10 @@
       $('#ts-msg').textContent = '';
       $('#ts-msg').classList.add('err');
       try {
-        const r = await api(`/api/admin/taipai-supports/${Number(b.dataset.ts)}`, { method: 'POST', body: JSON.stringify({ action }) });
+        // 通過時只補勾著的標籤（2026-12-14 使用者說補上去前讓 user 有機會拿掉不適合的）
+        const boxes = [...document.querySelectorAll(`[data-ts-tag="${Number(b.dataset.ts)}"]`)];
+        const tags = action === 'approve' && boxes.length ? { tags: boxes.filter((x) => x.checked).map((x) => x.value) } : {};
+        const r = await api(`/api/admin/taipai-supports/${Number(b.dataset.ts)}`, { method: 'POST', body: JSON.stringify({ action, ...tags }) });
         await loadSupports();
         // 通過時店家沒有的標籤補上了（2026-12-14）
         if ((r.tagsAdded || []).length) {

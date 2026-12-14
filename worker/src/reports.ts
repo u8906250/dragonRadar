@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, newStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -634,7 +634,7 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   const reasons = items.filter((it) => !it.plan).map((it) => it.reason);
   const events = await eventsForResult(env, post.id, reasons, now);
   // 台派雷達判成台派、雷達上已經有這家店（不同貼文）：可以補充到那家店，台派分數 +1（2026-12-13）
-  const offers = await taipaiOffers(env, post, plan, known, events);
+  const offers = await taipaiOffers(env, post, plan, items, events);
   const supports = offers.length > 0 ? { supports: offers } : {};
   // 車掃路線的站另外列（一條路線一塊），不在一般的預覽、沒放上雷達的清單裡
   const single = items.filter((it) => !it.route);
@@ -654,10 +654,29 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
  * 台派雷達的補充貼文（2026-12-13 使用者說回報的時候如果重複但不同貼文，就可以補充進去並增加台派分數）：
  * 這則判成台派（看不出是台派的照舊只說已經有了）、讀出來的店家雷達上已經有了，列出可以補充到哪幾家、現在的狀態
  */
-async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, known: PlanItem[], events: EventOut[]): Promise<SupportOffer[]> {
+async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, marked: PlanItem[], events: EventOut[]): Promise<SupportOffer[]> {
+  const known = marked.filter((it) => !it.plan && it.reason.startsWith('duplicate_of_'));
   if (moduleOf(post.module) !== 'taipai' || plan.early !== null || known.length === 0 || !post.permalink) return [];
   const ids = new Set(known.map((it) => Number(it.reason.slice('duplicate_of_'.length))));
-  return supportOffers(env, post.id, events.filter((ev) => ids.has(ev.id) && ev.kind === 'store'));
+  const stores = events.filter((ev) => ids.has(ev.id) && ev.kind === 'store');
+  const offers = await supportOffers(env, post.id, stores);
+  // 還沒補充的：列出會一起補上的新標籤，回報的人可以拿掉不適合的再送（2026-12-14）
+  return Promise.all(
+    offers.map(async (o) => {
+      const ev = stores.find((x) => x.id === o.eventId);
+      if (o.status !== 'new' || !ev) return o;
+      const have = Array.isArray(ev.extra?.tags) ? ev.extra.tags.filter((t): t is string => typeof t === 'string') : [];
+      const tags = await newStoreTags(env, have, ev.title, supportTagsOf(plan, marked, ev.id));
+      return tags.length > 0 ? { ...o, tags } : o;
+    }),
+  );
+}
+
+/** 回報的人、管理者勾掉不適合的標籤：只留選了的（只能拿掉、不能多加）；沒給（舊的網頁）照全部 */
+export function keepChosenTags(tags: string[], chosen: unknown): string[] {
+  if (!Array.isArray(chosen)) return tags;
+  const keep = new Set(cleanTags(chosen.slice(0, 20)));
+  return cleanTags(tags).filter((t) => keep.has(t));
 }
 
 /**
@@ -666,7 +685,7 @@ async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, known: Pl
  */
 export async function supportStore(
   env: Env,
-  body: { postId?: unknown; token?: unknown; eventId?: unknown },
+  body: { postId?: unknown; token?: unknown; eventId?: unknown; tags?: unknown },
   ip: string,
   now: number,
   device: string | null,
@@ -681,7 +700,8 @@ export async function supportStore(
   if (plan.early !== null) throw new ReportError(409, '這則貼文看不出是台派，不能補充台派分數');
   const items = await markKnownStores(env, post, plan.items);
   if (!items.some((it) => !it.plan && it.reason === `duplicate_of_${eventId}`)) throw new ReportError(409, '這則貼文讀出來的店家不是這一家，請重新貼一次連結');
-  const sp = { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text, tags: supportTagsOf(plan, items, eventId) };
+  // 標籤：回報結果列出的新標籤，回報的人拿掉不適合的（body.tags 是留下的）
+  const sp = { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text, tags: keepChosenTags(supportTagsOf(plan, items, eventId), body.tags) };
   const r = await addSupport(env, eventId, sp, plan.taipaiWord ?? null, admin, device, ip, now, mergeTagsAt(env, now));
   return { ...r, event: await getEvent(env, eventId, now) };
 }

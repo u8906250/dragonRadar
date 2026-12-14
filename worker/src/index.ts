@@ -26,7 +26,7 @@ import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
 import { PUSH_RADIUS_KM, PushError, b64urlEncode, deleteSubscription, encryptPayload, purgeSubscriptions, pushStarted, saveSubscription, sendPush, vapidKeys } from './push';
-import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, fillSupportTags, mergeTagsAt, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, supportStore, withdrawReport } from './reports';
+import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, fillSupportTags, keepChosenTags, mergeTagsAt, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, supportStore, withdrawReport } from './reports';
 import { D1Meter, isTransient, withResilientDb } from './db';
 import { addressCacheKey, geocodeAddress, parseTwAddress } from './address';
 import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejects, moderate, moderatePhoto, purgeBottleReads, purgeBottleRejects, BOTTLE_MAX_WEIGHT, bottleInfo, bottlePhoto, bottlesEnabled, photosEnabled, readBottle, SEE_RADIUS_KM, deleteBottle, DRIFT_EVERY_SEC, driftBottles, dropBottle, listBottles, myBottles, PER_DEVICE_PER_DAY, PICK_RADIUS_M, pickBottle, proofFor, purgeBottles, reportBottle, SEA_AFTER_SEC, uncollectLetter, verifyProof, WOOF_STAY_SEC } from './bottles';
@@ -292,10 +292,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/reports/locate') {
     return jsonResponse(await locateForEdit(env, await readJson<{ postId?: unknown; token?: unknown; place?: unknown }>(req), now));
   }
-  // 台派雷達的補充貼文（2026-12-13）：{ postId, token, eventId }，判成台派、雷達上已經有這家店的回報補充到那家店（台派分數 +1）；
+  // 台派雷達的補充貼文（2026-12-13）：{ postId, token, eventId, tags? }，判成台派、雷達上已經有這家店的回報補充到那家店（台派分數 +1；tags 是留下的新標籤）；
   // 管理者的直接算，其他人的推給管理者審核
   if (req.method === 'POST' && path === '/api/reports/support') {
-    const r = await supportStore(env, await readJson<{ postId?: unknown; token?: unknown; eventId?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req), isAdmin(req, env));
+    const r = await supportStore(env, await readJson<{ postId?: unknown; token?: unknown; eventId?: unknown; tags?: unknown }>(req), await ipHash(env, req), now, await deviceId(env, req), isAdmin(req, env));
     if (r.status === 'pending') ctx.waitUntil(notifyPendingSupport(env, r.storeTitle, now).catch((e) => console.warn('support push failed', e)));
     return jsonResponse(r);
   }
@@ -1111,7 +1111,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 補充貼文記標籤（2026-12-14）之前就補充的：從存的判讀結果補記標籤、已經通過的補到店家上（跑一次）
   if (req.method === 'POST' && path === '/api/admin/taipai-supports/fill-tags') return jsonResponse({ filled: await fillSupportTags(env, now) });
   const adminSupport = /^\/api\/admin\/taipai-supports\/(\d+)$/.exec(path);
-  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now, mergeTagsAt(env, now)));
+  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now, mergeTagsAt(env, now), keepChosenTags));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });

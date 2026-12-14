@@ -132,6 +132,13 @@ describe('台派雷達的補充貼文（2026-12-13）', () => {
     const ok = fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', place_key: 'k', status: 'pending', tags: '["貓咪","老宅"]' } });
     expect((await adminDecideSupport(ok.env, 3, { action: 'approve' }, NOW, merge)).tagsAdded).toEqual(['貓咪']);
     expect(calls[1]).toEqual(['prof-wumeowcafe.taipai', 'k', ['貓咪', '老宅']]);
+    // 管理者通過時勾掉不適合的：記下留下的、只補留下的
+    const pick = fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', place_key: 'k', status: 'pending', tags: '["貓咪","老宅"]' } });
+    const choose = (tags: string[], chosen: unknown) => tags.filter((t) => (chosen as string[]).includes(t));
+    await adminDecideSupport(pick.env, 4, { action: 'approve', tags: ['老宅'] }, NOW, merge, choose);
+    expect(pick.writes.find((w) => w.q.startsWith('UPDATE taipai_supports SET tags'))?.args).toEqual(['["老宅"]', 4]);
+    expect(calls.at(-1)).toEqual(['prof-wumeowcafe.taipai', 'k', ['老宅']]);
+    calls.pop();
     const no = fakeEnv({ decide: { post_id: 'x', status: 'pending', tags: '["貓咪"]' } });
     expect((await adminDecideSupport(no.env, 3, { action: 'reject' }, NOW, merge)).tagsAdded).toEqual([]);
     const again = fakeEnv({ decide: { post_id: 'x', status: 'approved', tags: '["貓咪"]' } });
@@ -221,6 +228,19 @@ describe('補充到這家店（/api/reports/support）', () => {
     expect(ins?.args.slice(4, 9)).toEqual([postId, permalink, 'someone', '武喵咖啡超挺台灣', '飄帶']);
     // 這則讀到的這家店的標籤記下來，通過時補到店家上
     expect(ins?.args[15]).toBe('["貓咪","老宅"]');
+  });
+
+  /** 2026-12-14 使用者說補上去前讓 user 有機會拿掉不適合的 */
+  it('keeps only the tags the reporter left, and cannot add others', async () => {
+    const { supportStore, keepChosenTags } = await import('../src/reports');
+    const { sha1Hex } = await import('../src/sources/text');
+    const token = await sha1Hex(`confirm|${postId}|salt`, 20);
+    const { env, writes } = setup({ early: null, taipaiWord: '飄帶' });
+    await supportStore(env, { postId, token, eventId: 2218, tags: ['#老宅', '亂加的'] }, 'ip', NOW, 'dev', false);
+    expect(writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'))?.args[15]).toBe('["老宅"]');
+    expect(keepChosenTags(['貓咪', '老宅'], [])).toEqual([]);
+    expect(keepChosenTags(['貓咪', '老宅'], undefined)).toEqual(['貓咪', '老宅']);
+    expect(keepChosenTags(['貓咪', '老宅'], 'x')).toEqual(['貓咪', '老宅']);
   });
 
   it('refuses posts not judged taipai, other stores, other radars and wrong tokens', async () => {

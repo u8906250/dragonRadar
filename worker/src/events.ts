@@ -2143,16 +2143,25 @@ export async function mergeStoreTags(env: Env, postId: string, placeKey: string,
     .all<{ id: number; title: string; place_text: string; extra: string | null }>();
   const ev = results.find((r) => placeKeyOf(r.place_text) === placeKey);
   if (!ev) return [];
-  const extra = parseExtra(ev.extra) ?? {};
-  const have = Array.isArray(extra.tags) ? extra.tags.filter((t): t is string => typeof t === 'string') : [];
-  const common = [...MODULE_TAGS.taipai, ...(await adoptedTags(env, 'taipai'))];
-  const name = storeKey(ev.title);
-  const fresh = storeFeatureTags(cleanTags(add), await allTaipaiWords(env), common).filter((t) => !have.includes(t) && (common.includes(t) || !name.includes(storeKey(t))));
-  const added = fresh.slice(0, Math.max(0, MAX_TAGS - have.length));
+  const have = stringList(parseExtra(ev.extra)?.tags);
+  const added = await newStoreTags(env, have, ev.title, add);
   if (added.length === 0) return [];
   await setStoreTags(env, ev.id, [...have, ...added], now);
   return added;
 }
+
+/**
+ * 補充貼文讀到的標籤裡，這家店會補上的（mergeStoreTags 的規則：店家沒有的、台派用詞選舉字不收、店名的一部分不收、補到最多 MAX_TAGS 個）。
+ * 回報結果先列給回報的人看、拿掉不適合的（2026-12-14 使用者說補上去前讓 user 有機會拿掉不適合的）
+ */
+export async function newStoreTags(env: Env, have: string[], title: string, add: string[]): Promise<string[]> {
+  if (add.length === 0) return [];
+  const common = [...MODULE_TAGS.taipai, ...(await adoptedTags(env, 'taipai'))];
+  const name = storeKey(title);
+  const fresh = storeFeatureTags(cleanTags(add), await allTaipaiWords(env), common).filter((t) => !have.includes(t) && (common.includes(t) || !name.includes(storeKey(t))));
+  return fresh.slice(0, Math.max(0, MAX_TAGS - have.length));
+}
+const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : []);
 
 /**
  * 管理者補店家的營業時間（2026-11-29 使用者說市民之夜的店家補上營業時間；資料從 OpenStreetMap 來）：

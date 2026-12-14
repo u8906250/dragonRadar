@@ -465,8 +465,10 @@ export const supportStore = (
   c: { postId: string; token: string },
   eventId: number,
   adminToken?: string,
+  /** 留下的新標籤（回報結果列的，拿掉不適合的；沒給照全部） */
+  tags?: string[],
 ): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; tagsAdded?: string[]; event: EventOut | null }>> =>
-  deviceJson('/api/reports/support', 'POST', { ...c, eventId }, false, adminAuth(adminToken));
+  deviceJson('/api/reports/support', 'POST', { ...c, eventId, ...(tags ? { tags } : {}) }, false, adminAuth(adminToken));
 /** 洋流的活動：直接改每一場的標題、時間、地點、地圖位置，回傳新的預覽。時間是活動當地的（localTimes），伺服器看地點換算 */
 export const editReport = (c: { postId: string; token: string }, items: EditInput[], adminToken?: string): Promise<Result<SubmitResult>> =>
   deviceJson<SubmitResult>('/api/reports/edit', 'POST', { ...c, items, localTimes: true }, false, adminAuth(adminToken));

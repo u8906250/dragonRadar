@@ -38,6 +38,8 @@ export interface TaipaiSupport {
 export interface SupportOffer {
   eventId: number;
   status: 'new' | 'pending' | 'approved' | 'rejected';
+  /** 還沒補充的：這則讀到、會一起補到這家店的新標籤（回報的人可以拿掉不適合的） */
+  tags?: string[];
 }
 
 export interface EventOut {

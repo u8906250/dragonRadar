@@ -32,6 +32,8 @@ export interface TaipaiSupport {
 export interface SupportOffer {
   eventId: number;
   status: 'new' | 'pending' | 'approved' | 'rejected';
+  /** 還沒補充的：這則讀到、會一起補到這家店的新標籤（回報的人可以拿掉不適合的） */
+  tags?: string[];
 }
 
 /** 雷達上的那家店（回報結果的 events） */
@@ -64,6 +66,8 @@ export function parseSupportTags(v: string | null | undefined): string[] {
 
 /** 審核通過時把補充貼文讀到的標籤補到店家上（events.ts mergeStoreTags；這裡不 import events.ts），回傳補了哪些 */
 export type MergeTags = (postId: string, placeKey: string, tags: string[]) => Promise<string[]>;
+/** 管理者審核時勾掉不適合的標籤（reports.ts keepChosenTags） */
+export type ChooseTags = (tags: string[], chosen: unknown) => string[];
 
 /** 卡片上的台派分數：原本那則算 1，每一則審核通過的補充貼文 +1 */
 export const taipaiScore = (supports: readonly unknown[] | undefined): number => 1 + (supports?.length ?? 0);
@@ -277,8 +281,9 @@ export async function adminDecideSupport(
   body: unknown,
   now: number,
   mergeTags?: MergeTags,
+  chooseTags?: ChooseTags,
 ): Promise<{ ok: true; id: number; status: string | null; tagsAdded: string[] }> {
-  const b = (body ?? {}) as { action?: unknown };
+  const b = (body ?? {}) as { action?: unknown; tags?: unknown };
   const row = await env.DB.prepare('SELECT post_id, place_key, status, tags FROM taipai_supports WHERE id = ?')
     .bind(id)
     .first<{ post_id: string; place_key: string; status: string; tags: string | null }>();
@@ -291,7 +296,12 @@ export async function adminDecideSupport(
     status = null;
     await env.DB.prepare('DELETE FROM taipai_supports WHERE id = ?').bind(id).run();
   } else throw new PushError(400, 'action 要是 approve、reject 或 delete');
-  const tags = parseSupportTags(row.tags);
+  let tags = parseSupportTags(row.tags);
+  // 通過時管理者勾掉的標籤不補，記下留下的（2026-12-14）
+  if (status === 'approved' && b.tags !== undefined && chooseTags) {
+    tags = chooseTags(tags, b.tags);
+    await env.DB.prepare('UPDATE taipai_supports SET tags = ? WHERE id = ?').bind(JSON.stringify(tags), id).run();
+  }
   const tagsAdded = status === 'approved' && row.status !== 'approved' && mergeTags && tags.length ? await mergeTags(row.post_id, row.place_key, tags) : [];
   // 卡片上的台派分數有變（通過、拿掉算進去的）
   if (status === 'approved' || row.status === 'approved') await touchStore(env, row.post_id, now);

@@ -10005,7 +10005,7 @@ function renderModuleList(): void {
     return li;
   };
   for (const m of listed.filter((x) => !OTHER_MODULES.includes(x.id))) moduleList.appendChild(item(m));
-  // 其他雷達（寵物友善、書店、美食、工作、羽球）：收在最下面，點了展開
+  // 其他雷達（景點、寵物友善、書店、美食、工作、羽球）：收在最下面，點了展開
   const others = listed.filter((x) => OTHER_MODULES.includes(x.id));
   if (others.length === 0) return;
   const open = otherModulesOpen || others.some((m) => m.id === mod.id);
@@ -12107,7 +12107,7 @@ function duplicateText(found: EventOut[]): string {
  */
 function supportOfferText(o: SupportOffer, title: string): string {
   const t = `「${esc(title)}」`;
-  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數（這則讀到的新標籤也會補上）。`;
+  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數。`;
   if (o.status === 'approved') return `這則貼文已經補充到${t}，算進台派分數了。`;
   if (o.status === 'rejected') return `管理者審核沒有通過這則補充到${t}。`;
   return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${lsGet(LS_ADMIN_TOKEN) ? '' : '（管理者審核通過才算）'}。`;
@@ -12118,7 +12118,14 @@ function supportOffersHtml(r: SubmitResult): string {
       const ev = r.events.find((x) => x.id === o.eventId);
       if (!ev) return '';
       const admin = !!lsGet(LS_ADMIN_TOKEN);
-      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, titleOf(ev))}</p>${
+      // 會一起補上的新標籤（2026-12-14 使用者說補上去前讓 user 有機會拿掉不適合的）：點一下拿掉、再點加回來
+      const tags = o.status === 'new' ? (o.tags ?? []) : [];
+      const tagsHtml = tags.length
+        ? `<p class="muted sheet-note">也會補上這家店還沒有的標籤，不適合的點一下拿掉：</p><div class="support-tags">${tags
+            .map((t) => `<button type="button" class="chip support-tag" aria-pressed="true" data-stag="${o.eventId}" data-tag="${esc(t)}">#${esc(t)}<span class="st-mark" aria-hidden="true">✕</span></button>`)
+            .join('')}</div>`
+        : '';
+      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, titleOf(ev))}</p>${tagsHtml}${
         o.status === 'new' ? `<div class="sheet-actions"><button type="button" class="btn${r.outcome === 'duplicate' ? ' primary' : ''}" data-support="${o.eventId}">${admin ? '補充到這家店' : '補充，送給管理者審核'}</button></div>` : ''
       }</div>`;
     })
@@ -12127,12 +12134,23 @@ function supportOffersHtml(r: SubmitResult): string {
 function wireSupportOffers(r: SubmitResult): void {
   const c = r.confirm;
   if (!c) return;
+  for (const t of reportResult.querySelectorAll<HTMLButtonElement>('[data-stag]')) {
+    t.addEventListener('click', () => {
+      const on = t.getAttribute('aria-pressed') !== 'true';
+      t.setAttribute('aria-pressed', String(on));
+      const mark = t.querySelector('.st-mark');
+      if (mark) mark.textContent = on ? '✕' : '＋';
+    });
+  }
   for (const b of reportResult.querySelectorAll<HTMLButtonElement>('[data-support]')) {
     b.addEventListener('click', async () => {
       if (reportBusy) return;
       const id = Number(b.dataset.support);
+      const chips = [...reportResult.querySelectorAll<HTMLButtonElement>(`[data-stag="${id}"]`)];
+      // 留下的標籤（有列出來才送；拿掉的不補）
+      const kept = chips.length ? chips.filter((x) => x.getAttribute('aria-pressed') === 'true').map((x) => x.dataset.tag ?? '') : undefined;
       setReportBusy(true, '送出中…', b);
-      const res = await supportStore(c, id, lsGet(LS_ADMIN_TOKEN) ?? undefined).finally(() => setReportBusy(false));
+      const res = await supportStore(c, id, lsGet(LS_ADMIN_TOKEN) ?? undefined, kept).finally(() => setReportBusy(false));
       if (!res.ok) {
         showBanner(bannerEl, res.message, 3500);
         return;
@@ -12140,8 +12158,8 @@ function wireSupportOffers(r: SubmitResult): void {
       const box = reportResult.querySelector<HTMLElement>(`[data-offer="${id}"]`);
       const ev = r.events.find((x) => x.id === id);
       // 管理者補充的：這則讀到、店家原本沒有的標籤也補上了（2026-12-14）
-      const added = res.data.tagsAdded ?? [];
-      const tagsNote = added.length ? `也補上了標籤：${added.map((t) => `#${esc(t)}`).join(' ')}。` : '';
+      const added = res.data.status === 'pending' ? (kept ?? []) : (res.data.tagsAdded ?? []);
+      const tagsNote = added.length ? `${res.data.status === 'pending' ? '通過時會補上標籤' : '也補上了標籤'}：${added.map((t) => `#${esc(t)}`).join(' ')}。` : '';
       if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle)}${tagsNote}</p>`;
       r.supports = (r.supports ?? []).map((o) => (o.eventId === id ? { ...o, status: res.data.status } : o));
       // 管理者補充的直接算進去：卡片上的台派分數要重抓
