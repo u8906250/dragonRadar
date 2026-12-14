@@ -221,6 +221,9 @@ const SOLID_MARKS: Partial<Record<ParkMarkKind, Pt>> = {
 const PERSON_R = 0.2;
 /** 虛線人裡面看不見的身體比線小多少（擋住背面的線）、最多幾個頂點 */
 const INNER = 0.9;
+/** 可愛的比例：頭多大（半徑，公尺）、頭以下的身體壓成幾成高（整個人約 1.4 公尺，頭佔快三成） */
+const CHIBI_HEAD = 0.19;
+const CHIBI_BODY = 0.72;
 const OCCLUDER_MAX = 30000;
 /**
  * 拉近拉遠（2026-12-14 使用者說第一人稱視角拉近可拉遠，拉遠出現一個虛線的人物線條）：鏡頭最遠退到人後面幾公尺、
@@ -3329,59 +3332,95 @@ export function openPark3D(o: Park3DOptions): () => void {
         caps,
       );
     };
-    // 頭：橢圓的球（緯線三圈、經線六條），面向前面的地方鼻子微微凸出
-    const h = at('head', 1, 0);
-    const [hx, hy, hz] = [0.095, 0.115, 0.105];
-    for (const lat of [-0.55, 0, 0.55]) {
+    // 可愛的比例（2026-12-14 使用者說立體人形可以可愛一點）：大頭、身體壓矮（CHIBI_BODY）、圓滾滾、手腳短短胖胖、手和腳是小圓球，頭頂一根翹起來的呆毛；
+    // 坐在椅子上屁股照樣在座面上，短短的腳懸空
+    const hipRaw = at('hip', 1, 0)[1];
+    const seatLift = kind === 'chair' ? hipRaw * (1 - CHIBI_BODY) * k : 0;
+    const cb = (p: V3): V3 => [p[0] * 1.05, p[1] * CHIBI_BODY + seatLift, p[2]];
+    const J = (j: Joint, side: 1 | -1, sw: number): V3 => cb(at(j, side, sw));
+    const neck = J('neck', 1, 0);
+    // 頭：大大的圓球，接在脖子上面（蹲下往前傾的時候頭也跟著往前）
+    const lean = unit(sub(at('head', 1, 0), at('neck', 1, 0)));
+    const [hx, hy, hz] = [CHIBI_HEAD * 1.04, CHIBI_HEAD, CHIBI_HEAD];
+    const h = plus(neck, lean, hy * 0.92);
+    for (const lat of [-0.6, -0.2, 0.2, 0.6]) {
       const [y, r] = [Math.sin(lat) * hy, Math.cos(lat)];
-      line(Array.from({ length: 17 }, (_, j): V3 => [h[0] + Math.cos((j / 16) * Math.PI * 2) * hx * r, h[1] + y, h[2] + Math.sin((j / 16) * Math.PI * 2) * hz * r]));
+      line(Array.from({ length: 21 }, (_, j): V3 => [h[0] + Math.cos((j / 20) * Math.PI * 2) * hx * r, h[1] + y, h[2] + Math.sin((j / 20) * Math.PI * 2) * hz * r]));
     }
     for (let m = 0; m < 6; m++) {
       const th = (m / 6) * Math.PI;
-      line(Array.from({ length: 17 }, (_, j): V3 => {
-        const a = (j / 16) * Math.PI * 2;
+      line(Array.from({ length: 21 }, (_, j): V3 => {
+        const a = (j / 20) * Math.PI * 2;
         return [h[0] + Math.cos(th) * Math.sin(a) * hx, h[1] + Math.cos(a) * hy, h[2] + Math.sin(th) * Math.sin(a) * hz];
       }));
     }
-    line([[h[0], h[1] + 0.01, h[2] - hz], [h[0], h[1] - 0.025, h[2] - hz - 0.025], [h[0], h[1] - 0.035, h[2] - hz + 0.005]]);
-    const ell = (a: number, b: number): V3 => [h[0] + Math.cos(b) * Math.sin(a) * hx * INNER, h[1] + Math.cos(a) * hy * INNER, h[2] + Math.sin(b) * Math.sin(a) * hz * INNER];
-    for (let i = 0; i < 8; i++)
-      for (let j = 0; j < 12; j++) {
-        const [a0, a1, b0, b1] = [(i / 8) * Math.PI, ((i + 1) / 8) * Math.PI, (j / 12) * Math.PI * 2, ((j + 1) / 12) * Math.PI * 2];
-        quad(ell(a0, b0), ell(a0, b1), ell(a1, b1), ell(a1, b0));
+    const ell = (c: V3, r: V3, a: number, b: number): V3 => [c[0] + Math.cos(b) * Math.sin(a) * r[0] * INNER, c[1] + Math.cos(a) * r[1] * INNER, c[2] + Math.sin(b) * Math.sin(a) * r[2] * INNER];
+    /** 擋住背面的橢圓球 */
+    const solidBall = (c: V3, r: V3): void => {
+      for (let i = 0; i < 8; i++)
+        for (let j = 0; j < 12; j++) {
+          const [a0, a1, b0, b1] = [(i / 8) * Math.PI, ((i + 1) / 8) * Math.PI, (j / 12) * Math.PI * 2, ((j + 1) / 12) * Math.PI * 2];
+          quad(ell(c, r, a0, b0), ell(c, r, a0, b1), ell(c, r, a1, b1), ell(c, r, a1, b0));
+        }
+    };
+    solidBall(h, [hx, hy, hz]);
+    // 呆毛：頭頂往上翹、尾巴往旁邊捲一圈（從後面看得到彎彎的）
+    const top = plus(h, [0, 1, 0], hy);
+    line(
+      [
+        [-0.005, -0.012],
+        [0, 0.035],
+        [0.012, 0.075],
+        [0.035, 0.1],
+        [0.065, 0.098],
+        [0.08, 0.075],
+        [0.07, 0.052],
+        [0.048, 0.05],
+      ].map(([x, y]): V3 => [top[0] + x, top[1] + y, top[2] + 0.01]),
+    );
+    /** 小圓球（手、腳）：緯線兩圈、經線四條，背面擋住 */
+    const ball = (c: V3, r: V3): void => {
+      for (const lat of [-0.45, 0.45]) {
+        const [y, s] = [Math.sin(lat) * r[1], Math.cos(lat)];
+        line(Array.from({ length: 13 }, (_, j): V3 => [c[0] + Math.cos((j / 12) * Math.PI * 2) * r[0] * s, c[1] + y, c[2] + Math.sin((j / 12) * Math.PI * 2) * r[2] * s]));
       }
-    // 脖子
-    const neck = at('neck', 1, 0);
-    limb(neck, [h[0], h[1] - hy * 0.7, h[2]], [0.048, 0.05], [0.045, 0.048], [false, false], 0.05);
-    // 身體：從脖子往下到屁股（比髖關節再低一點），肩膀寬、腰細、屁股寬
-    const hipC: V3 = [0, at('hip', 1, 0)[1], at('hip', 1, 0)[2]];
-    const bottom = plus(hipC, sub(hipC, neck), 0.18);
+      for (let m = 0; m < 2; m++) {
+        const th = (m / 2) * Math.PI;
+        line(Array.from({ length: 13 }, (_, j): V3 => {
+          const a = (j / 12) * Math.PI * 2;
+          return [c[0] + Math.cos(th) * Math.sin(a) * r[0], c[1] + Math.cos(a) * r[1], c[2] + Math.sin(th) * Math.sin(a) * r[2]];
+        }));
+      }
+      solidBall(c, r);
+    };
+    // 身體：圓滾滾的蛋形，從脖子到屁股（比髖關節再低一點）
+    const hipC: V3 = [0, J('hip', 1, 0)[1], J('hip', 1, 0)[2]];
+    const bottom = plus(hipC, sub(hipC, neck), 0.22);
     const TORSO: Array<[number, number, number]> = [
-      [0, 0.12, 0.08],
-      [0.07, 0.19, 0.105],
-      [0.2, 0.185, 0.115],
-      [0.36, 0.165, 0.11],
-      [0.52, 0.14, 0.1],
-      [0.68, 0.15, 0.1],
-      [0.84, 0.165, 0.11],
-      [1, 0.14, 0.095],
+      [0, 0.1, 0.09],
+      [0.12, 0.16, 0.125],
+      [0.35, 0.175, 0.14],
+      [0.6, 0.18, 0.145],
+      [0.82, 0.165, 0.135],
+      [1, 0.11, 0.095],
     ];
     tube(TORSO.map(([t, rx, rz]) => ({ c: lerp3(neck, bottom, t), rx, rz })), 8, [false, true]);
     for (const sd of [1, -1] as const) {
       // 左腳往前時左手往後（走路的樣子）
       const leg = swing * sd;
-      const [sh, el, ha] = [at('shoulder', sd, 0), at('elbow', sd, -leg * 0.1), at('hand', sd, -leg * 0.2)];
-      limb(sh, el, [0.055, 0.055], [0.043, 0.043]);
-      limb(el, ha, [0.042, 0.042], [0.032, 0.03]);
-      // 手掌：順著前臂再伸出去一點，扁扁的
-      limb(ha, plus(ha, unit(sub(ha, el)), 0.1), [0.035, 0.018], [0.03, 0.014], [true, true], 0.1);
-      const [hp, kn, he, to] = [at('hip', sd, 0), at('knee', sd, leg * 0.18), at('heel', sd, leg * 0.32), at('toe', sd, leg * 0.32)];
-      limb(hp, kn, [0.085, 0.085], [0.058, 0.058]);
-      // 小腿到腳踝（腳跟上面一點）
-      const ankle = plus(he, [0, 1, 0], 0.05);
-      limb(kn, ankle, [0.055, 0.055], [0.038, 0.038]);
-      // 腳：腳跟到腳尖，寬、矮（左右寬一點、上下扁）
-      limb([he[0], he[1] + 0.01, he[2] + 0.02], [to[0], to[1], to[2] - 0.03], [0.04, 0.045], [0.045, 0.025], [true, true], 0.1);
+      // 手臂短短的（照肩膀往回縮兩成）
+      const sh = J('shoulder', sd, 0);
+      const [el, ha] = [lerp3(sh, J('elbow', sd, -leg * 0.1), 0.8), lerp3(sh, J('hand', sd, -leg * 0.2), 0.8)];
+      limb(sh, el, [0.058, 0.058], [0.052, 0.052]);
+      limb(el, ha, [0.052, 0.052], [0.048, 0.048]);
+      // 手：小圓球
+      ball(plus(ha, unit(sub(ha, el)), 0.035), [0.052, 0.052, 0.052]);
+      const [hp, kn, he, to] = [J('hip', sd, 0), J('knee', sd, leg * 0.18), J('heel', sd, leg * 0.32), J('toe', sd, leg * 0.32)];
+      limb(hp, kn, [0.078, 0.078], [0.066, 0.066]);
+      limb(kn, he, [0.064, 0.064], [0.058, 0.058]);
+      // 腳：圓圓扁扁的小腳丫，往前一點
+      const foot = lerp3(he, to, 0.45);
+      ball([foot[0], Math.max(foot[1], 0.045) , foot[2]], [0.06, 0.045, 0.085]);
     }
     return { lines: out, tris };
   }
