@@ -2133,7 +2133,7 @@ export async function setStoreTags(env: Env, eventId: number, tags: string[], no
 /**
  * 台派店家的補充貼文算進台派分數時（管理者直接補充、管理頁按通過），補充那則讀到、店家沒有的標籤補到店家上
  * （2026-12-14 使用者說「補充台派 如果有新的標籤也幫我補進去」）：原本的照順序在前、新的接在後面，總共最多 MAX_TAGS 個；
- * 台派用詞、選舉字照判讀的規則再擋一次、跟店名一樣的不收。有補到才改（setStoreTags：記在 manual_fixes，重新判讀照樣在）。
+ * 台派用詞、選舉字照判讀的規則再擋一次、店名的一部分不收（「木木商號」的「商號」；常見詞「咖啡」照收）。有補到才改（setStoreTags：記在 manual_fixes，重新判讀照樣在）。
  * 店家照貼文＋地點找（卡片編號重新判讀會換）；回傳補了哪些
  */
 export async function mergeStoreTags(env: Env, postId: string, placeKey: string, add: string[], now: number): Promise<string[]> {
@@ -2146,7 +2146,8 @@ export async function mergeStoreTags(env: Env, postId: string, placeKey: string,
   const extra = parseExtra(ev.extra) ?? {};
   const have = Array.isArray(extra.tags) ? extra.tags.filter((t): t is string => typeof t === 'string') : [];
   const common = [...MODULE_TAGS.taipai, ...(await adoptedTags(env, 'taipai'))];
-  const fresh = storeFeatureTags(cleanTags(add), await allTaipaiWords(env), common).filter((t) => !have.includes(t) && storeKey(t) !== storeKey(ev.title));
+  const name = storeKey(ev.title);
+  const fresh = storeFeatureTags(cleanTags(add), await allTaipaiWords(env), common).filter((t) => !have.includes(t) && (common.includes(t) || !name.includes(storeKey(t))));
   const added = fresh.slice(0, Math.max(0, MAX_TAGS - have.length));
   if (added.length === 0) return [];
   await setStoreTags(env, ev.id, [...have, ...added], now);

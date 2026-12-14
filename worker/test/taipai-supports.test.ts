@@ -168,6 +168,12 @@ describe('補充貼文的新標籤補到店家上（mergeStoreTags）', () => {
     expect(sql).toContain('INSERT INTO manual_fixes');
     expect(batches[0][0].args[0]).toBe(JSON.stringify(['手沖咖啡', '單品咖啡', '義式咖啡', '冰滴咖啡', '英式點心', '精品咖啡', '舒適空間', '老闆親切']));
   });
+  it('skips parts of the store name except common words', async () => {
+    const { mergeStoreTags } = await import('../src/events');
+    const { env } = storeEnv({ tags: ['布丁'] });
+    // 店名 hytta kaffe：「Kaffe」是店名的一部分不收；「咖啡」是常見詞照收
+    expect(await mergeStoreTags(env, 'link-A.taipai', '台北市大安區敦化南路二段331巷8號', ['Kaffe', 'hytta', '咖啡', '雜貨'], NOW)).toEqual(['咖啡', '雜貨']);
+  });
   it('changes nothing when every tag is already there, the store is full, or it is gone', async () => {
     const { mergeStoreTags } = await import('../src/events');
     const same = storeEnv({ tags: ['咖啡', '甜點'] });
