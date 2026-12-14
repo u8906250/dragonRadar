@@ -16,6 +16,9 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
@@ -180,13 +183,46 @@ const BENCH_PROFILE: Pt[] = [
 const EYE = 1.6;
 const WALK = 2.2;
 /**
- * 跳、坐下（2026-12-14 使用者說 3D 新增跳以及坐下兩種動作）：跳起來的速度（公尺／秒，約跳高 0.6 公尺、0.7 秒落地）、重力；
- * 坐在地上眼睛多高、站起來坐下多快（每秒靠近的比例）
+ * 跳、蹲下（2026-12-14 使用者說 3D 新增跳以及坐下兩種動作，之後說坐下改成蹲下）：跳起來的速度（公尺／秒，約跳高 0.6 公尺、0.7 秒落地）、重力；
+ * 蹲著眼睛多高、坐在椅子上眼睛比座面高多少、站起來蹲下多快（每秒靠近的比例）、坐下時移過去多久（毫秒）、點椅子多近才能坐（公尺）
  */
 const JUMP_V = 3.4;
 const GRAVITY = 9.8;
-const SIT_EYE = 0.9;
+const CROUCH_EYE = 0.95;
+const SEAT_EYE = 0.75;
 const SIT_RATE = 7;
+const SEAT_MOVE_MS = 650;
+const SEAT_REACH = 6;
+/**
+ * 可以坐的（2026-12-14 使用者說有椅子可以點選詢問要不要坐）：座位長的一半（hx）、前後深的一半（hz）、座面多高、坐的地方從中間往前多少、
+ * 有沒有椅背（沒有的兩邊都能坐，面向你在的那一邊）。大小照畫的樣子（BENCH_PROFILE、SLAB、SLAB_LONG）
+ */
+const SEAT_MARKS: Partial<Record<ParkMarkKind, { hx: number; hz: number; seat: number; seatZ: number; back: boolean }>> = {
+  bench: { hx: BENCH_LEN / 2, hz: 0.29, seat: 0.45, seatZ: 0.12, back: true },
+  slab: { hx: SLAB.len / 2, hz: SLAB.depth / 2, seat: SLAB.seat, seatZ: 0, back: false },
+  slablong: { hx: SLAB_LONG.len / 2, hz: SLAB_LONG.depth / 2, seat: SLAB_LONG.seat, seatZ: 0, back: false },
+};
+/** 擋路的標記（2026-12-14 使用者說椅子可以穿過去不太合理）：長的一半、深的一半（公尺，照畫的大小）；人再多算 PERSON_R */
+const SOLID_MARKS: Partial<Record<ParkMarkKind, Pt>> = {
+  bench: [BENCH_LEN / 2, 0.29],
+  slab: [SLAB.len / 2, SLAB.depth / 2],
+  slablong: [SLAB_LONG.len / 2, SLAB_LONG.depth / 2],
+  vending: [VEND.w / 2, VEND.d / 2],
+  stele: [0.48, 0.38],
+  bin: [0.25, 0.25],
+};
+const PERSON_R = 0.2;
+/**
+ * 拉近拉遠（2026-12-14 使用者說第一人稱視角拉近可拉遠，拉遠出現一個虛線的人物線條）：鏡頭最遠退到人後面幾公尺、
+ * 比這個近就是第一人稱（不畫人）；滾輪一格、兩指一像素拉遠多少；鏡頭繞著轉的地方比眼睛低多少（肩膀，整個人在畫面中間）
+ */
+const CAM_MAX = 6;
+const CAM_MIN = 1.2;
+const CAM_WHEEL = 0.006;
+const CAM_PINCH = 0.02;
+const CAM_LIFT = -0.3;
+/** 走一步多遠（公尺，手腳擺一次來回是兩步） */
+const STRIDE_M = 0.75;
 /** 轉頭多快：方向鍵左右每秒最多幾弧度（約 52 度，按下去 TURN_RAMP_S 秒慢慢加速）、拖曳左右每像素幾弧度（上下看照 LOOK_DRAG） */
 const TURN_KEY = 0.9;
 const TURN_RAMP_S = 0.35;
@@ -599,9 +635,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-hint"></div>
     <div class="p3d-cross" hidden></div>
     <div class="p3d-stick" hidden><div class="p3d-knob"></div></div>
-    <!-- 跳、坐下（2026-12-14）：標記的面板打開時收起來（CSS） -->
+    <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
-      <button type="button" class="p3d-act p3d-sit" aria-pressed="false">坐下</button>
+      <button type="button" class="p3d-act p3d-crouch" aria-pressed="false">蹲下</button>
       <button type="button" class="p3d-act p3d-jump">跳</button>
     </div>
     <div class="p3d-panel" hidden>
@@ -2226,6 +2262,14 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 被標記移走的航照樹（不畫、不擋路）、標的樹（擋路） */
   const hiddenTrees = new Set<number>();
   let markTrees: Array<{ at: Pt; r: number }> = [];
+  /** 擋路的標記（椅子、販賣機、石碑、垃圾桶）：中間、沿著長邊、往前的方向、多大（SOLID_MARKS） */
+  let markSolids: Array<{ c: Pt; ax: Pt; fwd: Pt; ext: Pt }> = [];
+  const inSolid = (s: (typeof markSolids)[number], p: Pt): boolean => {
+    const [dx, dy] = [p[0] - s.c[0], p[1] - s.c[1]];
+    return Math.abs(dx * s.ax[0] + dy * s.ax[1]) < s.ext[0] + PERSON_R && Math.abs(dx * s.fwd[0] + dy * s.fwd[1]) < s.ext[1] + PERSON_R;
+  };
+  /** 走進椅子這些東西裡面（已經在裡面的，例如剛在腳下放了一張椅子，可以走出來） */
+  const markBlocks = (from: Pt, to: Pt): boolean => markSolids.some((s) => inSolid(s, to) && !inSolid(s, from));
   const ZERO_M4 = new THREE.Matrix4().makeScale(0, 0, 0);
   /** 移走這幾個位置（航照判讀的原本位置，公尺）的樹 */
   function hideTrees(srcs: Pt[]): void {
@@ -2640,6 +2684,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     const all: ParkMarkIn[] = draft ? [...shown, draft] : shown;
     hideTrees(all.filter((m) => m.kind === 'tree' && m.src_lat != null && m.src_lng != null).map((m) => en([m.src_lat as number, m.src_lng as number])));
     markTrees = shown.filter((m) => m.kind === 'tree').map((m) => ({ at: en([m.lat, m.lng]), r: (m.w ?? TREE_DEFAULT) / 2 }));
+    markSolids = shown.flatMap((m) => {
+      const ext = SOLID_MARKS[m.kind];
+      if (!ext) return [];
+      const h = (m.heading * Math.PI) / 180;
+      return [{ c: en([m.lat, m.lng]), ax: [Math.cos(h), -Math.sin(h)] as Pt, fwd: [Math.sin(h), Math.cos(h)] as Pt, ext }];
+    });
     lawnMarks = { grass: shown.filter((m) => m.kind === 'grass').map(areaCorners), floor: shown.filter((m) => m.kind === 'floor' || m.kind === 'ground').map(areaCorners) };
     grassAt = '';
     renderer.shadowMap.needsUpdate = true;
@@ -2979,53 +3029,295 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 跳起來離地多高、往上的速度（落地是 0） */
   let jumpH = 0;
   let jumpV = 0;
-  /** 坐著嗎、眼睛現在離地多高（坐下、站起來慢慢變） */
-  let sitting = false;
+  /** 蹲著嗎（2026-12-14 使用者說坐下改成蹲下）、眼睛現在離地多高（蹲下、坐下、站起來慢慢變） */
+  let crouching = false;
   let eyeH = EYE;
-  const sitBtn = root.querySelector<HTMLButtonElement>('.p3d-sit');
-  const syncSit = (): void => {
-    if (!sitBtn) return;
-    sitBtn.setAttribute('aria-pressed', String(sitting));
-    sitBtn.textContent = sitting ? '站起來' : '坐下';
-    sitBtn.title = `${sitting ? '站起來' : '坐下'}${touch ? '' : '（C）'}`;
+  /**
+   * 坐在椅子、映池邊（2026-12-14 使用者說有椅子可以點選詢問要不要坐、映池旁邊也都可以坐、坐下後視角面對正前方）：
+   * at 坐的地方、yaw 面向哪、seat 座面多高（離地）、front 站起來站哪
+   */
+  let seat: { at: Pt; yaw: number; seat: number; front: Pt } | null = null;
+  /** 坐下時移過去、轉過去（自己點的，減少動態效果也照樣動） */
+  let seatMove: { from: Pt; to: Pt; yaw0: number; yaw1: number; pitch0: number; t0: number } | null = null;
+  /** 人的線條現在（或剛剛）是哪個姿勢：站起來的途中照這個慢慢變回站著 */
+  let poseKind: 'crouch' | 'chair' = 'crouch';
+  const crouchBtn = root.querySelector<HTMLButtonElement>('.p3d-crouch');
+  const syncCrouch = (): void => {
+    if (!crouchBtn) return;
+    const down = crouching || !!seat;
+    crouchBtn.setAttribute('aria-pressed', String(down));
+    crouchBtn.textContent = down ? '站起來' : '蹲下';
+    crouchBtn.title = `${down ? '站起來' : '蹲下'}${touch ? '' : '（C）'}`;
   };
-  /** 跳：在空中不能再跳；坐著按跳是站起來 */
+  const airborne = (): boolean => jumpH > 0 || jumpV !== 0;
+  /** 從椅子上站起來：站到座位前面（站不住就站最近站得住的地方） */
+  function standUp(): void {
+    if (seat) {
+      const f = seat.front;
+      pos = canStand(f) && !markSolids.some((s) => inSolid(s, f)) ? f : (nearestStand(f) ?? f);
+      seat = null;
+      seatMove = null;
+    }
+    crouching = false;
+    syncCrouch();
+    dirty = true;
+  }
+  /** 跳：在空中不能再跳；蹲著、坐著按跳是站起來 */
   function jump(): void {
-    if (flight || jumpH > 0 || jumpV !== 0) return;
-    if (sitting) {
-      sitting = false;
-      syncSit();
-    } else jumpV = JUMP_V;
+    if (flight || airborne()) return;
+    if (crouching || seat) standUp();
+    else jumpV = JUMP_V;
     dirty = true;
   }
-  /** 坐下、站起來（在空中不行） */
-  function toggleSit(): void {
-    if (flight || jumpH > 0 || jumpV !== 0) return;
-    sitting = !sitting;
-    syncSit();
+  /** 蹲下、站起來（在空中不行；坐著按是站起來） */
+  function toggleCrouch(): void {
+    if (flight || airborne()) return;
+    if (seat || crouching) return standUp();
+    crouching = true;
+    poseKind = 'crouch';
+    syncCrouch();
     dirty = true;
   }
-  /** 這一格的跳、坐下：還在動回傳 true（要重畫） */
+  /** 坐下：移到座位上、面向正前方、看水平 */
+  function sitAt(at: Pt, faceYaw: number, seatH: number, front: Pt): void {
+    if (flight || airborne()) return;
+    crouching = false;
+    toNorth = null;
+    stopFollow();
+    // 轉最近的那一邊
+    const full = Math.PI * 2;
+    const yaw1 = yaw + ((((faceYaw - yaw + Math.PI) % full) + full) % full) - Math.PI;
+    seatMove = { from: pos, to: at, yaw0: yaw, yaw1, pitch0: pitch, t0: performance.now() };
+    seat = { at, yaw: yaw1, seat: seatH, front };
+    poseKind = 'chair';
+    syncCrouch();
+    dirty = true;
+  }
+  /** 眼睛要多高：坐著是座面加上 SEAT_EYE、蹲著 CROUCH_EYE */
+  const eyeGoal = (): number => (seat ? seat.seat + SEAT_EYE : crouching ? CROUCH_EYE : EYE);
+  /** 這一格的跳、蹲下、坐下：還在動回傳 true（要重畫） */
   function stepBody(dt: number): boolean {
     let busy = false;
-    if (jumpH > 0 || jumpV !== 0) {
+    if (airborne()) {
       jumpV -= GRAVITY * dt;
       jumpH += jumpV * dt;
       if (jumpH <= 0) [jumpH, jumpV] = [0, 0];
       busy = true;
     }
-    const target = sitting ? SIT_EYE : EYE;
+    if (seatMove) {
+      const k = Math.min(1, (performance.now() - seatMove.t0) / SEAT_MOVE_MS);
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      const m = seatMove;
+      pos = [m.from[0] + (m.to[0] - m.from[0]) * e, m.from[1] + (m.to[1] - m.from[1]) * e];
+      yaw = m.yaw0 + (m.yaw1 - m.yaw0) * e;
+      pitch = m.pitch0 * (1 - e);
+      if (k >= 1) seatMove = null;
+      busy = true;
+    }
+    const target = eyeGoal();
     if (eyeH !== target) {
       eyeH = Math.abs(target - eyeH) < 0.004 ? target : eyeH + (target - eyeH) * Math.min(1, dt * SIT_RATE);
       busy = true;
     }
     return busy;
   }
+  // ---- 椅子、映池邊：點了問要不要坐
+  /** 點到的是可以坐的標記（長椅、石板凳、長石板凳）：坐在點的那一段（離兩頭留一點）；長椅面向前面，石板凳面向你在的那一邊 */
+  function seatOnMark(m: ParkMark, hitAt: Pt): { at: Pt; yaw: number; seat: number; front: Pt } | null {
+    const fp = SEAT_MARKS[m.kind];
+    if (!fp) return null;
+    const c = en([m.lat, m.lng]);
+    const h = (m.heading * Math.PI) / 180;
+    // 標記自己的座標：x 沿著長邊、-z 是前面（坐的人面向的那邊）
+    const ax: Pt = [Math.cos(h), -Math.sin(h)];
+    const fwd: Pt = [Math.sin(h), Math.cos(h)];
+    const along = Math.max(-fp.hx + 0.3, Math.min(fp.hx - 0.3, (hitAt[0] - c[0]) * ax[0] + (hitAt[1] - c[1]) * ax[1]));
+    // 沒有椅背的：你在後面那邊就面向後面
+    const back = !fp.back && (pos[0] - c[0]) * fwd[0] + (pos[1] - c[1]) * fwd[1] < 0;
+    const dir: Pt = back ? [-fwd[0], -fwd[1]] : fwd;
+    // 座位中間（往前 seatZ）、站起來站在前面（椅子外面再 0.45 公尺）
+    const at: Pt = [c[0] + ax[0] * along + fwd[0] * fp.seatZ, c[1] + ax[1] * along + fwd[1] * fp.seatZ];
+    const out = fp.hz + 0.45;
+    const front: Pt = [c[0] + ax[0] * along + dir[0] * out, c[1] + ax[1] * along + dir[1] * out];
+    return { at, yaw: Math.atan2(dir[0], dir[1]), seat: fp.seat, front };
+  }
+  /** 映池（第一個水面）那一圈石頭邊 */
+  const poolOuter = waters[0]?.outer ?? [];
+  const poolInner = poolOuter.length ? inset(poolOuter, RIM_W) : [];
+  /** 點到映池的石頭邊：坐在靠外面那一側（離外緣 0.25 公尺），面向外面（腳放在地上那邊） */
+  function seatOnRim(p: Pt): { at: Pt; yaw: number; seat: number; front: Pt } | null {
+    if (!poolOuter.length || !inside(p, poolOuter) || inside(p, poolInner)) return null;
+    let best: { d: number; q: Pt; n: Pt } | null = null;
+    for (let i = 0; i < poolOuter.length; i++) {
+      const [a, b] = [poolOuter[i], poolOuter[(i + 1) % poolOuter.length]];
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const L2 = dx * dx + dy * dy;
+      if (L2 < 1e-6) continue;
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2));
+      const q: Pt = [a[0] + dx * t, a[1] + dy * t];
+      const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      const L = Math.sqrt(L2);
+      if (!best || d < best.d) best = { d, q, n: [dy / L, -dx / L] };
+    }
+    if (!best) return null;
+    // 法線朝外（離開水的那邊）
+    let n = best.n;
+    if (inside([best.q[0] + n[0] * 0.1, best.q[1] + n[1] * 0.1], poolOuter)) n = [-n[0], -n[1]];
+    const at: Pt = [best.q[0] - n[0] * 0.25, best.q[1] - n[1] * 0.25];
+    const front: Pt = [best.q[0] + n[0] * 0.45, best.q[1] + n[1] * 0.45];
+    return { at, yaw: Math.atan2(n[0], n[1]), seat: RIM_H, front };
+  }
+  /** 點一下：點到椅子、映池邊（SEAT_REACH 公尺內）問要不要坐；回傳 true 是處理了（不再當作點別的） */
+  function tapSeat(r: THREE.Raycaster, otherHit: number): boolean {
+    let found: { s: ReturnType<typeof seatOnRim>; d: number; what: string } | null = null;
+    const seatable = markGroup.children.filter((c) => {
+      const k = marks.find((m) => m.id === c.userData.markId)?.kind;
+      return !!k && !!SEAT_MARKS[k];
+    });
+    const hit = r.intersectObjects(seatable, true)[0];
+    if (hit) {
+      let g: THREE.Object3D | null = hit.object;
+      while (g && !g.userData.markId) g = g.parent;
+      const m = marks.find((x) => x.id === g?.userData.markId);
+      if (m) found = { s: seatOnMark(m, [hit.point.x, -hit.point.z]), d: hit.distance, what: KIND_NAME[m.kind] };
+    }
+    // 映池的石頭邊：點到的那條線穿過石頭邊（頂面、側面）的地方
+    if (!found && r.ray.direction.y < -1e-3)
+      for (const h of [RIM_H, RIM_H * 0.6, RIM_H * 0.2]) {
+        const t = (h - r.ray.origin.y) / r.ray.direction.y;
+        if (t <= 0) continue;
+        const s = seatOnRim([r.ray.origin.x + r.ray.direction.x * t, -(r.ray.origin.z + r.ray.direction.z * t)]);
+        if (s) {
+          found = { s, d: t, what: '映池邊' };
+          break;
+        }
+      }
+    if (!found?.s || found.d > otherHit) return false;
+    const s = found.s;
+    if (Math.hypot(s.at[0] - pos[0], s.at[1] - pos[1]) > SEAT_REACH) {
+      msg(`走近一點再點${found.what}，就可以坐下`, 2500);
+      return true;
+    }
+    if (window.confirm(found.what === '映池邊' ? '要坐在映池邊嗎？' : `要坐在這張${found.what}嗎？`)) sitAt(s.at, s.yaw, s.seat, s.front);
+    return true;
+  }
+  // ---- 拉近拉遠、拉遠時的虛線人（2026-12-14）
+  /** 鏡頭退到人後面多遠：camGoal 是要去的（滾輪、兩指改這個），camDist 慢慢跟上；0 是第一人稱 */
+  let camGoal = 0;
+  let camDist = 0;
+  const zoomBy = (d: number): void => {
+    let g = Math.min(CAM_MAX, Math.max(0, camGoal + d));
+    // 拉得很近就直接回到第一人稱
+    if (g < CAM_MIN) g = d < 0 ? 0 : CAM_MIN;
+    if (g === camGoal) return;
+    camGoal = g;
+    dirty = true;
+  };
+  type V3 = [number, number, number];
+  type Joint = 'head' | 'neck' | 'shoulder' | 'elbow' | 'hand' | 'hip' | 'knee' | 'heel' | 'toe';
+  /** 站著、蹲著、坐在椅子上（座面 0.45 公尺）的人（公尺，面向 -Z、腳底是 0；左右只列左邊，右邊 x 反過來） */
+  const POSE: Record<'stand' | 'crouch' | 'chair', Record<Joint, V3>> = {
+    stand: { head: [0, 1.56, 0], neck: [0, 1.4, 0], shoulder: [-0.2, 1.38, 0], elbow: [-0.25, 1.1, 0], hand: [-0.27, 0.84, 0], hip: [-0.11, 0.95, 0], knee: [-0.11, 0.5, 0], heel: [-0.11, 0.04, 0.03], toe: [-0.11, 0.04, -0.14] },
+    crouch: { head: [0, 0.97, -0.08], neck: [0, 0.82, -0.05], shoulder: [-0.2, 0.8, -0.05], elbow: [-0.24, 0.6, -0.22], hand: [-0.2, 0.48, -0.36], hip: [-0.12, 0.46, 0.12], knee: [-0.14, 0.56, -0.3], heel: [-0.12, 0.04, -0.02], toe: [-0.12, 0.04, -0.18] },
+    chair: { head: [0, 1.2, 0.02], neck: [0, 1.05, 0.03], shoulder: [-0.2, 1.03, 0.03], elbow: [-0.24, 0.76, -0.05], hand: [-0.2, 0.56, -0.26], hip: [-0.11, 0.52, 0.06], knee: [-0.11, 0.53, -0.4], heel: [-0.11, 0.04, -0.46], toe: [-0.11, 0.04, -0.61] },
+  };
+  /** 人的線條：k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1） */
+  function bodySegments(kind: 'crouch' | 'chair', k: number, swing: number): number[] {
+    const at = (j: Joint, side: 1 | -1, sw: number): V3 => {
+      const [a, b] = [POSE.stand[j], POSE[kind][j]];
+      const p = a.map((v, i) => v + (b[i] - v) * k) as V3;
+      return [p[0] * side, p[1], p[2] + sw * (1 - k)];
+    };
+    const out: number[] = [];
+    const seg = (a: V3, b: V3): void => void out.push(...a, ...b);
+    const line = (pts: V3[]): void => pts.slice(1).forEach((p, i) => seg(pts[i], p));
+    const h = at('head', 1, 0);
+    // 頭：兩個交叉的圓（從哪個方向看都是圓的）
+    for (const plane of [0, 1])
+      line(
+        Array.from({ length: 17 }, (_, i): V3 => {
+          const a = (i / 16) * Math.PI * 2;
+          return plane ? [h[0], h[1] + Math.sin(a) * 0.13, h[2] + Math.cos(a) * 0.13] : [h[0] + Math.cos(a) * 0.13, h[1] + Math.sin(a) * 0.13, h[2]];
+        }),
+      );
+    const hipC = at('hip', 1, 0);
+    line([at('neck', 1, 0), [0, hipC[1], hipC[2]]]);
+    for (const side of [1, -1] as const) {
+      // 左腳往前時左手往後（走路的樣子）
+      const leg = swing * side;
+      line([at('neck', 1, 0), at('shoulder', side, 0), at('elbow', side, -leg * 0.1), at('hand', side, -leg * 0.2)]);
+      line([[0, hipC[1], hipC[2]], at('hip', side, 0), at('knee', side, leg * 0.18), at('heel', side, leg * 0.32), at('toe', side, leg * 0.32)]);
+    }
+    return out;
+  }
+  // 虛線、橘色（白天草地、晚上都看得到），粗細照螢幕像素
+  const bodyMat = new LineMaterial({ color: 0xea611d, linewidth: 2.5, dashed: true, dashSize: 0.07, gapSize: 0.05 });
+  const bodyGeo = new LineSegmentsGeometry();
+  const body = new LineSegments2(bodyGeo, bodyMat);
+  body.visible = false;
+  body.frustumCulled = false;
+  body.userData.noCut = true;
+  // 被椅背、樹這些擋住的地方淡淡的透出來（同一個形狀，不看前後、畫在最後）
+  const bodyBehindMat = new LineMaterial({ color: 0xea611d, linewidth: 2, dashed: true, dashSize: 0.07, gapSize: 0.05, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false });
+  const bodyBehind = new LineSegments2(bodyGeo, bodyBehindMat);
+  bodyBehind.frustumCulled = false;
+  bodyBehind.renderOrder = 10;
+  body.add(bodyBehind);
+  scene.add(body);
+  let bodyKey = '';
+  let walkPhase = 0;
+  let walkSwing = 0;
+  let lastBodyAt: Pt = [NaN, NaN];
+  /** 人跟著站的地方、面向、蹲下坐下跳起來、走路擺手腳；回傳還在擺（要重畫） */
+  function updateBody(dt: number): boolean {
+    const show = camDist >= CAM_MIN * 0.9 && !flight;
+    body.visible = show;
+    if (!show) {
+      lastBodyAt = [NaN, NaN];
+      return false;
+    }
+    const moved = Number.isFinite(lastBodyAt[0]) ? Math.hypot(pos[0] - lastBodyAt[0], pos[1] - lastBodyAt[1]) : 0;
+    lastBodyAt = [pos[0], pos[1]];
+    // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
+    const walking = moved > 0.0005 && !airborne() && !seat && moved < 2;
+    if (walking) walkPhase += (moved / STRIDE_M) * Math.PI;
+    walkSwing += ((walking ? 1 : 0) - walkSwing) * Math.min(1, dt * 8);
+    if (walkSwing < 0.01) walkSwing = 0;
+    // 姿勢：眼睛從站著的高度降到那個姿勢的高度走了多少
+    const low = poseKind === 'chair' ? (seat?.seat ?? 0.45) + SEAT_EYE : CROUCH_EYE;
+    const k = Math.max(0, Math.min(1, (EYE - eyeH) / (EYE - low)));
+    const swing = Math.sin(walkPhase) * walkSwing;
+    const key = `${poseKind}|${k.toFixed(3)}|${swing.toFixed(3)}`;
+    if (key !== bodyKey) {
+      bodyKey = key;
+      bodyGeo.setPositions(bodySegments(poseKind, k, swing));
+      body.computeLineDistances();
+    }
+    // 坐在椅子上：人畫在座位那裡（照座面高度往上挪，姿勢是照 0.45 公尺的座面畫的）
+    const lift = poseKind === 'chair' && seat ? (seat.seat - 0.45) * k : 0;
+    body.position.set(pos[0], (Number.isFinite(eyeFloor) ? eyeFloor : floorAt(pos)) + jumpH + lift, -pos[1]);
+    body.rotation.set(0, -yaw, 0);
+    return walkSwing > 0;
+  }
   function updateCamera(dt = 1): boolean {
     const floor = floorAt(pos);
     eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
     camera.position.set(pos[0], eyeFloor + eyeH + jumpH, -pos[1]);
     camera.rotation.set(pitch, -yaw, 0);
+    // 拉遠：鏡頭從眼睛上面一點往後退（跟著轉頭繞著人轉），不鑽到地面下
+    camDist = Math.abs(camGoal - camDist) < 0.01 ? camGoal : camDist + (camGoal - camDist) * Math.min(1, dt * 10);
+    if (camDist > 0.01) {
+      const [cp, sp, cy, sy] = [Math.cos(pitch), Math.sin(pitch), Math.cos(yaw), Math.sin(yaw)];
+      const base = eyeFloor + eyeH + jumpH + CAM_LIFT * Math.min(1, camDist / CAM_MIN);
+      const at = (d: number): [number, number, number] => [pos[0] - cp * sy * d, base - sp * d, -pos[1] + cp * cy * d];
+      // 後面是紀念館的牆：鏡頭停在牆前面
+      let d = camDist;
+      let c = at(d);
+      while (d > 0.3 && hitWall([c[0], -c[2]])) c = at((d -= 0.25));
+      camera.position.set(c[0], Math.max(c[1], floorAt([c[0], -c[2]]) + 0.25), c[2]);
+    }
+    root.dataset.cam = camDist.toFixed(2);
+    const swinging = updateBody(dt);
     const deg = (yaw * 180) / Math.PI;
     if (needle && !(Math.abs(deg - needleDeg) < 0.5)) {
       needleDeg = deg;
@@ -3047,7 +3339,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     // 天空跟著鏡頭
     skyGroup.position.copy(camera.position);
-    return eyeFloor !== floor;
+    return eyeFloor !== floor || camDist !== camGoal || swinging;
   }
   /** 天色、太陽、月亮、光線照現在的時間（每分鐘重算一次） */
   let skyCheckedAt = -Infinity;
@@ -3174,11 +3466,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
     if (l < 0.05) return !!turn;
-    // 坐著走路：先站起來（眼睛慢慢升高，邊站邊走）
-    if (sitting) {
-      sitting = false;
-      syncSit();
-    }
+    // 蹲著、坐著走路：先站起來（眼睛慢慢升高，邊站邊走；坐著的先站到椅子前面）
+    if (seatMove) return true;
+    if (seat || crouching) standUp();
     const k = (Math.min(1, l) / l) * WALK * (keys.has('shift') ? FAST : boost) * dt;
     const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
     const d: Pt = [(fx * f + fy * s) * k, (fy * f - fx * s) * k];
@@ -3187,12 +3477,13 @@ export function openPark3D(o: Park3DOptions): () => void {
       const next: Pt = [pos[0] + step[0], pos[1] + step[1]];
       // 一下子高低差太多（平台的邊、不是石階的地方）上不去、下不來；碑林左右兩邊可以直接跳下去
       const dh = floorAt(next) - floorAt(pos);
-      if (canStand(next) && (Math.abs(dh) < 0.3 || (dh < 0 && plazaSideDrop(pos, next)))) {
+      if (!canStand(next) || markBlocks(pos, next)) continue;
+      if (Math.abs(dh) < 0.3 || (dh < 0 && plazaSideDrop(pos, next))) {
         pos = next;
         return true;
       }
       // 跳起來的時候：比跳的高度矮的台子跳得上去（眼睛的高度不變，離地變少）
-      if (canStand(next) && dh >= 0.3 && jumpH > dh) {
+      if (dh >= 0.3 && jumpH > dh) {
         pos = next;
         jumpH -= dh;
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
@@ -3217,8 +3508,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     const targets: THREE.Object3D[] = [statue];
     if (rk.group.visible) targets.push(rk.group);
     if (dogRoot.visible) targets.push(dogRoot);
-    const hit = ray.intersectObjects(targets, true).find((h) => !(h.object instanceof THREE.LineSegments));
-    if (!hit || hit.distance > 80) return;
+    const any = ray.intersectObjects(targets, true).find((h) => !(h.object instanceof THREE.LineSegments));
+    const hit = any && any.distance <= 80 ? any : undefined;
+    // 椅子、映池邊（比銅像、火箭、小法近的才算）：問要不要坐
+    if (tapSeat(ray, hit ? hit.distance : Infinity)) return;
+    if (!hit) return;
     let g: THREE.Object3D | null = hit.object;
     while (g && g !== statue && g !== rk.group && g !== dogRoot) g = g.parent;
     if (g === dogRoot) {
@@ -3868,7 +4162,24 @@ export function openPark3D(o: Park3DOptions): () => void {
   const canvas = renderer.domElement;
   /** resize：正在拖草地、地板的一個角（對角的位置，公尺） */
   let drag: { id: number; x: number; y: number; moved: boolean; resize?: Pt } | null = null;
+  /** 兩指拉近拉遠（2026-12-14）：畫面上的手指、上一次兩指多遠 */
+  const fingers = new Map<number, Pt>();
+  let pinch: number | null = null;
+  const fingerGap = (): number => {
+    const [a, b] = [...fingers.values()];
+    return Math.hypot(a[0] - b[0], a[1] - b[1]);
+  };
   const onDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      fingers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (fingers.size === 2 && !flight) {
+        pinch = fingerGap();
+        // 兩指的時候不轉頭、放開不算點一下
+        if (drag) drag.moved = true;
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
     if (drag) return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     if (marking && !busy && !flight && draft && isArea(draft.kind)) {
@@ -3883,6 +4194,16 @@ export function openPark3D(o: Park3DOptions): () => void {
     canvas.setPointerCapture(e.pointerId);
   };
   const onMove = (e: PointerEvent): void => {
+    if (fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pinch !== null && fingers.size >= 2) {
+        const gap = fingerGap();
+        // 兩指張開拉近、捏起來拉遠
+        zoomBy((pinch - gap) * CAM_PINCH);
+        pinch = gap;
+        return;
+      }
+    }
     if (!drag || e.pointerId !== drag.id) return;
     if (drag.resize) {
       aim(e.clientX, e.clientY);
@@ -3907,6 +4228,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     dirty = true;
   };
   const onUp = (e: PointerEvent): void => {
+    fingers.delete(e.pointerId);
+    if (fingers.size < 2) pinch = null;
     if (!drag || e.pointerId !== drag.id) return;
     // 只有左鍵（手機是手指）點一下才算點地面；右鍵拖曳一樣轉頭。
     // 沒拖動就算點一下，不看按了多久：3D 畫得慢的電腦、手機，放開的事件會晚一秒多才處理，限時間的話點小法常常沒反應
@@ -3916,7 +4239,21 @@ export function openPark3D(o: Park3DOptions): () => void {
   canvas.addEventListener('pointerdown', onDown);
   canvas.addEventListener('pointermove', onMove);
   canvas.addEventListener('pointerup', onUp);
-  canvas.addEventListener('pointercancel', () => (drag = null));
+  canvas.addEventListener('pointercancel', (e) => {
+    fingers.delete(e.pointerId);
+    if (fingers.size < 2) pinch = null;
+    if (drag?.id === e.pointerId) drag = null;
+  });
+  // 滾輪拉近拉遠（觸控板兩指捏也是滾輪，不讓整頁放大）
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      if (flight) return;
+      zoomBy(e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * CAM_WHEEL);
+    },
+    { passive: false },
+  );
   // 右鍵不跳出瀏覽器的選單（畫布會有「另存圖片」）；備註欄照常可以按右鍵貼上
   root.addEventListener('contextmenu', (e) => {
     if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
@@ -3968,10 +4305,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         keys.add(k);
         e.preventDefault();
       }
-      // 空白鍵跳、C 坐下／站起來（2026-12-14）
+      // 空白鍵跳、C 蹲下／站起來（2026-12-14）
       if (k === ' ' || k === 'c') {
         e.preventDefault();
-        if (!e.repeat) (k === ' ' ? jump : toggleSit)();
+        if (!e.repeat) (k === ' ' ? jump : toggleCrouch)();
       }
     } else {
       keys.delete(k);
@@ -3988,16 +4325,16 @@ export function openPark3D(o: Park3DOptions): () => void {
   window.addEventListener('pagehide', onHide);
 
   $('.p3d-exit').addEventListener('click', () => close());
-  // 跳、坐下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
+  // 跳、蹲下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
   for (const [cls, act] of [
     ['.p3d-jump', jump],
-    ['.p3d-sit', toggleSit],
+    ['.p3d-crouch', toggleCrouch],
   ] as const)
     $<HTMLButtonElement>(cls).addEventListener('click', (e) => {
       act();
       (e.currentTarget as HTMLButtonElement).blur();
     });
-  syncSit();
+  syncCrouch();
   // 指北針：手機上點一下開關「跟著手機轉」（v1.802）；電腦沒有方向感測器，點一下轉回面向北（轉最近的那一邊）
   const compassEl = $<HTMLButtonElement>('.p3d-compass');
   const canFollow = touch && compassSupported();
@@ -4091,7 +4428,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   });
   $('.p3d-del').addEventListener('click', () => void remove());
   const hint = $<HTMLElement>('.p3d-hint');
-  hint.textContent = touch ? '左下搖桿走路（推到底一下下變快走）、拖曳畫面轉頭，右下可以跳、坐下' : '拖曳轉頭、WASD 走路（方向鍵也可以）、Shift 快走、空白鍵跳、C 坐下';
+  hint.textContent = touch
+    ? '左下搖桿走路（推到底一下下變快走）、拖曳畫面轉頭、兩指拉近拉遠，右下可以跳、蹲下，點椅子、映池邊可以坐'
+    : '拖曳轉頭、WASD 走路（方向鍵也可以）、Shift 快走、空白鍵跳、C 蹲下、滾輪拉近拉遠，點椅子、映池邊可以坐';
   const hintTimer = setTimeout(() => (hint.hidden = true), 7000);
 
   // ---- 畫
@@ -4104,6 +4443,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     camera.updateProjectionMatrix();
     flightCam.aspect = w / h;
     flightCam.updateProjectionMatrix();
+    // 虛線人的線條粗細照螢幕像素算
+    bodyMat.resolution.set(w, h);
+    bodyBehindMat.resolution.set(w, h);
     dirty = true;
   };
   const ro = new ResizeObserver(resize);

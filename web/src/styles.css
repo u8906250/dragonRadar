@@ -2757,8 +2757,8 @@ body.letters-open { overflow: hidden; }
 .p3d-acts { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 12px; }
 .p3d-act { font: inherit; font-weight: 700; color: #15171c; border-radius: 50%; background: rgba(244, 239, 230, 0.92); border: 2px solid #15171c; box-shadow: 2px 2px 0 #15171c; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .p3d-jump { width: 68px; height: 68px; font-size: 18px; }
-.p3d-sit { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
-.p3d-sit[aria-pressed='true'] { background: #ea611d; color: #fff; }
+.p3d-crouch { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
+.p3d-crouch[aria-pressed='true'] { background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts { display: none; }
 /* 搖桿推到底在快走：圓鈕變橘色 */
