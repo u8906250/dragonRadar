@@ -5352,8 +5352,9 @@ function renderLandmarkDetail(id: string): boolean {
 
 // ---- 漂流瓶 ----
 /** 伺服器沒關（v1.593 起直接開放，不用再打開實驗功能） */
-// Kepler-22b 上沒有漂流瓶（不能丟、也沒有漂過去的）：按鈕、瓶子都不畫，回地球再抓
-const bottlesOn = (): boolean => mod.current && youOn !== 'kepler22b' && keywordRules?.sources?.bottles?.enabled !== false;
+// Kepler-22b 上沒有漂流瓶（不能丟、也沒有漂過去的）：按鈕、瓶子都不畫，回地球再抓。
+// 2026-12-14 使用者說漂流瓶在所有雷達上都可以出現（原本只有活動雷達）
+const bottlesOn = (): boolean => youOn !== 'kepler22b' && keywordRules?.sources?.bottles?.enabled !== false;
 const bottleRules = (): NonNullable<KeywordRules['sources']>['bottles'] => keywordRules?.sources?.bottles;
 const pickRadiusM = (): number => bottleRules()?.pickRadiusM ?? 1000;
 /** 看內容、收藏、收回的距離寫成字：1000 → 「1 km」、500 → 「500 m」 */
@@ -9431,7 +9432,7 @@ async function refresh(): Promise<void> {
   const forModule = mod;
   // 政黨雷達：選舉資料在 election.ts；2026-12-06 起管理者回報的市政問題照一般的抓（光點畫在塗色上面）
   if (forModule.election) loadElection();
-  // 搜尋關鍵字、車掃路線、漂流瓶都是洋流才有
+  // 搜尋關鍵字、車掃路線是洋流才有（漂流瓶每個雷達都有，2026-12-14）
   const kws = forModule.current ? followed() : [];
   // 漂流瓶跟關鍵字無關，一起抓
   const bottleReq = bottlesOn() ? fetchBottles(bottleCenter(), bottleSeeKm()) : Promise.resolve([] as BottleOut[]);
@@ -9905,7 +9906,7 @@ function applyModule(): void {
   const posts = mod.sights || mod.issues ? 'Threads 貼文的連結' : mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops || mod.id === 'dog' ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix、Luma 或 KKTIX 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix、Luma 或 KKTIX 活動頁的連結' : posts);
-  if (!mod.current) bottleBtn.hidden = true;
+  bottleBtn.hidden = !bottlesOn();
   shopAdd.hidden = !mod.manualShops;
   shopAdd.open = false;
   applyReportsOpen();
