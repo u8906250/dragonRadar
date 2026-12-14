@@ -16,6 +16,9 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
@@ -216,12 +219,9 @@ const SOLID_MARKS: Partial<Record<ParkMarkKind, Pt>> = {
   bin: [0.25, 0.25],
 };
 const PERSON_R = 0.2;
-/** 3D 的虛線人：一小段多粗（半徑）、多長、空多長，最多幾段；頭多大 */
-const DASH_R = 0.016;
-const DASH_LEN = 0.075;
-const DASH_GAP = 0.045;
-const DASH_MAX = 200;
-const HEAD_R = 0.13;
+/** 虛線人裡面看不見的身體比線小多少（擋住背面的線）、最多幾個頂點 */
+const INNER = 0.9;
+const OCCLUDER_MAX = 30000;
 /**
  * 拉近拉遠（2026-12-14 使用者說第一人稱視角拉近可拉遠，拉遠出現一個虛線的人物線條）：鏡頭最遠退到人後面幾公尺、
  * 比這個近就是第一人稱（不畫人）；滾輪一格、兩指一像素拉遠多少；鏡頭繞著轉的地方比眼睛低多少（肩膀，整個人在畫面中間）
@@ -3257,83 +3257,154 @@ export function openPark3D(o: Park3DOptions): () => void {
     crouch: { head: [0, 0.97, -0.08], neck: [0, 0.82, -0.05], shoulder: [-0.2, 0.8, -0.05], elbow: [-0.24, 0.6, -0.22], hand: [-0.2, 0.48, -0.36], hip: [-0.12, 0.46, 0.12], knee: [-0.14, 0.56, -0.3], heel: [-0.12, 0.04, -0.02], toe: [-0.12, 0.04, -0.18] },
     chair: { head: [0, 1.2, 0.02], neck: [0, 1.05, 0.03], shoulder: [-0.2, 1.03, 0.03], elbow: [-0.24, 0.76, -0.05], hand: [-0.2, 0.56, -0.26], hip: [-0.11, 0.52, 0.06], knee: [-0.11, 0.53, -0.4], heel: [-0.11, 0.04, -0.46], toe: [-0.11, 0.04, -0.61] },
   };
-  /** 人的線條（一條條折線）：k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1） */
-  function bodyLines(kind: 'crouch' | 'chair', k: number, swing: number): V3[][] {
+  /**
+   * 虛線畫的立體人形（2026-12-14 使用者說用虛線畫出 3D 的人形）：頭、脖子、身體、上臂、前臂、手、大腿、小腿、腳都是有粗細的形狀，
+   * 每一段畫一圈圈的橫切面和幾條順著身體的線（像等高線畫的人體模型），從哪個方向看都是立體的；k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1）
+   */
+  function mannequin(kind: 'crouch' | 'chair', k: number, swing: number): { lines: number[]; tris: number[] } {
     const at = (j: Joint, side: 1 | -1, sw: number): V3 => {
       const [a, b] = [POSE.stand[j], POSE[kind][j]];
       const p = a.map((v, i) => v + (b[i] - v) * k) as V3;
       return [p[0] * side, p[1], p[2] + sw * (1 - k)];
     };
-    const out: V3[][] = [];
-    const h = at('head', 1, 0);
-    // 頭：三個交叉的圓（像一顆線框的球，從哪個方向看都是圓的）
-    for (const plane of [0, 1, 2])
-      out.push(
-        Array.from({ length: 17 }, (_, i): V3 => {
-          const [c, s] = [Math.cos((i / 16) * Math.PI * 2) * HEAD_R, Math.sin((i / 16) * Math.PI * 2) * HEAD_R];
-          return plane === 0 ? [h[0] + c, h[1] + s, h[2]] : plane === 1 ? [h[0], h[1] + s, h[2] + c] : [h[0] + c, h[1], h[2] + s];
-        }),
+    const out: number[] = [];
+    // 看不見的身體（比線小一點）：擋住背面的線，只看到朝向你這一面的虛線
+    const tris: number[] = [];
+    const add = (a: V3, b: V3): void => void out.push(...a, ...b);
+    const line = (pts: V3[]): void => pts.slice(1).forEach((p, i) => add(pts[i], p));
+    const quad = (a: V3, b: V3, c: V3, d: V3): void => void tris.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const plus = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+    const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const unit = (a: V3): V3 => {
+      const l = Math.hypot(a[0], a[1], a[2]) || 1;
+      return [a[0] / l, a[1] / l, a[2] / l];
+    };
+    const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const lerp3 = (a: V3, b: V3, t: number): V3 => plus(a, sub(b, a), t);
+    /**
+     * 一段有粗細的形狀：沿著 secs 的中心線，每個橫切面是橢圓（rx 往左右、rz 往前後），畫每一圈和 M 條順著的線；
+     * 兩頭圓圓的收起來（cap）。左右的方向照 side（人的左右）
+     */
+    type Sec = { c: V3; rx: number; rz: number };
+    const tube = (secs: Sec[], M: number, caps: [boolean, boolean], side: V3 = [1, 0, 0]): void => {
+      const frames = secs.map((s, i) => {
+        const ax = unit(sub(secs[Math.min(i + 1, secs.length - 1)].c, secs[Math.max(i - 1, 0)].c));
+        let sd = sub(side, plus([0, 0, 0], ax, dot(side, ax)));
+        if (Math.hypot(...sd) < 0.2) sd = sub([0, 1, 0], plus([0, 0, 0], ax, ax[1]));
+        sd = unit(sd);
+        return { ax, sd, fw: cross(ax, sd) };
+      });
+      const ringAt = (i: number, th: number, scale = 1): V3 => {
+        const [s, f] = [secs[i], frames[i]];
+        return plus(plus(s.c, f.sd, Math.cos(th) * s.rx * scale), f.fw, Math.sin(th) * s.rz * scale);
+      };
+      const RING = 16;
+      secs.forEach((_, i) => line(Array.from({ length: RING + 1 }, (_, j) => ringAt(i, (j / RING) * Math.PI * 2))));
+      const last = secs.length - 1;
+      const th = (j: number): number => (j / RING) * Math.PI * 2;
+      for (let i = 0; i < last; i++) for (let j = 0; j < RING; j++) quad(ringAt(i, th(j), INNER), ringAt(i, th(j + 1), INNER), ringAt(i + 1, th(j + 1), INNER), ringAt(i + 1, th(j), INNER));
+      // 兩頭：圓圓收起來的那一塊也擋住
+      for (const [i, dir, on] of [[0, -1, caps[0]], [last, 1, caps[1]]] as const) {
+        const tip = plus(secs[i].c, frames[i].ax, dir * Math.min(secs[i].rx, secs[i].rz) * (on ? INNER : 0));
+        for (let j = 0; j < RING; j++) quad(ringAt(i, th(j), INNER), ringAt(i, th(j + 1), INNER), tip, tip);
+      }
+      const capPts = (i: number, dir: 1 | -1, th: number): V3[] => {
+        const r = Math.min(secs[i].rx, secs[i].rz);
+        const a = frames[i].ax;
+        return [plus(ringAt(i, th, 0.72), a, dir * r * 0.7), plus(secs[i].c, a, dir * r)];
+      };
+      for (let m = 0; m < M; m++) {
+        const th = (m / M) * Math.PI * 2 + Math.PI / 4;
+        const pts = secs.map((_, i) => ringAt(i, th));
+        line([...(caps[0] ? capPts(0, -1, th).reverse() : []), ...pts, ...(caps[1] ? capPts(last, 1, th) : [])]);
+      }
+    };
+    /** 兩點之間一段（每 step 公尺一圈），粗細從 r0 漸漸變成 r1 */
+    const limb = (a: V3, b: V3, r0: [number, number], r1: [number, number], caps: [boolean, boolean] = [true, true], step = 0.12): void => {
+      const n = Math.max(1, Math.round(Math.hypot(...sub(b, a)) / step));
+      tube(
+        Array.from({ length: n + 1 }, (_, i) => ({ c: lerp3(a, b, i / n), rx: r0[0] + (r1[0] - r0[0]) * (i / n), rz: r0[1] + (r1[1] - r0[1]) * (i / n) })),
+        4,
+        caps,
       );
-    const hipC = at('hip', 1, 0);
-    out.push([at('neck', 1, 0), [0, hipC[1], hipC[2]]]);
-    for (const side of [1, -1] as const) {
-      // 左腳往前時左手往後（走路的樣子）
-      const leg = swing * side;
-      out.push([at('neck', 1, 0), at('shoulder', side, 0), at('elbow', side, -leg * 0.1), at('hand', side, -leg * 0.2)]);
-      out.push([[0, hipC[1], hipC[2]], at('hip', side, 0), at('knee', side, leg * 0.18), at('heel', side, leg * 0.32), at('toe', side, leg * 0.32)]);
+    };
+    // 頭：橢圓的球（緯線三圈、經線六條），面向前面的地方鼻子微微凸出
+    const h = at('head', 1, 0);
+    const [hx, hy, hz] = [0.095, 0.115, 0.105];
+    for (const lat of [-0.55, 0, 0.55]) {
+      const [y, r] = [Math.sin(lat) * hy, Math.cos(lat)];
+      line(Array.from({ length: 17 }, (_, j): V3 => [h[0] + Math.cos((j / 16) * Math.PI * 2) * hx * r, h[1] + y, h[2] + Math.sin((j / 16) * Math.PI * 2) * hz * r]));
     }
-    return out;
+    for (let m = 0; m < 6; m++) {
+      const th = (m / 6) * Math.PI;
+      line(Array.from({ length: 17 }, (_, j): V3 => {
+        const a = (j / 16) * Math.PI * 2;
+        return [h[0] + Math.cos(th) * Math.sin(a) * hx, h[1] + Math.cos(a) * hy, h[2] + Math.sin(th) * Math.sin(a) * hz];
+      }));
+    }
+    line([[h[0], h[1] + 0.01, h[2] - hz], [h[0], h[1] - 0.025, h[2] - hz - 0.025], [h[0], h[1] - 0.035, h[2] - hz + 0.005]]);
+    const ell = (a: number, b: number): V3 => [h[0] + Math.cos(b) * Math.sin(a) * hx * INNER, h[1] + Math.cos(a) * hy * INNER, h[2] + Math.sin(b) * Math.sin(a) * hz * INNER];
+    for (let i = 0; i < 8; i++)
+      for (let j = 0; j < 12; j++) {
+        const [a0, a1, b0, b1] = [(i / 8) * Math.PI, ((i + 1) / 8) * Math.PI, (j / 12) * Math.PI * 2, ((j + 1) / 12) * Math.PI * 2];
+        quad(ell(a0, b0), ell(a0, b1), ell(a1, b1), ell(a1, b0));
+      }
+    // 脖子
+    const neck = at('neck', 1, 0);
+    limb(neck, [h[0], h[1] - hy * 0.7, h[2]], [0.048, 0.05], [0.045, 0.048], [false, false], 0.05);
+    // 身體：從脖子往下到屁股（比髖關節再低一點），肩膀寬、腰細、屁股寬
+    const hipC: V3 = [0, at('hip', 1, 0)[1], at('hip', 1, 0)[2]];
+    const bottom = plus(hipC, sub(hipC, neck), 0.18);
+    const TORSO: Array<[number, number, number]> = [
+      [0, 0.12, 0.08],
+      [0.07, 0.19, 0.105],
+      [0.2, 0.185, 0.115],
+      [0.36, 0.165, 0.11],
+      [0.52, 0.14, 0.1],
+      [0.68, 0.15, 0.1],
+      [0.84, 0.165, 0.11],
+      [1, 0.14, 0.095],
+    ];
+    tube(TORSO.map(([t, rx, rz]) => ({ c: lerp3(neck, bottom, t), rx, rz })), 8, [false, true]);
+    for (const sd of [1, -1] as const) {
+      // 左腳往前時左手往後（走路的樣子）
+      const leg = swing * sd;
+      const [sh, el, ha] = [at('shoulder', sd, 0), at('elbow', sd, -leg * 0.1), at('hand', sd, -leg * 0.2)];
+      limb(sh, el, [0.055, 0.055], [0.043, 0.043]);
+      limb(el, ha, [0.042, 0.042], [0.032, 0.03]);
+      // 手掌：順著前臂再伸出去一點，扁扁的
+      limb(ha, plus(ha, unit(sub(ha, el)), 0.1), [0.035, 0.018], [0.03, 0.014], [true, true], 0.1);
+      const [hp, kn, he, to] = [at('hip', sd, 0), at('knee', sd, leg * 0.18), at('heel', sd, leg * 0.32), at('toe', sd, leg * 0.32)];
+      limb(hp, kn, [0.085, 0.085], [0.058, 0.058]);
+      // 小腿到腳踝（腳跟上面一點）
+      const ankle = plus(he, [0, 1, 0], 0.05);
+      limb(kn, ankle, [0.055, 0.055], [0.038, 0.038]);
+      // 腳：腳跟到腳尖，寬、矮（左右寬一點、上下扁）
+      limb([he[0], he[1] + 0.01, he[2] + 0.02], [to[0], to[1], to[2] - 0.03], [0.04, 0.045], [0.045, 0.025], [true, true], 0.1);
+    }
+    return { lines: out, tris };
   }
-  // 3D 的虛線（2026-12-14 使用者問虛線可以畫 3D 的嗎）：每一小段是一顆圓頭的小膠囊（有光影），橘色、晚上也看得到（自己會亮一點）
-  const dashGeo = new THREE.CapsuleGeometry(DASH_R, DASH_LEN - 2 * DASH_R, 3, 8);
-  const body = new THREE.InstancedMesh(dashGeo, mat(0xea611d, { emissive: 0x7a2a06, emissiveIntensity: 0.6 }), DASH_MAX);
-  body.count = 0;
+  // 虛線、橘色（白天草地、晚上都看得到），線的粗細照螢幕像素
+  const bodyMat = new LineMaterial({ color: 0xea611d, linewidth: 1.6, dashed: true, dashSize: 0.035, gapSize: 0.025, transparent: true });
+  const bodyGeo = new LineSegmentsGeometry();
+  const body = new LineSegments2(bodyGeo, bodyMat);
   body.visible = false;
   body.frustumCulled = false;
-  // 被椅背、樹這些擋住的地方淡淡的透出來（同樣的小膠囊、同一份位置，不看前後、畫在最後）
-  const bodyBehind = new THREE.InstancedMesh(dashGeo, new THREE.MeshBasicMaterial({ color: 0xea611d, transparent: true, opacity: 0.3, depthTest: false, depthWrite: false }), DASH_MAX);
-  bodyBehind.instanceMatrix = body.instanceMatrix;
-  bodyBehind.count = 0;
-  bodyBehind.frustumCulled = false;
-  bodyBehind.renderOrder = 10;
-  body.add(bodyBehind);
+  body.userData.noCut = true;
+  // 看不見的身體：不畫顏色、只寫深度（背面的線、身體後面的東西照常被擋住）
+  const occluderPos = new THREE.BufferAttribute(new Float32Array(OCCLUDER_MAX * 3), 3);
+  occluderPos.setUsage(THREE.DynamicDrawUsage);
+  const occluderGeo = new THREE.BufferGeometry();
+  occluderGeo.setAttribute('position', occluderPos);
+  // 跟虛線都排在所有東西（路燈的光這些半透明的也是）畫完之後才畫，不然會在後面的東西挖出一個人形的洞
+  const occluder = new THREE.Mesh(occluderGeo, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, side: THREE.DoubleSide }));
+  occluder.frustumCulled = false;
+  occluder.renderOrder = 50;
+  body.renderOrder = 51;
+  occluder.raycast = () => {};
+  body.add(occluder);
   scene.add(body);
-  /** 沿著每條折線排小膠囊（一條線從頭量起：DASH_LEN 一段、DASH_GAP 空著；在轉折的地方斷開） */
-  const dashM = new THREE.Matrix4();
-  const dashQ = new THREE.Quaternion();
-  const dashS = new THREE.Vector3();
-  const dashP = new THREE.Vector3();
-  const upY = new THREE.Vector3(0, 1, 0);
-  const dir3 = new THREE.Vector3();
-  function layDashes(lines: V3[][]): void {
-    let n = 0;
-    const piece = (a: V3, b: V3): void => {
-      dir3.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-      const len = dir3.length();
-      if (len < 0.012 || n >= DASH_MAX) return;
-      dashQ.setFromUnitVectors(upY, dir3.divideScalar(len));
-      dashP.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
-      dashS.set(1, len / DASH_LEN, 1);
-      body.setMatrixAt(n++, dashM.compose(dashP, dashQ, dashS));
-    };
-    const period = DASH_LEN + DASH_GAP;
-    for (const pts of lines) {
-      let s0 = 0;
-      for (let i = 1; i < pts.length; i++) {
-        const [a, b] = [pts[i - 1], pts[i]];
-        const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-        const lerp = (t: number): V3 => [a[0] + ((b[0] - a[0]) * t) / L, a[1] + ((b[1] - a[1]) * t) / L, a[2] + ((b[2] - a[2]) * t) / L];
-        // 這一段裡面有哪些虛線（照整條線從頭量的位置）
-        for (let d = Math.floor(s0 / period) * period; d < s0 + L; d += period) {
-          const [t0, t1] = [Math.max(0, d - s0), Math.min(L, d + DASH_LEN - s0)];
-          if (t1 > t0) piece(lerp(t0), lerp(t1));
-        }
-        s0 += L;
-      }
-    }
-    body.count = bodyBehind.count = n;
-    body.instanceMatrix.needsUpdate = true;
-  }
   let bodyKey = '';
   let walkPhase = 0;
   let walkSwing = 0;
@@ -3360,7 +3431,13 @@ export function openPark3D(o: Park3DOptions): () => void {
     const key = `${poseKind}|${k.toFixed(3)}|${swing.toFixed(3)}`;
     if (key !== bodyKey) {
       bodyKey = key;
-      layDashes(bodyLines(poseKind, k, swing));
+      const { lines, tris } = mannequin(poseKind, k, swing);
+      bodyGeo.setPositions(lines);
+      body.computeLineDistances();
+      const n = Math.min(OCCLUDER_MAX, tris.length / 3);
+      occluderPos.array.set(tris.length / 3 > OCCLUDER_MAX ? tris.slice(0, OCCLUDER_MAX * 3) : tris);
+      occluderPos.needsUpdate = true;
+      occluderGeo.setDrawRange(0, n - (n % 3));
     }
     // 坐在椅子上：人畫在座位那裡（照座面高度往上挪，姿勢是照 0.45 公尺的座面畫的）
     const lift = poseKind === 'chair' && seat ? (seat.seat - 0.45) * k : 0;
@@ -4522,6 +4599,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     camera.updateProjectionMatrix();
     flightCam.aspect = w / h;
     flightCam.updateProjectionMatrix();
+    // 虛線人的線條粗細照螢幕像素算
+    bodyMat.resolution.set(w, h);
     dirty = true;
   };
   const ro = new ResizeObserver(resize);
