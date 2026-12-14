@@ -26,7 +26,7 @@ import { moduleOf } from './modules';
 import { shareInfo } from './share';
 import { ACCOUNT_RE, adminStats, publicStats, setHiddenAccount } from './stats';
 import { PUSH_RADIUS_KM, PushError, b64urlEncode, deleteSubscription, encryptPayload, purgeSubscriptions, pushStarted, saveSubscription, sendPush, vapidKeys } from './push';
-import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, supportStore, withdrawReport } from './reports';
+import { adminDecideReview, adminListReviews, assertEventReportsOpen, assertReportsOpen, adminView, confirmLink, editLink, ENDED_REPORTS_NEEDED, fillSupportTags, mergeTagsAt, locateForEdit, MAX_LINK_AGE_SEC, NOTES_CLOSED, ReportError, REPORTS_LOCKED, ipHash, judgeEstimate, myReports, notifyReview, purgeReports, recheckLinks, rejectLink, REPORT_POST_ID_RE, reportModules, requestReview, submitLink, supplementLink, supportStore, withdrawReport } from './reports';
 import { D1Meter, isTransient, withResilientDb } from './db';
 import { addressCacheKey, geocodeAddress, parseTwAddress } from './address';
 import { adminBottleRejects, adminListBottles, adminSetBottle, deleteBottleRejects, moderate, moderatePhoto, purgeBottleReads, purgeBottleRejects, BOTTLE_MAX_WEIGHT, bottleInfo, bottlePhoto, bottlesEnabled, photosEnabled, readBottle, SEE_RADIUS_KM, deleteBottle, DRIFT_EVERY_SEC, driftBottles, dropBottle, listBottles, myBottles, PER_DEVICE_PER_DAY, PICK_RADIUS_M, pickBottle, proofFor, purgeBottles, reportBottle, SEA_AFTER_SEC, uncollectLetter, verifyProof, WOOF_STAY_SEC } from './bottles';
@@ -1108,8 +1108,10 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   if (req.method === 'POST' && adminUpdate) return jsonResponse(await adminDecideUpdate(env, Number(adminUpdate[1]), await readJson<unknown>(req), now));
   // 台派雷達的補充貼文（2026-12-13）：列表（scope=pending 等審核、done 處理過的）、處理 { action: approve | reject | delete }
   if (req.method === 'GET' && path === '/api/admin/taipai-supports') return jsonResponse({ supports: await adminListSupports(env, url.searchParams.get('scope')) });
+  // 補充貼文記標籤（2026-12-14）之前就補充的：從存的判讀結果補記標籤、已經通過的補到店家上（跑一次）
+  if (req.method === 'POST' && path === '/api/admin/taipai-supports/fill-tags') return jsonResponse({ filled: await fillSupportTags(env, now) });
   const adminSupport = /^\/api\/admin\/taipai-supports\/(\d+)$/.exec(path);
-  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now));
+  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now, mergeTagsAt(env, now)));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });

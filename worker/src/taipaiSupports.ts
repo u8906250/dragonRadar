@@ -48,7 +48,22 @@ export interface SupportPost {
   username: string | null;
   posted_at: number;
   text: string;
+  /** 這則貼文讀到的這家店的標籤（審核通過時沒有的補到店家上，2026-12-14） */
+  tags?: string[];
 }
+
+/** 存的標籤（JSON 陣列）讀出來；NULL、壞掉的是空的 */
+export function parseSupportTags(v: string | null | undefined): string[] {
+  try {
+    const x = v ? (JSON.parse(v) as unknown) : [];
+    return Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 審核通過時把補充貼文讀到的標籤補到店家上（events.ts mergeStoreTags；這裡不 import events.ts），回傳補了哪些 */
+export type MergeTags = (postId: string, placeKey: string, tags: string[]) => Promise<string[]>;
 
 /** 卡片上的台派分數：原本那則算 1，每一則審核通過的補充貼文 +1 */
 export const taipaiScore = (supports: readonly unknown[] | undefined): number => 1 + (supports?.length ?? 0);
@@ -95,13 +110,25 @@ export interface AddSupportResult {
   status: 'approved' | 'pending';
   eventId: number;
   storeTitle: string;
+  /** 管理者補充的：這則貼文讀到、店家原本沒有，補上去的標籤 */
+  tagsAdded?: string[];
 }
 
 /**
  * 把這則回報補充到雷達上的那家店（呼叫的人要先確認這則判成台派、讀出來的店家就是這一家）：
  * 管理者補充的直接算（approved），其他人的等審核（pending）。同一家店同一則貼文（還在等、已經算的）只收一次；沒通過的不能再送
  */
-export async function addSupport(env: Env, eventId: number, sp: SupportPost, word: string | null, admin: boolean, device: string | null, ip: string, now: number): Promise<AddSupportResult> {
+export async function addSupport(
+  env: Env,
+  eventId: number,
+  sp: SupportPost,
+  word: string | null,
+  admin: boolean,
+  device: string | null,
+  ip: string,
+  now: number,
+  mergeTags?: MergeTags,
+): Promise<AddSupportResult> {
   const ev = await env.DB.prepare(
     "SELECT e.id, e.post_id, e.kind, e.title, e.place_text, p.module FROM events e JOIN posts p ON p.id = e.post_id WHERE e.id = ? AND e.status IN ('upcoming', 'active')",
   )
@@ -130,13 +157,16 @@ export async function addSupport(env: Env, eventId: number, sp: SupportPost, wor
   const permalink = sp.permalink ?? '';
   if (!permalink) throw new PushError(400, '這則回報沒有原文連結，不能補充');
   await env.DB.prepare(
-    `INSERT INTO taipai_supports (post_id, place_key, event_id, store_title, support_id, permalink, username, text, word, posted_at, status, device, ip, created_at, reviewed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO taipai_supports (post_id, place_key, event_id, store_title, support_id, permalink, username, text, word, posted_at, status, device, ip, created_at, reviewed_at, tags)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(ev.post_id, placeKey, ev.id, ev.title, sp.id, permalink, sp.username, [...sp.text].slice(0, TEXT_MAX).join('') || null, word, sp.posted_at, status, device, ip, now, admin ? now : null)
+    .bind(ev.post_id, placeKey, ev.id, ev.title, sp.id, permalink, sp.username, [...sp.text].slice(0, TEXT_MAX).join('') || null, word, sp.posted_at, status, device, ip, now, admin ? now : null, JSON.stringify(sp.tags ?? []))
     .run();
-  if (admin) await touchStore(env, ev.post_id, now);
-  return { ok: true, status, eventId: ev.id, storeTitle: ev.title };
+  if (!admin) return { ok: true, status, eventId: ev.id, storeTitle: ev.title };
+  // 管理者補充的直接算：讀到的新標籤一起補到店家上（2026-12-14）
+  const tagsAdded = mergeTags && sp.tags?.length ? await mergeTags(ev.post_id, placeKey, sp.tags) : [];
+  await touchStore(env, ev.post_id, now);
+  return { ok: true, status, eventId: ev.id, storeTitle: ev.title, tagsAdded };
 }
 
 /** 有人補充、等審核：推到管理者的手機（跟回報問題、許願同一組訂閱） */
@@ -198,14 +228,29 @@ export interface AdminSupport {
   postedAt: number;
   createdAt: number;
   reviewedAt: number | null;
+  /** 這則貼文讀到的標籤（通過時店家沒有的會補上） */
+  tags: string[];
 }
 
 export async function adminListSupports(env: Env, scope: string | null): Promise<AdminSupport[]> {
   const done = scope === 'done';
   const { results } = await env.DB.prepare(
-    `SELECT id, status, store_title, event_id, permalink, username, text, word, posted_at, created_at, reviewed_at FROM taipai_supports
+    `SELECT id, status, store_title, event_id, permalink, username, text, word, posted_at, created_at, reviewed_at, tags FROM taipai_supports
       WHERE ${done ? "status IN ('approved', 'rejected') ORDER BY COALESCE(reviewed_at, created_at) DESC LIMIT 50" : "status = 'pending' ORDER BY created_at LIMIT 100"}`,
-  ).all<{ id: number; status: string; store_title: string; event_id: number | null; permalink: string; username: string | null; text: string | null; word: string | null; posted_at: number; created_at: number; reviewed_at: number | null }>();
+  ).all<{
+    id: number;
+    status: string;
+    store_title: string;
+    event_id: number | null;
+    permalink: string;
+    username: string | null;
+    text: string | null;
+    word: string | null;
+    posted_at: number;
+    created_at: number;
+    reviewed_at: number | null;
+    tags: string | null;
+  }>();
   return results.map((r) => ({
     id: r.id,
     status: r.status,
@@ -218,13 +263,25 @@ export async function adminListSupports(env: Env, scope: string | null): Promise
     postedAt: r.posted_at,
     createdAt: r.created_at,
     reviewedAt: r.reviewed_at,
+    tags: parseSupportTags(r.tags),
   }));
 }
 
-/** 管理者處理：{ action: approve（通過，算進台派分數）| reject（不通過）| delete（刪掉，算進去的也拿掉） } */
-export async function adminDecideSupport(env: Env, id: number, body: unknown, now: number): Promise<{ ok: true; id: number; status: string | null }> {
+/**
+ * 管理者處理：{ action: approve（通過，算進台派分數）| reject（不通過）| delete（刪掉，算進去的也拿掉） }。
+ * 通過時這則讀到、店家沒有的標籤補到店家上（mergeTags，2026-12-14）；刪掉、改成不通過時補上的標籤不拿掉（要拿掉在店家的回報問題改）
+ */
+export async function adminDecideSupport(
+  env: Env,
+  id: number,
+  body: unknown,
+  now: number,
+  mergeTags?: MergeTags,
+): Promise<{ ok: true; id: number; status: string | null; tagsAdded: string[] }> {
   const b = (body ?? {}) as { action?: unknown };
-  const row = await env.DB.prepare('SELECT post_id, status FROM taipai_supports WHERE id = ?').bind(id).first<{ post_id: string; status: string }>();
+  const row = await env.DB.prepare('SELECT post_id, place_key, status, tags FROM taipai_supports WHERE id = ?')
+    .bind(id)
+    .first<{ post_id: string; place_key: string; status: string; tags: string | null }>();
   if (!row) throw new PushError(404, '找不到這則補充貼文，可能已經刪掉了');
   let status: string | null = row.status;
   if (b.action === 'approve' || b.action === 'reject') {
@@ -234,9 +291,11 @@ export async function adminDecideSupport(env: Env, id: number, body: unknown, no
     status = null;
     await env.DB.prepare('DELETE FROM taipai_supports WHERE id = ?').bind(id).run();
   } else throw new PushError(400, 'action 要是 approve、reject 或 delete');
+  const tags = parseSupportTags(row.tags);
+  const tagsAdded = status === 'approved' && row.status !== 'approved' && mergeTags && tags.length ? await mergeTags(row.post_id, row.place_key, tags) : [];
   // 卡片上的台派分數有變（通過、拿掉算進去的）
   if (status === 'approved' || row.status === 'approved') await touchStore(env, row.post_id, now);
-  return { ok: true, id, status };
+  return { ok: true, id, status, tagsAdded };
 }
 
 /** 每天清：沒通過的 30 天後刪、30 天前補充的清掉裝置和網路的雜湊、店家的貼文已經不在的刪掉 */

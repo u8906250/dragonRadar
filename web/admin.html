@@ -667,12 +667,12 @@
       const acts = u.status === 'pending' ? btn('approve', '通過', true) + btn('reject', '不通過') : u.status === 'approved' ? btn('delete', '刪掉') : btn('approve', '改成通過');
       return `<li class="fb"><div class="fb-head"><span><span class="tag">${TS_STATUS[u.status] || esc(u.status)}</span> ${esc(u.storeTitle)}${u.eventId ? `（第 ${u.eventId} 則）` : ''}</span><span>${when(u.createdAt)}</span></div>
         <div class="muted"><a href="${esc(u.permalink)}" target="_blank" rel="noopener noreferrer nofollow">${u.username ? `@${esc(u.username)} 的貼文` : '補充的貼文'}</a>・${when(u.postedAt)} 發文${u.word ? `・AI 判成台派的依據：${esc(u.word)}` : ''}</div>
+        ${(u.tags || []).length ? `<div class="muted">這則讀到的標籤：${u.tags.map((t) => `#${esc(t)}`).join(' ')}${u.status === 'pending' ? '（通過時店家沒有的會補上，最多 8 個）' : ''}</div>` : ''}
         ${u.text ? `<details><summary>貼文內文</summary><div class="wish-body">${esc(u.text)}</div></details>` : ''}
         <div class="row">${acts}</div></li>`;
     }
     let tsJumped = false;
     async function loadSupports() {
-      $('#ts-msg').textContent = '';
       try {
         const rows = (await api(`/api/admin/taipai-supports?scope=${tsScope}`)).supports;
         $('#ts-list').innerHTML = rows.length ? rows.map(tsRow).join('') : `<li class="empty">${tsScope === 'pending' ? '沒有等審核的補充貼文' : '還沒有處理過的補充貼文'}</li>`;
@@ -682,12 +682,14 @@
           $('#taipai-supports').scrollIntoView();
         }
       } catch (e) {
+        $('#ts-msg').classList.add('err');
         if (!e.auth) $('#ts-msg').textContent = e.message;
       }
     }
     for (const t of document.querySelectorAll('[data-ts-scope]')) {
       t.addEventListener('click', () => {
         tsScope = t.dataset.tsScope;
+        $('#ts-msg').textContent = '';
         for (const x of document.querySelectorAll('[data-ts-scope]')) x.setAttribute('aria-selected', String(x === t));
         void loadSupports();
       });
@@ -699,9 +701,15 @@
       if (action === 'delete' && !confirm('刪掉這則補充貼文？卡片上的台派分數會少 1。')) return;
       b.disabled = true;
       $('#ts-msg').textContent = '';
+      $('#ts-msg').classList.add('err');
       try {
-        await api(`/api/admin/taipai-supports/${Number(b.dataset.ts)}`, { method: 'POST', body: JSON.stringify({ action }) });
+        const r = await api(`/api/admin/taipai-supports/${Number(b.dataset.ts)}`, { method: 'POST', body: JSON.stringify({ action }) });
         await loadSupports();
+        // 通過時店家沒有的標籤補上了（2026-12-14）
+        if ((r.tagsAdded || []).length) {
+          $('#ts-msg').classList.remove('err');
+          $('#ts-msg').textContent = `通過了，店家補上標籤：${r.tagsAdded.map((t) => `#${t}`).join(' ')}`;
+        }
       } catch (err) {
         b.disabled = false;
         $('#ts-msg').textContent = err.message;

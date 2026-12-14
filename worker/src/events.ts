@@ -1,7 +1,7 @@
 import type { Env } from './env';
 import { bioNameInsteadOfPlainName, fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
-import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
+import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, cleanTags, MAX_TAGS, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
@@ -2128,6 +2128,29 @@ export async function setStoreTags(env: Env, eventId: number, tags: string[], no
     ).bind(ev.post_id, placeKeyOf(ev.place_text), json, now),
   ]);
   return r.meta.changes ?? 0;
+}
+
+/**
+ * 台派店家的補充貼文算進台派分數時（管理者直接補充、管理頁按通過），補充那則讀到、店家沒有的標籤補到店家上
+ * （2026-12-14 使用者說「補充台派 如果有新的標籤也幫我補進去」）：原本的照順序在前、新的接在後面，總共最多 MAX_TAGS 個；
+ * 台派用詞、選舉字照判讀的規則再擋一次、跟店名一樣的不收。有補到才改（setStoreTags：記在 manual_fixes，重新判讀照樣在）。
+ * 店家照貼文＋地點找（卡片編號重新判讀會換）；回傳補了哪些
+ */
+export async function mergeStoreTags(env: Env, postId: string, placeKey: string, add: string[], now: number): Promise<string[]> {
+  if (add.length === 0) return [];
+  const { results } = await env.DB.prepare("SELECT id, title, place_text, extra FROM events WHERE post_id = ? AND kind = 'store' AND status IN ('upcoming', 'active') ORDER BY id")
+    .bind(postId)
+    .all<{ id: number; title: string; place_text: string; extra: string | null }>();
+  const ev = results.find((r) => placeKeyOf(r.place_text) === placeKey);
+  if (!ev) return [];
+  const extra = parseExtra(ev.extra) ?? {};
+  const have = Array.isArray(extra.tags) ? extra.tags.filter((t): t is string => typeof t === 'string') : [];
+  const common = [...MODULE_TAGS.taipai, ...(await adoptedTags(env, 'taipai'))];
+  const fresh = storeFeatureTags(cleanTags(add), await allTaipaiWords(env), common).filter((t) => !have.includes(t) && storeKey(t) !== storeKey(ev.title));
+  const added = fresh.slice(0, Math.max(0, MAX_TAGS - have.length));
+  if (added.length === 0) return [];
+  await setStoreTags(env, ev.id, [...have, ...added], now);
+  return added;
 }
 
 /**

@@ -465,7 +465,7 @@ export const supportStore = (
   c: { postId: string; token: string },
   eventId: number,
   adminToken?: string,
-): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; event: EventOut | null }>> =>
+): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; tagsAdded?: string[]; event: EventOut | null }>> =>
   deviceJson('/api/reports/support', 'POST', { ...c, eventId }, false, adminAuth(adminToken));
 /** 洋流的活動：直接改每一場的標題、時間、地點、地圖位置，回傳新的預覽。時間是活動當地的（localTimes），伺服器看地點換算 */
 export const editReport = (c: { postId: string; token: string }, items: EditInput[], adminToken?: string): Promise<Result<SubmitResult>> =>

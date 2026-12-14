@@ -12,7 +12,9 @@ interface Store {
 }
 
 /** 假的 D1：照 SQL 的樣子回答，記下寫入的 */
-function fakeEnv(opts: { store?: Store | null; had?: string | null; count?: number; rows?: Array<{ post_id: string; place_key: string; status: string }>; decide?: { post_id: string; status: string } | null } = {}) {
+function fakeEnv(
+  opts: { store?: Store | null; had?: string | null; count?: number; rows?: Array<{ post_id: string; place_key: string; status: string }>; decide?: { post_id: string; status: string; place_key?: string; tags?: string | null } | null } = {},
+) {
   const writes: Array<{ q: string; args: unknown[] }> = [];
   const store = opts.store === undefined ? { id: 2218, post_id: 'prof-wumeowcafe.taipai', kind: 'store', title: '武喵咖啡', place_text: '台北市大同區 迪化街一段14巷37號', module: 'taipai' } : opts.store;
   const stmt = (q: string, args: unknown[] = []): D1PreparedStatement =>
@@ -22,7 +24,7 @@ function fakeEnv(opts: { store?: Store | null; had?: string | null; count?: numb
         if (q.includes('FROM events e JOIN posts p')) return store;
         if (q.includes('COUNT(*)')) return { n: opts.count ?? 0 };
         if (q.startsWith('SELECT status FROM taipai_supports')) return opts.had ? { status: opts.had } : null;
-        if (q.startsWith('SELECT post_id, status FROM taipai_supports')) return opts.decide ?? null;
+        if (q.startsWith('SELECT post_id, place_key, status, tags FROM taipai_supports')) return opts.decide ? { place_key: 'k', tags: null, ...opts.decide } : null;
         throw new Error(`unexpected first: ${q}`);
       },
       async all() {
@@ -50,7 +52,7 @@ describe('台派雷達的補充貼文（2026-12-13）', () => {
   it('admins add straight into the score and the card cache is refreshed', async () => {
     const { env, writes } = fakeEnv();
     const r = await addSupport(env, 2218, SUPPORT, '飄帶', true, null, 'ip', NOW);
-    expect(r).toEqual({ ok: true, status: 'approved', eventId: 2218, storeTitle: '武喵咖啡' });
+    expect(r).toEqual({ ok: true, status: 'approved', eventId: 2218, storeTitle: '武喵咖啡', tagsAdded: [] });
     const ins = writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'));
     // post_id、place_key（去掉空白）、event_id、店名、補充的那則 … word、posted_at、status … reviewed_at
     expect(ins?.args.slice(0, 5)).toEqual(['prof-wumeowcafe.taipai', '台北市大同區迪化街一段14巷37號', 2218, '武喵咖啡', 'link-DgpAbCdEfGh.taipai']);
@@ -100,7 +102,7 @@ describe('台派雷達的補充貼文（2026-12-13）', () => {
 
   it('admin decisions refresh the card only when the score changes', async () => {
     const a = fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', status: 'pending' } });
-    expect(await adminDecideSupport(a.env, 3, { action: 'approve' }, NOW)).toEqual({ ok: true, id: 3, status: 'approved' });
+    expect(await adminDecideSupport(a.env, 3, { action: 'approve' }, NOW)).toEqual({ ok: true, id: 3, status: 'approved', tagsAdded: [] });
     expect(a.writes.some((w) => w.q.startsWith('UPDATE events SET updated_at'))).toBe(true);
     const r = fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', status: 'pending' } });
     await adminDecideSupport(r.env, 3, { action: 'reject' }, NOW);
@@ -111,13 +113,77 @@ describe('台派雷達的補充貼文（2026-12-13）', () => {
     await expect(adminDecideSupport(fakeEnv().env, 3, { action: 'approve' }, NOW)).rejects.toThrow('找不到');
     await expect(adminDecideSupport(fakeEnv({ decide: { post_id: 'x', status: 'pending' } }).env, 3, { action: 'nope' }, NOW)).rejects.toThrow('action');
   });
+
+  /** 2026-12-14 使用者說「補充台派 如果有新的標籤也幫我補進去」 */
+  it('records the tags the post read and adds them to the store once it counts', async () => {
+    const calls: Array<[string, string, string[]]> = [];
+    const merge = async (postId: string, placeKey: string, tags: string[]) => (calls.push([postId, placeKey, tags]), tags.slice(0, 1));
+    // 一般人：記下標籤，等通過才補
+    const p = fakeEnv();
+    const pending = await addSupport(p.env, 2218, { ...SUPPORT, tags: ['精品咖啡', '貓咪'] }, '飄帶', false, 'dev', 'ip', NOW, merge);
+    expect(pending.tagsAdded).toBeUndefined();
+    expect(p.writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'))?.args[15]).toBe('["精品咖啡","貓咪"]');
+    expect(calls).toEqual([]);
+    // 管理者：直接補
+    const a = fakeEnv();
+    expect((await addSupport(a.env, 2218, { ...SUPPORT, tags: ['精品咖啡'] }, '飄帶', true, null, 'ip', NOW, merge)).tagsAdded).toEqual(['精品咖啡']);
+    expect(calls[0]).toEqual(['prof-wumeowcafe.taipai', '台北市大同區迪化街一段14巷37號', ['精品咖啡']]);
+    // 管理頁按通過：補；已經通過的刪掉、不通過不補
+    const ok = fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', place_key: 'k', status: 'pending', tags: '["貓咪","老宅"]' } });
+    expect((await adminDecideSupport(ok.env, 3, { action: 'approve' }, NOW, merge)).tagsAdded).toEqual(['貓咪']);
+    expect(calls[1]).toEqual(['prof-wumeowcafe.taipai', 'k', ['貓咪', '老宅']]);
+    const no = fakeEnv({ decide: { post_id: 'x', status: 'pending', tags: '["貓咪"]' } });
+    expect((await adminDecideSupport(no.env, 3, { action: 'reject' }, NOW, merge)).tagsAdded).toEqual([]);
+    const again = fakeEnv({ decide: { post_id: 'x', status: 'approved', tags: '["貓咪"]' } });
+    expect((await adminDecideSupport(again.env, 3, { action: 'approve' }, NOW, merge)).tagsAdded).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe('補充貼文的新標籤補到店家上（mergeStoreTags）', () => {
+  const storeEnv = (extra: Record<string, unknown>, words: string[] = ['飄帶', '洋流好店']) => {
+    const batches: Array<{ q: string; args: unknown[] }[]> = [];
+    const stmt = (q: string, args: unknown[] = []): Record<string, unknown> => ({
+      q,
+      args,
+      bind: (...a: unknown[]) => stmt(q, a),
+      first: async () => (/FROM events WHERE id/.test(q) ? { post_id: 'link-A.taipai', place_text: '台北市 大安區 敦化南路二段331巷8號', kind: 'store' } : null),
+      all: async () =>
+        /FROM events WHERE post_id/.test(q)
+          ? { results: [{ id: 2456, title: 'hytta kaffe', place_text: '台北市 大安區 敦化南路二段331巷8號', extra: JSON.stringify(extra) }] }
+          : /taipai_words/.test(q)
+            ? { results: words.map((w) => ({ word: w, status: 'adopted' })) }
+            : { results: [] },
+    });
+    const env = { DB: { prepare: (q: string) => stmt(q.trim()), batch: async (l: Array<{ q: string; args: unknown[] }>) => (batches.push(l), l.map(() => ({ meta: { changes: 1 } }))) } } as never;
+    return { env, batches };
+  };
+  it('appends only new feature tags, up to 8, and remembers them for re-judging', async () => {
+    const { mergeStoreTags } = await import('../src/events');
+    const { env, batches } = storeEnv({ type: 'cafe', tags: ['手沖咖啡', '單品咖啡', '義式咖啡', '冰滴咖啡', '英式點心'] });
+    const added = await mergeStoreTags(env, 'link-A.taipai', '台北市大安區敦化南路二段331巷8號', ['#手沖咖啡', '精品咖啡', '選舉', 'Hytta Kaffe', '舒適空間', '老闆親切', '貓咪'], NOW);
+    expect(added).toEqual(['精品咖啡', '舒適空間', '老闆親切']);
+    const sql = batches[0].map((s) => s.q).join('\n');
+    expect(sql).toContain('UPDATE events SET extra');
+    expect(sql).toContain('INSERT INTO manual_fixes');
+    expect(batches[0][0].args[0]).toBe(JSON.stringify(['手沖咖啡', '單品咖啡', '義式咖啡', '冰滴咖啡', '英式點心', '精品咖啡', '舒適空間', '老闆親切']));
+  });
+  it('changes nothing when every tag is already there, the store is full, or it is gone', async () => {
+    const { mergeStoreTags } = await import('../src/events');
+    const same = storeEnv({ tags: ['咖啡', '甜點'] });
+    expect(await mergeStoreTags(same.env, 'link-A.taipai', '台北市大安區敦化南路二段331巷8號', ['咖啡'], NOW)).toEqual([]);
+    const full = storeEnv({ tags: ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'] });
+    expect(await mergeStoreTags(full.env, 'link-A.taipai', '台北市大安區敦化南路二段331巷8號', ['貓咪'], NOW)).toEqual([]);
+    expect(await mergeStoreTags(same.env, 'link-A.taipai', '別的地點', ['貓咪'], NOW)).toEqual([]);
+    expect([...same.batches, ...full.batches]).toEqual([]);
+  });
 });
 
 /** 回報的人按「補充到這家店」：判成台派、讀出來的店家就是雷達上的這一家才收 */
 describe('補充到這家店（/api/reports/support）', () => {
   const postId = 'link-DgpAbCdEfGh.taipai';
   const permalink = 'https://www.threads.com/@someone/post/DgpAbCdEfGh';
-  const item = { group: 0, reason: 'planned', plan: { kind: 'store', title: '武喵咖啡 Wumeow', item: null, start_at: 0, end_at: 1, place_text: '台北市大同區迪化街一段14巷37號', place_query: null, lat: 25.06, lng: 121.51, confidence: 0.9, all_day: false, spot: false, approx_area: null, end_open: false, until_open: false, weekdays: null, extra: '{"type":"cafe"}' } };
+  const item = { group: 0, reason: 'planned', plan: { kind: 'store', title: '武喵咖啡 Wumeow', item: null, start_at: 0, end_at: 1, place_text: '台北市大同區迪化街一段14巷37號', place_query: null, lat: 25.06, lng: 121.51, confidence: 0.9, all_day: false, spot: false, approx_area: null, end_open: false, until_open: false, weekdays: null, extra: '{"type":"cafe","tags":["貓咪","老宅"]}' } };
   const setup = (plan: Record<string, unknown>, module = 'taipai') => {
     const post = { id: postId, module, confirm_state: 'pending', confirm_plan: JSON.stringify({ items: [item], v: 'x', ...plan }), permalink, username: 'someone', posted_at: NOW - 60, source: 'link', text: '武喵咖啡超挺台灣' };
     const writes: Array<{ q: string; args: unknown[] }> = [];
@@ -147,6 +213,8 @@ describe('補充到這家店（/api/reports/support）', () => {
     expect(r).toMatchObject({ ok: true, status: 'pending', eventId: 2218, storeTitle: '武喵咖啡' });
     const ins = writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'));
     expect(ins?.args.slice(4, 9)).toEqual([postId, permalink, 'someone', '武喵咖啡超挺台灣', '飄帶']);
+    // 這則讀到的這家店的標籤記下來，通過時補到店家上
+    expect(ins?.args[15]).toBe('["貓咪","老宅"]');
   });
 
   it('refuses posts not judged taipai, other stores, other radars and wrong tokens', async () => {

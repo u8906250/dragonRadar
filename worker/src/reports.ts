@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -24,7 +24,7 @@ import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLi
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
-import { addSupport, supportOffers, type AddSupportResult, type SupportOffer } from './taipaiSupports';
+import { addSupport, supportOffers, type AddSupportResult, type MergeTags, type SupportOffer } from './taipaiSupports';
 import { HOURS_TEXT_MAX } from './hours';
 import { customTypesSig } from './customTypes';
 import { isStoreTypeOf, storeTypeName } from './stores';
@@ -680,8 +680,54 @@ export async function supportStore(
   if (plan.early !== null) throw new ReportError(409, '這則貼文看不出是台派，不能補充台派分數');
   const items = await markKnownStores(env, post, plan.items);
   if (!items.some((it) => !it.plan && it.reason === `duplicate_of_${eventId}`)) throw new ReportError(409, '這則貼文讀出來的店家不是這一家，請重新貼一次連結');
-  const r = await addSupport(env, eventId, { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text }, plan.taipaiWord ?? null, admin, device, ip, now);
+  const sp = { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text, tags: supportTagsOf(plan, items, eventId) };
+  const r = await addSupport(env, eventId, sp, plan.taipaiWord ?? null, admin, device, ip, now, mergeTagsAt(env, now));
   return { ...r, event: await getEvent(env, eventId, now) };
+}
+
+/** 補充貼文審核通過時把讀到的新標籤補到店家上（taipaiSupports.ts 不 import events.ts，從這裡帶進去） */
+export const mergeTagsAt =
+  (env: Env, now: number): MergeTags =>
+  (postId, placeKey, tags) =>
+    mergeStoreTags(env, postId, placeKey, tags, now);
+
+/** 補充貼文讀到的那家店（markKnownStores 標成 duplicate_of_這家的那一筆）判讀出來的標籤 */
+function supportTagsOf(plan: StoredPlan, marked: PlanItem[], eventId: number): string[] {
+  const i = marked.findIndex((it) => !it.plan && it.reason === `duplicate_of_${eventId}`);
+  return i >= 0 ? planItemTags(plan.items[i]) : [];
+}
+const planItemTags = (it: PlanItem | undefined): string[] => {
+  const tags = parseExtra(it?.plan?.extra)?.tags;
+  return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : [];
+};
+
+/**
+ * 補充貼文記標籤（2026-12-14）之前就補充的（tags 是 NULL）：照補充那則存的判讀結果找出那家店讀到的標籤記下來，
+ * 已經通過的補到店家上（管理者跑一次）。判讀結果對不到那家店、但只讀出一家店的用那一家；店家已經下架的記空的
+ */
+export async function fillSupportTags(env: Env, now: number): Promise<Array<{ id: number; storeTitle: string; tags: string[]; added: string[] }>> {
+  const { results } = await env.DB.prepare(
+    "SELECT id, post_id, place_key, support_id, store_title, status FROM taipai_supports WHERE tags IS NULL AND status IN ('approved', 'pending') ORDER BY id LIMIT 200",
+  ).all<{ id: number; post_id: string; place_key: string; support_id: string; store_title: string; status: string }>();
+  const out: Array<{ id: number; storeTitle: string; tags: string[]; added: string[] }> = [];
+  for (const r of results) {
+    const post = await getPost(env, r.support_id);
+    const plan = post ? readPlan(post) : null;
+    const stores = await env.DB.prepare("SELECT id, place_text FROM events WHERE post_id = ? AND kind = 'store' AND status IN ('upcoming', 'active')")
+      .bind(r.post_id)
+      .all<{ id: number; place_text: string }>();
+    const ev = stores.results.find((e) => placeKeyOf(e.place_text) === r.place_key);
+    let tags: string[] = [];
+    if (post && plan && ev) {
+      tags = supportTagsOf(plan, await markKnownStores(env, post, plan.items), ev.id);
+      const only = plan.items.filter((it) => it.plan?.kind === 'store');
+      if (tags.length === 0 && only.length === 1) tags = planItemTags(only[0]);
+    }
+    await env.DB.prepare('UPDATE taipai_supports SET tags = ? WHERE id = ?').bind(JSON.stringify(tags), r.id).run();
+    const added = r.status === 'approved' && tags.length ? await mergeStoreTags(env, r.post_id, r.place_key, tags, now) : [];
+    out.push({ id: r.id, storeTitle: r.store_title, tags, added });
+  }
+  return out;
 }
 
 /** 台派雷達：管理者以外的回報一律先送給管理者審核，通過才放上雷達（2026-12-11 使用者說的；管理者自己回報的直接放） */

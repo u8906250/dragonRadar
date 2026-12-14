@@ -12107,7 +12107,7 @@ function duplicateText(found: EventOut[]): string {
  */
 function supportOfferText(o: SupportOffer, title: string): string {
   const t = `「${esc(title)}」`;
-  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數。`;
+  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數（這則讀到的新標籤也會補上）。`;
   if (o.status === 'approved') return `這則貼文已經補充到${t}，算進台派分數了。`;
   if (o.status === 'rejected') return `管理者審核沒有通過這則補充到${t}。`;
   return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${lsGet(LS_ADMIN_TOKEN) ? '' : '（管理者審核通過才算）'}。`;
@@ -12139,7 +12139,10 @@ function wireSupportOffers(r: SubmitResult): void {
       }
       const box = reportResult.querySelector<HTMLElement>(`[data-offer="${id}"]`);
       const ev = r.events.find((x) => x.id === id);
-      if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle)}</p>`;
+      // 管理者補充的：這則讀到、店家原本沒有的標籤也補上了（2026-12-14）
+      const added = res.data.tagsAdded ?? [];
+      const tagsNote = added.length ? `也補上了標籤：${added.map((t) => `#${esc(t)}`).join(' ')}。` : '';
+      if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle)}${tagsNote}</p>`;
       r.supports = (r.supports ?? []).map((o) => (o.eventId === id ? { ...o, status: res.data.status } : o));
       // 管理者補充的直接算進去：卡片上的台派分數要重抓
       if (res.data.status === 'approved') await refresh();
