@@ -1156,6 +1156,12 @@ export class Radar {
   private readonly flashSquare: HTMLDivElement;
   /** 會動的點（汪星的狗遠遠的白點）掃到時的光暈：疊在主圖層上面（閃光層在主圖層下面，會被汪星的陸地、公園蓋住） */
   private readonly glintBox: HTMLDivElement;
+  /**
+   * 漂流瓶（漂浮的 HTML 瓶子）放在主圖上面這一層（2026-12-14 使用者發現丟在國館裡面就看不到：以前跟光點的閃光放在主圖下面，
+   * 中山公園的航照、樹、草地是不透明的，整個蓋住；街道只有線，其他地方才看得到）。不擋點擊，點的是主圖上瓶子的範圍
+   */
+  private readonly bottleBox: HTMLDivElement;
+  private readonly bottleSquare: HTMLDivElement;
   private readonly glintSquare: HTMLDivElement;
   /** 雷達的正方形幾像素 */
   private squarePx = 0;
@@ -1349,6 +1355,11 @@ export class Radar {
     this.glintSquare = document.createElement('div');
     this.glintSquare.className = 'radar-square radar-flash-square';
     this.glintBox.appendChild(this.glintSquare);
+    this.bottleBox = document.createElement('div');
+    this.bottleBox.className = 'radar radar-layer radar-flashes';
+    this.bottleSquare = document.createElement('div');
+    this.bottleSquare.className = 'radar-square radar-flash-square';
+    this.bottleBox.appendChild(this.bottleSquare);
     this.fxLayer = el('g', { class: 'fx' }) as SVGGElement;
     this.fx.appendChild(this.fxLayer);
     this.svg = el('svg', { viewBox: `0 0 ${SIZE} ${SIZE}`, class: 'radar radar-main', role: 'img', 'aria-label': '雷達畫面' });
@@ -1510,14 +1521,14 @@ export class Radar {
     const stack = document.createElement('div');
     stack.className = 'radar-stack';
     this.stack = stack;
-    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.glintBox);
+    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.bottleBox, this.glintBox);
     container.appendChild(stack);
     new ResizeObserver(([e]) => {
       const { width: w, height: h } = e.contentRect;
       this.shown = w > 0;
       // SVG 照比例縮放、置中（viewBox 是正方形；鋪滿時 viewBox 往長邊延伸，中間的正方形還是在一樣的地方）：閃光層的正方形跟著對齊
       const size = Math.min(w, h);
-      for (const sq of [this.flashSquare, this.glintSquare, this.sweepSquare]) {
+      for (const sq of [this.flashSquare, this.bottleSquare, this.glintSquare, this.sweepSquare]) {
         Object.assign(sq.style, { width: `${size}px`, height: `${size}px`, left: `${(w - size) / 2}px`, top: `${(h - size) / 2}px` });
         sq.style.setProperty('--u', `${size / SIZE}px`);
       }
@@ -1551,6 +1562,7 @@ export class Radar {
     this.fx.setAttribute('class', `${cls} radar-layer radar-fx`);
     this.flashBox.setAttribute('class', `${cls} radar-layer radar-flashes`);
     this.glintBox.setAttribute('class', `${cls} radar-layer radar-flashes`);
+    this.bottleBox.setAttribute('class', `${cls} radar-layer radar-flashes`);
     this.buildSweep();
     this.lastSweepMs = -1;
     this.blinkStep = -1;
@@ -2574,6 +2586,7 @@ export class Radar {
 
   private drawBottles(): void {
     this.bottleLayer.replaceChildren();
+    this.bottleSquare.replaceChildren();
     // 跟著縮放變大小，超過 10 km 只畫淡藍色的小點（bottleSize）
     const k = bottleSize(this.scaleKm);
     const floats: Array<{ b: RadarBottle; p: { x: number; y: number } }> = [];
@@ -2627,7 +2640,7 @@ export class Radar {
         `<svg class="flow back" viewBox="-16 -10 32 20" aria-hidden="true"><path d="${WAVE_BACK}" /></svg>` +
         `<svg class="bottle" viewBox="-10 -10 20 20" aria-hidden="true"><path d="${BOTTLE_PATH}" transform="rotate(-20)" />${b.read ? '' : LETTER_SCROLL + BOTTLE_CORK}${b.picked ? TAKEN_MARK : ''}</svg>` +
         `<svg class="flow front" viewBox="-16 -10 32 20" aria-hidden="true"><path d="${WAVE_FRONT}" /></svg>`;
-      this.flashSquare.appendChild(tw);
+      this.bottleSquare.appendChild(tw);
     }
   }
 
@@ -4910,7 +4923,7 @@ export class Radar {
       const t = `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`;
       for (const g of sliding) g.setAttribute('transform', t);
       const px = this.squarePx / SIZE;
-      this.flashSquare.style.transform = `translate(${(dx * px).toFixed(2)}px, ${(dy * px).toFixed(2)}px)`;
+      this.flashSquare.style.transform = this.bottleSquare.style.transform = `translate(${(dx * px).toFixed(2)}px, ${(dy * px).toFixed(2)}px)`;
       this.drawPlaceLabels(
         built.pos.map((p) => ({ x: p.x + dx, y: p.y + dy })),
         built.placed.map((b) => ({ left: b.left + dx, right: b.right + dx, top: b.top + dy, bottom: b.bottom + dy })),
@@ -4918,7 +4931,7 @@ export class Radar {
       return;
     }
     for (const g of sliding) g.removeAttribute('transform');
-    this.flashSquare.style.transform = '';
+    this.flashSquare.style.transform = this.bottleSquare.style.transform = '';
     this.blipPan = { dx: 0, dy: 0 };
     // 拖曳中重建：畫面外多畫一圈（滑進來用）
     // 縮放中畫面外多畫一點點（進來時不會突然冒出來）
