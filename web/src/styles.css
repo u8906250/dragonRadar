@@ -2753,6 +2753,14 @@ body.letters-open { overflow: hidden; }
 .p3d-cross { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none; background: linear-gradient(#fff, #fff) center / 2px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 2px no-repeat; filter: drop-shadow(0 0 1px #000); opacity: 0.75; }
 .p3d-stick { position: absolute; left: calc(20px + env(safe-area-inset-left)); bottom: calc(24px + env(safe-area-inset-bottom)); width: 120px; height: 120px; border-radius: 50%; background: rgba(255, 255, 255, 0.28); border: 2px solid rgba(21, 23, 28, 0.45); touch-action: none; }
 .p3d-knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(244, 239, 230, 0.92); border: 2px solid #15171c; pointer-events: none; }
+/* 跳、坐下（2026-12-14）：右下角兩顆圓鈕，跟搖桿的圓鈕一樣的顏色；坐著時「站起來」是橘色；標記的面板打開、搭火箭時收起來 */
+.p3d-acts { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 12px; }
+.p3d-act { font: inherit; font-weight: 700; color: #15171c; border-radius: 50%; background: rgba(244, 239, 230, 0.92); border: 2px solid #15171c; box-shadow: 2px 2px 0 #15171c; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.p3d-jump { width: 68px; height: 68px; font-size: 18px; }
+.p3d-sit { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
+.p3d-sit[aria-pressed='true'] { background: #ea611d; color: #fff; }
+.p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
+.p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts { display: none; }
 /* 搖桿推到底在快走：圓鈕變橘色 */
 .p3d-knob.run { background: #ea611d; }
 .p3d-panel { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); width: min(360px, calc(100% - 24px)); padding: 10px; border: 2px solid #15171c; border-radius: 14px; background: rgba(244, 239, 230, 0.95); box-shadow: 3px 3px 0 #15171c; color: #15171c; display: flex; flex-direction: column; gap: 8px; }

@@ -179,6 +179,14 @@ const BENCH_PROFILE: Pt[] = [
 /** 眼睛多高、走多快（公尺／秒，比真的走路快一點；Shift 快走 2.5 倍）、點地面最遠多遠 */
 const EYE = 1.6;
 const WALK = 2.2;
+/**
+ * 跳、坐下（2026-12-14 使用者說 3D 新增跳以及坐下兩種動作）：跳起來的速度（公尺／秒，約跳高 0.6 公尺、0.7 秒落地）、重力；
+ * 坐在地上眼睛多高、站起來坐下多快（每秒靠近的比例）
+ */
+const JUMP_V = 3.4;
+const GRAVITY = 9.8;
+const SIT_EYE = 0.9;
+const SIT_RATE = 7;
 /** 轉頭多快：方向鍵左右每秒最多幾弧度（約 52 度，按下去 TURN_RAMP_S 秒慢慢加速）、拖曳左右每像素幾弧度（上下看照 LOOK_DRAG） */
 const TURN_KEY = 0.9;
 const TURN_RAMP_S = 0.35;
@@ -591,6 +599,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-hint"></div>
     <div class="p3d-cross" hidden></div>
     <div class="p3d-stick" hidden><div class="p3d-knob"></div></div>
+    <!-- 跳、坐下（2026-12-14）：標記的面板打開時收起來（CSS） -->
+    <div class="p3d-acts">
+      <button type="button" class="p3d-act p3d-sit" aria-pressed="false">坐下</button>
+      <button type="button" class="p3d-act p3d-jump">跳</button>
+    </div>
     <div class="p3d-panel" hidden>
       <div class="p3d-kinds">${KINDS.map((k) => `<button type="button" class="chip" data-kind="${k}">${KIND_NAME[k]}</button>`).join('')}</div>
       <div class="p3d-edit" hidden>
@@ -2963,10 +2976,55 @@ export function openPark3D(o: Park3DOptions): () => void {
   let shadowAt: Pt = [Infinity, Infinity];
   /** 腳下的高度（眼睛跟著慢慢變：跳下碑林、上下石階不會一下子跳） */
   let eyeFloor = NaN;
+  /** 跳起來離地多高、往上的速度（落地是 0） */
+  let jumpH = 0;
+  let jumpV = 0;
+  /** 坐著嗎、眼睛現在離地多高（坐下、站起來慢慢變） */
+  let sitting = false;
+  let eyeH = EYE;
+  const sitBtn = root.querySelector<HTMLButtonElement>('.p3d-sit');
+  const syncSit = (): void => {
+    if (!sitBtn) return;
+    sitBtn.setAttribute('aria-pressed', String(sitting));
+    sitBtn.textContent = sitting ? '站起來' : '坐下';
+    sitBtn.title = `${sitting ? '站起來' : '坐下'}${touch ? '' : '（C）'}`;
+  };
+  /** 跳：在空中不能再跳；坐著按跳是站起來 */
+  function jump(): void {
+    if (flight || jumpH > 0 || jumpV !== 0) return;
+    if (sitting) {
+      sitting = false;
+      syncSit();
+    } else jumpV = JUMP_V;
+    dirty = true;
+  }
+  /** 坐下、站起來（在空中不行） */
+  function toggleSit(): void {
+    if (flight || jumpH > 0 || jumpV !== 0) return;
+    sitting = !sitting;
+    syncSit();
+    dirty = true;
+  }
+  /** 這一格的跳、坐下：還在動回傳 true（要重畫） */
+  function stepBody(dt: number): boolean {
+    let busy = false;
+    if (jumpH > 0 || jumpV !== 0) {
+      jumpV -= GRAVITY * dt;
+      jumpH += jumpV * dt;
+      if (jumpH <= 0) [jumpH, jumpV] = [0, 0];
+      busy = true;
+    }
+    const target = sitting ? SIT_EYE : EYE;
+    if (eyeH !== target) {
+      eyeH = Math.abs(target - eyeH) < 0.004 ? target : eyeH + (target - eyeH) * Math.min(1, dt * SIT_RATE);
+      busy = true;
+    }
+    return busy;
+  }
   function updateCamera(dt = 1): boolean {
     const floor = floorAt(pos);
     eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
-    camera.position.set(pos[0], eyeFloor + EYE, -pos[1]);
+    camera.position.set(pos[0], eyeFloor + eyeH + jumpH, -pos[1]);
     camera.rotation.set(pitch, -yaw, 0);
     const deg = (yaw * 180) / Math.PI;
     if (needle && !(Math.abs(deg - needleDeg) < 0.5)) {
@@ -2976,6 +3034,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 現在站哪、面向哪（測試看得到）
     const [lat, lng] = ll(pos[0], pos[1]);
     root.dataset.at = `${lat.toFixed(7)},${lng.toFixed(7)},${(((((yaw * 180) / Math.PI) % 360) + 360) % 360).toFixed(1)}`;
+    // 眼睛離地多高（跳、坐下；測試看得到）
+    root.dataset.eye = (eyeH + jumpH).toFixed(2);
     // 影子的範圍跟著人（每 20 公尺挪一次，影子才不會一直閃）
     const snap: Pt = [Math.round(pos[0] / 20) * 20, Math.round(pos[1] / 20) * 20];
     if (snap[0] !== shadowAt[0] || snap[1] !== shadowAt[1]) {
@@ -3114,6 +3174,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
     if (l < 0.05) return !!turn;
+    // 坐著走路：先站起來（眼睛慢慢升高，邊站邊走）
+    if (sitting) {
+      sitting = false;
+      syncSit();
+    }
     const k = (Math.min(1, l) / l) * WALK * (keys.has('shift') ? FAST : boost) * dt;
     const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
     const d: Pt = [(fx * f + fy * s) * k, (fy * f - fx * s) * k];
@@ -3124,6 +3189,13 @@ export function openPark3D(o: Park3DOptions): () => void {
       const dh = floorAt(next) - floorAt(pos);
       if (canStand(next) && (Math.abs(dh) < 0.3 || (dh < 0 && plazaSideDrop(pos, next)))) {
         pos = next;
+        return true;
+      }
+      // 跳起來的時候：比跳的高度矮的台子跳得上去（眼睛的高度不變，離地變少）
+      if (canStand(next) && dh >= 0.3 && jumpH > dh) {
+        pos = next;
+        jumpH -= dh;
+        if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
       }
     }
@@ -3896,7 +3968,16 @@ export function openPark3D(o: Park3DOptions): () => void {
         keys.add(k);
         e.preventDefault();
       }
-    } else keys.delete(k);
+      // 空白鍵跳、C 坐下／站起來（2026-12-14）
+      if (k === ' ' || k === 'c') {
+        e.preventDefault();
+        if (!e.repeat) (k === ' ' ? jump : toggleSit)();
+      }
+    } else {
+      keys.delete(k);
+      // 空白鍵放開時不要按到畫面上剛點過的按鈕
+      if (k === ' ') e.preventDefault();
+    }
   };
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);
@@ -3907,6 +3988,16 @@ export function openPark3D(o: Park3DOptions): () => void {
   window.addEventListener('pagehide', onHide);
 
   $('.p3d-exit').addEventListener('click', () => close());
+  // 跳、坐下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
+  for (const [cls, act] of [
+    ['.p3d-jump', jump],
+    ['.p3d-sit', toggleSit],
+  ] as const)
+    $<HTMLButtonElement>(cls).addEventListener('click', (e) => {
+      act();
+      (e.currentTarget as HTMLButtonElement).blur();
+    });
+  syncSit();
   // 指北針：手機上點一下開關「跟著手機轉」（v1.802）；電腦沒有方向感測器，點一下轉回面向北（轉最近的那一邊）
   const compassEl = $<HTMLButtonElement>('.p3d-compass');
   const canFollow = touch && compassSupported();
@@ -4000,7 +4091,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   });
   $('.p3d-del').addEventListener('click', () => void remove());
   const hint = $<HTMLElement>('.p3d-hint');
-  hint.textContent = touch ? '左下搖桿走路（推到底一下下變快走）、拖曳畫面轉頭' : '拖曳轉頭、WASD 走路（方向鍵也可以）、Shift 快走';
+  hint.textContent = touch ? '左下搖桿走路（推到底一下下變快走）、拖曳畫面轉頭，右下可以跳、坐下' : '拖曳轉頭、WASD 走路（方向鍵也可以）、Shift 快走、空白鍵跳、C 坐下';
   const hintTimer = setTimeout(() => (hint.hidden = true), 7000);
 
   // ---- 畫
@@ -4070,6 +4161,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       dirty = true;
       if (draft) status();
     }
+    if (stepBody(dt)) dirty = true;
     // 小法在附近就每一格都畫（會動）
     if (drawDog(now)) dirty = true;
     if (now - rememberedAt > 2000) {
