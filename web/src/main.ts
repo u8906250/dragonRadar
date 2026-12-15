@@ -76,6 +76,11 @@ const LS_PUSH = 'dr.push';
 const LS_PUSH_HINT = 'dr.pushHint';
 /** 管理頁（admin.html）存的：管理 token、這支手機有沒有開回報通知 */
 const LS_ADMIN_TOKEN = 'dr.adminToken';
+/** 台派分數：原本那則貼文算 1，每一則審核通過的補充貼文 +1 */
+const taipaiScore = (ev: EventOut): number => 1 + (ev.supports?.length ?? 0);
+
+/** 台派分數到多少，雷達上的圖示外面閃淡淡的銅光（2026-12-15 使用者說的） */
+const TAIPAI_BRONZE_SCORE = 10;
 const LS_ADMIN_PUSH = 'dr.adminPush';
 /** 固定據點休息中、下一段在這個時間內開始才畫淡光點 */
 const SPOT_SHOW_AHEAD_SEC = 24 * 3600;
@@ -4660,6 +4665,8 @@ function render(): void {
       approx: !!it.ev.approxArea,
       // 結案的市政問題（2026-12-10）：灰階
       gray: issueClosedAt(it.ev) !== null,
+      // 台派分數到 10 的店家：圖示外面淡淡的銅光（2026-12-15）
+      ...(mod.id === 'taipai' && it.ev.kind === 'store' && taipaiScore(it.ev) >= TAIPAI_BRONZE_SCORE ? { glow: 'bronze' as const } : {}),
       // 全螢幕鋪滿時範圍外、還在畫面裡的照真的位置畫（雷達自己把畫面外的貼在邊上）
       outside: !inScope(radar.filling ? 0 : it.distanceKm),
       distanceKm: it.distanceKm,
@@ -6981,7 +6988,7 @@ function issueUpdatesHtml(ev: EventOut): string {
 function taipaiScoreHtml(ev: EventOut): string {
   if (mod.id !== 'taipai' || ev.kind !== 'store') return '';
   const list = ev.supports ?? [];
-  const head = `<p class="issue-updates-head">台派分數 ${list.length + 1}<span class="muted small">（${list.length > 0 ? `原本的貼文＋${list.length} 則補充貼文` : '原本的貼文'}）</span></p>`;
+  const head = `<p class="issue-updates-head">台派分數 ${taipaiScore(ev)}<span class="muted small">（${list.length > 0 ? `原本的貼文＋${list.length} 則補充貼文` : '原本的貼文'}）</span></p>`;
   if (list.length === 0) return `<div class="taipai-score">${head}<p class="muted small">別的貼文也寫了這家是台派的話，按「＋回報」貼那則的連結，可以補充進來、台派分數 +1。</p></div>`;
   return `<div class="issue-updates taipai-score">${head}<ol>${list
     .map(

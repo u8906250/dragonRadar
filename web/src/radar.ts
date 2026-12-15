@@ -51,6 +51,8 @@ export interface RadarItem {
   office?: boolean;
   /** 約略位置，畫成空心 */
   approx?: boolean;
+  /** 圖示外面一圈淡淡的光慢慢一明一暗（2026-12-15 使用者說台派分數到 10 的店家閃淡淡的銅光） */
+  glow?: 'bronze';
   /** 灰階（2026-12-10 結案的市政問題）：圓點、小圖示底色、名稱都是灰色 */
   gray?: boolean;
   /** 不在範圍內（全螢幕鋪滿時畫面角落、外圈外面的）：畫小、畫淡 */
@@ -1121,6 +1123,7 @@ function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
       x.office !== y.office ||
       x.approx !== y.approx ||
       !!x.gray !== !!y.gray ||
+      x.glow !== y.glow ||
       x.outside !== y.outside ||
       x.flag !== y.flag ||
       x.topic !== y.topic ||
@@ -1130,6 +1133,10 @@ function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
   }
   return true;
 }
+
+/** 圖示外面的光環（drawGlow）：半徑（圓點是 10），一明一暗一次幾毫秒（跟 styles.css 的 blip-glow 一樣） */
+const GLOW_R = 21;
+const GLOW_MS = 2600;
 
 export class Radar {
   /**
@@ -1157,7 +1164,7 @@ export class Radar {
   /** 會動的點（汪星的狗遠遠的白點）掃到時的光暈：疊在主圖層上面（閃光層在主圖層下面，會被汪星的陸地、公園蓋住） */
   private readonly glintBox: HTMLDivElement;
   /**
-   * 漂流瓶（漂浮的 HTML 瓶子）放在主圖上面這一層（2026-12-14 使用者發現丟在國館裡面就看不到：以前跟光點的閃光放在主圖下面，
+   * 漂流瓶（漂浮的 HTML 瓶子）、圖示外面的光環（drawGlow）放在主圖上面這一層（2026-12-14 使用者發現丟在國館裡面就看不到：以前跟光點的閃光放在主圖下面，
    * 中山公園的航照、樹、草地是不透明的，整個蓋住；街道只有線，其他地方才看得到）。不擋點擊，點的是主圖上瓶子的範圍
    */
   private readonly bottleBox: HTMLDivElement;
@@ -2642,6 +2649,20 @@ export class Radar {
         `<svg class="flow front" viewBox="-16 -10 32 20" aria-hidden="true"><path d="${WAVE_FRONT}" /></svg>`;
       this.bottleSquare.appendChild(tw);
     }
+  }
+
+  /**
+   * 圖示外面的光環（中間是空的，不蓋到圖示）：跟漂流瓶同一層、在主圖上面——放主圖下面會被公園綠地、海這些不透明的色塊蓋住，
+   * 放主圖裡每一格都要重畫整張圖。只動 opacity；每次重畫都重做，節拍照時鐘接下去（不會重畫一次就從頭閃）
+   */
+  private drawGlow(kind: NonNullable<RadarItem['glow']>, p: { x: number; y: number }, r: number): void {
+    const at = document.createElement('div');
+    at.className = 'blip-glow';
+    Object.assign(at.style, { left: `calc(${p.x.toFixed(1)} * var(--u))`, top: `calc(${p.y.toFixed(1)} * var(--u))` });
+    const ring = this.fxSpan(kind, r);
+    ring.style.animationDelay = `${(-(performance.now() % GLOW_MS)).toFixed(0)}ms`;
+    at.appendChild(ring);
+    this.bottleSquare.appendChild(at);
   }
 
   /** 外圈的方向提示：小瓶子加距離，點了一樣打開瓶子 */
@@ -5028,6 +5049,7 @@ export class Radar {
         node.dataset.id = String(lead.id);
         node.dataset.group = ids;
         this.addFlash(node, p.angle, p.r, (p.out ? 5 : 7) * bs * big);
+        if (it.glow && !p.out) this.drawGlow(it.glow, p, GLOW_R * bs * big);
         // 進行中的擴散圈（從 6 放大到 22）：跟光暈同一組；店家營業中不擴散（v1.871，幾百家店一起一直播動畫會卡）
         if (it.phase === 'active' && !it.store && !zoomMove) this.flashTwin(node)?.appendChild(this.fxSpan('ping', 22 * bs));
         const lbl = it === lead ? labelLines.get(it.id) : undefined;

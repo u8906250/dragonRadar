@@ -2327,6 +2327,13 @@ path.map-seam-walkers { --p: 15px; }
 .radar .bottle .glass { fill: rgba(225, 247, 251, 0.35); stroke: #2f6f7c; stroke-width: 1.3; stroke-linejoin: round; }
 /* 範圍超過 10 km：淡藍色的小點 */
 .radar .bottle .dot { fill: #9fdcec; stroke: #155868; stroke-opacity: 0.35; stroke-width: 1.2; }
+/* 圖示外面的光環（radar.ts drawGlow；2026-12-15 使用者說台派分數到 10 閃淡淡的銅光）：中間空的不蓋到圖示，只有明暗、不會動，
+   所以減少動態也照樣慢慢一明一暗 */
+.radar-flash-square > .blip-glow > .bronze {
+  background: radial-gradient(closest-side, transparent 46%, rgba(176, 108, 48, 0.95) 58%, rgba(184, 115, 51, 0.4) 76%, transparent);
+  animation: blip-glow 2.6s ease-in-out infinite;
+}
+@keyframes blip-glow { 0%, 100% { opacity: 0.08; } 50% { opacity: 0.6; } }
 /* 雷達上漂浮的瓶子（閃光層，radar.ts 的 floatBottles）：上下漂、左右晃，節拍錯開 */
 .radar-flash-square > .bottle-float { color: #43b8d4; }
 .bottle-float svg { position: absolute; overflow: visible; }
