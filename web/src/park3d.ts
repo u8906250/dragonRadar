@@ -219,17 +219,6 @@ const SOLID_MARKS: Partial<Record<ParkMarkKind, Pt>> = {
   bin: [0.25, 0.25],
 };
 const PERSON_R = 0.2;
-/** 虛線人裡面看不見的身體比線小多少（擋住背面的線）、最多幾個頂點 */
-const INNER = 0.9;
-/**
- * 可愛的比例：頭多大（半徑，公尺）、頭以下的身體壓成幾成高；手、腳再縮成幾成長（2026-12-15 使用者說手跟腳再短一點）。
- * 整個人約 1.1 公尺，頭佔三成多
- */
-const CHIBI_HEAD = 0.19;
-const CHIBI_BODY = 0.72;
-const CHIBI_ARM = 0.55;
-const CHIBI_LEG = 0.6;
-const OCCLUDER_MAX = 30000;
 /**
  * 拉近拉遠（2026-12-14 使用者說第一人稱視角拉近可拉遠，拉遠出現一個虛線的人物線條）：鏡頭最遠退到人後面幾公尺、
  * 比這個近就是第一人稱（不畫人）；滾輪一格、兩指一像素拉遠多少；鏡頭繞著轉的地方比眼睛低多少（肩膀，整個人在畫面中間）
@@ -3266,192 +3255,50 @@ export function openPark3D(o: Park3DOptions): () => void {
     chair: { head: [0, 1.2, 0.02], neck: [0, 1.05, 0.03], shoulder: [-0.2, 1.03, 0.03], elbow: [-0.24, 0.76, -0.05], hand: [-0.2, 0.56, -0.26], hip: [-0.11, 0.52, 0.06], knee: [-0.11, 0.53, -0.4], heel: [-0.11, 0.04, -0.46], toe: [-0.11, 0.04, -0.61] },
   };
   /**
-   * 虛線畫的立體人形（2026-12-14 使用者說用虛線畫出 3D 的人形）：頭、脖子、身體、上臂、前臂、手、大腿、小腿、腳都是有粗細的形狀，
-   * 每一段畫一圈圈的橫切面和幾條順著身體的線（像等高線畫的人體模型），從哪個方向看都是立體的；k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1）
+   * 平面的虛線人（頭是圓圈、身體和手腳是線）：k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1）。
+   * 試過虛線畫的立體人形、Q 版（v1.1022～v1.1026），2026-12-15 使用者說 3D 看起來很怪，改回原本的樣子
    */
-  function mannequin(kind: 'crouch' | 'chair', k: number, swing: number): { lines: number[]; tris: number[] } {
+  function bodySegments(kind: 'crouch' | 'chair', k: number, swing: number): number[] {
     const at = (j: Joint, side: 1 | -1, sw: number): V3 => {
       const [a, b] = [POSE.stand[j], POSE[kind][j]];
       const p = a.map((v, i) => v + (b[i] - v) * k) as V3;
       return [p[0] * side, p[1], p[2] + sw * (1 - k)];
     };
     const out: number[] = [];
-    // 看不見的身體（比線小一點）：擋住背面的線，只看到朝向你這一面的虛線
-    const tris: number[] = [];
-    const add = (a: V3, b: V3): void => void out.push(...a, ...b);
-    const line = (pts: V3[]): void => pts.slice(1).forEach((p, i) => add(pts[i], p));
-    const quad = (a: V3, b: V3, c: V3, d: V3): void => void tris.push(...a, ...b, ...c, ...a, ...c, ...d);
-    const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    const plus = (a: V3, b: V3, s = 1): V3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
-    const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const unit = (a: V3): V3 => {
-      const l = Math.hypot(a[0], a[1], a[2]) || 1;
-      return [a[0] / l, a[1] / l, a[2] / l];
-    };
-    const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const lerp3 = (a: V3, b: V3, t: number): V3 => plus(a, sub(b, a), t);
-    /**
-     * 一段有粗細的形狀：沿著 secs 的中心線，每個橫切面是橢圓（rx 往左右、rz 往前後），畫每一圈和 M 條順著的線；
-     * 兩頭圓圓的收起來（cap）。左右的方向照 side（人的左右）
-     */
-    type Sec = { c: V3; rx: number; rz: number };
-    const tube = (secs: Sec[], M: number, caps: [boolean, boolean], side: V3 = [1, 0, 0]): void => {
-      const frames = secs.map((s, i) => {
-        const ax = unit(sub(secs[Math.min(i + 1, secs.length - 1)].c, secs[Math.max(i - 1, 0)].c));
-        let sd = sub(side, plus([0, 0, 0], ax, dot(side, ax)));
-        if (Math.hypot(...sd) < 0.2) sd = sub([0, 1, 0], plus([0, 0, 0], ax, ax[1]));
-        sd = unit(sd);
-        return { ax, sd, fw: cross(ax, sd) };
-      });
-      const ringAt = (i: number, th: number, scale = 1): V3 => {
-        const [s, f] = [secs[i], frames[i]];
-        return plus(plus(s.c, f.sd, Math.cos(th) * s.rx * scale), f.fw, Math.sin(th) * s.rz * scale);
-      };
-      const RING = 16;
-      secs.forEach((_, i) => line(Array.from({ length: RING + 1 }, (_, j) => ringAt(i, (j / RING) * Math.PI * 2))));
-      const last = secs.length - 1;
-      const th = (j: number): number => (j / RING) * Math.PI * 2;
-      for (let i = 0; i < last; i++) for (let j = 0; j < RING; j++) quad(ringAt(i, th(j), INNER), ringAt(i, th(j + 1), INNER), ringAt(i + 1, th(j + 1), INNER), ringAt(i + 1, th(j), INNER));
-      // 兩頭：圓圓收起來的那一塊也擋住
-      for (const [i, dir, on] of [[0, -1, caps[0]], [last, 1, caps[1]]] as const) {
-        const tip = plus(secs[i].c, frames[i].ax, dir * Math.min(secs[i].rx, secs[i].rz) * (on ? INNER : 0));
-        for (let j = 0; j < RING; j++) quad(ringAt(i, th(j), INNER), ringAt(i, th(j + 1), INNER), tip, tip);
-      }
-      const capPts = (i: number, dir: 1 | -1, th: number): V3[] => {
-        const r = Math.min(secs[i].rx, secs[i].rz);
-        const a = frames[i].ax;
-        return [plus(ringAt(i, th, 0.72), a, dir * r * 0.7), plus(secs[i].c, a, dir * r)];
-      };
-      for (let m = 0; m < M; m++) {
-        const th = (m / M) * Math.PI * 2 + Math.PI / 4;
-        const pts = secs.map((_, i) => ringAt(i, th));
-        line([...(caps[0] ? capPts(0, -1, th).reverse() : []), ...pts, ...(caps[1] ? capPts(last, 1, th) : [])]);
-      }
-    };
-    /** 兩點之間一段（每 step 公尺一圈），粗細從 r0 漸漸變成 r1 */
-    const limb = (a: V3, b: V3, r0: [number, number], r1: [number, number], caps: [boolean, boolean] = [true, true], step = 0.12): void => {
-      const n = Math.max(1, Math.round(Math.hypot(...sub(b, a)) / step));
-      tube(
-        Array.from({ length: n + 1 }, (_, i) => ({ c: lerp3(a, b, i / n), rx: r0[0] + (r1[0] - r0[0]) * (i / n), rz: r0[1] + (r1[1] - r0[1]) * (i / n) })),
-        4,
-        caps,
+    const seg = (a: V3, b: V3): void => void out.push(...a, ...b);
+    const line = (pts: V3[]): void => pts.slice(1).forEach((p, i) => seg(pts[i], p));
+    const h = at('head', 1, 0);
+    // 頭：兩個交叉的圓（從哪個方向看都是圓的）
+    for (const plane of [0, 1])
+      line(
+        Array.from({ length: 17 }, (_, i): V3 => {
+          const a = (i / 16) * Math.PI * 2;
+          return plane ? [h[0], h[1] + Math.sin(a) * 0.13, h[2] + Math.cos(a) * 0.13] : [h[0] + Math.cos(a) * 0.13, h[1] + Math.sin(a) * 0.13, h[2]];
+        }),
       );
-    };
-    // 可愛的比例（2026-12-14 使用者說立體人形可以可愛一點）：大頭、身體壓矮（CHIBI_BODY）、圓滾滾、手腳短短胖胖、手和腳是小圓球，頭頂一根翹起來的呆毛；
-    // 坐在椅子上屁股照樣在座面上，短短的腳懸空
-    const hipRaw = at('hip', 1, 0)[1];
-    const seatLift = kind === 'chair' ? hipRaw * (1 - CHIBI_BODY) * k : 0;
-    // 腳縮短了多少，整個人就降低多少（腳照樣踩在地上；坐著的時候屁股留在座面上，不降）
-    const legDrop = (hipRaw - at('heel', 1, 0)[1]) * CHIBI_BODY * (1 - CHIBI_LEG) * (kind === 'chair' ? 1 - k : 1);
-    const cb = (p: V3): V3 => [p[0] * 1.05, p[1] * CHIBI_BODY + seatLift - legDrop, p[2]];
-    const J = (j: Joint, side: 1 | -1, sw: number): V3 => cb(at(j, side, sw));
-    const neck = J('neck', 1, 0);
-    // 頭：大大的圓球，接在脖子上面（蹲下往前傾的時候頭也跟著往前）
-    const lean = unit(sub(at('head', 1, 0), at('neck', 1, 0)));
-    const [hx, hy, hz] = [CHIBI_HEAD * 1.04, CHIBI_HEAD, CHIBI_HEAD];
-    const h = plus(neck, lean, hy * 0.92);
-    for (const lat of [-0.6, -0.2, 0.2, 0.6]) {
-      const [y, r] = [Math.sin(lat) * hy, Math.cos(lat)];
-      line(Array.from({ length: 21 }, (_, j): V3 => [h[0] + Math.cos((j / 20) * Math.PI * 2) * hx * r, h[1] + y, h[2] + Math.sin((j / 20) * Math.PI * 2) * hz * r]));
-    }
-    for (let m = 0; m < 6; m++) {
-      const th = (m / 6) * Math.PI;
-      line(Array.from({ length: 21 }, (_, j): V3 => {
-        const a = (j / 20) * Math.PI * 2;
-        return [h[0] + Math.cos(th) * Math.sin(a) * hx, h[1] + Math.cos(a) * hy, h[2] + Math.sin(th) * Math.sin(a) * hz];
-      }));
-    }
-    const ell = (c: V3, r: V3, a: number, b: number): V3 => [c[0] + Math.cos(b) * Math.sin(a) * r[0] * INNER, c[1] + Math.cos(a) * r[1] * INNER, c[2] + Math.sin(b) * Math.sin(a) * r[2] * INNER];
-    /** 擋住背面的橢圓球 */
-    const solidBall = (c: V3, r: V3): void => {
-      for (let i = 0; i < 8; i++)
-        for (let j = 0; j < 12; j++) {
-          const [a0, a1, b0, b1] = [(i / 8) * Math.PI, ((i + 1) / 8) * Math.PI, (j / 12) * Math.PI * 2, ((j + 1) / 12) * Math.PI * 2];
-          quad(ell(c, r, a0, b0), ell(c, r, a0, b1), ell(c, r, a1, b1), ell(c, r, a1, b0));
-        }
-    };
-    solidBall(h, [hx, hy, hz]);
-    // 呆毛：頭頂往上翹、尾巴往旁邊捲一圈（從後面看得到彎彎的）
-    const top = plus(h, [0, 1, 0], hy);
-    line(
-      [
-        [-0.005, -0.012],
-        [0, 0.035],
-        [0.012, 0.075],
-        [0.035, 0.1],
-        [0.065, 0.098],
-        [0.08, 0.075],
-        [0.07, 0.052],
-        [0.048, 0.05],
-      ].map(([x, y]): V3 => [top[0] + x, top[1] + y, top[2] + 0.01]),
-    );
-    /** 小圓球（手、腳）：緯線兩圈、經線四條，背面擋住 */
-    const ball = (c: V3, r: V3): void => {
-      for (const lat of [-0.45, 0.45]) {
-        const [y, s] = [Math.sin(lat) * r[1], Math.cos(lat)];
-        line(Array.from({ length: 13 }, (_, j): V3 => [c[0] + Math.cos((j / 12) * Math.PI * 2) * r[0] * s, c[1] + y, c[2] + Math.sin((j / 12) * Math.PI * 2) * r[2] * s]));
-      }
-      for (let m = 0; m < 2; m++) {
-        const th = (m / 2) * Math.PI;
-        line(Array.from({ length: 13 }, (_, j): V3 => {
-          const a = (j / 12) * Math.PI * 2;
-          return [c[0] + Math.cos(th) * Math.sin(a) * r[0], c[1] + Math.cos(a) * r[1], c[2] + Math.sin(th) * Math.sin(a) * r[2]];
-        }));
-      }
-      solidBall(c, r);
-    };
-    // 身體：圓滾滾的蛋形，從脖子到屁股（比髖關節再低一點）
-    const hipC: V3 = [0, J('hip', 1, 0)[1], J('hip', 1, 0)[2]];
-    const bottom = plus(hipC, sub(hipC, neck), 0.22);
-    const TORSO: Array<[number, number, number]> = [
-      [0, 0.1, 0.09],
-      [0.12, 0.16, 0.125],
-      [0.35, 0.175, 0.14],
-      [0.6, 0.18, 0.145],
-      [0.82, 0.165, 0.135],
-      [1, 0.11, 0.095],
-    ];
-    tube(TORSO.map(([t, rx, rz]) => ({ c: lerp3(neck, bottom, t), rx, rz })), 8, [false, true]);
-    for (const sd of [1, -1] as const) {
+    const hipC = at('hip', 1, 0);
+    line([at('neck', 1, 0), [0, hipC[1], hipC[2]]]);
+    for (const side of [1, -1] as const) {
       // 左腳往前時左手往後（走路的樣子）
-      const leg = swing * sd;
-      // 手臂短短的（照肩膀往回縮）
-      const sh = J('shoulder', sd, 0);
-      const [el, ha] = [lerp3(sh, J('elbow', sd, -leg * 0.1), CHIBI_ARM), lerp3(sh, J('hand', sd, -leg * 0.2), CHIBI_ARM)];
-      limb(sh, el, [0.058, 0.058], [0.052, 0.052]);
-      limb(el, ha, [0.052, 0.052], [0.048, 0.048]);
-      // 手：小圓球
-      ball(plus(ha, unit(sub(ha, el)), 0.035), [0.052, 0.052, 0.052]);
-      // 腿短短的（照髖關節往回縮）
-      const hp = J('hip', sd, 0);
-      const [kn, he, to] = [lerp3(hp, J('knee', sd, leg * 0.18), CHIBI_LEG), lerp3(hp, J('heel', sd, leg * 0.32), CHIBI_LEG), lerp3(hp, J('toe', sd, leg * 0.32), CHIBI_LEG)];
-      limb(hp, kn, [0.078, 0.078], [0.066, 0.066]);
-      limb(kn, he, [0.064, 0.064], [0.058, 0.058]);
-      // 腳：圓圓扁扁的小腳丫，往前一點
-      const foot = lerp3(he, to, 0.45);
-      ball([foot[0], Math.max(foot[1], 0.045) , foot[2]], [0.06, 0.045, 0.085]);
+      const leg = swing * side;
+      line([at('neck', 1, 0), at('shoulder', side, 0), at('elbow', side, -leg * 0.1), at('hand', side, -leg * 0.2)]);
+      line([[0, hipC[1], hipC[2]], at('hip', side, 0), at('knee', side, leg * 0.18), at('heel', side, leg * 0.32), at('toe', side, leg * 0.32)]);
     }
-    return { lines: out, tris };
+    return out;
   }
-  // 虛線、橘色（白天草地、晚上都看得到），線的粗細照螢幕像素
-  const bodyMat = new LineMaterial({ color: 0xea611d, linewidth: 1.6, dashed: true, dashSize: 0.035, gapSize: 0.025, transparent: true });
+  // 虛線、橘色（白天草地、晚上都看得到），粗細照螢幕像素
+  const bodyMat = new LineMaterial({ color: 0xea611d, linewidth: 2.5, dashed: true, dashSize: 0.07, gapSize: 0.05 });
   const bodyGeo = new LineSegmentsGeometry();
   const body = new LineSegments2(bodyGeo, bodyMat);
   body.visible = false;
   body.frustumCulled = false;
   body.userData.noCut = true;
-  // 看不見的身體：不畫顏色、只寫深度（背面的線、身體後面的東西照常被擋住）
-  const occluderPos = new THREE.BufferAttribute(new Float32Array(OCCLUDER_MAX * 3), 3);
-  occluderPos.setUsage(THREE.DynamicDrawUsage);
-  const occluderGeo = new THREE.BufferGeometry();
-  occluderGeo.setAttribute('position', occluderPos);
-  // 跟虛線都排在所有東西（路燈的光這些半透明的也是）畫完之後才畫，不然會在後面的東西挖出一個人形的洞
-  const occluder = new THREE.Mesh(occluderGeo, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, side: THREE.DoubleSide }));
-  occluder.frustumCulled = false;
-  occluder.renderOrder = 50;
-  body.renderOrder = 51;
-  occluder.raycast = () => {};
-  body.add(occluder);
+  // 被椅背、樹這些擋住的地方淡淡的透出來（同一個形狀，不看前後、畫在最後）
+  const bodyBehindMat = new LineMaterial({ color: 0xea611d, linewidth: 2, dashed: true, dashSize: 0.07, gapSize: 0.05, transparent: true, opacity: 0.35, depthTest: false, depthWrite: false });
+  const bodyBehind = new LineSegments2(bodyGeo, bodyBehindMat);
+  bodyBehind.frustumCulled = false;
+  bodyBehind.renderOrder = 10;
+  body.add(bodyBehind);
   scene.add(body);
   let bodyKey = '';
   let walkPhase = 0;
@@ -3479,13 +3326,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     const key = `${poseKind}|${k.toFixed(3)}|${swing.toFixed(3)}`;
     if (key !== bodyKey) {
       bodyKey = key;
-      const { lines, tris } = mannequin(poseKind, k, swing);
-      bodyGeo.setPositions(lines);
+      bodyGeo.setPositions(bodySegments(poseKind, k, swing));
       body.computeLineDistances();
-      const n = Math.min(OCCLUDER_MAX, tris.length / 3);
-      occluderPos.array.set(tris.length / 3 > OCCLUDER_MAX ? tris.slice(0, OCCLUDER_MAX * 3) : tris);
-      occluderPos.needsUpdate = true;
-      occluderGeo.setDrawRange(0, n - (n % 3));
     }
     // 坐在椅子上：人畫在座位那裡（照座面高度往上挪，姿勢是照 0.45 公尺的座面畫的）
     const lift = poseKind === 'chair' && seat ? (seat.seat - 0.45) * k : 0;
@@ -4649,6 +4491,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     flightCam.updateProjectionMatrix();
     // 虛線人的線條粗細照螢幕像素算
     bodyMat.resolution.set(w, h);
+    bodyBehindMat.resolution.set(w, h);
     dirty = true;
   };
   const ro = new ResizeObserver(resize);
