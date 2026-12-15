@@ -221,9 +221,14 @@ const SOLID_MARKS: Partial<Record<ParkMarkKind, Pt>> = {
 const PERSON_R = 0.2;
 /** 虛線人裡面看不見的身體比線小多少（擋住背面的線）、最多幾個頂點 */
 const INNER = 0.9;
-/** 可愛的比例：頭多大（半徑，公尺）、頭以下的身體壓成幾成高（整個人約 1.4 公尺，頭佔快三成） */
+/**
+ * 可愛的比例：頭多大（半徑，公尺）、頭以下的身體壓成幾成高；手、腳再縮成幾成長（2026-12-15 使用者說手跟腳再短一點）。
+ * 整個人約 1.1 公尺，頭佔三成多
+ */
 const CHIBI_HEAD = 0.19;
 const CHIBI_BODY = 0.72;
+const CHIBI_ARM = 0.55;
+const CHIBI_LEG = 0.6;
 const OCCLUDER_MAX = 30000;
 /**
  * 拉近拉遠（2026-12-14 使用者說第一人稱視角拉近可拉遠，拉遠出現一個虛線的人物線條）：鏡頭最遠退到人後面幾公尺、
@@ -3336,7 +3341,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 坐在椅子上屁股照樣在座面上，短短的腳懸空
     const hipRaw = at('hip', 1, 0)[1];
     const seatLift = kind === 'chair' ? hipRaw * (1 - CHIBI_BODY) * k : 0;
-    const cb = (p: V3): V3 => [p[0] * 1.05, p[1] * CHIBI_BODY + seatLift, p[2]];
+    // 腳縮短了多少，整個人就降低多少（腳照樣踩在地上；坐著的時候屁股留在座面上，不降）
+    const legDrop = (hipRaw - at('heel', 1, 0)[1]) * CHIBI_BODY * (1 - CHIBI_LEG) * (kind === 'chair' ? 1 - k : 1);
+    const cb = (p: V3): V3 => [p[0] * 1.05, p[1] * CHIBI_BODY + seatLift - legDrop, p[2]];
     const J = (j: Joint, side: 1 | -1, sw: number): V3 => cb(at(j, side, sw));
     const neck = J('neck', 1, 0);
     // 頭：大大的圓球，接在脖子上面（蹲下往前傾的時候頭也跟著往前）
@@ -3408,14 +3415,16 @@ export function openPark3D(o: Park3DOptions): () => void {
     for (const sd of [1, -1] as const) {
       // 左腳往前時左手往後（走路的樣子）
       const leg = swing * sd;
-      // 手臂短短的（照肩膀往回縮兩成）
+      // 手臂短短的（照肩膀往回縮）
       const sh = J('shoulder', sd, 0);
-      const [el, ha] = [lerp3(sh, J('elbow', sd, -leg * 0.1), 0.8), lerp3(sh, J('hand', sd, -leg * 0.2), 0.8)];
+      const [el, ha] = [lerp3(sh, J('elbow', sd, -leg * 0.1), CHIBI_ARM), lerp3(sh, J('hand', sd, -leg * 0.2), CHIBI_ARM)];
       limb(sh, el, [0.058, 0.058], [0.052, 0.052]);
       limb(el, ha, [0.052, 0.052], [0.048, 0.048]);
       // 手：小圓球
       ball(plus(ha, unit(sub(ha, el)), 0.035), [0.052, 0.052, 0.052]);
-      const [hp, kn, he, to] = [J('hip', sd, 0), J('knee', sd, leg * 0.18), J('heel', sd, leg * 0.32), J('toe', sd, leg * 0.32)];
+      // 腿短短的（照髖關節往回縮）
+      const hp = J('hip', sd, 0);
+      const [kn, he, to] = [lerp3(hp, J('knee', sd, leg * 0.18), CHIBI_LEG), lerp3(hp, J('heel', sd, leg * 0.32), CHIBI_LEG), lerp3(hp, J('toe', sd, leg * 0.32), CHIBI_LEG)];
       limb(hp, kn, [0.078, 0.078], [0.066, 0.066]);
       limb(kn, he, [0.064, 0.064], [0.058, 0.058]);
       // 腳：圓圓扁扁的小腳丫，往前一點
