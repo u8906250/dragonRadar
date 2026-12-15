@@ -1,7 +1,7 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, unmergeIssues, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -811,6 +811,19 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     if (ids.length === 0) throw new HttpError(400, 'ids 要是要合併進來的點的編號');
     if (title && [...title].length > 40) throw new HttpError(400, '標題要 1 到 40 個字');
     return jsonResponse(await mergeIssues(env, Number(mergeMatch[1]), ids, title || null, now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    }));
+  }
+
+  // 還原合併（2026-12-15）：{ ids: [併進來的點的編號], updates?: { 點的編號: [要還給它的後續進度編號] } }（events.ts unmergeIssues）
+  const unmergeMatch = /^\/api\/admin\/events\/(\d+)\/unmerge$/.exec(path);
+  if (req.method === 'POST' && unmergeMatch) {
+    const body = await readJson<{ ids?: unknown; updates?: unknown }>(req);
+    const nums = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0).slice(0, 50) : []);
+    const ids = nums(body.ids);
+    if (ids.length === 0) throw new HttpError(400, 'ids 要是要還原的點的編號');
+    const updates = Object.fromEntries(Object.entries((body.updates ?? {}) as Record<string, unknown>).map(([k, v]) => [Number(k), nums(v)]));
+    return jsonResponse(await unmergeIssues(env, Number(unmergeMatch[1]), ids, updates, now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     }));
   }

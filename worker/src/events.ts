@@ -13,7 +13,7 @@ import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
 import { otherPlaces, PARTY_SPEC } from './party';
-import { addMergedPost, approvedUpdates, moveIssueUpdates, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
+import { addMergedPost, approvedUpdates, issuePostCode, moveIssueUpdates, placeKeyOfIssue, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
@@ -2250,6 +2250,58 @@ export async function mergeIssues(env: Env, keepId: number, ids: number[], title
   }
   movedUpdates += await rekeyIssueUpdates(env, keep.post_id);
   return { kept: keepId, merged: others.length, morePlaces: more, movedUpdates };
+}
+
+/**
+ * 還原合併（2026-12-15 使用者說把合併的市政問題還原）：ids 是當初併進 keepId、已經下架（ended_reason merged）的點，放回雷達（編號、標題、結案照舊）。
+ * 留下的那一點拿掉它們的地點、拿掉合併時自動加的那則後續進度（addMergedPost）；合併時搬走的後續進度沒記原本是誰的，
+ * 由 updates 指定（{ 點的編號: [後續進度的編號] }），沒指定的留在原地。先全部檢查過才一次寫進去，有一筆不對就都不動
+ */
+export async function unmergeIssues(env: Env, keepId: number, ids: number[], updates: Record<number, number[]>, now: number): Promise<{ kept: number; restored: number[]; morePlaces: string[]; movedUpdates: number; removedUpdates: number }> {
+  const back = [...new Set(ids)].filter((id) => id !== keepId);
+  if (back.length === 0) throw new Error('沒有要還原的點');
+  const all = [keepId, ...back];
+  const { results: rows } = await env.DB.prepare(
+    `SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.extra, e.status, e.ended_reason, e.end_at, p.module FROM events e JOIN posts p ON p.id = e.post_id WHERE e.id IN (${all.map(() => '?').join(',')})`,
+  )
+    .bind(...all)
+    .all<{ id: number; post_id: string; kind: string; title: string; place_text: string; extra: string | null; status: string; ended_reason: string | null; end_at: number; module: string | null }>();
+  const keep = rows.find((r) => r.id === keepId && (r.status === 'upcoming' || r.status === 'active'));
+  if (!keep) throw new Error('找不到留下的那一點，可能已經下架了');
+  const others = back.map((id) => rows.find((r) => r.id === id));
+  if (!others.every((o) => o !== undefined && o.status === 'ended' && o.ended_reason === 'merged' && o.end_at > now)) throw new Error('要還原的點有的不是合併下架的');
+  if (rows.some((r) => moduleOf(r.module) !== 'party' || r.kind !== 'store')) throw new Error('只能還原公民雷達的市政問題');
+  const restored = others as Array<(typeof rows)[number]>;
+  // 後續進度要還給誰：都要還在留下的那一點上，同一則不能還給兩個點
+  const moves = Object.entries(updates).flatMap(([id, list]) => list.map((u) => ({ to: restored.find((o) => o.id === Number(id)), u })));
+  if (moves.some((m) => !m.to)) throw new Error('後續進度只能還給這次還原的點');
+  const uids = moves.map((m) => m.u);
+  if (new Set(uids).size !== uids.length) throw new Error('同一則後續進度不能還給兩個點');
+  const keepKey = placeKeyOfIssue(keep.place_text);
+  if (uids.length > 0) {
+    const { results: found } = await env.DB.prepare(`SELECT id FROM issue_updates WHERE post_id = ? AND place_key = ? AND id IN (${uids.map(() => '?').join(',')})`)
+      .bind(keep.post_id, keepKey, ...uids)
+      .all<{ id: number }>();
+    if (found.length !== uids.length) throw new Error('有的後續進度不在留下的那一點上');
+  }
+  const moreOf = (extra: string | null): string[] => otherPlaces(parseExtra(extra)?.more_places, null);
+  const gone = new Set(restored.flatMap((o) => [...otherPlaces([o.place_text], null), ...moreOf(o.extra)]).map(placeKeyOfIssue));
+  const more = moreOf(keep.extra).filter((p) => !gone.has(placeKeyOfIssue(p)));
+  const { more_places: _old, ...rest } = parseExtra(keep.extra) ?? {};
+  const extra = more.length > 0 ? { ...rest, more_places: more } : rest;
+  // 合併時自動加的那則（那則貼文自己）：沒有內文、不是別人新增的；要還給點的不刪
+  const codes = [...new Set(restored.filter((o) => o.post_id !== keep.post_id).map((o) => issuePostCode(o.post_id) ?? o.post_id))];
+  const res = await env.DB.batch([
+    env.DB.prepare('UPDATE events SET extra = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(extra), now, keepId),
+    env.DB.prepare(
+      `UPDATE events SET status = CASE WHEN start_at <= ? THEN 'active' ELSE 'upcoming' END, ended_reason = NULL, updated_at = ? WHERE ended_reason = 'merged' AND id IN (${back.map(() => '?').join(',')})`,
+    ).bind(now, now, ...back),
+    ...moves.map(({ to, u }) =>
+      env.DB.prepare('UPDATE issue_updates SET post_id = ?, place_key = ?, event_id = ?, issue_title = ? WHERE id = ?').bind(to!.post_id, placeKeyOfIssue(to!.place_text), to!.id, to!.title, u),
+    ),
+    ...codes.map((code) => env.DB.prepare('DELETE FROM issue_updates WHERE post_id = ? AND place_key = ? AND code = ? AND text IS NULL AND device IS NULL').bind(keep.post_id, keepKey, code)),
+  ]);
+  return { kept: keepId, restored: back, morePlaces: more, movedUpdates: moves.length, removedUpdates: res.slice(2 + moves.length).reduce((n, x) => n + (x.meta.changes ?? 0), 0) };
 }
 
 /** 職缺沒寫工作期間時，在雷達上留幾天；有寫也最多留到發文後幾天（貼文最多存 30 天） */

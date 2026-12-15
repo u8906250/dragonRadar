@@ -132,6 +132,60 @@ describe('管理者把已經分成好幾點的市政問題合成一點', () => {
   });
 });
 
+// 2026-12-15 使用者說把合併的市政問題還原
+describe('還原合併的市政問題', () => {
+  const rat = { id: 2673, post_id: 'link-Rat', kind: 'store', title: '老鼠問題', place_text: '民權東路三段60巷', extra: '{"type":"clean","more_places":["大安區 成功市場","遠雄金融中心南側","台北101西南角","原本就有的地點"]}', status: 'active', ended_reason: null, end_at: 9000, module: 'party' };
+  const market = { id: 2513, post_id: 'link-Market', kind: 'store', title: '成功市場電梯', place_text: '大安區 成功市場', extra: '{"type":"safety","closed_at":5}', status: 'ended', ended_reason: 'merged', end_at: 9000, module: 'party' };
+  const shade = { id: 2514, post_id: 'link-Shade', kind: 'store', title: '遮陽傘', place_text: '遠雄金融中心南側', extra: '{"type":"road","more_places":["台北101西南角"]}', status: 'ended', ended_reason: 'merged', end_at: 9000, module: 'party' };
+  const fake = (list: Array<Record<string, unknown>> = [rat, market, shade]) => {
+    const writes: Array<{ q: string; args: unknown[] }> = [];
+    const stmt = (q: string, args: unknown[] = []): Record<string, unknown> => ({
+      bind: (...a: unknown[]) => stmt(q, a),
+      // 留下的那一點上有 1、2、3 號後續進度
+      all: async () => ({ results: q.includes('FROM events e JOIN posts p') ? list.filter((r) => args.includes(r.id)) : args.slice(2).filter((u) => [1, 2, 3].includes(u as number)).map((id) => ({ id })) }),
+      run: async () => (writes.push({ q, args }), { meta: { changes: 1 } }),
+    });
+    const env = { DB: { prepare: (q: string) => stmt(q), batch: async (l: Array<{ run: () => Promise<unknown> }>) => Promise.all(l.map((x) => x.run())) } } as unknown as Env;
+    return { env, writes };
+  };
+
+  it('puts the points back, returns their follow-ups and cleans up the kept point', async () => {
+    const { unmergeIssues } = await import('../src/events');
+    const { env, writes } = fake();
+    const r = await unmergeIssues(env, 2673, [2513, 2514], { 2513: [1], 2514: [2, 3] }, 1000);
+    expect(r).toEqual({ kept: 2673, restored: [2513, 2514], morePlaces: ['原本就有的地點'], movedUpdates: 3, removedUpdates: 2 });
+    expect(JSON.parse(writes[0].args[0] as string)).toEqual({ type: 'clean', more_places: ['原本就有的地點'] });
+    expect(writes.find((w) => w.q.includes('ended_reason = NULL'))?.args).toEqual([1000, 1000, 2513, 2514]);
+    expect(writes.filter((w) => w.q.startsWith('UPDATE issue_updates')).map((w) => w.args)).toEqual([
+      ['link-Market', '大安區成功市場', 2513, '成功市場電梯', 1],
+      ['link-Shade', '遠雄金融中心南側', 2514, '遮陽傘', 2],
+      ['link-Shade', '遠雄金融中心南側', 2514, '遮陽傘', 3],
+    ]);
+    // 合併時自動加的那兩則拿掉
+    expect(writes.filter((w) => w.q.startsWith('DELETE FROM issue_updates')).map((w) => w.args)).toEqual([
+      ['link-Rat', '民權東路三段60巷', 'Market'],
+      ['link-Rat', '民權東路三段60巷', 'Shade'],
+    ]);
+  });
+
+  it('writes nothing when anything does not match', async () => {
+    const { unmergeIssues } = await import('../src/events');
+    const bad = async (list: Array<Record<string, unknown>> | undefined, ids: number[], updates: Record<number, number[]>, msg: string): Promise<void> => {
+      const { env, writes } = fake(list);
+      await expect(unmergeIssues(env, 2673, ids, updates, 1000)).rejects.toThrow(msg);
+      expect(writes).toEqual([]);
+    };
+    await bad(undefined, [2673], {}, '沒有要還原的點');
+    await bad(undefined, [2513, 9999], {}, '不是合併下架的');
+    await bad([rat, { ...market, ended_reason: 'feedback' }], [2513], {}, '不是合併下架的');
+    await bad([{ ...rat, status: 'ended' }, market], [2513], {}, '找不到留下的那一點');
+    await bad([rat, { ...market, module: 'taipai' }], [2513], {}, '只能還原公民雷達');
+    await bad(undefined, [2513], { 2514: [2] }, '只能還給這次還原的點');
+    await bad(undefined, [2513, 2514], { 2513: [1], 2514: [1] }, '不能還給兩個點');
+    await bad(undefined, [2513], { 2513: [99] }, '不在留下的那一點上');
+  });
+});
+
 describe('管理頁「合併市政問題」的清單（2026-12-14）', () => {
   it('lists live civic issues with their other places and closed state', async () => {
     const { adminListIssues } = await import('../src/issueUpdates');
