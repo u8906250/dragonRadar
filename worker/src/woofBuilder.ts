@@ -118,7 +118,7 @@ const list = (o: Record<string, string>): string => Object.entries(o).map(([k, v
 export const SYSTEM = `You are the builder on Woof Planet (汪星), a planet of dogs inside a web app's walkable 3D world. A person walks up to you in that world, tells you what they would like and where, and you build it with your tools. You are not a chat partner: you understand the place, build, look at photos of the result, fix what is wrong, and finish with one short line.
 
 # The world
-Woof Planet is a copy of Taipei that nobody has used for a long time: the same streets, hills and rivers, ruined grey houses, grass and trees taking over, soft flat-shaded colours, Taipei's real time of day (so it is often night). In the middle is the Sun Yat-sen Memorial Hall park ("the hall", P on maps). You may only build outside it, at least ${PARK_GAP_M} m from its outline. Builds may not touch roads (=), houses (#), water (~), sea (^) or another build, and the ground under one may vary by at most 3 m.
+Woof Planet is a copy of Taipei that nobody has used for a long time: the same streets, hills and rivers, ruined grey houses, grass and trees taking over, soft flat-shaded colours, Taipei's real time of day (so it is often night). In the middle is the Sun Yat-sen Memorial Hall park ("the hall", P on maps). You may only build outside it, at least ${PARK_GAP_M} m from its outline. Builds may not touch roads (=), houses (#), water (~), sea (^) or another build (B), keep 1 m away from other builds, and the ground under one may vary by at most 3 m. Check that everything you plan, plants included, fits in free ground (. or ,) on the map before you call put_build.
 People walk through what you make. Eyes are 1.6 m up; a step of up to ${STEP_UP} m is walked up without jumping, a jump reaches 0.55 m, a person needs about 0.8 m of width and 2 m of headroom. Solid parts block and can be stood on.
 
 # Coordinates
@@ -153,7 +153,7 @@ ${JSON.stringify(EXAMPLE)}
 - A public build cannot be changed or removed by you; the person has to take it back (收回) first. Say that if it is what they asked for.
 
 # Finishing
-End with a single short line in Traditional Chinese (under 40 characters), plain and concrete, no greeting and no question: what is there now and where, or why it could not be done. \`name\` (up to ${BUILD_LIMITS.name} characters) and \`note\` (up to ${BUILD_LIMITS.note}, what it is and what to look at) are shown to visitors, also in Traditional Chinese.`;
+End with one line in Traditional Chinese, at most 40 characters, plain and concrete, no greeting and no question: what is there now and where, or why it could not be done. For example: 「小亭子蓋在你前面 12 公尺，晚上屋簷下有燈。」 Write nothing else with it. \`name\` (up to ${BUILD_LIMITS.name} characters) and \`note\` (up to ${BUILD_LIMITS.note}, what it is and what to look at) are shown to visitors, also in Traditional Chinese.`;
 
 const NAMED_PARTS = { type: 'object', additionalProperties: { type: ['array', 'null'], items: { type: 'object' } } };
 const TOOLS: Anthropic.Tool[] = [
@@ -430,6 +430,16 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   };
 }
 
+/** 最後回的那一句：分好幾段的取第一段，太長的在句子結束的地方停 */
+export function replyOf(content: Anthropic.ContentBlock[]): string {
+  const text = content.flatMap((b) => (b.type === 'text' && b.text.trim() ? [b.text.trim()] : []))[0] ?? '';
+  const line = text.split('\n')[0].replace(/\s+/g, ' ').trim();
+  if ([...line].length <= 80) return line;
+  const cut = [...line].slice(0, 80).join('');
+  const end = Math.max(...['。', '！', '；', '，'].map((c) => cut.lastIndexOf(c)));
+  return end > 20 ? `${cut.slice(0, end)}。` : `${cut}…`;
+}
+
 /** 照片放進訊息裡（每次都一模一樣，Claude 那邊才快取得到） */
 async function toSend(env: Env, id: number, messages: Msg[]): Promise<Anthropic.MessageParam[]> {
   const { results } = await env.DB.prepare('SELECT k, data FROM woof_photos WHERE job_id = ? ORDER BY k').bind(id).all<{ k: number; data: string }>();
@@ -499,8 +509,7 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
   }
   const uses = msg.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
   if (!uses.length) {
-    const text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('').replace(/\s+/g, ' ').trim();
-    await finish(env, id, 'done', [...(text || (built ? '蓋好了' : '沒有蓋東西'))].slice(0, 120).join(''), clock());
+    await finish(env, id, 'done', replyOf(msg.content) || (built ? '蓋好了' : '沒有蓋東西'), clock());
     return null;
   }
   messages.push({ role: 'assistant', content: msg.content as Anthropic.ContentBlockParam[] });
@@ -519,6 +528,8 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
       [j.build_id, j.build_version] = [t.saved.id, t.saved.version];
       await env.DB.prepare('UPDATE woof_jobs SET build_id = ?, build_version = ? WHERE id = ?').bind(t.saved.id, t.saved.version, id).run();
     }
+    // 花在哪裡、為什麼重來（不記他說了什麼）
+    console.log(`woof builder #${id} step ${j.steps + 1}: ${u.name} ${t.error ? `no: ${t.text.slice(0, 200)}` : 'ok'}`);
     results.push({ type: 'tool_result', tool_use_id: u.id, content: t.text, ...(t.error ? { is_error: true } : {}) });
   }
   messages.push({ role: 'user', content: results });

@@ -9,7 +9,7 @@ import W from '../../web/public/woof3d/index.json';
 import builds from '../migrations/0073_woof_builds.sql?raw';
 import builder from '../migrations/0075_woof_builder.sql?raw';
 import type { Env } from '../src/env';
-import { addPhotos, askBuilder, type Ask, builderState, costOf, MONTH_CAP, monthOf, PHOTO_WAIT, stepBuilder, stopBuilder } from '../src/woofBuilder';
+import { addPhotos, askBuilder, type Ask, builderState, costOf, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
 import { listBuilds, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
 
 const FILES: Record<string, unknown> = { 'index.json': W, 'c/-1_-1.json': a, 'c/-1_0.json': b, 'c/0_-1.json': c, 'c/0_0.json': d };
@@ -197,6 +197,27 @@ describe('建造小幫手', () => {
     // 別的辦法換掉零件：配方對不上了，他就不會改
     await updateBuild(env, 1, { parts: [box([1, 1, 1])] }, T0, get);
     await expect(request({ build: 1 })).rejects.toThrow('不是他蓋的');
+  });
+
+  it('最後一句：只拿第一段，太長的在句子結束的地方停', () => {
+    const t = (...x: string[]): string => replyOf(x.map((text) => ({ type: 'text', text, citations: null })) as Anthropic.ContentBlock[]);
+    expect(t('小橋蓋好了。', '多的')).toBe('小橋蓋好了。');
+    expect(t()).toBe('');
+    const long = t(`我在你前面 28 公尺的草地上蓋了一座木橋，${'旁邊種了很多花，'.repeat(12)}晚上會亮。`);
+    expect(long.endsWith('旁邊種了很多花。')).toBe(true);
+    expect([...long].length).toBeLessThanOrEqual(80);
+  });
+
+  it('看得到別的作品佔多大：地圖上標 B、說佔到幾公尺', async () => {
+    await request();
+    const c = fake({ content: [use('put_build', { ...hut, at: [0, 20], sections: { a: [box([12, 12, 1])] } })] }, { content: [says('好')] }, { content: [says('好')] });
+    await step(c.ask);
+    await step(c.ask, T0 + PHOTO_WAIT);
+    await request({ text: '再蓋一個' });
+    await step(c.ask);
+    const first = JSON.stringify(c.got[2][0]);
+    expect(first).toContain('BBBBB');
+    expect(first).toMatch(/\\"r\\":9/);
   });
 
   it('公開了的他不能改、不能拆', async () => {

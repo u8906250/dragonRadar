@@ -297,15 +297,19 @@ export class WoofLand {
       .map(({ b }) => ({ e: Math.round(b.c[0] - c[0]), n: Math.round(b.c[1] - c[1]), w: Math.round(b.box[2] - b.box[0]), l: Math.round(b.box[3] - b.box[1]), h: Math.round(b.h) }));
   }
   /**
-   * 一張字元地圖（一個字 step 公尺，上面是北、左邊是西）：# 房子、= 馬路、~ 水、^ 海、P 國館、, 綠地、. 空地、? 沒資料；+ 是中間
+   * 一張字元地圖（一個字 step 公尺，上面是北、左邊是西）：# 房子、= 馬路、~ 水、^ 海、P 國館、, 綠地、. 空地、? 沒資料；+ 是中間。
+   * taken 是已經有作品的地方（B）
    */
-  asciiMap(c: Pt, r: number, step: number): string[] {
+  asciiMap(c: Pt, r: number, step: number, taken: Pt[][] = []): string[] {
     const CH: Record<LandKind, string> = { park: 'P', sea: '^', water: '~', building: '#', road: '=', green: ',', open: '.', unknown: '?' };
     const n = Math.round(r / step);
     const rows: string[] = [];
     for (let y = n; y >= -n; y--) {
       let s = '';
-      for (let x = -n; x <= n; x++) s += x === 0 && y === 0 ? '+' : CH[this.kindAt([c[0] + x * step, c[1] + y * step])];
+      for (let x = -n; x <= n; x++) {
+        const p: Pt = [c[0] + x * step, c[1] + y * step];
+        s += x === 0 && y === 0 ? '+' : taken.some((t) => inRing(p, t)) ? 'B' : CH[this.kindAt(p)];
+      }
       rows.push(s);
     }
     return rows;

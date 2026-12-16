@@ -227,11 +227,11 @@ export async function landReport(env: Env, c: Pt, radius: number, get: FetchJson
   return {
     at: { e: d1(de), n: d1(dn), kind: land.kindAt(c), height: d1(land.heightAt(c) - zero), parkDistance: Math.round(land.parkDist(c)) },
     map: {
-      legend: '上北左西；# 房子 = 馬路 ~ 水 ^ 海 P 國館 , 綠地 . 空地 + 查的地方',
+      legend: '上北左西；# 房子 = 馬路 ~ 水 ^ 海 P 國館 B 別的作品 , 綠地 . 空地 + 查的地方',
       step,
       west: d1(de - n * step),
       north: d1(dn + n * step),
-      rows: land.asciiMap(c, r, step),
+      rows: land.asciiMap(c, r, step, near.map((x) => x.ring)),
     },
     /** 五乘五點的地面高度，跟地圖一樣的範圍、上北左西 */
     heights: [-1, -0.5, 0, 0.5, 1].map((y) => [-1, -0.5, 0, 0.5, 1].map((x) => d1(land.heightAt([c[0] + x * r, c[1] - y * r]) - zero))),
@@ -240,7 +240,17 @@ export async function landReport(env: Env, c: Pt, radius: number, get: FetchJson
       .openSites(c, r, 5, 12, near.map((x) => x.ring))
       .filter((s) => land.parkDist([c[0] + s.e, c[1] + s.n]) >= s.r + PARK_GAP_M)
       .map((s) => ({ ...s, e: Math.round(s.e + de), n: Math.round(s.n + dn) })),
-    builds: near.map(({ b, c: p }) => ({ id: b.id, name: b.name, note: b.note, e: Math.round(p[0] - o[0]), n: Math.round(p[1] - o[1]), parts: b.parts.length, public: b.public })),
+    /** r：從中心最遠佔到幾公尺 */
+    builds: near.map(({ b, c: p, ring }) => ({
+      id: b.id,
+      name: b.name,
+      note: b.note,
+      e: Math.round(p[0] - o[0]),
+      n: Math.round(p[1] - o[1]),
+      r: Math.ceil(Math.max(0, ...ring.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])))),
+      parts: b.parts.length,
+      public: b.public,
+    })),
   };
 }
 /** 查一塊地（Claude Code 當建造者時用的）：加上能用的形狀、材質、限制 */

@@ -112,12 +112,12 @@ function makeBody(): { root: THREE.Group; hammer: THREE.Group } {
   return { root, hammer };
 }
 
-/** 拍作品的四個角度（白天三張、晚上一張）；free 是鏡頭到作品中間有沒有被房子擋住 */
+/** 拍作品的五個角度（白天四張、晚上一張）；free 是鏡頭到作品中間有沒有被房子、樹幹擋住 */
 export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi'> & { heading: number }, ground: (p: Pt) => number, free: (a: Pt, b: Pt) => boolean): Array<Shot & { name: string }> {
-  // 看得到整個作品：包住它的球
-  const S = Math.max(f.far, f.hi / 2, 1.2);
+  // 剛好看得到整個作品（左右、上下）
+  const D = Math.max(f.far * 1.85, f.hi * 1.4);
   const view = (name: string, around: number, up: number, hour: number, near = 1): Shot & { name: string } => {
-    const d = Math.max(3.5, S * 2.5 * near);
+    const d = Math.max(3, D * near);
     const eye = (turn: number): Pt => {
       const a = ((f.heading + turn) * Math.PI) / 180;
       const flat = d * Math.cos((up * Math.PI) / 180);
@@ -133,7 +133,8 @@ export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi'> & { hea
     view('by day, from the front and a little to its right', 25, 6, 10),
     view('by day, from high up in front on its left', -40, 42, 10),
     view('by day, from behind', 200, 14, 10),
-    view('at night, closer, from the front on its left', -15, 4, 21, 0.75),
+    view('by day, what a person sees close up, coming from the front', 8, 0, 10, 0.5),
+    view('at night, from the front on its left', -15, 4, 21, 0.75),
   ];
 }
 
@@ -369,7 +370,7 @@ export function createBuilder(h: BuilderHost): Builder {
     const f = h.frame(build);
     if (!h.active() || !f || !h.ready(f.c)) return;
     const free = (a: Pt, b: Pt): boolean => {
-      const n = Math.ceil(gap(a, b));
+      const n = Math.ceil(gap(a, b) / 0.35);
       for (let k = 0; k < n; k++) {
         const p: Pt = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n];
         if (gap(p, b) < f.far + 0.5) return true;

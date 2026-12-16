@@ -5,14 +5,14 @@ import { shotsOf } from '../src/woof-builder3d';
 const hut = { c: [100, 50] as Pt, base: 2, far: 3, hi: 4, heading: 90 };
 const flat = (): number => 2;
 describe('拍作品給建造小幫手看', () => {
-  it('四張：前面、上面、後面、晚上；都對著作品中間', () => {
+  it('五張：前面、上面、後面、近看、晚上；都對著作品中間', () => {
     const s = shotsOf(hut, flat, () => true);
-    expect(s).toHaveLength(4);
-    expect(s.map((x) => x.hour)).toEqual([10, 10, 10, 21]);
+    expect(s).toHaveLength(5);
+    expect(s.map((x) => x.hour)).toEqual([10, 10, 10, 10, 21]);
     for (const x of s) {
       expect(x.to).toEqual([100, 50, 4]);
       // 離得夠遠，整個作品看得到；不低於眼睛的高度
-      expect(Math.hypot(x.from[0] - 100, x.from[1] - 50, x.from[2] - 4)).toBeGreaterThan(5);
+      expect(Math.hypot(x.from[0] - 100, x.from[1] - 50, x.from[2] - 4)).toBeGreaterThan(2.7);
       expect(x.from[2]).toBeGreaterThanOrEqual(3.6);
     }
     // 面向東：前面那張在東邊，後面那張在西邊
