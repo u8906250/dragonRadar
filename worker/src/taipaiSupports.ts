@@ -1,7 +1,8 @@
 /**
  * 台派雷達的補充貼文（2026-12-13 使用者說「台派雷達新增補充貼文可增加信心分數」「回報的時候如果重複但不同貼文，就可以補充進去並增加台派分數」；
  * 選了不限帳號、台派分數算貼文則數、管理者以外的人補充要先給管理者審核）：
- * 回報的貼文 AI 判成台派、讀出來的店家雷達上已經有了（findSameStore），回報的人可以把這則補充到那家店：
+ * 回報的貼文讀出來的店家雷達上已經有了（findSameStore），回報的人可以把這則補充到那家店
+ * （2026-12-16 使用者說判斷出重複就要提供，AI 看不出是台派的也可以，記在 unsure 給管理者看）：
  * 管理者補充的直接算，其他人的推給管理者，管理頁審核通過才算。卡片寫「台派分數 N」（原本那則算 1，每一則補充的貼文 +1）和補充的貼文。
  * 照店家那則貼文＋地點記（post_id、place_key，跟市政問題的後續進度一樣），重新判讀、卡片編號換了照樣對得到；店家的貼文刪了一起刪。
  * 不 import events.ts、reports.ts（events.ts 讀卡片要用這裡的 approvedSupports，免得互相 import）
@@ -32,6 +33,10 @@ export interface TaipaiSupport {
 export interface SupportOffer {
   eventId: number;
   status: 'new' | 'pending' | 'approved' | 'rejected';
+  /** 店名（送審核後的結果不附 events） */
+  title?: string;
+  /** AI 看不出這則寫了是台派（2026-12-16）：一樣可以補充，由管理者決定 */
+  unsure?: true;
   /** 還沒補充的：這則讀到、會一起補到這家店的新標籤（回報的人可以拿掉不適合的） */
   tags?: string[];
 }
@@ -52,6 +57,8 @@ export interface SupportPost {
   text: string;
   /** 這則貼文讀到的這家店的標籤（審核通過時沒有的補到店家上，2026-12-14） */
   tags?: string[];
+  /** AI 看不出是台派的：AI 寫的原因（沒寫是空字串）；判成台派的不給 */
+  unsure?: string | null;
 }
 
 /** 存的標籤（JSON 陣列）讀出來；NULL、壞掉的是空的 */
@@ -129,7 +136,8 @@ export async function addSupport(
   word: string | null,
   admin: boolean,
   device: string | null,
-  ip: string,
+  /** 管理者通過回報時補充的沒有（不限次數） */
+  ip: string | null,
   now: number,
   mergeTags?: MergeTags,
 ): Promise<AddSupportResult> {
@@ -153,7 +161,7 @@ export async function addSupport(
     const hour = now - 3600;
     const tooMany = '補充太頻繁了，請過一陣子再試';
     if (device && (await countSince(env, 'device', device, hour)) >= PER_DEVICE_PER_HOUR) throw new PushError(429, tooMany);
-    if ((await countSince(env, 'ip', ip, hour)) >= (device ? PER_IP_PER_HOUR : PER_IP_NO_DEVICE_PER_HOUR)) throw new PushError(429, tooMany);
+    if (ip && (await countSince(env, 'ip', ip, hour)) >= (device ? PER_IP_PER_HOUR : PER_IP_NO_DEVICE_PER_HOUR)) throw new PushError(429, tooMany);
     const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM taipai_supports WHERE status = 'pending'").first<{ n: number }>();
     if ((waiting?.n ?? 0) >= MAX_PENDING) throw new PushError(429, '等審核的補充貼文太多了，請過幾天再試');
   }
@@ -161,10 +169,10 @@ export async function addSupport(
   const permalink = sp.permalink ?? '';
   if (!permalink) throw new PushError(400, '這則回報沒有原文連結，不能補充');
   await env.DB.prepare(
-    `INSERT INTO taipai_supports (post_id, place_key, event_id, store_title, support_id, permalink, username, text, word, posted_at, status, device, ip, created_at, reviewed_at, tags)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO taipai_supports (post_id, place_key, event_id, store_title, support_id, permalink, username, text, word, posted_at, status, device, ip, created_at, reviewed_at, tags, unsure)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(ev.post_id, placeKey, ev.id, ev.title, sp.id, permalink, sp.username, [...sp.text].slice(0, TEXT_MAX).join('') || null, word, sp.posted_at, status, device, ip, now, admin ? now : null, JSON.stringify(sp.tags ?? []))
+    .bind(ev.post_id, placeKey, ev.id, ev.title, sp.id, permalink, sp.username, [...sp.text].slice(0, TEXT_MAX).join('') || null, word, sp.posted_at, status, device, ip, now, admin ? now : null, JSON.stringify(sp.tags ?? []), sp.unsure ?? null)
     .run();
   if (!admin) return { ok: true, status, eventId: ev.id, storeTitle: ev.title };
   // 管理者補充的直接算：讀到的新標籤一起補到店家上（2026-12-14）
@@ -234,12 +242,14 @@ export interface AdminSupport {
   reviewedAt: number | null;
   /** 這則貼文讀到的標籤（通過時店家沒有的會補上） */
   tags: string[];
+  /** AI 看不出是台派的：AI 寫的原因（可能是空字串）；判成台派的是 null */
+  unsure: string | null;
 }
 
 export async function adminListSupports(env: Env, scope: string | null): Promise<AdminSupport[]> {
   const done = scope === 'done';
   const { results } = await env.DB.prepare(
-    `SELECT id, status, store_title, event_id, permalink, username, text, word, posted_at, created_at, reviewed_at, tags FROM taipai_supports
+    `SELECT id, status, store_title, event_id, permalink, username, text, word, posted_at, created_at, reviewed_at, tags, unsure FROM taipai_supports
       WHERE ${done ? "status IN ('approved', 'rejected') ORDER BY COALESCE(reviewed_at, created_at) DESC LIMIT 50" : "status = 'pending' ORDER BY created_at LIMIT 100"}`,
   ).all<{
     id: number;
@@ -254,6 +264,7 @@ export async function adminListSupports(env: Env, scope: string | null): Promise
     created_at: number;
     reviewed_at: number | null;
     tags: string | null;
+    unsure: string | null;
   }>();
   return results.map((r) => ({
     id: r.id,
@@ -268,6 +279,7 @@ export async function adminListSupports(env: Env, scope: string | null): Promise
     createdAt: r.created_at,
     reviewedAt: r.reviewed_at,
     tags: parseSupportTags(r.tags),
+    unsure: r.unsure ?? null,
   }));
 }
 

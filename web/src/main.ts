@@ -12110,7 +12110,7 @@ function duplicateText(found: EventOut[]): string {
   return `雷達上已經有${mod.sights ? '這個景點' : mod.issues ? '這個市政問題' : '這家店'}了：`;
 }
 /**
- * 台派雷達：這則判成台派、雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13）；
+ * 台派雷達：雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13；2026-12-16 起 AI 看不出是台派的也可以，unsure）；
  * 管理者直接算進去，其他人送給管理者審核。每一家一塊，按了換成現在的狀態
  */
 function supportOfferText(o: SupportOffer, title: string): string {
@@ -12118,13 +12118,16 @@ function supportOfferText(o: SupportOffer, title: string): string {
   if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數。`;
   if (o.status === 'approved') return `這則貼文已經補充到${t}，算進台派分數了。`;
   if (o.status === 'rejected') return `管理者審核沒有通過這則補充到${t}。`;
-  return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${lsGet(LS_ADMIN_TOKEN) ? '' : '（管理者審核通過才算）'}。`;
+  const admin = !!lsGet(LS_ADMIN_TOKEN);
+  if (o.unsure) return `AI 看不出這則貼文寫了${t}是台派。你看得出來的話，可以補充到雷達上的這家店，台派分數 +1${admin ? '' : '（管理者審核通過才算）'}。`;
+  return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${admin ? '' : '（管理者審核通過才算）'}。`;
 }
 function supportOffersHtml(r: SubmitResult): string {
   return (r.supports ?? [])
     .map((o) => {
       const ev = r.events.find((x) => x.id === o.eventId);
-      if (!ev) return '';
+      const title = ev ? titleOf(ev) : o.title;
+      if (!title) return '';
       const admin = !!lsGet(LS_ADMIN_TOKEN);
       // 會一起補上的新標籤（2026-12-14 使用者說補上去前讓 user 有機會拿掉不適合的）：點一下拿掉、再點加回來
       const tags = o.status === 'new' ? (o.tags ?? []) : [];
@@ -12133,7 +12136,7 @@ function supportOffersHtml(r: SubmitResult): string {
             .map((t) => `<button type="button" class="chip support-tag" aria-pressed="true" data-stag="${o.eventId}" data-tag="${esc(t)}">#${esc(t)}<span class="st-mark" aria-hidden="true">✕</span></button>`)
             .join('')}</div>`
         : '';
-      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, titleOf(ev))}</p>${tagsHtml}${
+      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, title)}</p>${o.unsure && o.status === 'new' && r.note && r.outcome === 'duplicate' ? `<p class="muted sheet-note">AI 的判斷：${esc(r.note)}</p>` : ''}${tagsHtml}${
         o.status === 'new' ? `<div class="sheet-actions"><button type="button" class="btn${r.outcome === 'duplicate' ? ' primary' : ''}" data-support="${o.eventId}">${admin ? '補充到這家店' : '補充，送給管理者審核'}</button></div>` : ''
       }</div>`;
     })

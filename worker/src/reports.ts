@@ -24,7 +24,7 @@ import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLi
 import { sha1Hex } from './sources/text';
 import { creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
-import { addSupport, supportOffers, type AddSupportResult, type MergeTags, type SupportOffer } from './taipaiSupports';
+import { addSupport, supportOffers, type AddSupportResult, type MergeTags, type SupportOffer, type SupportPost } from './taipaiSupports';
 import { HOURS_TEXT_MAX } from './hours';
 import { customTypesSig } from './customTypes';
 import { isStoreTypeOf, storeTypeName } from './stores';
@@ -217,7 +217,8 @@ export interface SubmitResult {
   /** 用哪個模型判讀、花了幾秒（v1.831；活動頁、舊的回報沒記的沒有） */
   judge?: JudgeInfo;
   /**
-   * 台派雷達：這則判成台派、讀出來的店家雷達上已經有了（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13，taipaiSupports.ts）；
+   * 台派雷達：讀出來的店家雷達上已經有了（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13，taipaiSupports.ts；
+   * 2026-12-16 起 AI 看不出是台派的、確認和送審核之後的結果也有）；
    * 每一家現在的狀態（還沒補充、等審核、已經算進去、沒通過）
    */
   supports?: SupportOffer[];
@@ -638,17 +639,16 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
     if (known.length > 0 && items.every((it) => !it.plan)) {
       const reasons = known.map((it) => it.reason);
       const events = await eventsForResult(env, post.id, reasons, now);
-      return { ...base, outcome: 'duplicate', reasons, events, ...elsewhere(plan, items, events), ...note };
+      return { ...base, outcome: 'duplicate', reasons, events, ...elsewhere(plan, items, events), ...(await supportsFor(env, post, plan, items, events)), ...note };
     }
     const failures = items.flatMap((it) => (!it.plan && it.fail ? [it.fail] : []));
     const events = known.length > 0 ? await eventsForResult(env, post.id, known.map((it) => it.reason), now) : [];
-    return { ...base, outcome: 'needs_review', reasons: [NOT_TAIPAI], events, preview: previewOf(items, now), ...(failures.length > 0 ? { failures } : {}), ...note };
+    return { ...base, outcome: 'needs_review', reasons: [NOT_TAIPAI], events, preview: previewOf(items, now), ...(failures.length > 0 ? { failures } : {}), ...(await supportsFor(env, post, plan, items, events)), ...note };
   }
   const reasons = items.filter((it) => !it.plan).map((it) => it.reason);
   const events = await eventsForResult(env, post.id, reasons, now);
-  // 台派雷達判成台派、雷達上已經有這家店（不同貼文）：可以補充到那家店，台派分數 +1（2026-12-13）
-  const offers = await taipaiOffers(env, post, plan, items, events);
-  const supports = offers.length > 0 ? { supports: offers } : {};
+  // 台派雷達上已經有這家店（不同貼文）：可以補充到那家店，台派分數 +1（2026-12-13）
+  const supports = await supportsFor(env, post, plan, items, events);
   // 車掃路線的站另外列（一條路線一塊），不在一般的預覽、沒放上雷達的清單裡
   const single = items.filter((it) => !it.route);
   const preview = previewOf(single, now);
@@ -676,14 +676,15 @@ export function elsewhere(plan: Pick<StoredPlan, 'items'>, marked: PlanItem[], e
 
 /**
  * 台派雷達的補充貼文（2026-12-13 使用者說回報的時候如果重複但不同貼文，就可以補充進去並增加台派分數）：
- * 這則判成台派（看不出是台派的照舊只說已經有了）、讀出來的店家雷達上已經有了，列出可以補充到哪幾家、現在的狀態
+ * 讀出來的店家雷達上已經有了，列出可以補充到哪幾家、現在的狀態。
+ * AI 看不出是台派的也給（2026-12-16 使用者說店家判斷出重複也要提供加入台派分數；以前只說已經有了），標 unsure
  */
 async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, marked: PlanItem[], events: EventOut[]): Promise<SupportOffer[]> {
-  const known = marked.filter((it) => !it.plan && it.reason.startsWith('duplicate_of_'));
-  if (moduleOf(post.module) !== 'taipai' || plan.early !== null || known.length === 0 || !post.permalink) return [];
-  const ids = new Set(known.map((it) => Number(it.reason.slice('duplicate_of_'.length))));
+  const ids = new Set(knownStoreIds(marked));
+  if (!canSupport(post, plan) || ids.size === 0) return [];
   const stores = events.filter((ev) => ids.has(ev.id) && ev.kind === 'store');
-  const offers = await supportOffers(env, post.id, stores);
+  const unsure = plan.early === NOT_TAIPAI ? { unsure: true as const } : {};
+  const offers = (await supportOffers(env, post.id, stores)).map((o) => ({ ...o, title: stores.find((x) => x.id === o.eventId)?.title ?? '', ...unsure }));
   // 還沒補充的：列出會一起補上的新標籤，回報的人可以拿掉不適合的再送（2026-12-14）
   return Promise.all(
     offers.map(async (o) => {
@@ -696,6 +697,32 @@ async function taipaiOffers(env: Env, post: PostRow, plan: StoredPlan, marked: P
   );
 }
 
+/** 這則能不能補充到雷達上的店家：台派雷達、有原文連結，AI 讀得出店家（看不出是台派的也可以） */
+const canSupport = (post: PostRow, plan: StoredPlan): boolean => moduleOf(post.module) === 'taipai' && !!post.permalink && (plan.early === null || plan.early === NOT_TAIPAI);
+/** 標成重複的是雷達上的哪幾家（markKnownStores） */
+const knownStoreIds = (marked: PlanItem[]): number[] => [...new Set(marked.filter((it) => !it.plan && it.reason.startsWith('duplicate_of_')).map((it) => Number(it.reason.slice('duplicate_of_'.length))))];
+async function supportsFor(env: Env, post: PostRow, plan: StoredPlan, marked: PlanItem[], events: EventOut[]): Promise<{ supports?: SupportOffer[] }> {
+  const offers = await taipaiOffers(env, post, plan, marked, events);
+  return offers.length > 0 ? { supports: offers } : {};
+}
+
+/**
+ * 確認、送審核之後（或再貼一次同一則）的結果也附上可以補充到哪幾家（2026-12-16；以前只有預覽有，按了確認就沒了）。
+ * 這則自己沒有放上雷達的店家、雷達上有同一家時，結果改成「雷達上已經有」
+ */
+async function withSupports(env: Env, post: PostRow, plan: StoredPlan | null, r: SubmitResult, now: number): Promise<SubmitResult> {
+  if (!plan || !canSupport(post, plan)) return r;
+  const marked = await markKnownStores(env, post, plan.items);
+  const events = (await Promise.all(knownStoreIds(marked).map((id) => getEvent(env, id, now)))).filter((ev): ev is EventOut => !!ev);
+  const { supports } = await supportsFor(env, post, plan, marked, events);
+  if (!supports) return r;
+  const confirm = { postId: post.id, token: await confirmToken(env, post.id) };
+  const dup = r.outcome === 'not_listed' || r.outcome === 'no_place' ? { outcome: 'duplicate' as const, events } : {};
+  return { ...r, ...dup, confirm, supports };
+}
+/** 放進雷達的結果裡有沒有重複的店家（台派雷達）：有的話判讀結果留著，之後還補充得進去 */
+const keepsPlan = (post: PostRow, reasons: string[]): boolean => moduleOf(post.module) === 'taipai' && reasons.some((r) => r.startsWith('duplicate_of_'));
+
 /** 回報的人、管理者勾掉不適合的標籤：只留選了的（只能拿掉、不能多加）；沒給（舊的網頁）照全部 */
 export function keepChosenTags(tags: string[], chosen: unknown): string[] {
   if (!Array.isArray(chosen)) return tags;
@@ -704,7 +731,7 @@ export function keepChosenTags(tags: string[], chosen: unknown): string[] {
 }
 
 /**
- * 回報的人按「補充到這家店」{ postId, token, eventId }：這則要判成台派、讀出來的店家就是雷達上的這一家（跟預覽一樣再比對一次）；
+ * 回報的人按「補充到這家店」{ postId, token, eventId }：讀出來的店家就是雷達上的這一家（跟預覽一樣再比對一次；AI 看不出是台派的也收）；
  * 管理者的直接算進台派分數，其他人的送給管理者審核（taipaiSupports.ts）。回傳那家店現在的樣子（卡片上的台派分數）
  */
 export async function supportStore(
@@ -721,14 +748,25 @@ export async function supportStore(
   if (!eventId) throw new ReportError(400, '要補充到哪一家店？');
   const plan = readPlan(post);
   if (!plan) throw new ReportError(409, '找不到這則的判讀結果，請重新貼一次連結');
-  if (plan.early !== null) throw new ReportError(409, '這則貼文看不出是台派，不能補充台派分數');
+  if (!canSupport(post, plan)) throw new ReportError(409, '這則貼文讀不出店家，不能補充台派分數');
   const items = await markKnownStores(env, post, plan.items);
   if (!items.some((it) => !it.plan && it.reason === `duplicate_of_${eventId}`)) throw new ReportError(409, '這則貼文讀出來的店家不是這一家，請重新貼一次連結');
   // 標籤：回報結果列出的新標籤，回報的人拿掉不適合的（body.tags 是留下的）
-  const sp = { id: post.id, permalink: post.permalink, username: post.username, posted_at: post.posted_at, text: post.text, tags: keepChosenTags(supportTagsOf(plan, items, eventId), body.tags) };
+  const sp = supportPostOf(post, plan, keepChosenTags(supportTagsOf(plan, items, eventId), body.tags));
   const r = await addSupport(env, eventId, sp, plan.taipaiWord ?? null, admin, device, ip, now, mergeTagsAt(env, now));
   return { ...r, event: await getEvent(env, eventId, now) };
 }
+
+/** 補充的那則回報要存的 */
+const supportPostOf = (post: PostRow, plan: StoredPlan, tags: string[]): SupportPost => ({
+  id: post.id,
+  permalink: post.permalink,
+  username: post.username,
+  posted_at: post.posted_at,
+  text: post.text,
+  tags,
+  unsure: plan.early === NOT_TAIPAI ? (plan.note ?? '') : null,
+});
 
 /** 補充貼文審核通過時把讀到的新標籤補到店家上（taipaiSupports.ts 不 import events.ts，從這裡帶進去） */
 export const mergeTagsAt =
@@ -874,7 +912,7 @@ async function earlierReport(env: Env, postId: string, module: ModuleId, now: nu
   const existing = await getPost(env, postId);
   // 台派雷達送給管理者審核的：講現在的狀態（審核沒通過的，從別的雷達貼可以重新判讀）
   const decided = reviewResult(existing, module);
-  if (decided) return { existing, result: decided };
+  if (decided) return { existing, result: existing && decided.outcome === 'in_review' ? await withSupports(env, existing, readPlan(existing), decided, now) : decided };
   // 之前有人貼過但還沒確認（或說判讀錯了）：再給這個人看一次預覽，讓他確認；回報的人刪掉的，重新判讀
   const waiting = existing && (existing.confirm_state === 'pending' || existing.confirm_state === 'rejected' || existing.confirm_state === 'withdrawn' || existing.confirm_state === 'refused');
   // 還沒放上雷達、這次從別的模組貼（例如先在洋流貼了狗狗陪伴的徵人文）：改成這個模組重新判讀。
@@ -892,7 +930,11 @@ async function earlierReport(env: Env, postId: string, module: ModuleId, now: nu
     const parsed = last ? (JSON.parse(last.result) as unknown) : [];
     const reasons = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
     const events = await eventsForResult(env, postId, reasons, now);
-    return { existing, result: { existed: true, outcome: existedOutcome(reasons, events.length), reasons, events, permalink: existing.permalink ?? '' } };
+    const plan = readPlan(existing);
+    // 台派雷達：確認時才發現重複、自己沒放上店家的，2026-12-16 以前沒留判讀結果：重新判讀，才知道可以補充到哪一家
+    if (!plan && keepsPlan(existing, reasons) && events.length > 0 && events.every((ev) => ev.post.id !== postId)) return { existing, result: null };
+    const result: SubmitResult = { existed: true, outcome: existedOutcome(reasons, events.length), reasons, events, permalink: existing.permalink ?? '' };
+    return { existing, result: await withSupports(env, existing, plan, result, now) };
   }
   return { existing, result: null };
 }
@@ -1362,7 +1404,7 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   const permalink = post.permalink ?? '';
   if (post.confirm_state === 'confirmed') {
     const events = await eventsForResult(env, post.id, [], now);
-    return { existed: true, outcome: events.length > 0 ? 'added' : 'not_listed', reasons: [], events, permalink };
+    return withSupports(env, post, readPlan(post), { existed: true, outcome: events.length > 0 ? 'added' : 'not_listed', reasons: [], events, permalink }, now);
   }
   const decided = reviewResult(post, moduleOf(post.module));
   if (decided) return decided;
@@ -1372,7 +1414,7 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   // 看不出是台派的只能送給管理者判斷（管理者自己可以直接放）
   if (plan.early === NOT_TAIPAI && !admin) throw new ReportError(409, '看不出是台派店家，請按「送給管理者判斷」');
   // 台派雷達、公民雷達：管理者以外的人按確認是送給管理者審核，通過才放上雷達（2026-12-11 使用者說的）
-  if (reviewsReports(post) && !admin) return sendToReview(env, post, plan, null, now, device);
+  if (reviewsReports(post) && !admin) return withSupports(env, post, plan, await sendToReview(env, post, plan, null, now, device), now);
   // 景點規劃的後續貼文：放上去的時候照規劃現在最後一站再編一次（同時有好幾則後續貼文等確認，號碼才不會重複）
   let items = plan.items;
   if (post.plan_of && moduleOf(post.module) === 'sights') {
@@ -1382,14 +1424,15 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
   }
   const result = await commitPlan(env, post.id, items, now);
   await env.DB.batch([
-    env.DB.prepare("UPDATE posts SET confirm_state = 'confirmed', confirm_plan = NULL WHERE id = ?").bind(post.id),
+    env.DB.prepare("UPDATE posts SET confirm_state = 'confirmed', confirm_plan = ? WHERE id = ?").bind(keepsPlan(post, result.reasons) ? (post.confirm_plan ?? null) : null, post.id),
     // 舊版網頁送出時沒帶裝置代碼：確認的人補上，之後才能自己刪除
     // 寫在這則最後一筆回報上；補充資料的紀錄不動（不然補充會被當成回報、補充次數也少算）
     env.DB.prepare(`UPDATE submissions SET result = ?, device = COALESCE(device, ?) WHERE id = (SELECT MAX(id) FROM submissions WHERE post_id = ? AND ${NOT_SUPPLEMENT})`).bind(JSON.stringify(result.reasons), device, post.id),
   ]);
   const outcome = summarize(result.reasons);
   const reward = await afterListed(env, post, plan, outcome, device, now);
-  return { existed: false, outcome, reasons: result.reasons, events: await eventsForResult(env, post.id, result.reasons, now), permalink, ...(reward ? { reward } : {}) };
+  const done: SubmitResult = { existed: false, outcome, reasons: result.reasons, events: await eventsForResult(env, post.id, result.reasons, now), permalink, ...(reward ? { reward } : {}) };
+  return keepsPlan(post, result.reasons) ? withSupports(env, post, plan, done, now) : done;
 }
 
 /**
@@ -1694,7 +1737,7 @@ export async function requestReview(env: Env, body: { postId?: unknown; token?: 
   assertEditable(post, '送給管理者判斷');
   const plan = readPlan(post);
   if (moduleOf(post.module) !== 'taipai' || plan?.early !== NOT_TAIPAI) throw new ReportError(409, '這則不用送給管理者判斷，請重新貼一次連結');
-  return sendToReview(env, post, plan, reviewText(body.note) || null, now, null);
+  return withSupports(env, post, plan, await sendToReview(env, post, plan, reviewText(body.note) || null, now, null), now);
 }
 
 /**
@@ -1747,13 +1790,26 @@ export interface AdminReview {
   /** AI 抓的可能是台派的說法，和現在台派用詞裡的狀態（沒記過是 null） */
   hints: Array<{ word: string; status: TaipaiWordStatus | null }>;
   requestedAt: number;
+  /** 通過會放上雷達的（台派雷達：雷達上已經有的不在這裡） */
   preview: PreviewItem[];
+  /** 台派雷達：讀出來的店家裡雷達上已經有的，通過時這則算進那家店的台派分數（2026-12-16）；status 是這則對那家店現在的狀態 */
+  known: Array<{ eventId: number; title: string; placeText: string; status: SupportOffer['status'] }>;
+}
+
+/** 等審核的這則，讀出來的店家哪幾家雷達上已經有了（送來之後別人先放上去的也算） */
+async function knownInReview(env: Env, post: PostRow, plan: StoredPlan | null, now: number): Promise<{ items: PlanItem[]; known: AdminReview['known'] }> {
+  if (!plan || !canSupport(post, plan)) return { items: plan?.items ?? [], known: [] };
+  const items = await markKnownStores(env, post, plan.items);
+  const stores = (await Promise.all(knownStoreIds(items).map((id) => getEvent(env, id, now)))).filter((ev): ev is EventOut => !!ev);
+  const offers = await supportOffers(env, post.id, stores);
+  return { items, known: stores.map((ev) => ({ eventId: ev.id, title: ev.title, placeText: ev.placeText, status: offers.find((o) => o.eventId === ev.id)?.status ?? 'new' })) };
 }
 
 export async function adminListReviews(env: Env, now: number): Promise<AdminReview[]> {
   const { results } = await env.DB.prepare("SELECT * FROM posts WHERE confirm_state = 'review' ORDER BY fetched_at LIMIT 50").all<PostRow>();
   const plans = results.map(readPlan);
   const statuses = await taipaiWordStatuses(env, [...new Set(plans.flatMap((p) => p?.taipaiHints ?? []))]);
+  const knowns = await Promise.all(results.map((post, i) => knownInReview(env, post, plans[i], now)));
   return results.map((post, i) => {
     const plan = plans[i];
     return {
@@ -1769,7 +1825,8 @@ export async function adminListReviews(env: Env, now: number): Promise<AdminRevi
       taipaiWord: plan?.taipaiWord ?? null,
       hints: (plan?.taipaiHints ?? []).map((word) => ({ word, status: statuses.get(word) ?? null })),
       requestedAt: post.fetched_at,
-      preview: previewOf(plan?.items ?? [], now),
+      preview: previewOf(knowns[i].items, now),
+      known: knowns[i].known,
     };
   });
 }
@@ -1777,9 +1834,10 @@ export async function adminListReviews(env: Env, now: number): Promise<AdminRevi
 /**
  * 管理者審核：approve 通過，放上雷達（算回報的人一則）；refuse 不通過（reason 選填，再貼這個連結的人看得到）。
  * approve 帶 word（按了 AI 抓的說法「採用」）：這個詞也採用成台派用詞，之後貼文寫到就算台派。
+ * 台派雷達：讀出來的店家雷達上已經有了（店名一樣），這則算進那家店的台派分數（supported；2026-12-16，以前通過了什麼都沒發生）。
  * 先改狀態再寫進雷達：同時按兩次只會放一次
  */
-export async function adminDecideReview(env: Env, id: string, body: unknown, now: number): Promise<{ outcome: LinkOutcome; events: number }> {
+export async function adminDecideReview(env: Env, id: string, body: unknown, now: number): Promise<{ outcome: LinkOutcome; events: number; supported?: Array<{ eventId: number; storeTitle: string; tagsAdded: string[] }> }> {
   const b = (body && typeof body === 'object' ? body : {}) as { action?: unknown; reason?: unknown; word?: unknown };
   const post = await getPost(env, id);
   if (!post) throw new ReportError(404, '找不到這則回報');
@@ -1811,7 +1869,23 @@ export async function adminDecideReview(env: Env, id: string, body: unknown, now
   const outcome = summarize(result.reasons);
   await afterListed(env, post, plan, outcome, sub?.device ?? null, now);
   if (word) await adoptTaipaiWord(env, word, post.id, post.permalink, now);
-  return { outcome, events: result.events.length };
+  if (!keepsPlan(post, result.reasons)) return { outcome, events: result.events.length };
+  await env.DB.prepare('UPDATE posts SET confirm_plan = ? WHERE id = ?').bind(post.confirm_plan ?? null, id).run();
+  const supported = await supportApproved(env, post, plan, word, sub?.device ?? null, now).catch((e) => (console.warn('review support failed', e), []));
+  return { outcome, events: result.events.length, supported };
+}
+
+/** 管理者通過的這則，把雷達上已經有的店家各補充一則（算進台派分數、補標籤）；回報的人已經補充過的不動（在「補充貼文」審核） */
+async function supportApproved(env: Env, post: PostRow, plan: StoredPlan, word: string | null, device: string | null, now: number): Promise<Array<{ eventId: number; storeTitle: string; tagsAdded: string[] }>> {
+  const { items, known } = await knownInReview(env, post, plan, now);
+  const out: Array<{ eventId: number; storeTitle: string; tagsAdded: string[] }> = [];
+  for (const k of known) {
+    if (k.status === 'pending' || k.status === 'approved') continue;
+    const sp = supportPostOf(post, plan, cleanTags(supportTagsOf(plan, items, k.eventId)));
+    const r = await addSupport(env, k.eventId, sp, word ?? plan.taipaiWord ?? null, true, device, null, now, mergeTagsAt(env, now));
+    out.push({ eventId: r.eventId, storeTitle: r.storeTitle, tagsAdded: r.tagsAdded ?? [] });
+  }
+  return out;
 }
 
 /** 我的回報（用同一個瀏覽器回報、確認放上雷達的，包括沒有連結的）：on_radar 在雷達上、attached 附在別的據點、not_listed 已結束或沒放上 */

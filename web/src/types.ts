@@ -38,6 +38,10 @@ export interface TaipaiSupport {
 export interface SupportOffer {
   eventId: number;
   status: 'new' | 'pending' | 'approved' | 'rejected';
+  /** 店名（送審核後的結果不附 events） */
+  title?: string;
+  /** AI 看不出這則寫了是台派（2026-12-16）：一樣可以補充，由管理者決定 */
+  unsure?: boolean;
   /** 還沒補充的：這則讀到、會一起補到這家店的新標籤（回報的人可以拿掉不適合的） */
   tags?: string[];
 }

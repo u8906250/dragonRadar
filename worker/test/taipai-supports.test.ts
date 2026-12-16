@@ -243,11 +243,27 @@ describe('補充到這家店（/api/reports/support）', () => {
     expect(keepChosenTags(['貓咪', '老宅'], 'x')).toEqual(['貓咪', '老宅']);
   });
 
-  it('refuses posts not judged taipai, other stores, other radars and wrong tokens', async () => {
+  /** 2026-12-16 使用者說如果有店家重複判斷出來，也是提供加入台派分數 */
+  it('also takes posts the AI was unsure about, with its reason for the admin', async () => {
     const { supportStore } = await import('../src/reports');
     const { sha1Hex } = await import('../src/sources/text');
     const token = await sha1Hex(`confirm|${postId}|salt`, 20);
-    await expect(supportStore(setup({ early: 'not_taipai' }).env, { postId, token, eventId: 2218 }, 'ip', NOW, 'dev', false)).rejects.toThrow('看不出是台派');
+    const a = setup({ early: 'not_taipai', note: '只介紹餐點' });
+    expect(await supportStore(a.env, { postId, token, eventId: 2218 }, 'ip', NOW, 'dev', false)).toMatchObject({ status: 'pending', storeTitle: '武喵咖啡' });
+    const ins = a.writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'));
+    expect([ins?.args[8], ins?.args[10], ins?.args[16]]).toEqual([null, 'pending', '只介紹餐點']);
+    // 判成台派的是 null
+    const b = setup({ early: null, taipaiWord: '飄帶' });
+    await supportStore(b.env, { postId, token, eventId: 2218 }, 'ip', NOW, 'dev', true);
+    expect(b.writes.find((w) => w.q.startsWith('INSERT INTO taipai_supports'))?.args[16]).toBeNull();
+    // 讀不出店家的（不是店家、判讀失敗）不收
+    await expect(supportStore(setup({ early: 'not_event' }).env, { postId, token, eventId: 2218 }, 'ip', NOW, 'dev', false)).rejects.toThrow('讀不出店家');
+  });
+
+  it('refuses other stores, other radars and wrong tokens', async () => {
+    const { supportStore } = await import('../src/reports');
+    const { sha1Hex } = await import('../src/sources/text');
+    const token = await sha1Hex(`confirm|${postId}|salt`, 20);
     await expect(supportStore(setup({ early: null }).env, { postId, token, eventId: 99 }, 'ip', NOW, 'dev', false)).rejects.toThrow('不是這一家');
     await expect(supportStore(setup({ early: null }, 'books').env, { postId, token, eventId: 2218 }, 'ip', NOW, 'dev', false)).rejects.toThrow('只有台派雷達');
     await expect(supportStore(setup({ early: null }).env, { postId, token: 'nope', eventId: 2218 }, 'ip', NOW, 'dev', false)).rejects.toThrow('確認代碼不對');
