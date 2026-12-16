@@ -210,7 +210,7 @@ describe('補充到這家店（/api/reports/support）', () => {
             : /FROM posts WHERE id/.test(q)
               ? post
               : null,
-      all: async () => (/FROM events e JOIN posts p/.test(q) && q.includes("e.kind = 'store'") ? { results: [{ id: 2218, title: '武喵咖啡' }] } : { results: [] }),
+      all: async () => (/FROM events e JOIN posts p/.test(q) && q.includes("e.kind = 'store'") ? { results: [{ id: 2218, title: '武喵咖啡', lat: 25.06, lng: 121.51, username: 'wumeowcafe' }] } : { results: [] }),
       run: async () => (writes.push({ q, args }), { meta: { changes: 1 } }),
     });
     const env = { DB: { prepare: (q: string) => stmt(q.trim()), batch: async (l: unknown[]) => l.map(() => ({ meta: { changes: 1 } })) }, REPORTS_ENABLED: 'current,taipai,books' } as never;

@@ -8,7 +8,7 @@
 import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
-import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, newStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
+import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, farApart, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, newStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
 import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
@@ -221,6 +221,11 @@ export interface SubmitResult {
    * 每一家現在的狀態（還沒補充、等審核、已經算進去、沒通過）
    */
   supports?: SupportOffer[];
+  /**
+   * 台派雷達 outcome = 'duplicate' 時：店名一樣、地點離得遠（超過約 150 m）。網頁附上修改表單：
+   * 真的是另一家分店的話，回報的人把店名加上分店名就放得上去（2026-12-16）
+   */
+  elsewhere?: boolean;
 }
 
 export interface JudgeInfo {
@@ -481,7 +486,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 60：店名是只有英文名字的帳號名稱、簡介第一行是店名的，換成簡介第一行（bioNameInsteadOfPlainName，2026-12-09）
 // 61：線上活動的地點「線上」不再被當成亂碼（運動部抽籤直播判讀失敗，2026-12-11；之前判讀失敗的再貼會重新判讀）
 // 62：公民雷達同一件事在好幾個地點合成一筆（other_places，2026-12-13 使用者說遮陽傘是同一個問題、合成一個點）
-export const PLAN_VERSION = 62;
+// 63：台派雷達沒寫地點的店家記下判讀出來的店名（PlanItem.storeTitle），比對雷達上有沒有同名的（2026-12-16 使用者說店名一樣應該可以直接判斷重複）
+export const PLAN_VERSION = 63;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -582,13 +588,19 @@ const sameDay = (a: number, b: number): boolean => Math.floor((a + 8 * 3600) / 8
  * 同一個雷達、約 150 m 內、店名有包含關係（findSameStore，跟確認時寫進雷達的檢查一樣），有的話這一筆當成重複，不列在預覽、不用確認。
  * 只改這次回給回報的人的結果，存的判讀結果不動（確認時照樣再查一次）；景點規劃的一站不比（確認時也不比）。
  * 沒有位置、只有約略位置的（貼文沒寫地址）只比店名，同一個雷達上剛好一家同名的才算（findSameStoreByName，2026-12-14）；
- * 附近店名對不上的，貼文標了那家店自己的帳號、或位置幾乎一樣店名只差一個字也算（findSameStore，2026-12-14 Miss Mini）
+ * 附近店名對不上的，貼文標了那家店自己的帳號、或位置幾乎一樣店名只差一個字也算（findSameStore，2026-12-14 Miss Mini）。
+ * 台派雷達店名一樣就算，不管多遠、貼文有沒有寫地點（2026-12-16 使用者說店名一樣應該可以直接判斷重複）
  */
 export async function markKnownStores(env: Env, post: Pick<PostRow, 'id' | 'module'>, items: PlanItem[]): Promise<PlanItem[]> {
   const module = moduleOf(post.module);
   return Promise.all(
     items.map(async (it) => {
       const p = it.plan;
+      // 台派雷達：貼文沒寫地點的也比店名（2026-12-16；以前沒有地點就不比）
+      if (!p && it.storeTitle && module === 'taipai') {
+        const dup = await findSameStoreByName(env, it.storeTitle, post.id, module);
+        return dup === null ? it : { ...it, reason: `duplicate_of_${dup}` };
+      }
       if (!p || p.kind !== 'store' || isPlanStop(p.extra)) return it;
       const located = p.lat !== null && p.lng !== null && !p.approx_area;
       // 公民雷達的標題是問題的描述（「民生東路三段人行道坑洞」），不是店名，不只比名稱
@@ -625,7 +637,8 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   if (plan.early === NOT_TAIPAI) {
     if (known.length > 0 && items.every((it) => !it.plan)) {
       const reasons = known.map((it) => it.reason);
-      return { ...base, outcome: 'duplicate', reasons, events: await eventsForResult(env, post.id, reasons, now), ...note };
+      const events = await eventsForResult(env, post.id, reasons, now);
+      return { ...base, outcome: 'duplicate', reasons, events, ...elsewhere(plan, items, events), ...note };
     }
     const failures = items.flatMap((it) => (!it.plan && it.fail ? [it.fail] : []));
     const events = known.length > 0 ? await eventsForResult(env, post.id, known.map((it) => it.reason), now) : [];
@@ -645,9 +658,20 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   if (preview.length === 0 && !routes.some((r) => r.stops.some((st) => st.status === 'listed'))) {
     const outcome = summarize(reasons);
     const why = outcome === 'not_listed' ? notListedWhy(items) : undefined;
-    return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails, ...supports };
+    return { ...base, outcome, reasons, events, ...(why ? { why } : {}), ...fails, ...supports, ...(outcome === 'duplicate' ? elsewhere(plan, items, events) : {}) };
   }
   return { ...base, outcome: 'preview', reasons, events, preview, ...fails, ...(reviewsReports(post) ? { reviewFirst: true } : {}), ...supports };
+}
+
+/** 當成重複的店家裡，有沒有判讀出來的位置離雷達上那一家很遠的（SubmitResult.elsewhere） */
+export function elsewhere(plan: Pick<StoredPlan, 'items'>, marked: PlanItem[], events: Array<Pick<EventOut, 'id' | 'lat' | 'lng'>>): { elsewhere?: true } {
+  const far = marked.some((it, i) => {
+    const p = plan.items[i]?.plan;
+    if (it.plan || !p || p.kind !== 'store' || p.lat === null || p.lng === null || p.approx_area) return false;
+    const ev = events.find((x) => it.reason === `duplicate_of_${x.id}`);
+    return !!ev && ev.lat !== null && ev.lng !== null && farApart({ lat: ev.lat, lng: ev.lng }, { lat: p.lat, lng: p.lng });
+  });
+  return far ? { elsewhere: true } : {};
 }
 
 /**

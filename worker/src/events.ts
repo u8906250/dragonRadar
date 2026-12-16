@@ -598,6 +598,8 @@ export interface PlanItem {
   start?: number;
   end?: number;
   tz?: string | null;
+  /** 貼文沒寫地點的店家（no_place）：判讀出來的店名，比對雷達上有沒有同名的用（2026-12-16） */
+  storeTitle?: string;
 }
 
 /**
@@ -712,6 +714,10 @@ export async function insertPlanned(env: Env, postId: string, p: PlannedEvent, n
           ? null
           : await findSameStore(env, p.title, p.lat, p.lng, postId)
         : await findDuplicate(env, p.kind, p.start_at, p.lat, p.lng, undefined, { postId });
+    if (dup !== null) return { event: null, reason: `duplicate_of_${dup}` };
+  } else if (p.kind === 'store' && !isPlanStop(p.extra)) {
+    // 沒有位置、只有約略位置的：台派雷達店名一樣就算重複（2026-12-16）
+    const dup = await findSameTitleStore(env, p.title, postId);
     if (dup !== null) return { event: null, reason: `duplicate_of_${dup}` };
   }
   // 車掃後來才放上去的站（重查到位置、改了時間）：主題跟同一則已經放上去的站一樣
@@ -2467,7 +2473,7 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
     const placeQuery = ex.place_query ?? ex.place_text;
     const placeText = ex.place_text ?? ex.place_query;
     if (!placeQuery || !placeText) {
-      items.push({ group, plan: null, reason: 'no_place' });
+      items.push({ group, plan: null, reason: 'no_place', storeTitle: ex.title });
       continue;
     }
     const { point, approxArea } = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
@@ -2660,35 +2666,93 @@ export function followHint(title: string): string {
 /** 店名比對用：小寫、拿掉空白和符號、臺台不分 */
 const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').replace(/臺/g, '台');
 
-/**
- * 同一個雷達上同一家店（約 150 m 內、店名一樣或一個包含另一個），不算這則貼文自己的；台派雷達、書店雷達各放各的。
- * module 沒給就照這則貼文的雷達（貼文還沒寫進去時要給，例如市民之夜的店家先試放）
- */
-export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
+/** 雷達上的一家店（比對同一家店用）：username 是放上雷達的那則貼文的帳號 */
+interface RadarStore {
+  id: number;
+  title: string;
+  lat: number | null;
+  lng: number | null;
+  username: string | null;
+}
+type LatLng = { lat: number; lng: number };
+
+/** 同一個雷達上的店家（景點規劃的一站不算），不算這則貼文自己的；near 給了只找那裡約 150 m 內的 */
+async function radarStores(env: Env, postId: string, module: ModuleId, near?: LatLng): Promise<RadarStore[]> {
   const { results } = await env.DB.prepare(
     `SELECT e.id, e.title, e.lat, e.lng, p.username FROM events e JOIN posts p ON p.id = e.post_id
      WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store' AND (e.extra IS NULL OR e.extra NOT LIKE '%"plan":{%')
-       AND e.lat BETWEEN ? AND ? AND e.lng BETWEEN ? AND ? AND e.post_id != ?
-       AND p.module = ${module ? '?' : '(SELECT module FROM posts WHERE id = ?)'} LIMIT 50`,
+       AND e.post_id != ? AND p.module = ?${near ? ' AND e.lat BETWEEN ? AND ? AND e.lng BETWEEN ? AND ?' : ''} ORDER BY e.id LIMIT 2000`,
   )
-    .bind(lat - DUP_DEG, lat + DUP_DEG, lng - DUP_DEG, lng + DUP_DEG, postId, module ?? postId)
-    .all<{ id: number; title: string; lat: number; lng: number; username: string | null }>();
+    .bind(postId, module, ...(near ? [near.lat - DUP_DEG, near.lat + DUP_DEG, near.lng - DUP_DEG, near.lng + DUP_DEG] : []))
+    .all<RadarStore>();
+  return results;
+}
+
+const within = (r: { lat: number | null; lng: number | null }, at: LatLng, deg: number): boolean => r.lat !== null && r.lng !== null && Math.abs(r.lat - at.lat) <= deg && Math.abs(r.lng - at.lng) <= deg;
+
+/** 好幾家的時候用最近的；不知道位置（at 是 null）就用最早放上雷達的 */
+function nearestStore(stores: RadarStore[], at: LatLng | null): RadarStore | null {
+  const away = (r: RadarStore): number => (at && r.lat !== null && r.lng !== null ? Math.hypot(r.lat - at.lat, r.lng - at.lng) : Infinity);
+  return stores.reduce<RadarStore | null>((best, r) => (best === null || away(r) < away(best) ? r : best), null);
+}
+
+/** 店名一樣（只差大小寫、空白、符號、臺台）；一個包含另一個的不算（「索菲烤布蕾」和「索菲烤布蕾－景美店」是兩家分店） */
+const exactStoreName = (a: string, b: string): boolean => {
+  const k = storeKey(a);
+  return [...k].length >= 2 && k === storeKey(b);
+};
+
+/** 台派雷達：店名一個包含另一個，多近算同一家（約 500 m，2026-12-16 使用者說 150 m 可以再拉大一點；當時雷達上這種的最近也離 2 km） */
+const TAIPAI_NAME_DEG = 0.0045;
+
+/**
+ * 同一個雷達上同一家店（約 150 m 內、店名一樣或一個包含另一個），不算這則貼文自己的；台派雷達、書店雷達各放各的。
+ * 台派雷達（2026-12-16 使用者說店名一樣應該可以直接判斷重複）：店名一樣就算，不管多遠；一個包含另一個的放寬到約 500 m
+ * （超過 150 m 的，短的那個至少 4 個字才算）。真的是另一家分店，回報的人把店名加上分店名就放得上去。
+ * module 沒給就照這則貼文的雷達（貼文還沒寫進去時要給，例如市民之夜的店家先試放）
+ */
+export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
   const k = storeKey(title);
   if (!k) return null;
-  const byName = results.find((r) => {
+  const at = { lat, lng };
+  const m = module ?? (await moduleOfPost(env, postId));
+  const taipai = m === 'taipai';
+  const stores = await radarStores(env, postId, m, taipai ? undefined : at);
+  const near = stores.filter((r) => within(r, at, DUP_DEG));
+  const byName = near.find((r) => {
     const o = storeKey(r.title);
     return !!o && (o.includes(k) || k.includes(o));
   });
   if (byName) return byName.id;
-  if (results.length === 0) return null;
+  if (taipai) {
+    const same =
+      nearestStore(stores.filter((r) => exactStoreName(title, r.title)), at) ?? nearestStore(stores.filter((r) => within(r, at, TAIPAI_NAME_DEG) && sameStoreName(title, r.title)), at);
+    if (same) return same.id;
+  }
+  if (near.length === 0) return null;
   // 店名對不上的（2026-12-14 使用者說 Miss Mini 判讀時沒發現重複：貼文把「Miss Mimi」打成「Miss Mini」，有標 @miss.mimi2.0）：
   // 這則貼文標了店家自己的帳號（或就是那個帳號發的）、附近剛好一家是那個帳號放上雷達的；
-  // 或位置幾乎一樣（約 50 m 內）、店名只差一個字（打錯字）的剛好一家
+  // 或位置幾乎一樣（約 50 m 內）、店名只差一個字（打錯字）的剛好一家。
+  // 這兩種都只看 150 m 內的：有人用同一個帳號回報附近好幾家店，放寬會認錯
   const handles = await postHandles(env, postId);
-  const byHandle = results.filter((r) => r.username && handles.has(r.username.toLowerCase()));
+  const byHandle = near.filter((r) => r.username && handles.has(r.username.toLowerCase()));
   if (byHandle.length === 1) return byHandle[0].id;
-  const typo = results.filter((r) => Math.abs(r.lat - lat) <= TYPO_NEAR_DEG && Math.abs(r.lng - lng) <= TYPO_NEAR_DEG && oneTypoApart(k, storeKey(r.title)));
+  const typo = near.filter((r) => within(r, at, TYPO_NEAR_DEG) && oneTypoApart(k, storeKey(r.title)));
   return typo.length === 1 ? typo[0].id : null;
+}
+
+async function moduleOfPost(env: Env, postId: string): Promise<ModuleId> {
+  return moduleOf((await env.DB.prepare('SELECT module FROM posts WHERE id = ?').bind(postId).first<{ module: string | null }>())?.module);
+}
+
+/** 離得遠不遠（超過約 150 m） */
+export const farApart = (a: LatLng, b: LatLng): boolean => !within(a, b, DUP_DEG);
+
+/** 台派雷達沒有位置、只有約略位置的店家要寫進雷達時：店名一樣的那一家（2026-12-16）；其他雷達不比 */
+async function findSameTitleStore(env: Env, title: string, postId: string): Promise<number | null> {
+  const m = await moduleOfPost(env, postId);
+  if (m !== 'taipai') return null;
+  return (await radarStores(env, postId, m)).find((r) => exactStoreName(title, r.title))?.id ?? null;
 }
 
 /** 店名只差一個字也算同一家的距離（約 50 m，同一個地址查出來的位置） */
@@ -2734,18 +2798,15 @@ export function sameStoreName(a: string, b: string): boolean {
 /**
  * 判讀出來的店家沒有位置（貼文沒寫地址、只定位到鄉鎮區）時，只比店名找同一個雷達上的同一家
  * （2026-12-14 使用者說 @obshui 寫 hytta kaffe 的貼文判讀之後沒辦法立刻判斷重複：沒有位置就不會比）：
- * 店名一樣（sameStoreName）的剛好一家才算，好幾家同名的不算（分不出是哪一家）；不算這則貼文自己的
+ * 店名一樣（sameStoreName）的剛好一家才算，好幾家同名的不算（分不出是哪一家）；不算這則貼文自己的。
+ * 台派雷達先看店名完全一樣的，有就是那一家（2026-12-16）：有「索菲烤布蕾」和「索菲烤布蕾－景美店」時，寫「索菲烤布蕾」的是前面那家
  */
 export async function findSameStoreByName(env: Env, title: string, postId: string, module: ModuleId): Promise<number | null> {
   if ([...storeKey(title)].length < 2) return null;
-  const { results } = await env.DB.prepare(
-    `SELECT e.id, e.title FROM events e JOIN posts p ON p.id = e.post_id
-     WHERE e.status IN ('upcoming', 'active') AND e.kind = 'store' AND (e.extra IS NULL OR e.extra NOT LIKE '%"plan":{%')
-       AND e.post_id != ? AND p.module = ? LIMIT 2000`,
-  )
-    .bind(postId, module)
-    .all<{ id: number; title: string }>();
-  const hits = results.filter((r) => sameStoreName(title, r.title));
+  const stores = await radarStores(env, postId, module);
+  const same = module === 'taipai' ? stores.find((r) => exactStoreName(title, r.title)) : undefined;
+  if (same) return same.id;
+  const hits = stores.filter((r) => sameStoreName(title, r.title));
   return hits.length === 1 ? hits[0].id : null;
 }
 

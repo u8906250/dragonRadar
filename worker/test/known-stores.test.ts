@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { markKnownStores } from '../src/reports';
-import { oneTypoApart, sameStoreName, type PlanItem } from '../src/events';
+import { elsewhere, markKnownStores } from '../src/reports';
+import { insertPlanned, oneTypoApart, sameStoreName, type PlanItem } from '../src/events';
 
-/** 假的 D1：雷達上同一個雷達、附近的店家（findSameStore 的查詢）；reporting 是回報的那則貼文（標的帳號） */
+/** 假的 D1：雷達上同一個雷達的店家（沒寫位置的跟 store() 同一個地方）；reporting 是回報的那則貼文（標的帳號） */
 function envWith(
   onRadar: Array<{ id: number; title: string; lat?: number; lng?: number; username?: string | null }>,
-  reporting: { text: string; username: string | null } | null = null,
+  reporting: { text?: string; username?: string | null; module?: string } | null = null,
 ): { env: never; asked: unknown[][] } {
   const asked: unknown[][] = [];
   const stmt = (q: string) => ({
@@ -13,7 +13,10 @@ function envWith(
       async all() {
         if (/FROM events e JOIN posts p/.test(q) && q.includes("e.kind = 'store'")) {
           asked.push(b);
-          return { results: onRadar };
+          // 給了範圍的（台派以外的雷達只找附近的）照範圍
+          const all = onRadar.map((r) => ({ lat: 25.06, lng: 121.51, username: null, ...r }));
+          const [, , s, n, w, e] = b as number[];
+          return { results: q.includes('BETWEEN') ? all.filter((r) => r.lat >= s && r.lat <= n && r.lng >= w && r.lng <= e) : all };
         }
         return { results: [] };
       },
@@ -120,5 +123,63 @@ describe('沒有位置的店家只比店名', () => {
     // 短的那個不到 4 個字：只有一樣才算
     expect(sameStoreName('貓咖啡', '黑貓咖啡')).toBe(false);
     expect(sameStoreName('', '')).toBe(false);
+  });
+});
+
+/** 2026-12-16 使用者說台派雷達店名一樣應該可以直接判斷重複、150 公尺可以再拉大一點 */
+describe('台派雷達店名一樣就是重複', () => {
+  const other = { id: 'link-DgSameName01.taipai', module: 'taipai' };
+  const near = { lat: 25.06, lng: 121.51 };
+  const at = (m: number) => ({ lat: 25.06 + m / 111000, lng: 121.51 });
+  const one = async (radar: Parameters<typeof envWith>[0], it: PlanItem, p = other) => (await markKnownStores(envWith(radar).env, p, [it]))[0];
+
+  it('matches the same name however far away, and the nearest of several', async () => {
+    expect(await one([{ id: 2011, title: '失戀排行榜', ...at(3000) }], store('失戀 排行榜'))).toMatchObject({ plan: null, reason: 'duplicate_of_2011' });
+    expect(await one([{ id: 1, title: '失戀排行榜', ...at(9000) }, { id: 2, title: '失戀排行榜', ...at(3000) }], store('失戀排行榜'))).toMatchObject({ reason: 'duplicate_of_2' });
+  });
+  it('keeps branches: one name containing the other counts only within about 500 m', async () => {
+    expect((await one([{ id: 2377, title: '索菲烤布蕾', ...at(2000) }], store('索菲烤布蕾－景美店'))).plan).not.toBeNull();
+    expect((await one([{ id: 2377, title: '索菲烤布蕾', ...at(600) }], store('索菲烤布蕾 法式甜點'))).plan).not.toBeNull();
+    expect(await one([{ id: 2377, title: '索菲烤布蕾', ...at(400) }], store('索菲烤布蕾 法式甜點'))).toMatchObject({ reason: 'duplicate_of_2377' });
+    // 超過 150 m 的，短的那個不到 4 個字不算（「CUP」「厝邊」）
+    expect((await one([{ id: 3, title: '厝邊', ...at(400) }], store('厝邊咖啡'))).plan).not.toBeNull();
+    expect(await one([{ id: 3, title: '厝邊', ...at(100) }], store('厝邊咖啡'))).toMatchObject({ reason: 'duplicate_of_3' });
+  });
+  it('does not widen the same-account match: one person reports many shops nearby', async () => {
+    const { env } = envWith([{ id: 2505, title: '豆莢', ...at(250), username: 'sampras9900' }], { text: '麻麵控', username: 'sampras9900' });
+    expect((await markKnownStores(env, other, [store('麻麵控')]))[0].plan).not.toBeNull();
+  });
+  it('prefers the exact name when there is no place, even if branches are on the radar', async () => {
+    const radar = [{ id: 2379, title: '索菲烤布蕾－景美店' }, { id: 2377, title: '索菲烤布蕾' }];
+    expect(await one(radar, store('索菲烤布蕾', { lat: null, lng: null }))).toMatchObject({ reason: 'duplicate_of_2377' });
+    // 貼文完全沒寫地點（no_place）
+    expect(await one(radar, { group: 0, plan: null, reason: 'no_place', storeTitle: '索菲烤布蕾' })).toMatchObject({ plan: null, reason: 'duplicate_of_2377' });
+    expect(await one(radar, { group: 0, plan: null, reason: 'no_place', storeTitle: '沒有的店' })).toMatchObject({ reason: 'no_place' });
+  });
+  it('leaves the other radars at 150 m', async () => {
+    const books = { id: 'link-DgSameName01.books', module: 'books' };
+    expect((await one([{ id: 5, title: '有冊店', ...at(3000) }], store('有冊店'), books)).plan).not.toBeNull();
+    expect((await one([{ id: 5, title: '小小書房', ...at(400) }], store('小小書房 永和'), books)).plan).not.toBeNull();
+    expect(await one([{ id: 5, title: '小小書房', ...at(100) }], store('小小書房 永和'), books)).toMatchObject({ reason: 'duplicate_of_5' });
+    expect(await one([{ id: 5, title: '有冊店' }], { group: 0, plan: null, reason: 'no_place', storeTitle: '有冊店' }, books)).toMatchObject({ reason: 'no_place' });
+  });
+  it('checks again when the store is written to the radar (two reports waiting for review)', async () => {
+    const now = 0;
+    const radar = [{ id: 2011, title: '失戀排行榜', ...at(3000) }];
+    const put = (o: Parameters<typeof store>[1], module = 'taipai') => insertPlanned(envWith(radar, { module, text: '', username: null }).env, 'link-X', { ...store('失戀排行榜', o).plan!, end_at: 1 }, now);
+    expect(await put({})).toEqual({ event: null, reason: 'duplicate_of_2011' });
+    expect(await put({ approx_area: '大安區' })).toEqual({ event: null, reason: 'duplicate_of_2011' });
+    expect(await put({ lat: null, lng: null })).toEqual({ event: null, reason: 'duplicate_of_2011' });
+    expect((await put({}, 'books')).reason).not.toContain('duplicate');
+    // 景點規劃那種一站一站的不比
+    expect((await put({ approx_area: '大安區', extra: '{"plan":{"title":"一日遊","n":1}}' })).reason).not.toContain('duplicate');
+  });
+  it('tells the web when the store on the radar is somewhere else', () => {
+    const plan = { items: [store('失戀排行榜')] };
+    const marked: PlanItem[] = [{ ...plan.items[0], plan: null, reason: 'duplicate_of_2011' }];
+    expect(elsewhere(plan, marked, [{ id: 2011, ...at(3000) }])).toEqual({ elsewhere: true });
+    expect(elsewhere(plan, marked, [{ id: 2011, ...near }])).toEqual({});
+    expect(elsewhere({ items: [store('失戀排行榜', { lat: null, lng: null })] }, marked, [{ id: 2011, ...at(3000) }])).toEqual({});
+    expect(elsewhere(plan, plan.items, [{ id: 2011, ...at(3000) }])).toEqual({});
   });
 });

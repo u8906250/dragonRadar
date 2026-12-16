@@ -345,6 +345,8 @@ export interface SubmitResult {
   judge?: { model: string; seconds: number | null };
   /** 台派雷達：判成台派、雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13） */
   supports?: SupportOffer[];
+  /** 台派雷達 outcome = 'duplicate'：店名一樣、地點離得遠，可能是另一家分店（2026-12-16） */
+  elsewhere?: boolean;
 }
 
 /** 預覽上的一條車掃路線 */

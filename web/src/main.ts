@@ -12230,6 +12230,8 @@ async function showReportResult(data: SubmitResult): Promise<void> {
     .join('');
   // 還沒放上雷達（找不到地點、判讀不出時間）：可以補充資料再判讀一次
   const canSupplement = !!data.confirm && (outcome === 'no_place' || outcome === 'not_listed' || outcome === 'not_event');
+  // 台派雷達店名一樣就當成重複（2026-12-16）：地點離得遠的可能是另一家分店，附上修改表單，店名加上分店名就放得上去
+  const canRename = !!data.confirm && outcome === 'duplicate' && !!data.elsewhere && useEditForm(data.edit);
   setReportMsg(
     `<p class="msg">${esc(head)}</p>${list ? `<ul class="report-events">${list}</ul>` : ''}${supportOffersHtml(data)}${failHtml}${noteHtml}${judgeNoteHtml(data)}${
       !canSupplement
@@ -12237,12 +12239,17 @@ async function showReportResult(data: SubmitResult): Promise<void> {
         : useEditForm(data.edit)
           ? `${editFormHtml(data.edit ?? [], false)}${mod.current ? '' : textSupplementHtml(data.supplement ?? '', false)}`
           : `${data.supplement ? `<p class="muted sheet-note">你補充的：${esc(data.supplement)}</p>` : ''}${supplementFormHtml(data.supplement ?? '', false)}`
+    }${
+      canRename
+        ? `<details class="related"><summary>地點不一樣，是另一家分店？</summary><p class="muted sheet-note">店名加上分店名（例如「公館店」）就能放上雷達。</p>${editFormHtml(data.edit ?? [], false)}</details>`
+        : ''
     }`,
   );
   if (canSupplement && data.confirm) {
     if (useEditForm(data.edit)) wireEdit(data.confirm, data.edit ?? [], null);
     else wireSupplement(data.confirm, null);
   }
+  if (canRename && data.confirm) wireEdit(data.confirm, data.edit ?? [], null);
   wireSupportOffers(data);
   for (const b of reportResult.querySelectorAll<HTMLButtonElement>('[data-id]')) {
     b.addEventListener('click', () => {
