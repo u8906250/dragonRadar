@@ -19,12 +19,12 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilder, fetchWoofBuilds, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
+import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { openItems, spendTeleportCoin, teleportFlash } from './cards';
+import { openItems, setCoins, spendTeleportCoin, teleportFlash } from './cards';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
@@ -941,7 +941,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let city: WoofCity | null = null;
   /** 汪星國館外面的作品（2026-12-16 Claude 蓋的，woof-build3d.ts）：跟街道一起載入 */
   let builds: WoofBuilds | null = null;
-  /** 建造小幫手（woof-builder3d.ts，只有管理者） */
+  /** 建造小幫手（woof-builder3d.ts） */
   let builder: Builder | null = null;
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
@@ -3614,9 +3614,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
     if (work && work.distance < Math.min(80, hit?.distance ?? Infinity)) {
       const s = work.seat;
-      // 管理者：打開面板（公開、請他改、拆掉）
-      if (!s && builder) return builder.open(work.build);
-      if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開，只有你看得到）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
+      // 管理者、請他蓋的人：打開面板（請他改、拆掉、公開）
+      if (!s && builder?.owns(work.build)) return builder.open(work.build);
+      if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
       if (Math.hypot(s.at[0] - pos[0], s.at[1] - pos[1]) > SEAT_REACH) return msg('走近一點再點，就可以坐下', 2500);
       if (window.confirm('要坐在這裡嗎？')) sitAt(s.at, s.yaw, s.seat, s.front, s.floor);
       return;
@@ -4047,6 +4047,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         scene.add(builds.group);
         const showBuilds = (list: WoofBuild[]): void => {
           if (closed || !builds) return;
+          asked = list.filter((b) => b.asked && !b.public);
           c.setClear(builds.set(list));
           buildsWaitTo = 0;
           feetY = NaN;
@@ -4054,7 +4055,7 @@ export function openPark3D(o: Park3DOptions): () => void {
           dirty = true;
         };
         void buildList.then(showBuilds);
-        if (o.token) void startBuilder(c, o.token, showBuilds);
+        void startBuilder(c, showBuilds);
         applyWorld();
         // 身邊的塊載入了（checkCity，每一格畫面看一次）才站過去、淡入
         city.load(pendingSpot ? en(pendingSpot.at) : pos);
@@ -4065,13 +4066,14 @@ export function openPark3D(o: Park3DOptions): () => void {
       })
       .finally(() => (cityLoading = false));
   }
-  /** 建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋）：管理者才有；token 過期的（讀不到狀態）就不出現 */
-  async function startBuilder(c: WoofCity, token: string, showBuilds: (list: WoofBuild[]) => void): Promise<void> {
-    const ok = await fetchWoofBuilder(token).then(
-      () => true,
-      () => false,
-    );
-    if (!ok || closed) return;
+  /** 別人請小幫手蓋的、還沒公開的（管理者才有） */
+  let asked: WoofBuild[] = [];
+  /** 建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋；12-17 起大家都看得到，用順幣）：管理 token 過期的照一般人；讀不到狀態就不出現 */
+  async function startBuilder(c: WoofCity, showBuilds: (list: WoofBuild[]) => void): Promise<void> {
+    let api = woofBuilderApi(o.token);
+    let first = await api.state().catch(() => null);
+    if (!first && o.token) first = await (api = woofBuilderApi()).state().catch(() => null);
+    if (!first || closed) return;
     const m = await import('./woof-builder3d');
     if (closed) return;
     const outOk = (p: Pt): boolean => {
@@ -4084,7 +4086,22 @@ export function openPark3D(o: Park3DOptions): () => void {
     builder = m.createBuilder({
       root,
       scene,
-      token,
+      api,
+      first,
+      coins: setCoins,
+      waiting: () => asked,
+      goTo: (id) => {
+        const f = builds?.frame(id);
+        if (!f || teleporting || flight) return;
+        // 站在作品前面、看著它（管理者看作品不用順幣）
+        const a = (f.build.heading * Math.PI) / 180;
+        const d = Math.max(6, f.far + 5);
+        teleportFlash();
+        window.setTimeout(() => {
+          [yaw, pitch] = [a + Math.PI, 0];
+          arriveAt([f.c[0] + Math.sin(a) * d, f.c[1] + Math.cos(a) * d]);
+        }, 380);
+      },
       active: () => world === 'woof' && !flight && !cityCover && c.group.visible,
       you: () => ({ p: pos, yaw }),
       inHall: (p) => inside(p, outline),
@@ -4101,7 +4118,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       },
       ll: (p) => ll(p[0], p[1]),
       frame: (id) => builds?.frame(id) ?? null,
-      reload: async () => showBuilds(await fetchWoofBuilds(token)),
+      reload: async () => showBuilds(await fetchWoofBuilds(api.admin ? o.token : undefined)),
       ready: (p) => c.ready(p, 60),
       shoot,
       msg,

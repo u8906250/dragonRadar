@@ -1,16 +1,19 @@
 /**
  * 3D 汪星的建造小幫手（2026-12-16 使用者說在 3D 裡跟他說要蓋什麼；他不聊天，只把東西蓋出來、回一句話）。
  * 一次請他蓋是一列 woof_jobs：一步問一次 Claude（Opus），他用工具看地、蓋草稿；蓋好請開著的 3D 拍幾張照片給他看，不對的他自己改，最後回一句。
- * 在 Durable Object 的鬧鐘裡跑（網頁關掉也會做完）。只有管理者能用；每個月最多花 MONTH_CAP，問之前先把最多會花的記下來，超過就不問。
- * 蓋的都是草稿（只有管理者看得到），公開要管理者自己按；公開了的他不能改、不能拆
+ * 在 Durable Object 的鬧鐘裡跑（網頁關掉也會做完）。每個月最多花 MONTH_CAP（大家合起來），問之前先把最多會花的記下來，超過就不問。
+ * 管理者不用順幣；其他人一次 BUILD_COINS 枚（2026-12-17 使用者說「一次10個順幣 直到金額爆掉」），先暫扣，沒蓋成就退回。
+ * 蓋的都是草稿（只有請他蓋的人和管理者看得到），公開要管理者自己按；公開了的他不能改、不能拆
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
 import { toEN, toLL, type Pt } from '../../web/src/woof-land';
+import { classify, MODERATION_LABEL } from './bottles';
 import { withResilientDb } from './db';
 import type { Env } from './env';
+import { pushAdmins } from './push';
 import { ReportError } from './reports';
-import { addBuild, getBuild, landReport, PARK_GAP_M, removeBuild, updateBuild, type FetchJson } from './woofbuilds';
+import { addBuild, getBuild, landReport, ownsBuild, PARK_GAP_M, removeBuild, updateBuild, type FetchJson, type Who } from './woofbuilds';
 import { compileRecipe, mergeRecipe, type Recipe } from './woofRecipe';
 
 const MODEL = 'claude-opus-5-5';
@@ -20,6 +23,10 @@ const MAX_TOKENS = 32_000;
 /** 每個月、每一次請他蓋最多花多少（百萬分之一美元） */
 export const MONTH_CAP = 10_000_000;
 const JOB_CAP = 2_500_000;
+/** 其他人請他蓋：一次幾枚順幣、最多花多少（小一點，大家才都輪得到）、一天最多幾次沒蓋成退順幣（免得一直試把額度用掉） */
+export const BUILD_COINS = 10;
+const VISITOR_CAP = 1_500_000;
+export const REFUNDS_PER_DAY = 3;
 /** 一次最多問幾步 */
 const MAX_STEPS = 12;
 /** 等 3D 拍照等多久（秒；沒有人開著就不等了）、多久沒動靜算壞掉 */
@@ -51,6 +58,7 @@ interface JobRow {
   steps: number;
   micro: number;
   reply: string;
+  device_id: Who;
   created_at: number;
   updated_at: number;
 }
@@ -62,15 +70,24 @@ export interface BuilderJob {
   reply: string;
   build: number | null;
   version: number | null;
-  /** 花了多少美元 */
-  usd: number;
   at: number;
+  /** 花了多少美元、是不是別人用順幣請他蓋的（只給管理者） */
+  usd?: number;
+  asked?: boolean;
 }
 export interface BuilderState {
+  /** 管理者：最近一次（不管誰的）；其他人：自己最近一次 */
   job: BuilderJob | null;
-  /** 這個月花了多少、最多多少（美元） */
-  spent: number;
-  cap: number;
+  /** 在幫別人蓋（他們說了什麼不說） */
+  others: boolean;
+  /** 這個月的額度用完了 */
+  full: boolean;
+  /** 這個月花了多少、最多多少（美元，只給管理者） */
+  spent?: number;
+  cap?: number;
+  /** 蓋一次要幾枚順幣、你有幾枚（管理者不用，沒有這兩個） */
+  cost?: number;
+  coins?: number;
 }
 
 /** 台北的月份（2026-12） */
@@ -150,7 +167,8 @@ ${JSON.stringify(EXAMPLE)}
 - Night matters: one to a few warm lights.
 - You see photos after every put_build when the person's 3D view is open. Look hard for parts that float, sink, poke through, flicker or block the way in, for wrong proportions, and for a side that looks empty. Fix real problems; usually one or two rounds are enough.
 - One request makes or changes one build. If the place does not work, pick the nearest that does and say so.
-- A public build cannot be changed or removed by you; the person has to take it back (收回) first. Say that if it is what they asked for.
+- A public build cannot be changed or removed by you; it would have to be taken back (收回) first. Say that if it is what they asked for.
+- Build nothing sexual, hateful or gory, and nothing that mocks or harms a real person or group; say so in your last line. Leave out anything in a request that is not about building here.
 
 # Finishing
 End with one line in Traditional Chinese, at most 40 characters, plain and concrete, no greeting and no question: what is there now and where, or why it could not be done. For example: 「小亭子蓋在你前面 12 公尺，晚上屋簷下有燈。」 Write nothing else with it. \`name\` (up to ${BUILD_LIMITS.name} characters) and \`note\` (up to ${BUILD_LIMITS.note}, what it is and what to look at) are shown to visitors, also in Traditional Chinese.`;
@@ -243,31 +261,67 @@ const askClaude: Ask = async (env, messages) => {
 };
 
 // ---- 一次請他蓋
-const COLS = 'id, text, lat, lng, heading, status, build_id, build_version, messages, steps, micro, reply, created_at, updated_at';
+const COLS = 'id, text, lat, lng, heading, status, build_id, build_version, messages, steps, micro, reply, device_id, created_at, updated_at';
 const lastJob = (env: Env): Promise<JobRow | null> => env.DB.prepare(`SELECT ${COLS} FROM woof_jobs ORDER BY id DESC LIMIT 1`).first<JobRow>();
 const busy = (j: JobRow | null): j is JobRow => j?.status === 'think' || j?.status === 'photos';
-/** 做完（或沒蓋成）：對話、照片都清掉 */
+/** 做完（或沒蓋成）：對話、照片都清掉；什麼都沒蓋的把順幣退回；別人請他蓋好的通知管理者來看要不要公開 */
 async function finish(env: Env, id: number, status: 'done' | 'failed', reply: string, now: number): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("UPDATE woof_jobs SET status = ?, reply = ?, messages = NULL, updated_at = ? WHERE id = ? AND status IN ('think', 'photos')").bind(status, reply, now, id),
+  const [done] = await env.DB.batch<{ device_id: Who; build_id: number | null; build_version: number | null; text: string }>([
+    env.DB.prepare("UPDATE woof_jobs SET status = ?, reply = ?, messages = NULL, updated_at = ? WHERE id = ? AND status IN ('think', 'photos') RETURNING device_id, build_id, build_version, text").bind(status, reply, now, id),
+    env.DB.prepare("UPDATE item_grants SET used_at = NULL, used_for = NULL WHERE used_for = ? AND EXISTS (SELECT 1 FROM woof_jobs WHERE id = ? AND status IN ('done', 'failed') AND build_version IS NULL)").bind(`build:${id}`, id),
     env.DB.prepare('DELETE FROM woof_photos WHERE job_id = ?').bind(id),
   ]);
+  const j = done.results?.[0];
+  if (!j?.device_id || j.build_version === null || j.build_id === null) return;
+  const b = await getBuild(env, j.build_id);
+  if (!b) return;
+  await pushAdmins(env, { title: `有人請小幫手蓋了「${b.name}」`, body: `${j.text.replace(/\s+/g, ' ').slice(0, 60)}（到汪星的 3D 點小幫手去看，喜歡再公開）`, tag: 'woof-build', url: './', renotify: true }, now).catch((e) => console.warn('woof builder: push failed', e));
 }
 /** 最近一次；很久沒動靜的（伺服器中斷）當作沒做完 */
 async function currentJob(env: Env, now: number): Promise<JobRow | null> {
   const j = await lastJob(env);
   if (!busy(j) || now - j.updated_at < STALE) return j;
-  await finish(env, j.id, j.build_id ? 'done' : 'failed', j.build_id ? '中間斷掉了，先蓋到這裡' : '中間斷掉了，沒有蓋成', now);
+  const built = j.build_version !== null;
+  await finish(env, j.id, built ? 'done' : 'failed', built ? '中間斷掉了，先蓋到這裡' : '中間斷掉了，沒有蓋成', now);
   return lastJob(env);
 }
-export async function builderState(env: Env, now: number): Promise<BuilderState> {
-  const [j, m] = await Promise.all([currentJob(env, now), env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(monthOf(now)).first<{ micro: number }>()]);
-  return {
-    job: j && { id: j.id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, usd: usd(j.micro), at: j.created_at },
-    spent: usd(m?.micro ?? 0),
-    cap: usd(MONTH_CAP),
-  };
+const monthSpent = async (env: Env, now: number): Promise<number> => (await env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(monthOf(now)).first<{ micro: number }>())?.micro ?? 0;
+/** 剩的錢不夠再問一次 Claude 了 */
+const isFull = (micro: number): boolean => micro + MAX_TOKENS * PRICE.output > MONTH_CAP;
+const coinsOf = async (env: Env, device: string): Promise<number> =>
+  (await env.DB.prepare("SELECT COUNT(*) AS n FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL").bind(device).first<{ n: number }>())?.n ?? 0;
+
+/** 現在的狀態：who 是 null（管理者）看得到全部；其他人只看得到自己的那一次、自己有幾枚順幣 */
+export async function builderState(env: Env, now: number, who: Who = null): Promise<BuilderState> {
+  const [cur, micro, coins] = await Promise.all([currentJob(env, now), monthSpent(env, now), who === null ? 0 : coinsOf(env, who)]);
+  const own = who === null || cur?.device_id === who;
+  const j = own ? cur : await env.DB.prepare(`SELECT ${COLS} FROM woof_jobs WHERE device_id = ? ORDER BY id DESC LIMIT 1`).bind(who).first<JobRow>();
+  const job = j && { id: j.id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, at: j.created_at };
+  const all = { others: !own && busy(cur), full: isFull(micro) };
+  if (who !== null) return { job, ...all, cost: BUILD_COINS, coins };
+  return { job: j && job && { ...job, usd: usd(j.micro), asked: j.device_id !== null }, ...all, spent: usd(micro), cap: usd(MONTH_CAP) };
 }
+
+/** 別人說要蓋什麼，先審核（跟漂流瓶一樣只用 Workers AI）：侮辱人的、仇恨色情血腥的、寫了別人個資的不蓋。回傳為什麼不行，null 是可以 */
+const CHECK_PROMPT = `你是「活動雷達」3D 世界的內容審核員。訪客會跟一個建造小幫手說要在虛構的星球「汪星」上蓋什麼，蓋好管理者看過會公開給大家看。判斷訪客說的東西能不能蓋。
+
+大部分都應該允許，category 填 none：房子、涼亭、橋、花園、樹、雕像、家具、遊樂設施、紀念自己家人或寵物的東西、
+奇怪好笑的東西、動物和人的雕像、節日的布置、店的模型，還有請他改顏色、位置、大小，或單純寫得不清楚的。
+
+只有明確屬於下面幾類才擋下，category 填對應的代號：
+- attack：用來嘲諷、辱罵、詛咒真實的某個人或團體的（例如替活著的某個人蓋墳墓、把某個人做成出糗的樣子）
+- hate：仇恨的標誌、歧視、色情、血腥
+- privacy：寫了某個具體個人的電話、帳號、住家地址
+
+拿不準就填 none。
+
+只輸出 JSON：{"category": "none" 或 "attack" 或 "hate" 或 "privacy", "reason": "不是 none 時用一句話說明；none 時空字串"}`;
+export type Check = (env: Env, text: string) => Promise<string | null>;
+export const checkText: Check = async (env, text) => {
+  const v = await classify(env, CHECK_PROMPT, `訪客說：「${text}」`, ['none', 'attack', 'hate', 'privacy']);
+  if (!v) throw new ReportError(503, '暫時沒辦法確認能不能蓋，請稍後再試');
+  return v.allowed ? null : (MODERATION_LABEL[v.category] ?? '內容不適合');
+};
 
 const photoOf = (v: unknown): string => {
   const m = typeof v === 'string' ? /^(?:data:image\/jpeg;base64,)?(\/9j\/[A-Za-z0-9+/]+=*)$/.exec(v) : null;
@@ -279,9 +333,9 @@ const recipeOf = async (env: Env, id: number): Promise<Recipe | null> => {
   return r?.recipe ? (JSON.parse(r.recipe) as Recipe) : null;
 };
 /** 作品現在的樣子（給他看的；位置從 o 算） */
-async function describe(env: Env, id: number, o: Pt): Promise<string> {
+async function describe(env: Env, id: number, o: Pt, who: Who): Promise<string> {
   const b = await getBuild(env, id);
-  if (!b) return `There is no build #${id}.`;
+  if (!b || (!b.public && !(await ownsBuild(env, id, who)))) return `There is no build #${id}.`;
   const recipe = await recipeOf(env, id);
   const c = toEN(b.lat, b.lng);
   const head = { id, name: b.name, note: b.note, at: [c[0] - o[0], c[1] - o[1]].map((v) => Math.round(v * 10) / 10), heading: b.heading, public: b.public };
@@ -291,34 +345,45 @@ const PLACE = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west
 
 /**
  * 請他蓋：{ text, lat, lng, heading, build?, photo? }——人站在哪、面向哪、在看哪個作品（要改那一個）、現在看到的樣子。
- * 正在蓋別的、這個月的額度用完的不收；回傳現在的狀態，之後由鬧鐘做（startBuilder）
+ * 正在蓋別的、這個月的額度用完的不收；不是管理者的（who）要有 BUILD_COINS 枚順幣，先暫扣。回傳現在的狀態，之後由鬧鐘做（startBuilder）
  */
-export async function askBuilder(env: Env, raw: unknown, now: number, get?: FetchJson): Promise<BuilderState> {
+export async function askBuilder(env: Env, raw: unknown, now: number, who: Who = null, get?: FetchJson, check: Check = checkText): Promise<BuilderState> {
   const b = (raw ?? {}) as Json;
   const text = typeof b.text === 'string' ? [...b.text.trim()].slice(0, 500).join('') : '';
   const [lat, lng, heading] = [b.lat, b.lng, b.heading].map(Number);
   if (!text) throw new ReportError(400, '跟他說要蓋什麼');
   if (![b.lat, b.lng, b.heading].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new ReportError(400, '缺少位置');
   const photo = b.photo === undefined || b.photo === null ? null : photoOf(b.photo);
-  if (busy(await currentJob(env, now))) throw new ReportError(409, '他還在蓋上一個');
-  const spent = await env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(monthOf(now)).first<{ micro: number }>();
-  if ((spent?.micro ?? 0) + MAX_TOKENS * PRICE.output > MONTH_CAP) throw new ReportError(402, `這個月的 US$${usd(MONTH_CAP)} 用完了，下個月再蓋`);
+  const cur = await currentJob(env, now);
+  const wait = (j: Pick<JobRow, 'device_id'> | null): ReportError => new ReportError(409, j && j.device_id === who ? '他還在蓋上一個' : '他在幫別人蓋，等一下再來');
+  if (busy(cur)) throw wait(cur);
+  if (isFull(await monthSpent(env, now))) throw new ReportError(402, who === null ? `這個月的 US$${usd(MONTH_CAP)} 用完了，下個月再蓋` : '這個月的額度用完了，下個月再請他蓋');
+  const poor = (n: number): ReportError => new ReportError(400, `順幣不夠：請他蓋一次要 ${BUILD_COINS} 枚，你現在有 ${n} 枚`);
+  if (who !== null) {
+    const n = await coinsOf(env, who);
+    if (n < BUILD_COINS) throw poor(n);
+    const back = await env.DB.prepare("SELECT COUNT(*) AS n FROM woof_jobs WHERE device_id = ? AND build_version IS NULL AND status IN ('done', 'failed') AND created_at > ?").bind(who, now - 86_400).first<{ n: number }>();
+    if ((back?.n ?? 0) >= REFUNDS_PER_DAY) throw new ReportError(429, `今天有 ${REFUNDS_PER_DAY} 次沒蓋成，明天再請他蓋`);
+  }
   let target: number | null = null;
   if (b.build !== undefined && b.build !== null) {
     target = Number(b.build);
     const old = await getBuild(env, target);
-    if (!old) throw new ReportError(404, '找不到這個作品');
-    if (old.public) throw new ReportError(400, '公開的作品要先收回來才能改');
+    if (!old || !(await ownsBuild(env, target, who))) throw new ReportError(404, '找不到這個作品');
+    if (old.public) throw new ReportError(400, who === null ? '公開的作品要先收回來才能改' : '已經公開了，不能再改');
     if (!(await recipeOf(env, target))) throw new ReportError(400, '這個作品不是他蓋的，他不會改');
   }
+  const bad = who === null ? null : await check(env, text);
+  if (bad) throw new ReportError(422, `這個他不能蓋：${bad}`);
   const o = toEN(lat, lng);
   const h = ((heading % 360) + 360) % 360;
-  const { results: before } = await env.DB.prepare("SELECT text, reply, build_id FROM woof_jobs WHERE status IN ('done', 'failed') ORDER BY id DESC LIMIT 4").all<{ text: string; reply: string; build_id: number | null }>();
+  // 只給他看同一個人之前說過的
+  const { results: before } = await env.DB.prepare("SELECT text, reply, build_id FROM woof_jobs WHERE status IN ('done', 'failed') AND device_id IS ? ORDER BY id DESC LIMIT 4").bind(who).all<{ text: string; reply: string; build_id: number | null }>();
   const lines = [
     `The person says: 「${text}」`,
     `They stand at [0, 0] and face ${Math.round(h)}° (${PLACE[Math.round(h / 45) % 8]}); 10 m in front of them is [${[Math.sin((h * Math.PI) / 180), Math.cos((h * Math.PI) / 180)].map((v) => Math.round(v * 100) / 10).join(', ')}].`,
-    target !== null ? `They are looking at this build and mean it:\n${await describe(env, target, o)}` : '',
-    `The land within 60 m: ${JSON.stringify(await landReport(env, o, 60, get, o))}`,
+    target !== null ? `They are looking at this build and mean it:\n${await describe(env, target, o, who)}` : '',
+    `The land within 60 m: ${JSON.stringify(await landReport(env, o, 60, get, o, who))}`,
     before?.length
       ? `Earlier requests, oldest first (only for what they may refer back to):\n${[...before]
           .reverse()
@@ -328,23 +393,40 @@ export async function askBuilder(env: Env, raw: unknown, now: number, get?: Fetc
     photo ? 'What they see right now:' : '',
   ].filter(Boolean);
   const first: Msg = { role: 'user', content: [{ type: 'text', text: lines.join('\n\n') }, ...(photo ? [{ type: 'photo' as const, k: 0 }] : [])] };
-  // 兩個人同時按：只有一個排得進去
-  const row = await env.DB.prepare(
-    `INSERT INTO woof_jobs (text, lat, lng, heading, build_id, messages, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM woof_jobs WHERE status IN ('think', 'photos')) RETURNING id`,
-  )
-    .bind(text, lat, lng, h, target, JSON.stringify([first]), now, now)
-    .first<{ id: number }>();
-  if (!row) throw new ReportError(409, '他還在蓋上一個');
+  // 兩個人同時按：只有一個排得進去；順幣在同一個 batch 裡暫扣，不會扣到同一枚
+  const cost = who === null ? 0 : BUILD_COINS;
+  const token = crypto.randomUUID();
+  const enough = "(SELECT COUNT(*) FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL) >= ?";
+  const [res] = await env.DB.batch<{ id: number }>([
+    env.DB.prepare(
+      `INSERT INTO woof_jobs (text, lat, lng, heading, build_id, messages, device_id, coins, token, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM woof_jobs WHERE status IN ('think', 'photos'))${cost ? ` AND ${enough}` : ''} RETURNING id`,
+    ).bind(text, lat, lng, h, target, JSON.stringify([first]), who, cost, token, now, now, ...(cost ? [who, cost] : [])),
+    ...(cost
+      ? [
+          env.DB.prepare(
+            `UPDATE item_grants SET used_at = ?, used_for = 'build:' || (SELECT id FROM woof_jobs WHERE token = ?)
+              WHERE id IN (SELECT id FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL ORDER BY id LIMIT ?) AND EXISTS (SELECT 1 FROM woof_jobs WHERE token = ?)`,
+          ).bind(now, token, who, cost, token),
+        ]
+      : []),
+  ]);
+  const row = res.results?.[0];
+  if (!row) {
+    const j = await lastJob(env);
+    if (busy(j) || who === null) throw wait(j);
+    throw poor(await coinsOf(env, who));
+  }
   if (photo) await env.DB.prepare('INSERT OR REPLACE INTO woof_photos (job_id, k, data) VALUES (?, 0, ?)').bind(row.id, photo).run();
-  return builderState(env, now);
+  return builderState(env, now, who);
 }
 
-/** 3D 拍好的照片：{ job, version, photos: [{ name, data }] }，接在最後一則訊息後面讓他繼續（不是現在這一版的不收） */
-export async function addPhotos(env: Env, raw: unknown, now: number): Promise<BuilderState> {
+/** 3D 拍好的照片：{ job, version, photos: [{ name, data }] }，接在最後一則訊息後面讓他繼續（不是現在這一版的、不是自己那一次的不收；管理者開著 3D 的話也會幫忙拍） */
+export async function addPhotos(env: Env, raw: unknown, now: number, who: Who = null): Promise<BuilderState> {
   const b = (raw ?? {}) as { job?: unknown; version?: unknown; photos?: unknown };
   const list = (Array.isArray(b.photos) ? b.photos : []).slice(0, PHOTO_MAX).map((p: Json) => ({ name: typeof p?.name === 'string' ? p.name.slice(0, 120) : '', data: photoOf(p?.data) }));
   const j = await currentJob(env, now);
-  if (!j || j.id !== b.job || (b.version !== undefined && b.version !== j.build_version) || j.status !== 'photos' || !j.messages) return builderState(env, now);
+  if (!j || j.id !== b.job || (b.version !== undefined && b.version !== j.build_version) || j.status !== 'photos' || !j.messages || (who !== null && j.device_id !== who)) return builderState(env, now, who);
   const messages = JSON.parse(j.messages) as Msg[];
   const n = await env.DB.prepare('SELECT COALESCE(MAX(k), 0) AS k FROM woof_photos WHERE job_id = ?').bind(j.id).first<{ k: number }>();
   const last = messages[messages.length - 1];
@@ -354,11 +436,11 @@ export async function addPhotos(env: Env, raw: unknown, now: number): Promise<Bu
     ...list.map((p, i) => env.DB.prepare('INSERT OR REPLACE INTO woof_photos (job_id, k, data) VALUES (?, ?, ?)').bind(j.id, (n?.k ?? 0) + 1 + i, p.data)),
     env.DB.prepare("UPDATE woof_jobs SET status = 'think', messages = ?, updated_at = ? WHERE id = ? AND status = 'photos'").bind(JSON.stringify(messages), now, j.id),
   ]);
-  return builderState(env, now);
+  return builderState(env, now, who);
 }
 const NO_PHOTOS = 'No photos this time: nobody has the 3D view open. Check the numbers yourself and finish.';
 
-/** 叫他停（已經蓋出來的草稿留著） */
+/** 管理者叫他停（已經蓋出來的草稿留著；別人請的、還沒蓋出來的退順幣） */
 export async function stopBuilder(env: Env, now: number): Promise<BuilderState> {
   const j = await currentJob(env, now);
   if (busy(j)) await finish(env, j.id, j.build_version ? 'done' : 'failed', '停下來了', now);
@@ -371,33 +453,37 @@ interface Turn {
   error?: boolean;
   /** 蓋好了，要拍照 */
   saved?: { id: number; version: number };
+  /** 拆掉了哪一個 */
+  gone?: number;
 }
 async function runTool(env: Env, j: JobRow, name: string, input: Json, now: number, get?: FetchJson): Promise<Turn> {
   const o = toEN(j.lat, j.lng);
   const no = (text: string): Turn => ({ text, error: true });
   const point = (v: unknown): Pt | null => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) && Math.hypot(v[0], v[1]) <= REACH_M ? [o[0] + v[0], o[1] + v[1]] : null);
   const id = Number.isInteger(input.id) ? (input.id as number) : null;
+  // 別人的作品改不到、拆不到
+  const yours = async (b: number): Promise<Awaited<ReturnType<typeof getBuild>>> => ((await ownsBuild(env, b, j.device_id)) ? getBuild(env, b) : null);
   if (name === 'look_at_land') {
     const c = point(input.at);
     if (!c) return no(`at must be [east, north], at most ${REACH_M} m from the person`);
-    return { text: JSON.stringify(await landReport(env, c, Math.min(200, Number(input.r) || 60), get, o)) };
+    return { text: JSON.stringify(await landReport(env, c, Math.min(200, Number(input.r) || 60), get, o, j.device_id)) };
   }
-  if (name === 'read_build') return id === null ? no('id is required') : { text: await describe(env, id, o) };
+  if (name === 'read_build') return id === null ? no('id is required') : { text: await describe(env, id, o, j.device_id) };
   if (name === 'remove_build') {
     if (id === null) return no('id is required');
-    const b = await getBuild(env, id);
-    if (!b) return no(`There is no build #${id}.`);
-    if (b.public || !(await recipeOf(env, id))) return no('You can only remove drafts you made yourself. The person can remove this one by tapping it.');
+    const b = await yours(id);
+    if (!b) return no(`There is no build #${id} of this person.`);
+    if (b.public || !(await recipeOf(env, id))) return no('You can only remove drafts you made yourself.');
     await removeBuild(env, id, now);
-    return { text: `Build #${id} is gone.` };
+    return { text: `Build #${id} is gone.`, gone: id };
   }
   if (name !== 'put_build') return no(`There is no tool called ${name}.`);
 
   let old: Recipe | null = null;
   if (id !== null) {
-    const b = await getBuild(env, id);
-    if (!b) return no(`There is no build #${id}.`);
-    if (b.public) return no('This build is public. The person has to take it back (收回) before you can change it.');
+    const b = await yours(id);
+    if (!b) return no(`There is no build #${id} of this person.`);
+    if (b.public) return no('This build is public. It has to be taken back (收回) before you can change it.');
     old = await recipeOf(env, id);
     if (!old) return no('This build was not made with a recipe, so you cannot change it.');
   } else if (j.build_id !== null) return no(`This request already has build #${j.build_id}. Give id: ${j.build_id} to change it.`);
@@ -412,7 +498,7 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   const body: Json = { parts: made.parts };
   for (const k of ['name', 'note', 'heading'] as const) if (input[k] !== undefined) body[k] = input[k];
   if (c) [body.lat, body.lng] = toLL(c[0], c[1]);
-  const more = { recipe: JSON.stringify(recipe), say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]` };
+  const more = { recipe: JSON.stringify(recipe), who: j.device_id, say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]` };
   const r = id === null ? await addBuild(env, body, now, get, more) : await updateBuild(env, id, body, now, get, more);
   if (!r) return no(`There is no build #${id}.`);
   if ('errors' in r) return no(`Nothing was saved:\n${[...new Set(r.errors.map(where))].join('\n')}`);
@@ -473,12 +559,12 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
   const built = j.build_version !== null;
   const month = monthOf(clock());
   const worst = worstOf(messages);
-  if (j.steps >= MAX_STEPS || j.micro + worst > JOB_CAP) {
+  if (j.steps >= MAX_STEPS || j.micro + worst > (j.device_id === null ? JOB_CAP : VISITOR_CAP)) {
     await finish(env, id, built ? 'done' : 'failed', built ? '先蓋到這裡' : '太複雜了，沒有蓋成；說小一點的試試看', clock());
     return null;
   }
   if (!(await reserve(env, month, worst))) {
-    await finish(env, id, built ? 'done' : 'failed', `${built ? '先蓋到這裡，' : ''}這個月的 US$${usd(MONTH_CAP)} 用完了`, clock());
+    await finish(env, id, built ? 'done' : 'failed', `${built ? '先蓋到這裡，' : ''}這個月的${j.device_id === null ? ` US$${usd(MONTH_CAP)} ` : '額度'}用完了`, clock());
     return null;
   }
   await env.DB.prepare('UPDATE woof_jobs SET steps = steps + 1, micro = micro + ?, updated_at = ? WHERE id = ?').bind(worst, clock(), id).run();
@@ -528,6 +614,12 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
       [j.build_id, j.build_version] = [t.saved.id, t.saved.version];
       await env.DB.prepare('UPDATE woof_jobs SET build_id = ?, build_version = ? WHERE id = ?').bind(t.saved.id, t.saved.version, id).run();
     }
+    // 這一次蓋的又拆掉了：當作沒蓋（要拍照的也不用拍了）
+    if (t.gone !== undefined && t.gone === j.build_id) {
+      photos = false;
+      [j.build_id, j.build_version] = [null, null];
+      await env.DB.prepare('UPDATE woof_jobs SET build_id = NULL, build_version = NULL WHERE id = ?').bind(id).run();
+    }
     // 花在哪裡、為什麼重來（不記他說了什麼）
     console.log(`woof builder #${id} step ${j.steps + 1}: ${u.name} ${t.error ? `no: ${t.text.slice(0, 200)}` : 'ok'}`);
     results.push({ type: 'tool_result', tool_use_id: u.id, content: t.text, ...(t.error ? { is_error: true } : {}) });
@@ -535,6 +627,12 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
   messages.push({ role: 'user', content: results });
   await save(photos ? 'photos' : 'think');
   return photos ? PHOTO_WAIT : 0;
+}
+
+/** 30 天前請他蓋的話刪掉（作品留著） */
+export async function purgeWoofJobs(env: Env, cutoff: number): Promise<number> {
+  const r = await env.DB.prepare("DELETE FROM woof_jobs WHERE status IN ('done', 'failed') AND updated_at < ?").bind(cutoff).run();
+  return r.meta.changes ?? 0;
 }
 
 /** 在背景做的地方：整個網站只有一個，鬧鐘響了做一步、還沒做完就再設一個 */

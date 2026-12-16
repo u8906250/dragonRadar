@@ -252,6 +252,9 @@ export function moveOwned(env: Env, from: string, to: string): D1PreparedStateme
     // 漂流瓶收藏（v1.634 使用者說換裝置也搬收藏的漂流瓶）：同一個瓶子兩邊都有紀錄的留 to 的，from 剩下的清掉。自己丟的瓶子不搬（登入帳號另外搬，account.ts）
     env.DB.prepare('UPDATE OR IGNORE bottle_picks SET device_id = ? WHERE device_id = ?').bind(to, from),
     env.DB.prepare('DELETE FROM bottle_picks WHERE device_id = ?').bind(from),
+    // 請建造小幫手蓋的作品（還沒公開的只有自己看得到）、正在蓋的那一次（暫扣的順幣在 item_grants 跟著搬了）
+    env.DB.prepare('UPDATE woof_builds SET device_id = ? WHERE device_id = ?').bind(to, from),
+    env.DB.prepare('UPDATE woof_jobs SET device_id = ? WHERE device_id = ?').bind(to, from),
   ];
 }
 

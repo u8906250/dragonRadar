@@ -1,10 +1,11 @@
 /**
- * 3D 汪星的建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋）：一顆戴工地帽的橘色小圓球，只有管理者看得到。
+ * 3D 汪星的建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋）：一顆戴工地帽的橘色小圓球，大家都看得到（12-17 起）。
+ * 管理者請他蓋不用順幣，其他人一次 10 枚（先暫扣，沒蓋成退回），大家合起來到這個月的額度用完為止。
  * 在國館外面跟著你（不進國館）；點他打開面板說要蓋什麼、蓋在哪裡，伺服器請 Claude 蓋成草稿（worker/src/woofBuilder.ts），
- * 蓋好在這裡拍幾張照片給他看、他自己修，最後回一句。點作品可以公開、收回、請他改、還原、拆掉
+ * 蓋好在這裡拍幾張照片給他看、他自己修，最後回一句。點作品可以請他改、還原、拆掉；公開、收回只有管理者能按
  */
 import * as THREE from 'three';
-import { askWoofBuilder, fetchWoofBuilder, removeWoofBuild, sendWoofPhotos, setWoofBuildPublic, stopWoofBuilder, undoWoofBuild, type WoofBuilderState } from './api';
+import type { WoofBuilderApi, WoofBuilderState } from './api';
 import type { WoofBuild } from './woof-build';
 import type { BuildFrame } from './woof-build3d';
 import type { Pt } from './woof-land';
@@ -18,7 +19,14 @@ export interface Shot {
 export interface BuilderHost {
   root: HTMLElement;
   scene: THREE.Scene;
-  token: string;
+  api: WoofBuilderApi;
+  /** 進來時問到的狀態 */
+  first: WoofBuilderState;
+  /** 現在有幾枚順幣（道具欄跟著改） */
+  coins(n: number): void;
+  /** 還沒公開、別人請他蓋的（管理者看要不要公開）、過去看 */
+  waiting(): WoofBuild[];
+  goTo(id: number): void;
   /** 你在汪星走著（沒在搭火箭、街道載入好了） */
   active(): boolean;
   you(): { p: Pt; yaw: number };
@@ -48,6 +56,8 @@ export interface Builder {
   /** 點到他的話多遠 */
   pick(r: THREE.Raycaster): number | null;
   open(build?: WoofBuild): void;
+  /** 點這個作品要打開面板：管理者每一個都可以，其他人只有自己請他蓋的 */
+  owns(b: WoofBuild): boolean;
   /** 面板開著的話關掉，回傳有沒有關 */
   close(): boolean;
   send(): void;
@@ -62,6 +72,8 @@ const BESIDE_M = 4.8;
 const POP_M = 45;
 const HOP_M = 1.1;
 const POLL_MS = 4000;
+/** 開著面板等他幫別人蓋完：多久看一次 */
+const WAIT_MS = 10_000;
 const EYES = 1.6;
 
 /** 他的樣子：往北（−z）看，約 0.9 公尺高 */
@@ -148,10 +160,16 @@ export function createBuilder(h: BuilderHost): Builder {
   let walk: { from: Pt; to: Pt; len: number; s: number } | null = null;
   let grow = 1;
   let lookAt = -Infinity;
-  let state: WoofBuilderState | null = null;
+  let state: WoofBuilderState = h.first;
   let closed = false;
-  const job = () => state?.job ?? null;
+  const admin = h.api.admin;
+  const job = () => state.job;
+  /** 在蓋自己請的（管理者：不管誰請的） */
   const busy = (): boolean => job()?.status === 'think' || job()?.status === 'photos';
+  const got = (s: WoofBuilderState): void => {
+    state = s;
+    if (s.coins !== undefined) h.coins(s.coins);
+  };
 
   const gap = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const turned = (p: Pt, a: number, d: number): Pt => [p[0] + Math.sin(a) * d, p[1] + Math.cos(a) * d];
@@ -225,7 +243,7 @@ export function createBuilder(h: BuilderHost): Builder {
       }
     }
     // 在蓋：拿著槌子敲
-    const works = busy() && !walk;
+    const works = (busy() || state.others) && !walk;
     if (hammer.visible !== works) moving = true;
     hammer.visible = works;
     if (works && !calm && gap(at, y) < 60) {
@@ -253,7 +271,8 @@ export function createBuilder(h: BuilderHost): Builder {
     <div class="p3d-b-note"></div>
     <div class="p3d-row p3d-b-acts"><button type="button" class="chip" data-act="public"></button><button type="button" class="chip" data-act="undo">還原上一版</button><button type="button" class="chip" data-act="remove">拆掉</button></div>
     <div class="p3d-b-say"><textarea rows="3" maxlength="500"></textarea><div class="p3d-row"><button type="button" class="chip primary" data-act="send"></button><small></small></div></div>
-    <div class="p3d-b-state" role="status"><span></span><button type="button" class="chip" data-act="stop">叫他停</button></div>`;
+    <div class="p3d-b-state" role="status"><span></span><button type="button" class="chip" data-act="stop">叫他停</button></div>
+    <div class="p3d-b-wait"></div>`;
   h.root.appendChild(el);
   const $ = <T extends HTMLElement>(s: string): T => el.querySelector<T>(s)!;
   const text = $<HTMLTextAreaElement>('textarea');
@@ -266,28 +285,51 @@ export function createBuilder(h: BuilderHost): Builder {
     if (picked) picked = h.frame(picked.id)?.build ?? null;
     const b = picked;
     const j = job();
-    $('.p3d-b-head b').textContent = b ? `${b.name}${b.public ? '' : '（草稿，只有你看得到）'}` : '建造小幫手';
+    $('.p3d-b-head b').textContent = b ? `${b.name}${b.public ? '' : !admin ? '（還沒公開）' : b.asked ? '（別人請他蓋的，還沒公開）' : '（草稿，只有你看得到）'}` : '建造小幫手';
     const note = $('.p3d-b-note');
     note.textContent = b ? b.note : '';
     note.hidden = !note.textContent;
-    $('.p3d-b-acts').hidden = !b;
+    $('.p3d-b-acts').hidden = !b || (!admin && b.public);
     if (b) {
       $('[data-act=public]').textContent = b.public ? '收回' : '公開';
+      $('[data-act=public]').hidden = !admin;
       $('[data-act=undo]').hidden = b.version < 2 || b.public;
     }
-    const why = b && (b.public ? '公開的要先收回，他才能改' : b.mine ? '' : '這個不是他蓋的，他不會改');
-    const full = !!state && state.spent + 0.64 > state.cap;
-    $('.p3d-b-say').hidden = busy() || !!why || full;
+    const { cost = 0, coins = 0, full, others } = state;
+    const why = b && (b.public ? (admin ? '公開的要先收回，他才能改' : '已經公開了，大家都看得到，不能再改') : b.mine ? '' : '這個不是他蓋的，他不會改');
+    // 現在不能請他蓋的原因
+    const wait = why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的${admin ? ` US$${state.cap} ` : '額度'}用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他蓋一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
+    $('.p3d-b-say').hidden = busy() || !!wait;
     text.placeholder = b ? '要他改什麼？例如：屋頂換成紅色、旁邊多種幾棵樹' : '想蓋什麼、蓋在哪裡？例如：在我前面蓋一座小木橋，旁邊種花';
-    $('[data-act=send]').textContent = b ? '請他改' : '請他蓋';
-    $('.p3d-b-say small').textContent = state ? `這個月用了 US$${state.spent.toFixed(2)}，最多 US$${state.cap}` : '';
+    $('[data-act=send]').textContent = `${b ? '請他改' : '請他蓋'}${cost ? `（${cost} 枚順幣）` : ''}`;
+    $('.p3d-b-say small').textContent = admin ? `這個月用了 US$${state.spent!.toFixed(2)}，最多 US$${state.cap}` : `你有 ${coins} 枚。蓋好先只有你看得到，管理者看過才公開`;
     const doing = j?.status === 'photos' ? '蓋好了，他在看照片檢查…' : j?.version ? '他在修…' : '他在想怎麼蓋…要幾分鐘，可以先去逛逛，蓋好會跟你說';
-    const last = !b && j ? `上一次「${j.text.length > 16 ? `${j.text.slice(0, 16)}…` : j.text}」：${j.reply}（US$${j.usd.toFixed(2)}）` : '';
-    $('.p3d-b-state span').textContent = error || (busy() ? doing : why || (full ? `這個月的 US$${state!.cap} 用完了，下個月再蓋` : last));
-    $('[data-act=stop]').hidden = !busy();
+    const said = j ? `「${j.text.length > 16 ? `${j.text.slice(0, 16)}…` : j.text}」` : '';
+    const last = !b && j ? `上一次${said}：${j.reply}${admin ? `（US$${j.usd!.toFixed(2)}）` : back(j)}` : '';
+    $('.p3d-b-state span').textContent = error || (busy() ? `${j?.asked ? `有人請他蓋${said}。` : ''}${doing}` : wait || last);
+    $('[data-act=stop]').hidden = !admin || !busy();
     $('.p3d-b-state').hidden = !$('.p3d-b-state span').textContent;
     for (const x of el.querySelectorAll<HTMLButtonElement>('button[data-act]')) x.disabled = acting;
+    // 管理者：別人請他蓋的，去看看要不要公開（新的在前，最多五個）
+    const list = b || !admin ? [] : h.waiting();
+    const box = $('.p3d-b-wait');
+    box.hidden = !list.length;
+    box.replaceChildren();
+    if (!list.length) return;
+    const t = document.createElement('small');
+    t.textContent = `別人請他蓋的，等你看要不要公開（${list.length}）`;
+    box.append(t);
+    for (const w of [...list].reverse().slice(0, 5)) {
+      const row = document.createElement('div');
+      const go = document.createElement('button');
+      [go.type, go.className, go.textContent] = ['button', 'chip', '去看'];
+      go.dataset.go = String(w.id);
+      row.append(w.name, go);
+      box.append(row);
+    }
   }
+  /** 沒蓋成的：順幣退回了 */
+  const back = (j: NonNullable<WoofBuilderState['job']>): string => (admin || j.version !== null ? '' : '（順幣退回了）');
   function open(build?: WoofBuild): void {
     picked = build ?? null;
     error = '';
@@ -319,11 +361,12 @@ export function createBuilder(h: BuilderHost): Builder {
   const send = (): void => {
     const say = text.value.trim();
     if (!say || busy()) return;
+    if (state.cost && !window.confirm(`花 ${state.cost} 枚順幣${picked ? '請他改' : '請他蓋'}？沒蓋成會退回。`)) return;
     void act(async () => {
       const y = h.you();
       const [lat, lng] = h.ll(y.p);
       const deg = (((y.yaw * 180) / Math.PI) % 360 + 360) % 360;
-      state = await askWoofBuilder(h.token, { text: say, lat, lng, heading: Math.round(deg), build: picked?.id, photo: h.shoot()[0] });
+      got(await h.api.ask({ text: say, lat, lng, heading: Math.round(deg), build: picked?.id, photo: h.shoot()[0] }));
       text.value = '';
       text.blur();
       schedule();
@@ -331,21 +374,21 @@ export function createBuilder(h: BuilderHost): Builder {
   };
   const ACTS: Record<string, () => void> = {
     send,
-    stop: () => void act(async () => ((state = await stopWoofBuilder(h.token)), await h.reload())),
+    stop: () => void act(async () => (got(await h.api.stop()), await h.reload())),
     public: () => {
       const b = picked;
       if (!b || (!b.public && !window.confirm(`公開以後大家都看得到，要公開「${b.name}」嗎？`))) return;
-      void act(async () => (await setWoofBuildPublic(h.token, b.id, !b.public), await h.reload()));
+      void act(async () => (await h.api.setPublic(b.id, !b.public), await h.reload()));
     },
     undo: () => {
       const b = picked;
-      if (b) void act(async () => ((await undoWoofBuild(h.token, b.id)) ? await h.reload() : h.msg('沒有上一版')));
+      if (b) void act(async () => (await h.api.undo(b.id), await h.reload()));
     },
     remove: () => {
       const b = picked;
-      if (!b || !window.confirm(`要拆掉「${b.name}」嗎？`)) return;
+      if (!b || !window.confirm(`要拆掉「${b.name}」嗎？${admin ? '' : '順幣不會退回。'}`)) return;
       void act(async () => {
-        await removeWoofBuild(h.token, b.id);
+        await h.api.remove(b.id);
         await h.reload();
         close();
         h.msg(`拆掉「${b.name}」了`);
@@ -355,6 +398,10 @@ export function createBuilder(h: BuilderHost): Builder {
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('button');
     if (b?.dataset.act) ACTS[b.dataset.act]();
+    else if (b?.dataset.go) {
+      close();
+      h.goTo(Number(b.dataset.go));
+    }
     else if (b) close();
   });
 
@@ -364,7 +411,7 @@ export function createBuilder(h: BuilderHost): Builder {
   let shown = '';
   const schedule = (): void => {
     clearTimeout(timer);
-    if (!closed && busy()) timer = window.setTimeout(() => void poll(), POLL_MS);
+    if (!closed && (busy() || (state.others && !el.hidden))) timer = window.setTimeout(() => void poll(), busy() ? POLL_MS : WAIT_MS);
   };
   async function photos(id: number, version: number | null, build: number): Promise<void> {
     const f = h.frame(build);
@@ -380,7 +427,7 @@ export function createBuilder(h: BuilderHost): Builder {
     };
     const shots = shotsOf({ ...f, heading: f.build.heading }, h.floor, free);
     const pics = h.shoot(shots);
-    state = await sendWoofPhotos(h.token, { job: id, version, photos: pics.map((data, i) => ({ name: shots[i].name, data })) });
+    got(await h.api.photos({ job: id, version, photos: pics.map((data, i) => ({ name: shots[i].name, data })) }));
   }
   async function poll(): Promise<void> {
     if (polling || closed) return;
@@ -389,12 +436,12 @@ export function createBuilder(h: BuilderHost): Builder {
     const wasBusy = busy();
     try {
       const r0 = rev;
-      const got = await fetchWoofBuilder(h.token);
+      const s = await h.api.state();
       if (r0 !== rev || acting) {
         polling = false;
         return schedule();
       }
-      state = got;
+      got(s);
       const j = job();
       const key = j?.version ? `${j.id}.${j.version}` : '';
       if (key && key !== shown && (busy() || wasBusy)) {
@@ -404,7 +451,7 @@ export function createBuilder(h: BuilderHost): Builder {
       if (j?.status === 'photos' && j.build) await photos(j.id, j.version, j.build);
       if (wasBusy && j && was?.id === j.id && !busy()) {
         await h.reload();
-        h.msg(j.reply, 9000);
+        h.msg(`${j.reply}${back(j)}`, 9000);
         lookAt = -Infinity;
       }
     } catch (e) {
@@ -422,6 +469,7 @@ export function createBuilder(h: BuilderHost): Builder {
     update,
     pick: (r) => (body.visible ? (r.intersectObject(body, true)[0]?.distance ?? null) : null),
     open,
+    owns: (b) => admin || !!b.mine,
     close,
     send,
     spot: () => (h.active() ? at : null),

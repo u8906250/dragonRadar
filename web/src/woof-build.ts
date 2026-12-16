@@ -99,8 +99,10 @@ export interface WoofBuild extends BuildInput {
   version: number;
   /** 大家都看得到；false 只有管理者看得到 */
   public: boolean;
-  /** 建造小幫手照配方蓋的（他改得動；只有管理者拿得到） */
+  /** 可以請建造小幫手改的：管理者看是他蓋的（有配方）、其他人看是自己請他蓋的 */
   mine?: boolean;
+  /** 別人用順幣請他蓋的（只給管理者） */
+  asked?: boolean;
 }
 
 export const BUILD_LIMITS = {

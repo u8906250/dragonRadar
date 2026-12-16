@@ -536,7 +536,10 @@ export async function deleteParkMark(token: string, id: number): Promise<void> {
   await adminJson<{ ok: true }>(token, `/api/admin/park-marks/${id}`, { method: 'DELETE' });
 }
 
-/** 3D 汪星的建造小幫手（2026-12-16，只有管理者）：最近一次請他蓋的（think 在想、在蓋，photos 等 3D 拍照給他看），這個月花了多少美元 */
+/**
+ * 3D 汪星的建造小幫手（2026-12-16；12-17 起大家都可以用順幣請他蓋）：
+ * job 是自己最近一次（管理者看得到別人的）：think 在想、在蓋，photos 等 3D 拍照給他看
+ */
 export interface WoofBuilderJob {
   id: number;
   text: string;
@@ -544,44 +547,83 @@ export interface WoofBuilderJob {
   reply: string;
   build: number | null;
   version: number | null;
-  usd: number;
   at: number;
+  /** 花了多少美元、是不是別人用順幣請他蓋的（只給管理者） */
+  usd?: number;
+  asked?: boolean;
 }
 export interface WoofBuilderState {
   job: WoofBuilderJob | null;
-  spent: number;
-  cap: number;
+  /** 在幫別人蓋 */
+  others: boolean;
+  /** 這個月的額度用完了 */
+  full: boolean;
+  /** 這個月花了多少、最多多少美元（只給管理者） */
+  spent?: number;
+  cap?: number;
+  /** 蓋一次幾枚順幣、你有幾枚（管理者不用順幣） */
+  cost?: number;
+  coins?: number;
 }
-const BUILDER = '/api/admin/woof-builder';
+export interface WoofBuilderApi {
+  admin: boolean;
+  state(): Promise<WoofBuilderState>;
+  /** 請他蓋（build：改看著的那一個；photo：現在看到的樣子，JPEG 的 data:） */
+  ask(q: { text: string; lat: number; lng: number; heading: number; build?: number; photo?: string }): Promise<WoofBuilderState>;
+  photos(q: { job: number; version: number | null; photos: Array<{ name: string; data: string }> }): Promise<WoofBuilderState>;
+  /** 拆掉、還原成上一版（沒有上一版丟出錯誤） */
+  remove(id: number): Promise<unknown>;
+  undo(id: number): Promise<unknown>;
+  /** 叫他停、作品公開／收回（只有管理者） */
+  stop(): Promise<WoofBuilderState>;
+  setPublic(id: number, on: boolean): Promise<unknown>;
+}
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
-export const fetchWoofBuilder = (token: string): Promise<WoofBuilderState> => adminJson(token, BUILDER);
-/** 請他蓋（build：改看著的那一個；photo：現在看到的樣子，JPEG 的 data:） */
-export const askWoofBuilder = (token: string, q: { text: string; lat: number; lng: number; heading: number; build?: number; photo?: string }): Promise<WoofBuilderState> => adminJson(token, BUILDER, post(q));
-export const sendWoofPhotos = (token: string, q: { job: number; version: number | null; photos: Array<{ name: string; data: string }> }): Promise<WoofBuilderState> => adminJson(token, `${BUILDER}/photos`, post(q));
-export const stopWoofBuilder = (token: string): Promise<WoofBuilderState> => adminJson(token, `${BUILDER}/stop`, post({}));
-/** 作品：公開／收回、拆掉、還原成上一版（沒有上一版回傳 false） */
-export const setWoofBuildPublic = (token: string, id: number, on: boolean): Promise<unknown> => adminJson(token, `/api/admin/woof-builds/${id}/public`, post({ public: on }));
-export const removeWoofBuild = (token: string, id: number): Promise<unknown> => adminJson(token, `/api/admin/woof-builds/${id}`, { method: 'DELETE' });
-export async function undoWoofBuild(token: string, id: number): Promise<boolean> {
-  const { versions } = await adminJson<{ versions: Array<{ version: number }> }>(token, `/api/admin/woof-builds/${id}/versions`);
-  if (!versions.length) return false;
-  await adminJson(token, `/api/admin/woof-builds/${id}/restore`, post({ version: versions[0].version }));
-  return true;
+/** 有管理 token 的走管理 API（不用順幣），其他人用裝置代碼認人 */
+export function woofBuilderApi(token?: string): WoofBuilderApi {
+  if (token) {
+    const at = '/api/admin/woof-builder';
+    const of = (id: number): string => `/api/admin/woof-builds/${id}`;
+    return {
+      admin: true,
+      state: () => adminJson(token, at),
+      ask: (q) => adminJson(token, at, post(q)),
+      photos: (q) => adminJson(token, `${at}/photos`, post(q)),
+      stop: () => adminJson(token, `${at}/stop`, post({})),
+      setPublic: (id, on) => adminJson(token, `${of(id)}/public`, post({ public: on })),
+      remove: (id) => adminJson(token, of(id), { method: 'DELETE' }),
+      undo: async (id) => {
+        const { versions } = await adminJson<{ versions: Array<{ version: number }> }>(token, `${of(id)}/versions`);
+        if (!versions.length) throw new Error('沒有上一版');
+        return adminJson(token, `${of(id)}/restore`, post({ version: versions[0].version }));
+      },
+    };
+  }
+  const call = async <T>(path: string, method = 'GET', body?: unknown): Promise<T> => {
+    const r = await deviceJson<T>(path, method, body);
+    if (!r.ok) throw new Error(r.message);
+    return r.data;
+  };
+  const no = (): Promise<never> => Promise.reject(new Error('只有管理者可以'));
+  return {
+    admin: false,
+    state: () => call('/api/woof-builder'),
+    ask: (q) => call('/api/woof-builder', 'POST', q),
+    photos: (q) => call('/api/woof-builder/photos', 'POST', q),
+    stop: no,
+    setPublic: no,
+    remove: (id) => call(`/api/woof-builds/${id}`, 'DELETE'),
+    undo: (id) => call(`/api/woof-builds/${id}/undo`, 'POST', {}),
+  };
 }
 
-/** 汪星的作品（2026-12-16 Claude 在國館外面蓋的）：有管理 token 的連還沒公開的也有，讀不到就當成沒有 */
+/** 汪星的作品（2026-12-16 Claude 在國館外面蓋的）：公開的、自己請小幫手蓋的；有管理 token 的全部都有。讀不到就當成沒有 */
 export async function fetchWoofBuilds(token?: string): Promise<WoofBuild[]> {
-  try {
-    // token 過期的照一般人看公開的
-    if (token) {
-      const all = await adminJson<{ builds: WoofBuild[] }>(token, '/api/admin/woof-builds').catch(() => null);
-      if (all) return all.builds ?? [];
-    }
-    const r = await fetch(`${API_BASE}/api/woof-builds`);
-    return r.ok ? (((await r.json()) as { builds?: WoofBuild[] }).builds ?? []) : [];
-  } catch {
-    return [];
-  }
+  // token 過期的照一般人看
+  const all = token ? await adminJson<{ builds: WoofBuild[] }>(token, '/api/admin/woof-builds').catch(() => null) : null;
+  if (all) return all.builds ?? [];
+  const r = await deviceJson<{ builds?: WoofBuild[] }>('/api/woof-builds');
+  return r.ok ? (r.data.builds ?? []) : [];
 }
 
 // ---- 收集卡（尋找小法）：一樣用裝置代碼認人，不用登入 ----

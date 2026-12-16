@@ -729,11 +729,15 @@ function gotWishes(d: MyWishes): void {
   }
   const unseen = d.unseen ?? 0;
   for (const fn of wishNews) fn(unseen);
+  setCoins(d.coins);
+}
+/** 伺服器說現在有幾枚順幣：道具欄的跟著改 */
+export function setCoins(n: number): void {
   const list = myItems();
   const i = list.findIndex((x) => x.item === 'coin');
-  if (i >= 0 && d.coins > 0) list[i] = { item: 'coin', count: d.coins };
+  if (i >= 0 && n > 0) list[i] = { item: 'coin', count: n };
   else if (i >= 0) list.splice(i, 1);
-  else if (d.coins > 0) list.push({ item: 'coin', count: d.coins });
+  else if (n > 0) list.push({ item: 'coin', count: n });
   saveItems(list);
 }
 

@@ -6,11 +6,14 @@ import b from '../../web/public/woof3d/c/-1_0.json';
 import c from '../../web/public/woof3d/c/0_-1.json';
 import d from '../../web/public/woof3d/c/0_0.json';
 import W from '../../web/public/woof3d/index.json';
+import items from '../migrations/0046_report_rewards.sql?raw';
+import wishes from '../migrations/0048_wishes.sql?raw';
 import builds from '../migrations/0073_woof_builds.sql?raw';
 import builder from '../migrations/0075_woof_builder.sql?raw';
+import coins from '../migrations/0076_woof_builder_coins.sql?raw';
 import type { Env } from '../src/env';
-import { addPhotos, askBuilder, type Ask, builderState, costOf, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
-import { listBuilds, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
+import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
+import { listBuilds, ownBuildAct, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
 
 const FILES: Record<string, unknown> = { 'index.json': W, 'c/-1_-1.json': a, 'c/-1_0.json': b, 'c/0_-1.json': c, 'c/0_0.json': d };
 const get = async (path: string): Promise<unknown> => FILES[path] ?? Promise.reject(new Error(`no ${path}`));
@@ -18,12 +21,12 @@ const mf = new Miniflare({ modules: true, script: 'export default { fetch: () =>
 let env: Env;
 beforeAll(async () => {
   const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
-  for (const sql of [builds, builder]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
+  for (const sql of [items, wishes, builds, builder, coins, 'CREATE TABLE admin_push_subscriptions (endpoint TEXT, p256dh TEXT, auth TEXT)']) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
   env = { DB } as Env;
 }, 30_000);
 afterAll(() => mf.dispose());
 beforeEach(async () => {
-  for (const t of ['woof_builds', 'woof_build_versions', 'woof_jobs', 'woof_photos', 'woof_spend', 'sqlite_sequence']) await env.DB.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['woof_builds', 'woof_build_versions', 'woof_jobs', 'woof_photos', 'woof_spend', 'item_grants', 'sqlite_sequence']) await env.DB.prepare(`DELETE FROM ${t}`).run();
 });
 
 const T0 = Date.UTC(2026, 11, 16, 4) / 1000;
@@ -50,7 +53,12 @@ function fake(...replies: Reply[]): { ask: Ask; got: Anthropic.MessageParam[][] 
 }
 const box = (size: number[], at = [0, 0, 0]): object => ({ s: 'box', at, size });
 const hut = { name: '小屋', note: '試試看', at: [0, 4], heading: 180, sections: { base: [box([3, 3, 1])], top: [box([2, 2, 1], [0, 0, 1])] } };
-const request = (more = {}): Promise<unknown> => askBuilder(env, { text: '蓋一個小屋', ...HERE, ...more }, T0, get);
+const request = (more = {}): Promise<unknown> => askBuilder(env, { text: '蓋一個小屋', ...HERE, ...more }, T0, null, get);
+/** 用順幣請他蓋的人 */
+const ask10 = (who: string, more = {}, at = T0, check: Check = async () => null): Promise<BuilderState> => askBuilder(env, { text: '蓋一個小屋', ...HERE, ...more }, at, who, get, check);
+const give = async (who: string, n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) await env.DB.prepare("INSERT INTO item_grants (device_id, item, reason, created_at) VALUES (?, 'coin', ?, 0)").bind(who, `t:${i}`).run();
+};
 const step = (ask: Ask, at = T0): Promise<number | null> => stepBuilder(env, () => at, ask, get);
 const spentMicro = async (): Promise<number> => (await env.DB.prepare('SELECT micro FROM woof_spend').first<{ micro: number }>())?.micro ?? 0;
 
@@ -127,7 +135,7 @@ describe('建造小幫手', () => {
     expect(await spentMicro()).toBe(MONTH_CAP - 600_000);
     await expect(request()).rejects.toThrow('用完了');
     // 下個月又可以了
-    await expect(askBuilder(env, { text: '蓋', ...HERE }, T0 + 20 * 86_400, get)).resolves.toMatchObject({ spent: 0 });
+    await expect(askBuilder(env, { text: '蓋', ...HERE }, T0 + 20 * 86_400, null, get)).resolves.toMatchObject({ spent: 0 });
   });
 
   it('一直改個不停：一次請他蓋有上限', async () => {
@@ -173,7 +181,7 @@ describe('建造小幫手', () => {
   it('伺服器中斷很久的當作沒做完，可以再請他蓋', async () => {
     await request();
     expect((await builderState(env, T0 + 1300)).job).toMatchObject({ status: 'failed' });
-    await expect(askBuilder(env, { text: '再蓋', ...HERE }, T0 + 1300, get)).resolves.toMatchObject({ job: { status: 'think' } });
+    await expect(askBuilder(env, { text: '再蓋', ...HERE }, T0 + 1300, null, get)).resolves.toMatchObject({ job: { status: 'think' } });
   });
 
   it('改看著的那一個：公開的、不是他蓋的不行；還原後配方也跟著回去', async () => {
@@ -233,5 +241,108 @@ describe('建造小幫手', () => {
     const r = d.got[1][2].content as Anthropic.ToolResultBlockParam[];
     expect(r.map((x) => x.is_error)).toEqual([true, true]);
     expect((await listBuilds(env, false))[0].name).toBe('小屋');
+  });
+});
+
+describe('用順幣請他蓋', () => {
+  it('一次 10 枚：蓋好就用掉，只有自己和管理者看得到，公開了才大家看得到', async () => {
+    await give('amy', 12);
+    expect(await builderState(env, T0, 'amy')).toEqual({ job: null, others: false, full: false, cost: 10, coins: 12 });
+    expect(await ask10('amy')).toMatchObject({ coins: 2, job: { status: 'think' }, others: false });
+    const c = fake({ content: [use('put_build', hut)] }, { content: [says('小屋蓋好了。')] });
+    await step(c.ask);
+    await addPhotos(env, { job: 1, version: 1, photos: [{ name: 'x', data: JPEG }] }, T0, 'bob');
+    expect((await builderState(env, T0)).job).toMatchObject({ status: 'photos', asked: true });
+    await addPhotos(env, { job: 1, version: 1, photos: [{ name: 'x', data: JPEG }] }, T0, 'amy');
+    await step(c.ask);
+    const s = await builderState(env, T0, 'amy');
+    expect(s).toMatchObject({ coins: 2, job: { status: 'done', reply: '小屋蓋好了。', build: 1 } });
+    // 花了多少錢只有管理者看得到
+    expect(JSON.stringify(s)).not.toMatch(/usd|spent|cap/);
+
+    expect((await listBuilds(env, true))[0]).toMatchObject({ asked: true, mine: true });
+    expect(JSON.stringify(await listBuilds(env, true))).not.toContain('amy');
+    expect((await listBuilds(env, false, 'amy'))[0]).toMatchObject({ id: 1, public: false, mine: true });
+    expect(await listBuilds(env, false, 'bob')).toEqual([]);
+    expect(await listBuilds(env, false)).toEqual([]);
+    await setBuildPublic(env, 1, true, T0);
+    expect((await listBuilds(env, false, 'bob'))[0].mine).toBeUndefined();
+  });
+
+  it('順幣不夠、別人在蓋、審核不過都不扣', async () => {
+    await give('amy', 9);
+    await expect(ask10('amy')).rejects.toThrow('你現在有 9 枚');
+    await give('bob', 10);
+    await expect(ask10('bob', {}, T0, async () => '仇恨')).rejects.toThrow('這個他不能蓋：仇恨');
+    await request({ text: '管理者的秘密' });
+    await expect(ask10('bob')).rejects.toThrow('在幫別人蓋');
+    const s = await builderState(env, T0, 'bob');
+    expect(s).toMatchObject({ job: null, others: true, coins: 10 });
+    expect(JSON.stringify(s)).not.toContain('秘密');
+  });
+
+  it('同時按兩次只扣一次', async () => {
+    await give('amy', 20);
+    const r = await Promise.allSettled([ask10('amy'), ask10('amy')]);
+    expect(r.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect((await builderState(env, T0, 'amy')).coins).toBe(10);
+  });
+
+  it('沒蓋成全部退回；一天退 3 次後隔天再來', async () => {
+    await give('amy', 10);
+    for (let i = 0; i < 3; i++) {
+      await ask10('amy');
+      expect((await builderState(env, T0, 'amy')).coins).toBe(0);
+      await step(fake({ content: [says('這裡不能蓋。')] }).ask);
+      expect(await builderState(env, T0, 'amy')).toMatchObject({ coins: 10, job: { reply: '這裡不能蓋。', build: null } });
+    }
+    await expect(ask10('amy')).rejects.toThrow('明天');
+    await expect(ask10('amy', {}, T0 + 86_401)).resolves.toMatchObject({ coins: 0 });
+  });
+
+  it('蓋了又拆掉的也當作沒蓋成', async () => {
+    await give('amy', 10);
+    await ask10('amy');
+    const c = fake({ content: [use('put_build', hut)] }, { content: [use('remove_build', { id: 1 })] }, { content: [says('這裡蓋不好，拆掉了。')] });
+    await step(c.ask);
+    await step(c.ask, T0 + PHOTO_WAIT);
+    expect(await step(c.ask, T0 + PHOTO_WAIT)).toBeNull();
+    expect(await builderState(env, T0 + PHOTO_WAIT, 'amy')).toMatchObject({ coins: 10, job: { build: null, version: null } });
+  });
+
+  it('額度用完就不收，順幣留著', async () => {
+    await give('amy', 10);
+    await env.DB.prepare('INSERT INTO woof_spend (month, micro) VALUES (?, ?)').bind(monthOf(T0), MONTH_CAP - 600_000).run();
+    expect(await builderState(env, T0, 'amy')).toMatchObject({ full: true, coins: 10 });
+    await expect(ask10('amy')).rejects.toThrow('下個月');
+  });
+
+  it('看不到、改不到別人的草稿和說過的話', async () => {
+    await give('amy', 10);
+    await give('bob', 20);
+    await ask10('amy', { text: '艾咪的小屋' });
+    const c = fake({ content: [use('put_build', { ...hut, name: '艾咪屋' })] }, { content: [says('好')] });
+    await step(c.ask);
+    await step(c.ask, T0 + PHOTO_WAIT);
+    await expect(ask10('bob', { build: 1 })).rejects.toThrow('找不到');
+    await ask10('bob');
+    const d = fake({ content: [use('put_build', { id: 1, name: '壞' }), use('remove_build', { id: 1 }, 'b'), use('read_build', { id: 1 }, 'c'), use('put_build', { ...hut, at: [0, 5] }, 'd')] }, { content: [says('不行')] });
+    await step(d.ask);
+    await step(d.ask);
+    expect(JSON.stringify(d.got)).not.toContain('艾咪');
+    expect(JSON.stringify(d.got[0])).toContain('別人還沒公開的作品');
+    expect(JSON.stringify(d.got[1][2])).toContain('There is no build #1');
+    expect(await listBuilds(env, true)).toHaveLength(1);
+    // 自己的可以還原、拆掉；公開了就不行
+    expect(await ownBuildAct(env, 1, 'remove', 'bob', T0, get)).toBe('找不到這個作品');
+    expect(await ownBuildAct(env, 1, 'undo', 'amy', T0, get)).toBe('沒有上一版');
+    await updateBuild(env, 1, { name: '改名' }, T0, get);
+    expect(await ownBuildAct(env, 1, 'undo', 'amy', T0, get)).toBeNull();
+    expect((await listBuilds(env, false, 'amy'))[0].name).toBe('艾咪屋');
+    await setBuildPublic(env, 1, true, T0);
+    expect(await ownBuildAct(env, 1, 'remove', 'amy', T0, get)).toContain('已經公開');
+    await setBuildPublic(env, 1, false, T0);
+    expect(await ownBuildAct(env, 1, 'remove', 'amy', T0, get)).toBeNull();
+    expect(await listBuilds(env, true)).toEqual([]);
   });
 });

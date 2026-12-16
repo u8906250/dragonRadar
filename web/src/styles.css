@@ -2798,6 +2798,9 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-b-say small { color: #55534c; }
 .p3d-b-state { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .p3d-b-state .chip { flex: 0 0 auto; }
+.p3d-b-wait { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(21, 23, 28, 0.2); padding-top: 8px; }
+.p3d-b-wait small { color: #55534c; }
+.p3d-b-wait div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .p3d-builder button:disabled { opacity: 0.5; }
 .p3d:has(.p3d-builder:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-builder { display: none; }
 @media (pointer: coarse) { .p3d-builder { right: 8px; bottom: calc(156px + env(safe-area-inset-bottom)); width: calc(100% - 16px); max-height: calc(100% - 290px); } }

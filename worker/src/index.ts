@@ -20,8 +20,8 @@ import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, stor
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
 import { classifyStoreSubs, fillStoreTags } from './storeSubs';
-import { addPhotos, askBuilder, builderState, startBuilder, stopBuilder } from './woofBuilder';
-import { addBuild, buildVersions, inspectLand, listBuilds, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
+import { addPhotos, askBuilder, builderState, checkText, purgeWoofJobs, startBuilder, stopBuilder } from './woofBuilder';
+import { addBuild, buildVersions, inspectLand, listBuilds, ownBuildAct, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -207,7 +207,29 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 
   // 汪星國館外面的作品（公開的）：3D 汪星畫出來
   if (req.method === 'GET' && path === '/api/woof-builds') {
-    return jsonResponse({ builds: await listBuilds(env, false) });
+    return jsonResponse({ builds: await listBuilds(env, false, await deviceId(env, req)) });
+  }
+  // 3D 汪星的建造小幫手：大家都可以請他蓋，一次 10 枚順幣（裝置代碼放在 x-device 標頭；管理者走 /api/admin/woof-builder，不用順幣）
+  if (path === '/api/woof-builder' || path === '/api/woof-builder/photos') {
+    if (!env.WOOF_BUILDER) throw new HttpError(503, '建造小幫手還沒裝好');
+    const dev = (await deviceId(env, req)) ?? '';
+    if (req.method === 'GET' && path === '/api/woof-builder') return jsonResponse(await builderState(env, now, dev));
+    if (req.method === 'POST') {
+      if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+      const body = await readJson<unknown>(req);
+      const r = path === '/api/woof-builder' ? await askBuilder(env, body, now, dev) : await addPhotos(env, body, now, dev);
+      await startBuilder(env);
+      return jsonResponse(r);
+    }
+  }
+  // 自己請他蓋的、還沒公開的：拆掉、還原上一版
+  const ownBuild = /^\/api\/woof-builds\/(\d{1,9})(\/undo)?$/.exec(path);
+  if (ownBuild && req.method === (ownBuild[2] ? 'POST' : 'DELETE')) {
+    const dev = await deviceId(env, req);
+    if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+    const bad = await ownBuildAct(env, Number(ownBuild[1]), ownBuild[2] ? 'undo' : 'remove', dev, now);
+    if (bad) throw new HttpError(400, bad);
+    return jsonResponse({ ok: true });
   }
 
   // 今天的車掃路線（實際路徑、各站預計時間、各路段認領人數）
@@ -1036,7 +1058,9 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
 
   // 漂流瓶的試審核：不丟瓶子，看文字會不會通過、每個模型說了什麼（調審核說明用）
   if (req.method === 'POST' && path === '/api/admin/moderate') {
-    const body = await readJson<{ text?: unknown; image?: unknown; at?: unknown }>(req);
+    const body = await readJson<{ text?: unknown; image?: unknown; at?: unknown; kind?: unknown }>(req);
+    // 試審核請建造小幫手蓋東西的話：{ kind: 'build', text }
+    if (body.kind === 'build') return jsonResponse({ blocked: await checkText(env, typeof body.text === 'string' ? body.text.slice(0, 500) : '') });
     // at：照那個時間審（unix 秒；試投票日前民調禁止期的審核說明用），沒給是現在
     const at = typeof body.at === 'number' && Number.isSafeInteger(body.at) ? body.at : undefined;
     // 試審核照片：{ image: 'data:image/jpeg;base64,…' }
@@ -1266,7 +1290,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {
