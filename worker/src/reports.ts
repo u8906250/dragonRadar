@@ -347,23 +347,36 @@ export interface EditItem {
  * 約好時間的找臨打、揪團吃飯是約的時段（不是刊登的時間）；店家、寵物友善的走失協尋送養沒有時間
  */
 function otherEditItems(items: PlanItem[], module: ModuleId): EditItem[] {
+  // 一筆都沒排出來、貼文缺地點或時間（2026-12-17）：讀到的先填好，缺的空著。有排出來的照舊只列那幾筆，不用為了沒寫清楚的擋著
+  const none = items.every((it) => !it.plan);
   return items.flatMap((it, ref): EditItem[] => {
     const p = it.plan;
-    if (!p) return [];
-    const ex = parseExtra(p.extra) ?? {};
-    const saved = savedTagsOf(p.extra);
-    const common = { ref, title: p.title, ...(saved && saved.length > 0 ? { tags: saved } : {}), place: p.place_text, lat: p.lat, lng: p.lng, approxArea: p.approx_area };
-    if (p.kind === 'store') {
+    const d = p || !none ? undefined : it.draft;
+    if (!p && !d) return [];
+    const ex = (p ? parseExtra(p.extra) : d!.extra) ?? {};
+    const saved = savedTagsOf(ex);
+    const kind = p?.kind ?? d!.kind;
+    const common = {
+      ref,
+      title: p?.title ?? d!.title,
+      ...(saved && saved.length > 0 ? { tags: saved } : {}),
+      place: p?.place_text ?? d!.place,
+      lat: p?.lat ?? null,
+      lng: p?.lng ?? null,
+      approxArea: p?.approx_area ?? null,
+    };
+    if (kind === 'store') {
       const type = isStoreTypeOf(module, ex.type) ? ex.type : 'other';
       return [{ ...common, startAt: null, endAt: null, hours: typeof ex.hours === 'string' ? ex.hours : null, storeType: type, storeSub: isSubOf(module, type, ex.sub) ? ex.sub : null }];
     }
-    if (p.kind === 'notice') return [{ ...common, startAt: null, endAt: null, notice: true }];
-    if (p.kind === 'job') {
-      const from = taipeiDayOf(typeof ex.work_from === 'string' ? ex.work_from : null) ?? p.start_at;
+    if (kind === 'notice') return [{ ...common, startAt: null, endAt: null, notice: true }];
+    if (kind === 'job') {
+      const from = taipeiDayOf(typeof ex.work_from === 'string' ? ex.work_from : null) ?? p?.start_at ?? null;
       const to = taipeiDayOf(typeof ex.work_to === 'string' ? ex.work_to : null);
-      return [{ ...common, startAt: from, endAt: to !== null && to > from ? to : null, days: true }];
+      return [{ ...common, startAt: from, endAt: from !== null && to !== null && to > from ? to : null, days: true }];
     }
     if (typeof ex.play_at === 'number') return [{ ...common, startAt: ex.play_at, endAt: typeof ex.play_end === 'number' ? ex.play_end : null }];
+    if (!p) return [{ ...common, startAt: d!.startAt, endAt: d!.startAt !== null ? d!.endAt : null }];
     return [{ ...common, startAt: p.start_at, endAt: p.end_open ? null : p.end_at, ...(p.tz ? { tz: p.tz } : {}) }];
   });
 }
@@ -488,7 +501,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 61：線上活動的地點「線上」不再被當成亂碼（運動部抽籤直播判讀失敗，2026-12-11；之前判讀失敗的再貼會重新判讀）
 // 62：公民雷達同一件事在好幾個地點合成一筆（other_places，2026-12-13 使用者說遮陽傘是同一個問題、合成一個點）
 // 63：台派雷達沒寫地點的店家記下判讀出來的店名（PlanItem.storeTitle），比對雷達上有沒有同名的（2026-12-16 使用者說店名一樣應該可以直接判斷重複）
-export const PLAN_VERSION = 63;
+// 64：洋流以外的雷達，貼文缺地點或時間的那一筆把讀到的留下來（PlanItem.draft），直接進補充資料的表單（2026-12-17 使用者說的）
+export const PLAN_VERSION = 64;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

@@ -2139,6 +2139,9 @@ path.map-seam-walkers { --p: 15px; }
 .edit-item input, .edit-item select, .edit-item textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--panel); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; }
 .edit-item input:focus, .edit-item select:focus, .edit-item textarea:focus { outline: 2px solid var(--highlight); outline-offset: 1px; }
 .edit-item textarea { resize: vertical; }
+/* 貼文沒寫、查不到的那一格（2026-12-17 缺時間或地點直接進補充資料） */
+.edit-item .edit-gap { border-color: var(--highlight); box-shadow: 0 0 0 1px var(--highlight); }
+.edit-item .edit-gap-note { color: var(--highlight); font-weight: 700; }
 .edit-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
 /* 主題窄窄的（2～4 字），活動內容寬 */
 .edit-what { display: grid; grid-template-columns: minmax(0, 6.5em) minmax(0, 1fr); gap: 6px; }

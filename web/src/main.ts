@@ -10309,14 +10309,16 @@ function sourceLinkHref(ev: EventOut): string {
  * 店家在 Google 地圖：用店名＋地址搜尋（雷達不抓 Google 的資料）。2026-12-01 使用者說台派雷達有些店沒有 Google 地圖的按鈕、建議都放上：
  * 店家（台派、書店、美食品味）的卡片都有，原文按鈕已經是 Google 地圖的（市民之夜、沒填連結的手動新增）不重複
  */
+/** 用店名＋地址在 Google 地圖搜尋的連結 */
+const mapsSearchHref = (title: string, place: string): string => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${title} ${place.replace(/\s+/g, ' ')}`.trim())}`;
 /**
  * 回報的店家沒寫營業時間（或看不懂）：建議到 Google 地圖複製貼上（2026-12-02 使用者說的）。
  * 連結用店名＋地址在 Google 地圖搜尋；補充資料的營業時間欄看得懂 Google 地圖複製的格式（hours.ts）
  */
 function noHoursTipHtml(p: PreviewItem): string {
   const w = storeWords();
-  const href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.title} ${p.placeText.replace(/\s+/g, ' ')}`)}`;
-  return `<small class="preview-warn">${storeOf(p).hours ? `看不懂這個${w.hours}` : `貼文沒寫${w.hours}`}：可以到 <a href="${esc(href)}" target="_blank" rel="noopener">Google 地圖</a> 找這${mod.sights ? '個景點' : '家店'}，把${w.hours}整段複製，按「補充資料」貼到「${w.hours}」欄</small>`;
+  const href = mapsSearchHref(p.title, p.placeText);
+  return `<small class="preview-warn">${storeOf(p).hours ? `看不懂這個${w.hours}` : `貼文沒寫${w.hours}`}：可以到 <a href="${esc(href)}" target="_blank" rel="noopener">Google 地圖</a> 找這${mod.sights ? '個景點' : '家店'}，把${w.hours}整段複製，貼到「補充資料」的「${w.hours}」欄</small>`;
 }
 
 function storeMapsHref(ev: EventOut): string {
@@ -11052,7 +11054,7 @@ async function movePin(i: number, to: LatLng): Promise<void> {
     return;
   }
   // 自己拖好的：雷達不要再飛到標記那裡（v1.844 使用者說拖虛線圈很容易跳走）
-  if (hasPreview(res.data.outcome)) renderPreview(res.data, false);
+  if (hasPreview(res.data.outcome)) renderPreview(res.data, { fly: false, edited: true });
   else await showReportResult(res.data);
   if (looking) reportSheet.classList.add('looking');
   // 更新中又拖了別的：照新的判讀結果找到那一個再送
@@ -11200,7 +11202,7 @@ function wireSupplement(c: { postId: string; token: string }, actions: HTMLEleme
       showBanner(bannerEl, res.message, 3500);
       return;
     }
-    if (hasPreview(res.data.outcome)) renderPreview(res.data);
+    if (hasPreview(res.data.outcome)) renderPreview(res.data, { edited: true });
     else await showReportResult(res.data);
     // 表單換成新的判讀結果：捲回最上面，從頭看
     reportSheet.scrollTop = 0;
@@ -11490,6 +11492,7 @@ function updatePinState(card: HTMLElement): void {
   const missed = !pin.pinned && !found && pin.missed === place;
   // 國外的完整地址很長：「12901, Alcosta Boulevard, San Ramon, Contra Costa County, California, …」留前四段
   const name = pin.foundName?.split(/,\s*/).slice(0, 4).join(', ');
+  if (place && (pin.pinned || found)) card.querySelector('[name="place"]')?.classList.remove('edit-gap');
   const state = card.querySelector<HTMLElement>('.edit-pin-state');
   if (state) {
     state.textContent = pin.pinned
@@ -11671,11 +11674,12 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
   // 洋流以外的雷達：下面的文字補充跟著一起打開、收起
   const text = reportResult.querySelector<HTMLElement>('.edit-text');
   if (text) wireSupplement(c, null, false);
-  reportResult.querySelector('[data-act="more"]')?.addEventListener('click', () => {
+  reportResult.querySelector('[data-act="more"]')?.addEventListener('click', (e) => {
     form.hidden = false;
     if (text) text.hidden = false;
     if (actions) actions.hidden = true;
-    form.querySelector<HTMLInputElement>('input')?.focus();
+    // 缺資料自動打開的（openForGaps）：捲到缺的那一格，不從第一格開始
+    if (e.isTrusted) form.querySelector<HTMLInputElement>('input')?.focus();
   });
   form.querySelector('[data-act="less"]')?.addEventListener('click', () => {
     form.hidden = true;
@@ -11701,11 +11705,13 @@ function wireEdit(c: { postId: string; token: string }, items: EditItem[], actio
       showBanner(bannerEl, res.message, 3500);
       return;
     }
-    if (hasPreview(res.data.outcome)) renderPreview(res.data);
+    let gaps = false;
+    if (hasPreview(res.data.outcome)) gaps = renderPreview(res.data, { edited: true });
     else await showReportResult(res.data);
     // 表單換成新的預覽：捲回最上面，從頭看（使用者說的）
     reportSheet.scrollTop = 0;
-    if (direct) reportResult.querySelector<HTMLButtonElement>('[data-act="confirm"]:not([disabled])')?.click();
+    // 地點還是查不到的（表單又打開了）先補，不直接放
+    if (direct && !gaps) reportResult.querySelector<HTMLButtonElement>('[data-act="confirm"]:not([disabled])')?.click();
   };
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -11768,11 +11774,11 @@ function routePreviewHtml(rt: RoutePreview): string {
             ? `已定位・${lookBtn(st.lat, st.lng)}・<a href="${googleMapsUrl({ lat: st.lat, lng: st.lng })}" target="_blank" rel="noopener">在 Google 地圖上看</a>`
             : '已定位'
           : st.status === 'approximate'
-            ? `<span class="preview-warn">只定位到${esc(st.area ?? '鄉鎮區')}（約略位置），不會放上雷達；可以按「補充資料」在雷達上標出位置</span>`
+            ? `<span class="preview-warn">只定位到${esc(st.area ?? '鄉鎮區')}（約略位置），不會放上雷達；可以在「補充資料」用雷達標出位置</span>`
             : st.status === 'unlocated'
               ? st.sameAs
-                ? `<span class="preview-warn">跟「${esc(st.sameAs)}」定位在同一個地方，可能查錯了，不會放上雷達；可以按「補充資料」在雷達上標出位置</span>`
-                : '<span class="preview-warn">地圖上查不到，不會放上雷達；可以按「補充資料」補上地址或在雷達上標</span>'
+                ? `<span class="preview-warn">跟「${esc(st.sameAs)}」定位在同一個地方，可能查錯了，不會放上雷達；可以在「補充資料」用雷達標出位置</span>`
+                : '<span class="preview-warn">地圖上查不到，不會放上雷達；可以在「補充資料」補上地址或在雷達上標</span>'
               : '車隊已經經過';
       return `<li class="stop stop-${st.kind}${st.status === 'passed' ? ' passed' : ''}"><div><span class="stop-time">${st.kind === 'start' ? '' : '約 '}${fmtTime(st.at)}</span><span class="stop-name"><b>${label[st.kind]}</b>${esc(st.name)}${st.place ? `<small class="stop-place">${esc(shortAddress(st.place))}</small>` : ''}<small>${status}</small></span></div></li>`;
     })
@@ -11815,11 +11821,74 @@ async function loadJudgeInfo(): Promise<JudgeInfo | null> {
 /** 「AI（Claude Haiku 4.5）背景判讀中，預估約 8 秒」；還沒問到就先寫 10 秒 */
 const judgingHtml = (j: JudgeInfo | null): string => `<p class="msg busy">AI${j ? `（${esc(j.model)}）` : ''}背景判讀中，預估約 ${j?.seconds ?? 10} 秒</p>`;
 
-/** fly：雷達移到判讀出來的位置（拖了標記重新預覽時不移） */
-function renderPreview(r: SubmitResult, fly = true): void {
+/** 地點文字比對用：空白、換行不算 */
+const flatPlace = (t: string | null | undefined): string => (t ?? '').replace(/\s+/g, '');
+/**
+ * 判讀完缺時間或地點（2026-12-17 使用者說「判斷如果時間或地點沒有 就直接進入補充資料」）：直接打開補充資料的表單，缺的格子標出來、
+ * 缺什麼寫在那一格下面，捲到第一格（電腦可以直接打字；手機不跳出鍵盤）。地點沒寫、寫了查不到位置都算；hours 是店家沒寫營業時間也算。有缺才回 true
+ */
+function openForGaps(r: SubmitResult, hours: boolean): boolean {
+  const form = reportResult.querySelector<HTMLFormElement>('.edit-form');
+  if (!form) return false;
+  // 寫了地點但查不到位置的（線上活動、只標到區的協尋送養不算）
+  const unlocated = new Set([
+    ...(r.preview ?? []).filter((p) => p.lat === null && p.extra?.online !== true && p.kind !== 'notice').map((p) => flatPlace(p.placeText)),
+    ...(r.failures ?? []).filter((f) => f.reason === 'unlocated').map((f) => flatPlace(f.place)),
+    ...(r.routes ?? []).flatMap((x) => x.stops.filter((st) => st.status === 'unlocated').flatMap((st) => [flatPlace(st.place), flatPlace(st.name)])),
+  ]);
+  /** note：寫在那一格下面的話（查不到位置的，標位置那一行已經寫了） */
+  const gaps: Array<{ el: HTMLElement; note: string }> = [];
+  for (const card of form.querySelectorAll<HTMLElement>('.edit-item')) {
+    const field = (name: string): HTMLInputElement | HTMLTextAreaElement | null => card.querySelector(`[name="${name}"]`);
+    const blank = (name: string, note = '讀不到，請補上'): boolean => {
+      const el = field(name);
+      if (!el || el.value.trim()) return false;
+      gaps.push({ el, note });
+      return true;
+    };
+    blank('title');
+    blank('date');
+    blank('start');
+    if (hours) {
+      const href = mapsSearchHref(field('title')?.value ?? '', field('place')?.value ?? '');
+      blank('hours', `貼文沒寫：可以到 <a href="${esc(href)}" target="_blank" rel="noopener">Google 地圖</a> 找這家店，整段複製貼上`);
+    }
+    const place = field('place');
+    const pin = editPins.get(card);
+    if (!place || blank('place') || !pin || pin.found || pin.pinned || !unlocated.has(flatPlace(place.value))) continue;
+    pin.missed = place.value.trim();
+    updatePinState(card);
+    gaps.push({ el: place, note: '' });
+  }
+  if (gaps.length === 0) return false;
+  if (form.hidden) reportResult.querySelector<HTMLButtonElement>('[data-act="more"]')?.click();
+  for (const { el, note } of gaps) {
+    el.classList.add('edit-gap');
+    if (note) el.insertAdjacentHTML('afterend', `<small class="preview-warn edit-gap-note">${note}</small>`);
+    el.addEventListener('input', () => {
+      el.classList.remove('edit-gap');
+      if (el.nextElementSibling?.matches('.edit-gap-note')) el.nextElementSibling.remove();
+    }, { once: true });
+  }
+  // 營業時間可以留空：先捲到一定要填的
+  const first = (gaps.find((g) => g.el.getAttribute('name') !== 'hours') ?? gaps[0]).el;
+  // 送出後會先捲回最上面，等那之後再捲到缺的那一格
+  requestAnimationFrame(() => {
+    if (!first.isConnected || form.hidden) return;
+    first.scrollIntoView({ block: 'center' });
+    if (matchMedia('(pointer: fine)').matches) first.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+/**
+ * fly：雷達移到判讀出來的位置（拖了標記重新預覽時不移）。edited：回報的人補過資料的，店家沒寫營業時間就是不知道，不再問。
+ * 缺時間、地點直接打開補充資料的（openForGaps）回 true
+ */
+function renderPreview(r: SubmitResult, { fly = true, edited = false } = {}): boolean {
   const items = r.preview ?? [];
   const c = r.confirm;
-  if (!c) return;
+  if (!c) return false;
   const dups = r.events.length
     ? `<p class="muted sheet-note">雷達上已經有的：${r.events.map((ev) => esc(titleOf(ev))).join('、')}（不會重複放）</p>`
     : '';
@@ -11866,8 +11935,8 @@ function renderPreview(r: SubmitResult, fly = true): void {
       .join('')}</ul>
     ${items.some((p) => p.lat !== null && p.lng !== null && p.kind !== 'notice') ? '<p class="muted sheet-note small">📍 位置可能不準，不對就把虛線圈拖到正確的地方</p>' : ''}
     ${judgeNoteHtml(r)}
-    ${dups}${supportOffersHtml(r)}${r.failures?.length ? `<p class="muted sheet-note">${r.failures.length > 1 ? `下面 ${r.failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(r.failures) ? '，知道的話可以按「補充資料」補上' : ''}：</p>${failuresHtml(r.failures)}` : ''}
-    ${review && !items.some((p) => p.lat !== null && p.lng !== null) ? '<p class="muted sheet-note">店家還沒有位置，請先按「補充資料」補上地址或在雷達上標出位置，再送給管理者判斷。</p>' : ''}
+    ${dups}${supportOffersHtml(r)}${r.failures?.length ? `<p class="muted sheet-note">${r.failures.length > 1 ? `下面 ${r.failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(r.failures) ? '，知道的話可以在「補充資料」補上' : ''}：</p>${failuresHtml(r.failures)}` : ''}
+    ${review && !items.some((p) => p.lat !== null && p.lng !== null) ? '<p class="muted sheet-note">店家還沒有位置，請先在「補充資料」補上地址或在雷達上標出位置，再送給管理者判斷。</p>' : ''}
     <div class="sheet-actions">
       ${buttons}
     </div>
@@ -11940,6 +12009,8 @@ function renderPreview(r: SubmitResult, fly = true): void {
     );
     if (res.ok) reportInput.value = '';
   });
+  // 看不出是台派的先決定要不要送給管理者：只有缺地點才打開。景點常常沒有開放時間，市政問題沒有時間
+  return openForGaps(r, !edited && !review && !mod.sights && !mod.issues);
 }
 
 /** 等到網頁回到畫面（本來就在畫面上馬上回） */
@@ -12087,11 +12158,11 @@ function notListedText(w: NonNullable<SubmitResult['why']>): string | null {
   if (w.reason === 'incomplete' && w.missing?.length) {
     return `判讀不到${missingText(w.missing)}，所以沒有放上雷達。活動要有內容、地點和開始時間才收；知道的話可以在下面補上。`;
   }
-  if (w.reason === 'no_start_time') return '判讀不出時間（貼文沒寫哪天或幾點），所以沒有放上雷達。知道時間的話，可以在下面補充再判讀一次。';
+  if (w.reason === 'no_start_time') return '判讀不出時間（貼文沒寫哪天或幾點），所以沒有放上雷達。知道時間的話，可以在下面補上。';
   // AI 不確定（2026-12-09 使用者說台派雷達出現「判讀不到完整的活動內容…」，店家的雷達不該講活動）
   if (w.reason === 'low_confidence') return lowConfidenceText();
   // 其他雷達只收單次的（v1.617）
-  if (w.reason === 'long_term') return '這是每週固定、長期的，或沒寫哪天，雷達只收單次的（寫了哪天幾點），所以沒有放上雷達。知道是哪一天的話，可以在下面補充再判讀一次。';
+  if (w.reason === 'long_term') return '這是每週固定、長期的，或沒寫哪天，雷達只收單次的（寫了哪天幾點），所以沒有放上雷達。知道是哪一天的話，可以在下面補上。';
   if (w.reason === 'already_over') {
     return w.startAt ? `這場是 ${fmtDateTz(w.startAt, tz)} ${fmtTimeTz(w.startAt, tz)}${local} 開始的，已經結束了，所以沒有放上雷達。` : '這則的時段都已經結束了，所以沒有放上雷達。';
   }
@@ -12249,8 +12320,11 @@ async function showReportResult(data: SubmitResult): Promise<void> {
     }`,
   );
   if (canSupplement && data.confirm) {
-    if (useEditForm(data.edit)) wireEdit(data.confirm, data.edit ?? [], null);
-    else wireSupplement(data.confirm, null);
+    if (useEditForm(data.edit)) {
+      wireEdit(data.confirm, data.edit ?? [], null);
+      // 缺時間、地點的：標出缺的格子、捲過去（不是活動的表單是空白的，不標）
+      if (outcome !== 'not_event') openForGaps(data, !mod.sights && !mod.issues);
+    } else wireSupplement(data.confirm, null);
   }
   if (canRename && data.confirm) wireEdit(data.confirm, data.edit ?? [], null);
   wireSupportOffers(data);

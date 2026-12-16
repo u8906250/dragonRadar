@@ -600,7 +600,34 @@ export interface PlanItem {
   tz?: string | null;
   /** 貼文沒寫地點的店家（no_place）：判讀出來的店名，比對雷達上有沒有同名的用（2026-12-16） */
   storeTitle?: string;
+  /** 洋流以外的雷達：貼文沒寫地點或時間、排不了的那一筆讀到的資料（2026-12-17） */
+  draft?: PlanDraft;
 }
+
+/**
+ * 缺地點或時間的那一筆讀到的資料（2026-12-17 使用者說「判斷如果時間或地點沒有 就直接進入補充資料」）：
+ * 補充資料的表單先填好讀到的，缺的空著；費用、薪資這些表單上沒有的，補完照這裡的放上雷達
+ */
+export interface PlanDraft {
+  kind: EventKind;
+  title: string;
+  item: string | null;
+  place: string;
+  startAt: number | null;
+  endAt: number | null;
+  extra: Record<string, unknown>;
+}
+const draftOf = (ex: ExtractedEvent, extra: Record<string, unknown> | null | undefined = ex.extra): { draft: PlanDraft } => ({
+  draft: {
+    kind: ex.kind,
+    title: ex.title,
+    item: ex.item,
+    place: ex.place_text ?? ex.place_query ?? '',
+    startAt: parseIsoToUnix(ex.start_at),
+    endAt: parseIsoToUnix(ex.end_at),
+    extra: extra ?? {},
+  },
+});
 
 /**
  * 同一場可能被多篇貼文找到：同類型、同地點（約 150 m 內）、開始時間差 30 分鐘內就視為重複。excludePost 的事件不算（要被取代的據點）。
@@ -646,10 +673,12 @@ async function planEvent(
   openEndSec = DEFAULT_DURATION_SEC,
   /** 哪個雷達：查重複只比同一個雷達的 */
   module?: ModuleId,
-): Promise<{ plan: PlannedEvent | null; reason: string; start?: number; end?: number; tz?: string | null }> {
+): Promise<{ plan: PlannedEvent | null; reason: string; start?: number; end?: number; tz?: string | null; draft?: PlanDraft }> {
   if (ex.confidence < MIN_CONFIDENCE) return { plan: null, reason: 'low_confidence' };
+  // 洋流的活動缺什麼另外記在 fail
+  const draft = module && module !== 'current' ? draftOf(ex) : {};
   const start = session ? session.start : parseIsoToUnix(ex.start_at);
-  if (start === null) return { plan: null, reason: 'no_start_time' };
+  if (start === null) return { plan: null, reason: 'no_start_time', ...draft };
   // 沒寫結束時間：從開始排 openEndSec（畫面寫「發完為止」，不寫幾點結束）
   let end = session ? session.end : (parseIsoToUnix(ex.end_at) ?? start + openEndSec);
   if (end <= start) end = start + openEndSec;
@@ -659,7 +688,7 @@ async function planEvent(
 
   const placeQuery = ex.place_query ?? ex.place_text;
   const placeText = ex.place_text ?? ex.place_query;
-  if (!placeQuery || !placeText) return { plan: null, reason: 'no_place' };
+  if (!placeQuery || !placeText) return { plan: null, reason: 'no_place', ...draft };
 
   const { point, approxArea } = located ?? (await locatePlaceForEvent(env, placeQuery, ex.place_text, deadline, ex.country));
   if (point && !approxArea) {
@@ -936,7 +965,10 @@ async function planOneOffs(env: Env, post: PostRow, events: ExtractedEvent[], te
   // 寫了這次是哪一天的「每週固定」：當成那一天的單場（v1.845）
   datedSpotsToSingle(list, text);
   const longTerm = (e: ExtractedEvent): boolean => e.spot || (POSTING_DAYS[String(e.extra?.role)] !== undefined && !e.start_at);
-  const longItems: PlanItem[] = list.filter(longTerm).map((_, i) => ({ group: LONG_TERM_GROUP + i, plan: null, reason: 'long_term' }));
+  const longItems: PlanItem[] = list
+    .filter(longTerm)
+    // 沒約時間的（不是每週固定的）：缺的是哪一天，讀到的留給補充資料的表單
+    .map((e, i) => ({ group: LONG_TERM_GROUP + i, plan: null, reason: 'long_term', ...(e.spot ? {} : draftOf(e)) }));
   list = list.filter((e) => !longTerm(e));
   // 刊登（約好時間的找臨打、揪團吃飯）不是場次：從發文起顯示到約的時段結束；招臨打、出攤照場次排
   const postings = list.filter((e) => POSTING_DAYS[String(e.extra?.role)] !== undefined);
@@ -1264,17 +1296,20 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
   const iso = (t: number): string => new Date(t * 1000).toISOString();
   const items: PlanItem[] = [];
   // 景點規劃（2026-12-08）：改過的、新加的店家照表單的順序重新編第幾站
-  const planTitle = module === 'sights' ? (before.map((b) => (parseExtra(b.plan?.extra)?.plan as { title?: unknown } | undefined)?.title).find((t): t is string => typeof t === 'string') ?? null) : null;
+  const planTitle = module === 'sights' ? (before.map((b) => ((parseExtra(b.plan?.extra) ?? b.draft?.extra)?.plan as { title?: unknown } | undefined)?.title).find((t): t is string => typeof t === 'string') ?? null) : null;
   let stopNo = 0;
   for (const [group, a] of acts.entries()) {
-    const p = a.ref !== null && a.ref !== undefined ? (before[a.ref]?.plan ?? null) : null;
+    const judged = a.ref !== null && a.ref !== undefined ? before[a.ref] : undefined;
+    const p = judged?.plan ?? null;
+    // 貼文缺地點或時間、沒排出來的（2026-12-17）：種類、費用這些照讀到的
+    const d = p ? undefined : judged?.draft;
     // 個人頁的回報都是店家（美食品味的也是）；寵物友善照表單那一筆的種類
     const dogKind = module === 'dog' && a.kind && DOG_EDIT_EXTRA[a.kind] ? a.kind : null;
     const base = module === 'current' ? null : post.source === 'profile' ? EDIT_BASE.taipai : dogKind ? { kind: dogKind, extra: DOG_EDIT_EXTRA[dogKind] ?? {} } : EDIT_BASE[module];
-    const kind = p?.kind ?? base?.kind ?? 'activity';
+    const kind = p?.kind ?? d?.kind ?? base?.kind ?? 'activity';
     // 約的時段、防詐提醒重新算
-    const { play_at: _at, play_end: _end, risks: _risks, ...extra } = parseExtra(p?.extra) ?? base?.extra ?? {};
-    const tags = a.tags ?? tagsOf(p?.extra ?? null);
+    const { play_at: _at, play_end: _end, risks: _risks, ...extra } = parseExtra(p?.extra) ?? d?.extra ?? base?.extra ?? {};
+    const tags = a.tags ?? tagsOf(p?.extra ?? d?.extra ?? null);
     const samePlace = !!p && placeKey(p.place_text) === placeKey(a.place);
     const located: Located | undefined =
       a.lat !== null && a.lng !== null
@@ -1285,7 +1320,7 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
     const ex: ExtractedEvent = {
       kind,
       title: a.title,
-      item: p?.item ?? null,
+      item: p?.item ?? d?.item ?? null,
       start_at: iso(a.startAt),
       end_at: a.endAt === null ? null : iso(a.endAt),
       place_text: a.place,
@@ -2338,8 +2373,9 @@ async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: nu
     // 只收單次的（v1.617）：要寫哪天開始做，最多連續 ONE_OFF_DAYS 天；沒寫哪天（長期徵人、求職）、做好幾週的不收
     const from = taipeiDayOf(job.work_from);
     const to = taipeiDayOf(job.work_to);
+    const draft = draftOf(ex, { ...ex.extra, ...job });
     if (from === null || (to !== null && to - from >= ONE_OFF_DAYS * DAY_SEC)) {
-      items.push({ group, plan: null, reason: 'long_term' });
+      items.push({ group, plan: null, reason: 'long_term', ...(from === null ? draft : {}) });
       continue;
     }
     const start = Math.min(post.posted_at, now);
@@ -2352,7 +2388,7 @@ async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: nu
     const placeQuery = ex.place_query ?? ex.place_text;
     const placeText = ex.place_text ?? ex.place_query;
     if (!placeQuery || !placeText) {
-      items.push({ group, plan: null, reason: 'no_place' });
+      items.push({ group, plan: null, reason: 'no_place', ...draft });
       continue;
     }
     // 修改表單：標了位置、地點沒改的照那個位置
@@ -2424,7 +2460,7 @@ async function planPostings(env: Env, post: PostRow, list: ExtractedEvent[], now
     const placeQuery = ex.place_query ?? ex.place_text;
     const placeText = ex.place_text ?? ex.place_query;
     if (!placeQuery || !placeText) {
-      items.push({ group, plan: null, reason: 'no_place' });
+      items.push({ group, plan: null, reason: 'no_place', ...draftOf(ex) });
       continue;
     }
     const { point, approxArea } = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
@@ -2466,14 +2502,15 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
   const deadline = Date.now() + ADDRESS_BUDGET_MS;
   for (const [i, ex] of list.entries()) {
     const group = groupFrom + i;
-    if (ex.confidence < MIN_CONFIDENCE) {
-      items.push({ group, plan: null, reason: 'low_confidence' });
-      continue;
-    }
     const placeQuery = ex.place_query ?? ex.place_text;
     const placeText = ex.place_text ?? ex.place_query;
+    if (ex.confidence < MIN_CONFIDENCE) {
+      // 不確定是哪一家，常是因為沒寫地點
+      items.push({ group, plan: null, reason: 'low_confidence', ...(placeText ? {} : draftOf(ex)) });
+      continue;
+    }
     if (!placeQuery || !placeText) {
-      items.push({ group, plan: null, reason: 'no_place', storeTitle: ex.title });
+      items.push({ group, plan: null, reason: 'no_place', storeTitle: ex.title, ...draftOf(ex) });
       continue;
     }
     const { point, approxArea } = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
@@ -2570,7 +2607,7 @@ export async function planNotices(env: Env, post: PostRow, list: ExtractedEvent[
     }
     const area = await noticeArea(env, ex.place_query, ex.place_text);
     if (!area) {
-      items.push({ group, plan: null, reason: 'no_place' });
+      items.push({ group, plan: null, reason: 'no_place', ...draftOf(ex) });
       continue;
     }
     const point = await geocode(env, area);

@@ -17,7 +17,7 @@ describe('補充資料沒改地點：沿用判讀時查到的位置', () => {
   });
 });
 
-import { planEdited } from '../src/events';
+import { planEdited, planPost } from '../src/events';
 import { editItemsOf, parseEditItems } from '../src/reports';
 
 /** 假的 D1：查重複、設定都查不到 */
@@ -88,5 +88,52 @@ describe('其他雷達的補充資料比照洋流（v1.715）', () => {
     const [it] = await planEdited(fakeEnv(), post('food'), [act({ title: '餐車出攤', place: '華山文創園區', lat: 25.044, lng: 121.529, ref: null })], [], NOW);
     expect(it.plan?.kind).toBe('food');
     expect(JSON.parse(it.plan!.extra!)).toMatchObject({ role: 'vendor' });
+  });
+});
+
+describe('貼文缺地點或時間：讀到的先填進補充資料（2026-12-17）', () => {
+  const draft = (o: Record<string, unknown>, reason = 'no_place') => ({ group: 0, plan: null, reason, draft: { kind: 'store', title: '巷口豆花', item: null, place: '', startAt: null, endAt: null, extra: {}, ...o } }) as never;
+  const storeDraft = draft({ extra: { type: 'cafe', hours: '週二至週日 11:00–20:00', sub: null, tags: ['豆花'] } });
+
+  it('fills the store form with what was read and leaves the place blank', () => {
+    expect(editItemsOf([storeDraft], 'taipai')).toEqual([
+      { ref: 0, title: '巷口豆花', tags: ['豆花'], place: '', lat: null, lng: null, approxArea: null, startAt: null, endAt: null, hours: '週二至週日 11:00–20:00', storeType: 'cafe', storeSub: null },
+    ]);
+  });
+
+  it('leaves the date blank for a job or a session without one', () => {
+    const [j] = editItemsOf([draft({ kind: 'job', title: '徵活動人員', place: '華山文創園區', extra: { role: 'hire', work_from: null, work_to: null, pay: '時薪220' } }, 'long_term')], 'work');
+    expect([j.days, j.startAt, j.endAt, j.place]).toEqual([true, null, null, '華山文創園區']);
+    const [s] = editItemsOf([draft({ kind: 'session', title: '羽球臨打', place: '大安運動中心', extra: { role: 'offer', fee: '200元' } }, 'no_start_time')], 'badminton');
+    expect([s.days, s.startAt, s.endAt, s.place]).toEqual([undefined, null, null, '大安運動中心']);
+  });
+
+  it('does not add half-read items next to ones that are ready to go on the radar', () => {
+    expect(editItemsOf([plan({}), draft({ kind: 'session' })], 'badminton')).toHaveLength(1);
+  });
+
+  it('keeps what the form does not show once the missing part is filled in', async () => {
+    const before = [draft({ kind: 'session', title: '羽球臨打', item: '200元', place: '大安運動中心', extra: { role: 'offer', fee: '200元', level: '中階', tags: ['羽球'] } }, 'no_start_time')];
+    const [it] = await planEdited(fakeEnv(), post('badminton'), [act({ title: '羽球臨打', place: '大安運動中心', lat: 25.0213, lng: 121.5435 })], before, NOW);
+    expect(it.plan).toMatchObject({ kind: 'session', item: '200元', start_at: at('2026-11-15T19:00:00'), lat: 25.0213 });
+    expect(JSON.parse(it.plan!.extra!)).toMatchObject({ role: 'offer', fee: '200元', level: '中階', tags: ['羽球'] });
+    const job = [draft({ kind: 'job', title: '徵活動人員', place: '華山', extra: { role: 'hire', work_from: null, work_to: null, slots: ['9:00－12:00'], pay: '時薪220', employer: '某公司', contact: 'DM', requirements: null } }, 'long_term')];
+    const [j] = await planEdited(fakeEnv(), post('work'), [act({ title: '徵活動人員', place: '華山', startAt: at('2026-11-20T00:00:00'), endAt: null, lat: 25.044, lng: 121.529 })], job, NOW);
+    expect(JSON.parse(j.plan!.extra!)).toMatchObject({ role: 'hire', work_from: '2026-11-20', pay: '時薪220', employer: '某公司', contact: 'DM', slots: ['9:00－12:00'] });
+  });
+
+  it('remembers what was read when the judge finds no place, through the form and back', async () => {
+    const run = async () => ({ response: { is_event: true, tags: ['羽球'], events: [{ role: 'offer', title: '中階臨打缺 2', start_at: '2026-11-15T19:00:00+08:00', end_at: '2026-11-15T21:00:00+08:00', place_text: null, place_query: null, spot: false, weekdays: null, until: null, fee: '200元', level: '中階', slots: '2', shuttle: null, team: null, contact: 'dm', available: null, confidence: 0.9 }] } });
+    const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+    const env = { DB: { prepare: () => stmt, batch: async () => [] }, AI: { run }, AI_MODEL: 'm' } as never;
+    const p = { id: 'link-y.badminton', module: 'badminton', text: '明天 19:00–21:00 中階臨打缺 2，一人 200 元，私訊', posted_at: NOW - 3600, source: 'link', username: null, supplement: null } as never;
+    const r = await planPost(env, p, NOW);
+    expect(r.items[0]).toMatchObject({ plan: null, reason: 'no_place' });
+    const [form] = editItemsOf(r.items, 'badminton');
+    expect([form.title, form.place, form.startAt]).toEqual(['中階臨打缺 2', '', at('2026-11-15T19:00:00')]);
+    const acts = parseEditItems([{ ...form, place: '大安運動中心', lat: 25.0213, lng: 121.5435 }], 'badminton');
+    const [it] = await planEdited(env, p, acts, r.items, NOW);
+    expect(it.plan).toMatchObject({ kind: 'session', title: '中階臨打缺 2', place_text: '大安運動中心', lat: 25.0213 });
+    expect(JSON.parse(it.plan!.extra!)).toMatchObject({ fee: '200元', level: '中階' });
   });
 });

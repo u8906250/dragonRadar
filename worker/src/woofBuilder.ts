@@ -306,21 +306,22 @@ export async function builderState(env: Env, now: number, who: Who = null): Prom
 const CHECK_PROMPT = `你是「活動雷達」3D 世界的內容審核員。訪客會跟一個建造小幫手說要在虛構的星球「汪星」上蓋什麼，蓋好管理者看過會公開給大家看。判斷訪客說的東西能不能蓋。
 
 大部分都應該允許，category 填 none：房子、涼亭、橋、花園、樹、雕像、家具、遊樂設施、紀念自己家人或寵物的東西、
-奇怪好笑的東西、動物和人的雕像、節日的布置、店的模型，還有請他改顏色、位置、大小，或單純寫得不清楚的。
+奇怪好笑的東西、動物和穿著衣服的人的雕像、節日的布置、店的模型，還有請他改顏色、位置、大小，或單純寫得不清楚的。
 
 只有明確屬於下面幾類才擋下，category 填對應的代號：
 - attack：用來嘲諷、辱罵、詛咒真實的某個人或團體的（例如替活著的某個人蓋墳墓、把某個人做成出糗的樣子）
-- hate：仇恨的標誌、歧視、色情、血腥
+- sexual：裸體或只露出身體隱私部位的人（雕像、畫也算）、性器官、性行為、性暗示的東西
+- hate：仇恨的標誌、歧視、血腥殘忍的場面
 - privacy：寫了某個具體個人的電話、帳號、住家地址
 
 拿不準就填 none。
 
-只輸出 JSON：{"category": "none" 或 "attack" 或 "hate" 或 "privacy", "reason": "不是 none 時用一句話說明；none 時空字串"}`;
+只輸出 JSON：{"category": "none" 或 "attack" 或 "sexual" 或 "hate" 或 "privacy", "reason": "不是 none 時用一句話說明；none 時空字串"}`;
 export type Check = (env: Env, text: string) => Promise<string | null>;
 export const checkText: Check = async (env, text) => {
-  const v = await classify(env, CHECK_PROMPT, `訪客說：「${text}」`, ['none', 'attack', 'hate', 'privacy']);
+  const v = await classify(env, CHECK_PROMPT, `訪客說：「${text}」`, ['none', 'attack', 'sexual', 'hate', 'privacy']);
   if (!v) throw new ReportError(503, '暫時沒辦法確認能不能蓋，請稍後再試');
-  return v.allowed ? null : (MODERATION_LABEL[v.category] ?? '內容不適合');
+  return v.allowed ? null : v.category === 'sexual' ? '裸體或色情' : (MODERATION_LABEL[v.category] ?? '內容不適合');
 };
 
 const photoOf = (v: unknown): string => {
