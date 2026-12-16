@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
+import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
@@ -29,6 +29,8 @@ import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
+import { blockers, floorSpan, restLevel, STEP_UP, type Span } from './woof-build';
+import type { WoofBuilds } from './woof-build3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
 import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-widths';
@@ -936,6 +938,8 @@ export function openPark3D(o: Park3DOptions): () => void {
 
   // ---- 汪星的國館外面（v1.812 使用者說汪星除了國館整個做成 3D、走出國館看到荒廢幾萬年的街道）：woof-city3d.ts，在汪星才載入（applyWorld）
   let city: WoofCity | null = null;
+  /** 汪星國館外面的作品（2026-12-16 Claude 蓋的，woof-build3d.ts）：跟街道一起載入 */
+  let builds: WoofBuilds | null = null;
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
    * 遠的房子慢慢沉下去。改的是畫到畫面上的位置（頂點著色器），影子、點擊照原本的位置算（80 公尺內差不到半公尺）；
@@ -2314,12 +2318,21 @@ export function openPark3D(o: Park3DOptions): () => void {
   const stairsFront = (): Pt => [stepMid[0] + out[0] * (PLAZA_STEPS * STEP_DEPTH + 4), stepMid[1] + out[1] * (PLAZA_STEPS * STEP_DEPTH + 4)];
   /** 離 p 最近、站得住的地方（40 公尺內一圈圈找；瞬間移動點到房子、水裡的，站在旁邊，v1.819） */
   const nearestStand = (p: Pt): Pt | null => {
-    if (canStand(p)) return p;
+    // 汪星的作品：水裡、牆和柱子的位置（上面太高的）不算，地板、台階可以
+    const ok = (q: Pt): boolean => {
+      if (!canStand(q)) return false;
+      const spans = builds && world === 'woof' && !inside(q, outline) ? builds.spansAt(q) : [];
+      if (!spans.length) return true;
+      const g = floorAt(q);
+      const z = restLevel(spans, g);
+      return z - g < 1.5 && !floorSpan(spans, z)?.water;
+    };
+    if (ok(p)) return p;
     for (let r = 1; r <= 40; r++)
       for (let k = 0; k < 24; k++) {
         const a = ((k + (r % 2) * 0.5) / 24) * Math.PI * 2;
         const q: Pt = [p[0] + Math.cos(a) * r, p[1] + Math.sin(a) * r];
-        if (canStand(q)) return q;
+        if (ok(q)) return q;
       }
     return null;
   };
@@ -3050,9 +3063,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   let eyeH = EYE;
   /**
    * 坐在椅子、映池邊（2026-12-14 使用者說有椅子可以點選詢問要不要坐、映池旁邊也都可以坐、坐下後視角面對正前方）：
-   * at 坐的地方、yaw 面向哪、seat 座面多高（離地）、front 站起來站哪
+   * at 坐的地方、yaw 面向哪、seat 座面多高（離地）、front 站起來站哪、floor 腳下多高（作品的地板，沒給是地面）
    */
-  let seat: { at: Pt; yaw: number; seat: number; front: Pt } | null = null;
+  let seat: { at: Pt; yaw: number; seat: number; front: Pt; floor?: number } | null = null;
   /** 坐下時移過去、轉過去（自己點的，減少動態效果也照樣動） */
   let seatMove: { from: Pt; to: Pt; yaw0: number; yaw1: number; pitch0: number; t0: number } | null = null;
   /** 人的線條現在（或剛剛）是哪個姿勢：站起來的途中照這個慢慢變回站著 */
@@ -3071,6 +3084,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (seat) {
       const f = seat.front;
       pos = canStand(f) && !markSolids.some((s) => inSolid(s, f)) ? f : (nearestStand(f) ?? f);
+      feetY = seat.floor ?? NaN;
       seat = null;
       seatMove = null;
     }
@@ -3095,7 +3109,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     dirty = true;
   }
   /** 坐下：移到座位上、面向正前方、看水平 */
-  function sitAt(at: Pt, faceYaw: number, seatH: number, front: Pt): void {
+  function sitAt(at: Pt, faceYaw: number, seatH: number, front: Pt, floor?: number): void {
     if (flight || airborne()) return;
     crouching = false;
     toNorth = null;
@@ -3104,7 +3118,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const full = Math.PI * 2;
     const yaw1 = yaw + ((((faceYaw - yaw + Math.PI) % full) + full) % full) - Math.PI;
     seatMove = { from: pos, to: at, yaw0: yaw, yaw1, pitch0: pitch, t0: performance.now() };
-    seat = { at, yaw: yaw1, seat: seatH, front };
+    seat = { at, yaw: yaw1, seat: seatH, front, floor };
     poseKind = 'chair';
     syncCrouch();
     dirty = true;
@@ -3173,8 +3187,34 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     return h;
   };
-  /** 人站在這裡腳底多高：地面，或跳上去的椅子、映池邊 */
-  const standFloor = (p: Pt): number => Math.max(floorAt(p), platformAt(p));
+  // 作品（國館外面的）：地板、台階、橋走得上去，牆、柱子擋路，水走不上去。要知道腳現在多高才分得出在橋上還是橋下
+  const spansAt = (p: Pt): Span[] => (builds && world === 'woof' && !inside(p, outline) ? builds.spansAt(p) : []);
+  /** 腳底現在多高（不算跳起來的；NaN：剛到這裡，照站得住的地方重算） */
+  let feetY = NaN;
+  const feet = (): number => {
+    if (!Number.isFinite(eyeFloor) || !Number.isFinite(feetY)) feetY = restLevel(spansAt(pos), Math.max(floorAt(pos), platformAt(pos)));
+    return feetY;
+  };
+  /** 人站在這裡腳底多高：地面、跳上去的椅子、映池邊，或作品的地板（比腳高一步以內的；up：跳起來多高） */
+  const standFloor = (p: Pt, up = 0): number => Math.max(floorAt(p), platformAt(p), floorSpan(spansAt(p), feet() + up)?.hi ?? -Infinity);
+  /** 走過去會撞到作品的牆、柱子，或踩進作品的水裡（已經卡在裡面的可以走出來） */
+  const BODY_R = 0.22;
+  const buildBlocks = (from: Pt, to: Pt): boolean => {
+    if (!builds || world !== 'woof') return false;
+    const z = feet() + jumpH;
+    const here = spansAt(to);
+    const floor = floorSpan(here, z);
+    if (floor?.water && floor.hi > floorAt(to) - 0.5) return true;
+    // 身體邊上碰到的放寬一點（斜坡、拱橋再過去一點點就會高上去，不是牆）
+    const mid = (p: Pt): Set<number> => new Set(blockers(spansAt(p), z).map((s) => s.id));
+    const side = (p: Pt): Set<number> =>
+      new Set([[BODY_R, 0], [-BODY_R, 0], [0, BODY_R], [0, -BODY_R]].flatMap(([x, y]) => blockers(spansAt([p[0] + x, p[1] + y]), z + BODY_R).map((s) => s.id)));
+    const [m0, m1, s1] = [mid(from), mid(to), side(to)];
+    if ([...m1].some((id) => !m0.has(id))) return true;
+    if (!s1.size) return false;
+    const s0 = side(from);
+    return [...s1].some((id) => !s0.has(id) && !m0.has(id));
+  };
   /** 人站得住：平常站得住的地方，加上映池的石頭邊 */
   const standOk = (p: Pt): boolean => canStand(p) || onRim(p);
   /** 點到映池的石頭邊：坐在靠外面那一側（離外緣 0.25 公尺），面向外面（腳放在地上那邊） */
@@ -3337,7 +3377,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   function updateCamera(dt = 1): boolean {
     // 坐著的時候腳在地上（座位的高度算在眼睛裡）；站在椅子、映池邊上照頂面
-    const floor = seat ? floorAt(pos) : standFloor(pos);
+    const floor = seat ? (seat.floor ?? floorAt(pos)) : standFloor(pos);
     eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
     camera.position.set(pos[0], eyeFloor + eyeH + jumpH, -pos[1]);
     camera.rotation.set(pitch, -yaw, 0);
@@ -3350,7 +3390,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 後面是紀念館的牆：鏡頭停在牆前面
       let d = camDist;
       let c = at(d);
-      while (d > 0.3 && hitWall([c[0], -c[2]])) c = at((d -= 0.25));
+      while (d > 0.3 && (hitWall([c[0], -c[2]]) || spansAt([c[0], -c[2]]).some((s) => s.lo < c[1] + 0.2 && s.hi > c[1] - 0.2))) c = at((d -= 0.25));
       camera.position.set(c[0], Math.max(c[1], standFloor([c[0], -c[2]]) + 0.25), c[2]);
     }
     root.dataset.cam = camDist.toFixed(2);
@@ -3514,16 +3554,20 @@ export function openPark3D(o: Park3DOptions): () => void {
     for (const step of [d, [d[0], 0] as Pt, [0, d[1]] as Pt]) {
       const next: Pt = [pos[0] + step[0], pos[1] + step[1]];
       // 一下子高低差太多（平台的邊、不是石階的地方）上不去、下不來；碑林左右兩邊可以直接跳下去
-      const [f0, f1] = [standFloor(pos), standFloor(next)];
+      const [f0, f1] = [standFloor(pos), standFloor(next, jumpH)];
       const dh = f1 - f0;
-      if (!standOk(next) || markBlocks(pos, next)) continue;
-      if (Math.abs(dh) < 0.3 || (dh < 0 && plazaSideDrop(pos, next))) {
+      if (!standOk(next) || markBlocks(pos, next) || buildBlocks(pos, next)) continue;
+      // 作品的台階剛好一步高（STEP_UP）的也走得上去；國館的旗台 0.3 公尺照舊要跳
+      const step1 = world === 'woof' && !inside(next, outline) ? STEP_UP + 1e-6 : 0.3;
+      if (Math.abs(dh) < step1 || (dh < 0 && plazaSideDrop(pos, next))) {
         pos = next;
+        feetY = f1;
         return true;
       }
       // 跳起來的時候：比跳的高度矮的台子跳得上去（眼睛的高度不變，離地變少）
       if (dh >= 0.3 && jumpH > dh) {
         pos = next;
+        feetY = f1;
         jumpH -= dh;
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
@@ -3531,6 +3575,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 從椅子、映池邊走出去：掉下來（眼睛的高度先不變，再照重力落地）
       if (dh <= -0.3 && f0 > floorAt(pos) + 0.01) {
         pos = next;
+        feetY = f1;
         jumpH -= dh;
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
@@ -3557,7 +3602,16 @@ export function openPark3D(o: Park3DOptions): () => void {
     const any = ray.intersectObjects(targets, true).find((h) => !(h.object instanceof THREE.LineSegments));
     const hit = any && any.distance <= 80 ? any : undefined;
     // 椅子、映池邊（比銅像、火箭、小法近的才算）：問要不要坐
-    if (tapSeat(ray, hit ? hit.distance : Infinity)) return;
+    const work = builds?.group.visible ? builds.pick(ray, pos) : null;
+    if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
+    // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
+    if (work && work.distance < Math.min(80, hit?.distance ?? Infinity)) {
+      const s = work.seat;
+      if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開，只有你看得到）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
+      if (Math.hypot(s.at[0] - pos[0], s.at[1] - pos[1]) > SEAT_REACH) return msg('走近一點再點，就可以坐下', 2500);
+      if (window.confirm('要坐在這裡嗎？')) sitAt(s.at, s.yaw, s.seat, s.front, s.floor);
+      return;
+    }
     if (!hit) return;
     let g: THREE.Object3D | null = hit.object;
     while (g && g !== statue && g !== rk.group && g !== dogRoot) g = g.parent;
@@ -3609,6 +3663,15 @@ export function openPark3D(o: Park3DOptions): () => void {
   let cityLoading = false;
   /** 汪星的街道載入中、畫面暗著 */
   let cityCover = false;
+  /** 作品還沒讀到：暗著的畫面最多等到什麼時候 */
+  const BUILDS_WAIT_MS = 3000;
+  let buildsWaitTo = 0;
+  /** 作品照你在哪做出來（街道後面畫）；有變就重畫影子 */
+  const updateBuilds = (): boolean => {
+    if (!builds?.group.visible || !builds.update(pos, nightNow)) return false;
+    renderer.shadowMap.needsUpdate = true;
+    return true;
+  };
   const uncoverCity = (): void => {
     if (!cityCover) return;
     cityCover = false;
@@ -3626,7 +3689,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (!cityCover || !city || world !== 'woof') return;
     const target = pendingSpot && pos === pendingFrom ? en(pendingSpot.at) : pos;
     city.load(target);
-    if (!city.ready(target, 300)) return;
+    if (!city.ready(target, 300) || performance.now() < buildsWaitTo) return;
     if (pendingSpot && pos === pendingFrom) {
       const q = nearestStand(target);
       if (q) [pos, yaw, pitch] = [q, pendingSpot.yaw, pendingSpot.pitch];
@@ -3687,6 +3750,28 @@ export function openPark3D(o: Park3DOptions): () => void {
     g.fill();
     g.restore();
   };
+  /** 地圖上標作品：橘色小點，大地圖旁邊寫名字（還沒公開的點是空心的） */
+  function drawBuildSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, names: boolean): void {
+    for (const b of builds?.spots() ?? []) {
+      const [x, y] = [S / 2 + (b.c[0] - c[0]) / mpp, S / 2 - (b.c[1] - c[1]) / mpp];
+      if (x < 0 || y < 0 || x > S || y > S) continue;
+      g.beginPath();
+      g.arc(x, y, 4.5 * dpr, 0, Math.PI * 2);
+      g.fillStyle = b.public ? '#ea611d' : '#fff';
+      g.strokeStyle = b.public ? '#fff' : '#ea611d';
+      g.lineWidth = 2 * dpr;
+      g.fill();
+      g.stroke();
+      if (!names) continue;
+      g.font = `600 ${12 * dpr}px system-ui, sans-serif`;
+      g.textBaseline = 'middle';
+      g.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      g.lineWidth = 3.5 * dpr;
+      g.strokeText(b.name, x + 9 * dpr, y);
+      g.fillStyle = '#4a3a2c';
+      g.fillText(b.name, x + 9 * dpr, y);
+    }
+  }
   /** 小地圖、大地圖照你現在站的地方、面向重畫（走路時一秒最多十次；force：馬上畫） */
   function drawMaps(force = false): void {
     const show = !!city && world === 'woof' && mapOn;
@@ -3705,6 +3790,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (miniMap.width !== S) [miniMap.width, miniMap.height] = [S, S];
       const g = miniMap.getContext('2d')!;
       city.drawMap(g, pos, (2 * MINI_M) / S, S, S);
+      drawBuildSpots(g, pos, (2 * MINI_M) / S, S, dpr, false);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
     if (!bigMap.hidden) drawBig();
@@ -3728,6 +3814,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const mpp = bigView.mpp / dpr;
     const g = bigCv.getContext('2d')!;
     city.drawMap(g, bigView.c, mpp, S, S);
+    drawBuildSpots(g, bigView.c, mpp, S, dpr, bigView.mpp < 8);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }
   /** 大地圖上一點（CSS 像素，相對畫布左上）→ 汪星上的公尺座標 */
@@ -3884,6 +3971,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const woof = world === 'woof';
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
+    if (builds) builds.group.visible = woof;
     t101.group.visible = !woof;
     fogBase = woof && city ? [300, 1600] : [140, 700];
     [fog.near, fog.far] = fogBase;
@@ -3909,8 +3997,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     msg('汪星的街道載入中…', 0);
     cityLoading = true;
     const base = import.meta.env.BASE_URL;
-    void Promise.all([import('./woof-city3d'), fetch(`${base}woof3d/index.json`).then((r) => (r.ok ? (r.json() as Promise<WoofWorld>) : Promise.reject(new Error(String(r.status)))))])
-      .then(([m, worldData]) => {
+    // 國館外面的作品：跟街道一起讀，最多等 BUILDS_WAIT_MS（讀不到、太慢就先進去，讀到了再蓋上去）
+    buildsWaitTo = performance.now() + BUILDS_WAIT_MS;
+    const buildList = fetchWoofBuilds(o.token);
+    void Promise.all([import('./woof-city3d'), fetch(`${base}woof3d/index.json`).then((r) => (r.ok ? (r.json() as Promise<WoofWorld>) : Promise.reject(new Error(String(r.status))))), import('./woof-build3d')])
+      .then(([m, worldData, bm]) => {
         if (closed) return;
         city = m.buildWoofCity({
           outline,
@@ -3924,6 +4015,17 @@ export function openPark3D(o: Park3DOptions): () => void {
         });
         city.group.userData.noCut = true;
         scene.add(city.group);
+        const c = city;
+        builds = bm.createBuilds({ heightAt: c.heightAt, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+        scene.add(builds.group);
+        void buildList.then((list) => {
+          if (closed || !builds) return;
+          c.setClear(builds.set(list));
+          buildsWaitTo = 0;
+          feetY = NaN;
+          drawMaps(true);
+          dirty = true;
+        });
         applyWorld();
         // 身邊的塊載入了（checkCity，每一格畫面看一次）才站過去、淡入
         city.load(pendingSpot ? en(pendingSpot.at) : pos);
@@ -4508,6 +4610,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (flight) {
         drawDog(now);
         if (city?.group.visible) city.update(flightCam.position, pos, now, nightNow);
+        updateBuilds();
         if (bendU.value) bendScene();
         renderer.render(sc, flightCam);
         return;
@@ -4558,15 +4661,31 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
+    if (updateBuilds()) dirty = true;
     checkCity();
     if (!dirty) return;
     // 眼睛的高度還在跟上：下一格再畫
     dirty = updateCamera(dt);
+    if (import.meta.env.DEV && devCam) {
+      camera.position.set(devCam[0], devCam[2], -devCam[1]);
+      camera.rotation.set(devCam[4], -devCam[3], 0);
+    }
     placeGrass();
     if (bendU.value) bendScene();
     renderer.render(scene, camera);
     drawMaps();
   };
+  // 本機開發時看作品用（正式網站沒有）：鏡頭放在哪裡 [東, 北, 高, 面向, 仰角]（弧度）、站到某個高度
+  let devCam: [number, number, number, number, number] | null = null;
+  if (import.meta.env.DEV)
+    Object.assign(window, {
+      p3dDev: {
+        cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
+        info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
+        works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
+        stand: (p: Pt, z: number, y: number, pt = 0) => ((pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
+      },
+    });
   applyWorld();
   frame = requestAnimationFrame(loop);
   panel();

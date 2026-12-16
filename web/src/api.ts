@@ -1,5 +1,6 @@
 import type { LatLng } from './geo';
 import type { CustomType } from './topic-icons';
+import type { WoofBuild } from './woof-build';
 import type { BottleOut, BottleProof, EditInput, EventOut, IssueUpdate, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
 
 /** 正式環境的 Worker 網址；本機開發打 localhost，VITE_API_BASE 可覆寫（空字串視為未設定，CI 沒設變數時會傳空字串） */
@@ -533,6 +534,21 @@ export async function saveParkMark(token: string, m: ParkMarkIn, id?: number): P
 }
 export async function deleteParkMark(token: string, id: number): Promise<void> {
   await adminJson<{ ok: true }>(token, `/api/admin/park-marks/${id}`, { method: 'DELETE' });
+}
+
+/** 汪星的作品（2026-12-16 Claude 在國館外面蓋的）：有管理 token 的連還沒公開的也有，讀不到就當成沒有 */
+export async function fetchWoofBuilds(token?: string): Promise<WoofBuild[]> {
+  try {
+    // token 過期的照一般人看公開的
+    if (token) {
+      const all = await adminJson<{ builds: WoofBuild[] }>(token, '/api/admin/woof-builds').catch(() => null);
+      if (all) return all.builds ?? [];
+    }
+    const r = await fetch(`${API_BASE}/api/woof-builds`);
+    return r.ok ? (((await r.json()) as { builds?: WoofBuild[] }).builds ?? []) : [];
+  } catch {
+    return [];
+  }
 }
 
 // ---- 收集卡（尋找小法）：一樣用裝置代碼認人，不用登入 ----

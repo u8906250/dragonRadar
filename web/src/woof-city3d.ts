@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-type Pt = [number, number];
+import { BIKE_PILE, b64Int16, boxOf, decodeQ, ESTIMATE_H, FLOOR_H, Grid, hash, hashAt, inBox, inRing, parkBlend, ringArea, ROAD_W, RUIN_H, ringDist, sampleTerrain, SEA_FLOOR_M, segDist, type Box, type Pt } from './woof-land';
 
 /** 一塊（1 公里）多近開始載入、多遠卸載（公尺，塊的邊算起）；一格（200 公尺）多遠拆掉 */
 const LOAD_M = 1800;
@@ -29,13 +29,10 @@ const DISPOSE_M = 2000;
 const LOAD_PARALLEL = 4;
 /** 一格多大（公尺） */
 const CHUNK = 200;
-/** 一層樓多高、窗戶一個開間多寬（公尺，估的）；牆的圖一張是 4 間 × 4 層 */
-const FLOOR_H = 3.2;
+/** 窗戶一個開間多寬（公尺，估的；一層樓多高是 woof-land.ts 的 FLOOR_H）；牆的圖一張是 4 間 × 4 層 */
 const BAY_W = 3;
 /** 牆腳的青苔長到多高（公尺） */
 const MOSS_H = 3.5;
-/** 馬路多寬（公尺，照種類估的；大路兩個方向分開畫的是一邊的寬） */
-const ROAD_W: Record<string, number> = { motorway: 12, trunk: 14, primary: 14, secondary: 11, tertiary: 9, minor: 6, service: 4, pedestrian: 5 };
 /** 路中間畫標線的種類 */
 const LINED = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 /** 路燈：這幾種路的路邊每 LAMP_EVERY 公尺一支，高 LAMP_H（估的） */
@@ -61,106 +58,6 @@ const SPLIT_M = 8;
 const GROUND_SNAP = 4;
 const GROUND_R = 2600;
 const GROUND_SEG = 96;
-
-/**
- * OSM 沒寫高度、樓層的房子照大小估（a 是平方公尺、k 是 0～1 的亂數）：小於 30 平方公尺的小屋 3 公尺、小於 120 平方公尺 2～4 層、更大的 4～6 層
- * （台北常見的公寓；都是估的）
- */
-const ESTIMATE_H = (a: number, k: number): number => (a < 30 ? 3 : a < 120 ? (2 + Math.floor(k * 3)) * FLOOR_H : (4 + Math.floor(k * 3)) * FLOOR_H);
-/** 塌掉以後剩多高：高的剩 55～95%、矮的剩 75～100%，至少 2.4 公尺 */
-const RUIN_H = (h: number, k: number): number => Math.max(2.4, h * (h > 8 ? 0.55 + 0.4 * k : 0.75 + 0.25 * k));
-
-const hash = (i: number): number => {
-  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
-/** 這個位置的亂數（公尺座標，固定的） */
-const hashAt = (x: number, y: number, k = 0): number => hash(Math.round(x * 4) * 1013 + Math.round(y * 4) * 7919 + k * 131);
-
-/** 解開差值編碼的線、圈（q：每公尺幾格） */
-const decodeQ = (s: string, q: number): Pt[] => {
-  const v = s.split(',').map(Number);
-  const out: Pt[] = [];
-  let [x, y] = [0, 0];
-  for (let i = 0; i + 1 < v.length; i += 2) {
-    x += v[i];
-    y += v[i + 1];
-    out.push([x / q, y / q]);
-  }
-  return out;
-};
-const b64Int16 = (s: string): Int16Array => {
-  const bin = atob(s);
-  const u8 = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  return new Int16Array(u8.buffer);
-};
-const ringArea = (r: Pt[]): number => {
-  let s = 0;
-  for (let i = 0; i < r.length; i++) {
-    const [a, b] = [r[i], r[(i + 1) % r.length]];
-    s += a[0] * b[1] - b[0] * a[1];
-  }
-  return s / 2;
-};
-function inRing([x, y]: Pt, r: Pt[]): boolean {
-  let inside = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-    const [xi, yi] = r[i];
-    const [xj, yj] = r[j];
-    if (yi > y !== yj > y && x < xi + ((y - yi) * (xj - xi)) / (yj - yi)) inside = !inside;
-  }
-  return inside;
-}
-const segDist = (p: Pt, a: Pt, b: Pt): number => {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
-  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
-};
-type Box = [number, number, number, number];
-const boxOf = (r: Pt[]): Box => {
-  const b: Box = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of r) {
-    b[0] = Math.min(b[0], x);
-    b[1] = Math.min(b[1], y);
-    b[2] = Math.max(b[2], x);
-    b[3] = Math.max(b[3], y);
-  }
-  return b;
-};
-const inBox = (p: Pt, b: Box, m = 0): boolean => p[0] >= b[0] - m && p[0] <= b[2] + m && p[1] >= b[1] - m && p[1] <= b[3] + m;
-
-/** 一格一格的索引（cell 公尺見方） */
-class Grid<T> {
-  private cells = new Map<number, T[]>();
-  constructor(private readonly cell: number) {}
-  private key(i: number, j: number): number {
-    return (i + 20000) * 40000 + (j + 20000);
-  }
-  add(b: Box, v: T): void {
-    for (let i = Math.floor(b[0] / this.cell); i <= Math.floor(b[2] / this.cell); i++)
-      for (let j = Math.floor(b[1] / this.cell); j <= Math.floor(b[3] / this.cell); j++) {
-        const k = this.key(i, j);
-        const list = this.cells.get(k);
-        if (list) list.push(v);
-        else this.cells.set(k, [v]);
-      }
-  }
-  at(p: Pt): T[] {
-    return this.cells.get(this.key(Math.floor(p[0] / this.cell), Math.floor(p[1] / this.cell))) ?? [];
-  }
-  remove(b: Box, v: T): void {
-    for (let i = Math.floor(b[0] / this.cell); i <= Math.floor(b[2] / this.cell); i++)
-      for (let j = Math.floor(b[1] / this.cell); j <= Math.floor(b[3] / this.cell); j++) {
-        const k = this.key(i, j);
-        const list = this.cells.get(k);
-        if (!list) continue;
-        const left = list.filter((x) => x !== v);
-        if (left.length) this.cells.set(k, left);
-        else this.cells.delete(k);
-      }
-  }
-}
 
 interface Building {
   /** 外圈逆時針、洞順時針（牆朝每一邊的右手邊，就是朝外） */
@@ -256,6 +153,8 @@ export interface WoofCity {
    * （草地底、公園綠地、水、馬路、房子、國館、走得到的邊界）；你的箭頭 park3d.ts 畫
    */
   drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void;
+  /** 作品佔的地（woof-build3d.ts）：樹、車子、路燈、小花讓開，已經蓋好的格子重蓋 */
+  setClear(rings: Pt[][]): void;
 }
 
 /** 畫一張重複鋪的圖（S 像素見方，左右上下接得起來：畫在邊上的東西另一邊也畫一份） */
@@ -288,49 +187,27 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   const decode = (str: string): Pt[] => decodeQ(str, W.q);
   const outlineCity = decodeQ(W.outline, 1);
   const bounds = boxOf(outlineCity);
-  /** 海拔多少的地方算海底（市界外面那幾點，跟陸地之間接成斜坡） */
-  const SEA_FLOOR_M = -6;
   /** 海平面（國館是 0） */
   const seaY = -W.ref;
   const terr = new Map<string, Int16Array>();
   const coarse = b64Int16(W.coarse.data);
-  /** 某一格四個角的高度（公尺；海是 SEA_FLOOR_M）和陸地佔多少，雙線性內插 */
-  const sample = (t: Int16Array, n: number, c: number, r: number, nx: number, ny: number): [number, number] => {
-    const [c0, r0] = [Math.max(0, Math.min(nx - 2, Math.floor(c))), Math.max(0, Math.min(ny - 2, Math.floor(r)))];
-    const [fx, fy] = [Math.max(0, Math.min(1, c - c0)), Math.max(0, Math.min(1, r - r0))];
-    let [h, land] = [0, 0];
-    for (const [dc, dr, w] of [
-      [0, 0, (1 - fx) * (1 - fy)],
-      [1, 0, fx * (1 - fy)],
-      [0, 1, (1 - fx) * fy],
-      [1, 1, fx * fy],
-    ]) {
-      const v = t[(r0 + dr) * n + c0 + dc];
-      const isSea = v === W.sea;
-      h += (isSea ? SEA_FLOOR_M : v / 10) * w;
-      if (!isSea) land += w;
-    }
-    return [h, land];
-  };
   /** 海拔（公尺）和是不是陸地：那一塊載入了用細的（20 公尺一點），不然用粗的（100 公尺一點） */
   const terrainAt = (x: number, y: number): [number, boolean] => {
     const [i, j] = [Math.floor(x / W.cell), Math.floor(y / W.cell)];
     const t = terr.get(`${i}_${j}`);
     if (t) {
-      const [h, land] = sample(t, W.tN, (x - i * W.cell) / W.tStep, (y - j * W.cell) / W.tStep, W.tN, W.tN);
+      const [h, land] = sampleTerrain(t, W.sea, (x - i * W.cell) / W.tStep, (y - j * W.cell) / W.tStep, W.tN, W.tN);
       return [h, land >= 0.5];
     }
     const C0 = W.coarse;
     const [c, r] = [(x - C0.x0) / C0.step, (y - C0.y0) / C0.step];
     if (c < 0 || r < 0 || c > C0.nx - 1 || r > C0.ny - 1) return [SEA_FLOOR_M, false];
-    const [h, land] = sample(coarse, C0.nx, c, r, C0.nx, C0.ny);
+    const [h, land] = sampleTerrain(coarse, W.sea, c, r, C0.nx, C0.ny);
     return [h, land >= 0.5];
   };
   /** 地面多高（國館是 0：國館外框 10 公尺內平的，再 50 公尺慢慢接上真的地形） */
   const heightAt = (p: Pt): number => {
-    const dx = Math.max(parkBox[0] - p[0], 0, p[0] - parkBox[2]);
-    const dy = Math.max(parkBox[1] - p[1], 0, p[1] - parkBox[3]);
-    const w = Math.max(0, Math.min(1, (Math.hypot(dx, dy) - 10) / 50));
+    const w = parkBlend(p, parkBox);
     return w ? (terrainAt(p[0], p[1])[0] - W.ref) * w : 0;
   };
   const isSea = (p: Pt): boolean => !inPark(p) && !terrainAt(p[0], p[1])[1];
@@ -361,6 +238,10 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   const inGreen = (p: Pt): boolean => inArea(gGrid, p);
   /** 陸地上、汪星的範圍裡（以前是國館 2 公里內） */
   const inReach = (p: Pt): boolean => !isSea(p);
+
+  /** 作品佔的地（setClear）：這裡離它不到 m 公尺，不長樹、不放車子 */
+  let clear: Array<{ ring: Pt[]; box: Box }> = [];
+  const cleared = (p: Pt, m: number): boolean => clear.some((c) => inBox(p, c.box, m) && ringDist(p, c.ring) <= m);
 
   /** 樹幹、路燈、車子（擋路）：蓋一格時加進去，記在那一格（拆掉時拿掉） */
   const trunkGrid = new Grid<[number, number, number]>(5);
@@ -870,8 +751,6 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     paint(box(0.32, 0.22, 0.36, 0.66, 0.86, 0), () => METAL),
   ])!;
   const BIKE_PAINT = ['#eba43c', '#f2b84f', '#dd9235', '#e9ad5a'].map(col);
-  /** 單車山在哪（公尺，東、北）、底下多寬、多高、幾台 */
-  const BIKE_PILE = { at: [-217, -150] as Pt, r: 3.6, h: 8.5, n: 130 };
   /** 機車上長的一小片青苔（倒著的長在側面） */
   const scooterMossGeo = new THREE.SphereGeometry(1, 8, 5).scale(0.36, 0.09, 0.2).translate(-0.4, 0.74, 0);
   // 紅綠燈：燈臂朝 +x，燈頭三個暗暗的燈（不亮），柱子底下長青苔
@@ -1102,7 +981,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       return new THREE.Matrix4().compose(new THREE.Vector3(p[0], y + heightAt(p), -p[1]), new THREE.Quaternion().setFromEuler(tmpE), new THREE.Vector3(s, s, s));
     };
     const block = (p: Pt, r: number): void => trunks.add([p[0] - r, p[1] - r, p[0] + r, p[1] + r], [p[0], p[1], r]);
-    const free = (p: Pt, m: number): boolean => inReach(p) && !nearPark(p, 3) && !inBuilding(p, m) && !inWater(p);
+    const free = (p: Pt, m: number): boolean => inReach(p) && !nearPark(p, 3) && !inBuilding(p, m) && !inWater(p) && !cleared(p, m + 0.5);
     const pick = <T,>(list: T[], k: number): T => list[Math.floor(k * list.length) % list.length];
 
     // 汽車（停在路邊，順著馬路，頭朝前朝後都有）、機車（v1.823 使用者說一排機車很奇怪，選了只留零星幾台倒在路邊：巷子邊偶爾一台，大多倒著）
@@ -1274,7 +1153,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     inst(
       lightGeo,
       propMat,
-      ch.lights.map(({ p, yaw, k }) => {
+      ch.lights.filter(({ p }) => !cleared(p, 1)).map(({ p, yaw, k }) => {
         block(p, 0.15);
         return { m: mtx(p, 0, yaw, (hash(k * 7) - 0.5) * 0.25, (hash(k * 11) - 0.5) * 0.25) };
       }),
@@ -1282,7 +1161,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     inst(
       shelterGeo,
       propMat,
-      ch.shelters.map(({ p, yaw }) => {
+      ch.shelters.filter(({ p }) => !cleared(p, 3)).map(({ p, yaw }) => {
         // 柱子、後面的欄杆擋路（形狀的 x、z 換到東北：+x 是 (cos θ, sin θ)、+z 是 (sin θ, -cos θ)）
         const at = (x: number, z: number): Pt => [p[0] + x * Math.cos(yaw) + z * Math.sin(yaw), p[1] + x * Math.sin(yaw) - z * Math.cos(yaw)];
         for (const [x, z] of [[-1.8, -0.75], [-0.9, -0.75], [0, -0.75], [0.9, -0.75], [1.8, -0.75], [-1.8, 0.7], [1.8, 0.7]]) block(at(x, z), 0.3);
@@ -1325,7 +1204,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
           const side = Math.round((walked + t) / LAMP_EVERY) % 2 ? 1 : -1;
           const off = r.w / 2 + 0.7;
           const p: Pt = [a[0] + ux * t - uy * off * side, a[1] + uy * t + ux * off * side];
-          if (nearPark(p, 3) || inBuilding(p, 0.5) || !inReach(p)) continue;
+          if (nearPark(p, 3) || inBuilding(p, 0.5) || !inReach(p) || cleared(p, 0.8)) continue;
           const k = hashAt(p[0], p[1], 9);
           // 燈臂（形狀的 +x）朝路中間：繞 y 轉 θ 時 +x 變成 (cos θ, 0, -sin θ)；往隨便一邊歪，最多約 14 度
           const toRoad = Math.atan2(-ux * side, uy * side);
@@ -1342,7 +1221,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     for (let gx = x0 + 4; gx < x0 + CHUNK; gx += 8)
       for (let gy = y0 + 4; gy < y0 + CHUNK; gy += 8) {
         const p: Pt = [gx + (hashAt(gx, gy, 1) - 0.5) * 6, gy + (hashAt(gx, gy, 2) - 0.5) * 6];
-        if (!inReach(p) || nearPark(p, 4) || inWater(p) || inBuilding(p, 1.2)) continue;
+        if (!inReach(p) || nearPark(p, 4) || inWater(p) || inBuilding(p, 1.2) || cleared(p, 2.5)) continue;
         const k = hashAt(p[0], p[1], 3);
         const green = inGreen(p);
         const road = !green && onRoad(p);
@@ -1394,7 +1273,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       for (let gy = y0 + 2; gy < y0 + CHUNK; gy += 4) {
         const p: Pt = [gx + (hashAt(gx, gy, 6) - 0.5) * 3.5, gy + (hashAt(gx, gy, 7) - 0.5) * 3.5];
         const k = hashAt(p[0], p[1], 8);
-        if (k > 0.3 || nearPark(p, 1) || !inReach(p) || inBuilding(p, 0.3) || inWater(p) || (onRoad(p) && k > 0.04)) continue;
+        if (k > 0.3 || nearPark(p, 1) || !inReach(p) || inBuilding(p, 0.3) || inWater(p) || cleared(p, 0.1) || (onRoad(p) && k > 0.04)) continue;
         tmpQ.setFromAxisAngle(new THREE.Vector3(0, 1, 0), k * 40);
         flowers.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], heightAt(p), -p[1]), tmpQ, new THREE.Vector3(1, 0.8 + k, 1)));
         fCol.push(FLOWERS[Math.floor(hash(k * 97) * FLOWERS.length)]);
@@ -1728,6 +1607,15 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       }
     },
     drawMap,
+    setClear(rings) {
+      const next = rings.filter((r) => r.length >= 3).map((ring) => ({ ring, box: boxOf(ring) }));
+      const key = (c: { ring: Pt[] }): string => c.ring.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+      const [a, b] = [new Set(clear.map(key)), new Set(next.map(key))];
+      const changed = [...clear.filter((c) => !b.has(key(c))), ...next.filter((c) => !a.has(key(c)))];
+      clear = next;
+      for (const ch of chunks.values())
+        if (ch.root && changed.some(({ box }) => box[0] - 4 <= ch.c[0] + CHUNK / 2 && box[2] + 4 >= ch.c[0] - CHUNK / 2 && box[1] - 4 <= ch.c[1] + CHUNK / 2 && box[3] + 4 >= ch.c[1] - CHUNK / 2)) disposeChunk(ch);
+    },
     canStand: (p) => cellReady(cellKeyOf(p[0], p[1])) && !isSea(p) && !inWater(p) && !inBuilding(p, BODY) && !hitTrunk(p),
     update(cam, you, now, night) {
       let changed = false;

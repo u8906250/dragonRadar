@@ -20,6 +20,7 @@ import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, stor
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
 import { classifyStoreSubs, fillStoreTags } from './storeSubs';
+import { addBuild, buildVersions, inspectLand, listBuilds, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
@@ -201,6 +202,11 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 3D 國館的標記（管理者標的路燈、長椅…）：大家都看得到，只有種類、位置、面向
   if (req.method === 'GET' && path === '/api/park-marks') {
     return jsonResponse({ marks: await listPublicParkMarks(env) });
+  }
+
+  // 汪星國館外面的作品（公開的）：3D 汪星畫出來
+  if (req.method === 'GET' && path === '/api/woof-builds') {
+    return jsonResponse({ builds: await listBuilds(env, false) });
   }
 
   // 今天的車掃路線（實際路徑、各站預計時間、各路段認領人數）
@@ -685,6 +691,41 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     return jsonResponse({ link, postedAt, fetched: await fetchThreadsPost(link.code) });
   }
 
+  // 汪星的作品（建造者的工具，woofbuilds.ts）：查一塊地、蓋、改、還原、公開、拆
+  if (path === '/api/admin/woof-land' && req.method === 'GET') {
+    const q = new URL(req.url).searchParams;
+    const [lat, lng, r] = [Number(q.get('lat')), Number(q.get('lng')), Number(q.get('r') ?? 100)];
+    if (!q.get('lat') || !q.get('lng') || ![lat, lng, r].every(Number.isFinite)) throw new HttpError(400, 'lat and lng are required');
+    return jsonResponse(await inspectLand(env, lat, lng, r));
+  }
+  if (path === '/api/admin/woof-builds') {
+    if (req.method === 'GET') return jsonResponse({ builds: await listBuilds(env, true) });
+    if (req.method === 'POST') {
+      const r = await addBuild(env, await readJson<unknown>(req), now);
+      return jsonResponse(r, 'errors' in r ? 400 : 200);
+    }
+  }
+  const wbMatch = /^\/api\/admin\/woof-builds\/(\d+)(?:\/(versions|restore|public))?$/.exec(path);
+  if (wbMatch) {
+    const id = Number(wbMatch[1]);
+    const what = wbMatch[2];
+    if (!what && req.method === 'DELETE') {
+      if (!(await removeBuild(env, id, now))) throw new HttpError(404, 'not found');
+      return jsonResponse({ ok: true });
+    }
+    if (what === 'versions' && req.method === 'GET') return jsonResponse({ versions: await buildVersions(env, id) });
+    if (what !== 'versions' && req.method === 'POST') {
+      const body = await readJson<Record<string, unknown>>(req);
+      if (what === 'public') {
+        if (typeof body?.public !== 'boolean') throw new HttpError(400, 'public must be true or false');
+        if (!(await setBuildPublic(env, id, body.public, now))) throw new HttpError(404, 'not found');
+        return jsonResponse({ ok: true });
+      }
+      const r = what === 'restore' ? await restoreBuild(env, id, Number(body?.version), now) : await updateBuild(env, id, body, now);
+      if (!r) throw new HttpError(404, 'not found');
+      return jsonResponse(r, 'errors' in r ? 400 : 200);
+    }
+  }
   // 中山公園的標記（路燈、長椅等，管理者在 3D 公園裡標的）：列出、新增、改（POST 到 /:id，整個換掉）、刪除
   if (path === '/api/admin/park-marks') {
     if (req.method === 'GET') return jsonResponse({ marks: await listParkMarks(env) });
