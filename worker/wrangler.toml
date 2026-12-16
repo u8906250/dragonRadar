@@ -32,6 +32,15 @@ migrations_dir = "migrations"
 binding = "BOTTLE_PHOTOS"
 bucket_name = "dragon-radar-bottle-photos"
 
+# 3D 汪星的建造小幫手（2026-12-16，worker/src/woofBuilder.ts）：在 Durable Object 的鬧鐘裡問 Claude、蓋東西，網頁關掉也會做完
+[[durable_objects.bindings]]
+name = "WOOF_BUILDER"
+class_name = "WoofBuilder"
+
+[[migrations]]
+tag = "woof-builder"
+new_sqlite_classes = ["WoofBuilder"]
+
 [vars]
 # 允許的前端來源，逗號分隔。Cloudflare Pages 的網域加上本機開發（GitHub Pages 的備用網址 v1.764 關掉了）
 ALLOWED_ORIGINS = "https://current-radar.pages.dev,http://localhost:5173"

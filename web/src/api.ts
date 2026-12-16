@@ -536,6 +536,39 @@ export async function deleteParkMark(token: string, id: number): Promise<void> {
   await adminJson<{ ok: true }>(token, `/api/admin/park-marks/${id}`, { method: 'DELETE' });
 }
 
+/** 3D 汪星的建造小幫手（2026-12-16，只有管理者）：最近一次請他蓋的（think 在想、在蓋，photos 等 3D 拍照給他看），這個月花了多少美元 */
+export interface WoofBuilderJob {
+  id: number;
+  text: string;
+  status: 'think' | 'photos' | 'done' | 'failed';
+  reply: string;
+  build: number | null;
+  version: number | null;
+  usd: number;
+  at: number;
+}
+export interface WoofBuilderState {
+  job: WoofBuilderJob | null;
+  spent: number;
+  cap: number;
+}
+const BUILDER = '/api/admin/woof-builder';
+const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+export const fetchWoofBuilder = (token: string): Promise<WoofBuilderState> => adminJson(token, BUILDER);
+/** 請他蓋（build：改看著的那一個；photo：現在看到的樣子，JPEG 的 data:） */
+export const askWoofBuilder = (token: string, q: { text: string; lat: number; lng: number; heading: number; build?: number; photo?: string }): Promise<WoofBuilderState> => adminJson(token, BUILDER, post(q));
+export const sendWoofPhotos = (token: string, q: { job: number; version: number | null; photos: Array<{ name: string; data: string }> }): Promise<WoofBuilderState> => adminJson(token, `${BUILDER}/photos`, post(q));
+export const stopWoofBuilder = (token: string): Promise<WoofBuilderState> => adminJson(token, `${BUILDER}/stop`, post({}));
+/** 作品：公開／收回、拆掉、還原成上一版（沒有上一版回傳 false） */
+export const setWoofBuildPublic = (token: string, id: number, on: boolean): Promise<unknown> => adminJson(token, `/api/admin/woof-builds/${id}/public`, post({ public: on }));
+export const removeWoofBuild = (token: string, id: number): Promise<unknown> => adminJson(token, `/api/admin/woof-builds/${id}`, { method: 'DELETE' });
+export async function undoWoofBuild(token: string, id: number): Promise<boolean> {
+  const { versions } = await adminJson<{ versions: Array<{ version: number }> }>(token, `/api/admin/woof-builds/${id}/versions`);
+  if (!versions.length) return false;
+  await adminJson(token, `/api/admin/woof-builds/${id}/restore`, post({ version: versions[0].version }));
+  return true;
+}
+
 /** 汪星的作品（2026-12-16 Claude 在國館外面蓋的）：有管理 token 的連還沒公開的也有，讀不到就當成沒有 */
 export async function fetchWoofBuilds(token?: string): Promise<WoofBuild[]> {
   try {

@@ -99,6 +99,8 @@ export interface WoofBuild extends BuildInput {
   version: number;
   /** 大家都看得到；false 只有管理者看得到 */
   public: boolean;
+  /** 建造小幫手照配方蓋的（他改得動；只有管理者拿得到） */
+  mine?: boolean;
 }
 
 export const BUILD_LIMITS = {
@@ -174,7 +176,7 @@ export const toLocal = (heading: number, e: number, n: number): Pt => {
 };
 
 /** 沒寫大小的零件多大 */
-const SIZE_DEFAULT: Partial<Record<BuildShape, V3>> = { tree: [4, 4, 6], pine: [3, 3, 7], bush: [1.2, 1.2, 0.8], flowers: [2, 2, 0.3], reeds: [1.5, 1, 1.2], tube: [0.08, 0.08, 0.08] };
+export const SIZE_DEFAULT: Partial<Record<BuildShape, V3>> = { tree: [4, 4, 6], pine: [3, 3, 7], bush: [1.2, 1.2, 0.8], flowers: [2, 2, 0.3], reeds: [1.5, 1, 1.2], tube: [0.08, 0.08, 0.08] };
 const PLANTS = new Set<BuildShape>(['tree', 'pine', 'bush', 'flowers', 'reeds']);
 
 function base(p: BuildPart, i: number): Piece {

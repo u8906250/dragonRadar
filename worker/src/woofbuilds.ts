@@ -54,18 +54,22 @@ const COLS = 'id, name, note, lat, lng, heading, parts, version, public';
 const toBuild = (r: Row): WoofBuild => ({ ...r, parts: JSON.parse(r.parts) as BuildPart[], public: r.public === 1 });
 /** 還在的作品（all：連還沒公開的） */
 export async function listBuilds(env: Env, all: boolean): Promise<WoofBuild[]> {
-  const { results } = await env.DB.prepare(`SELECT ${COLS} FROM woof_builds WHERE removed = 0${all ? '' : ' AND public = 1'} ORDER BY id`).all<Row>();
-  return (results ?? []).map(toBuild);
+  if (!all) return ((await env.DB.prepare(`SELECT ${COLS} FROM woof_builds WHERE removed = 0 AND public = 1 ORDER BY id`).all<Row>()).results ?? []).map(toBuild);
+  const { results } = await env.DB.prepare(`SELECT ${COLS}, recipe IS NOT NULL AS mine FROM woof_builds WHERE removed = 0 ORDER BY id`).all<Row & { mine: number }>();
+  return (results ?? []).map((r) => ({ ...toBuild(r), mine: r.mine === 1 }));
 }
-const getBuild = async (env: Env, id: number): Promise<WoofBuild | null> => {
+export const getBuild = async (env: Env, id: number): Promise<WoofBuild | null> => {
   const r = await env.DB.prepare(`SELECT ${COLS} FROM woof_builds WHERE id = ? AND removed = 0`).bind(id).first<Row>();
   return r ? toBuild(r) : null;
 };
 /** 作品佔的地（汪星的公尺座標） */
 const ringOf = (b: BuildInput): Pt[] => worldFootprint(b, toEN(b.lat, b.lng), expandParts(b.parts));
 
+/** 位置怎麼寫（預設經緯度；建造小幫手用離他站的地方幾公尺） */
+const sayLL = (p: Pt): string => toLL(p[0], p[1]).map((v) => v.toFixed(6)).join(', ');
+
 /** 這裡蓋得下嗎：佔的地每一公尺看一次，碰到國館、海、水、房子、馬路、別的作品，或太斜都不行；回傳哪裡不行（空的是可以） */
-export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: number; name: string; ring: Pt[] }>): string[] {
+export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: number; name: string; ring: Pt[] }>, say: (p: Pt) => string = sayLL): string[] {
   if (ring.length < 3) return ['footprint is empty'];
   const box = boxOf(ring);
   const bad = new Map<string, { n: number; at: Pt }>();
@@ -98,8 +102,7 @@ export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: nu
     unknown: '這裡不是汪星的陸地',
   };
   const out = [...bad].map(([k, v]) => {
-    const [lat, lng] = toLL(v.at[0], v.at[1]);
-    return `${WHY[k] ?? `跟作品重疊：${k}`}（約 ${v.n} 平方公尺，例如 ${lat.toFixed(6)}, ${lng.toFixed(6)}）`;
+    return `${WHY[k] ?? `跟作品重疊：${k}`}（約 ${v.n} 平方公尺，例如 ${say(v.at)}）`;
   });
   if (hi - lo > SLOPE_MAX_M) out.push(`地太斜：佔的地高低差 ${(hi - lo).toFixed(1)} 公尺，最多 ${SLOPE_MAX_M} 公尺`);
   return out;
@@ -107,11 +110,16 @@ export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: nu
 
 export interface SaveResult {
   build: WoofBuild;
-  /** 給建造者看的：幾個零件、畫出來多少三角形、浮在半空的零件（不擋，要浮著也可以） */
-  report: { parts: number; pieces: number; tris: number; floating: number[] };
+  /** 給建造者看的：幾個零件、畫出來多少三角形、浮在半空的零件（不擋，要浮著也可以）、佔的地最低最高比中心低多少高多少 */
+  report: { parts: number; pieces: number; tris: number; floating: number[]; ground: [number, number] };
+}
+/** 存的時候另外帶的：配方（建造小幫手寫的，之後改才看得懂）、位置怎麼寫 */
+export interface SaveMore {
+  recipe?: string | null;
+  say?: (p: Pt) => string;
 }
 export type SaveError = { errors: string[] };
-async function check(env: Env, raw: unknown, id: number | null, get: FetchJson): Promise<{ build: BuildInput; report: SaveResult['report'] } | SaveError> {
+async function check(env: Env, raw: unknown, id: number | null, get: FetchJson, say?: SaveMore['say']): Promise<{ build: BuildInput; report: SaveResult['report'] } | SaveError> {
   const r = parseBuild(raw);
   if ('errors' in r) return r;
   const b = r.build;
@@ -119,45 +127,42 @@ async function check(env: Env, raw: unknown, id: number | null, get: FetchJson):
   const c = toEN(b.lat, b.lng);
   const land = await loadLand(c, BUILD_LIMITS.radius + 10, get);
   const others = (await listBuilds(env, true)).filter((o) => o.id !== id).map((o) => ({ id: o.id, name: o.name, ring: ringOf(o) }));
-  const errors = placeProblems(land, worldFootprint(b, c, pieces), others);
+  const ring = worldFootprint(b, c, pieces);
+  const errors = placeProblems(land, ring, others, say);
   if (errors.length) return { errors };
-  return { build: b, report: { parts: b.parts.length, pieces: pieces.length, tris: pieces.reduce((a, p) => a + trisOf(p), 0), floating: floating(pieces) } };
+  const hs = ring.map((p) => Math.round((land.heightAt(p) - land.heightAt(c)) * 100) / 100);
+  return { build: b, report: { parts: b.parts.length, pieces: pieces.length, tris: pieces.reduce((a, p) => a + trisOf(p), 0), floating: floating(pieces), ground: [Math.min(0, ...hs), Math.max(0, ...hs)] } };
 }
 
 /** 蓋一個新的（先只有管理者看得到） */
-export async function addBuild(env: Env, raw: unknown, now: number, get: FetchJson = fetchWorld): Promise<SaveResult | SaveError> {
+export async function addBuild(env: Env, raw: unknown, now: number, get: FetchJson = fetchWorld, more: SaveMore = {}): Promise<SaveResult | SaveError> {
   const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM woof_builds WHERE removed = 0').first<{ n: number }>();
   if ((n?.n ?? 0) >= BUILD_MAX) return { errors: [`too many builds: max ${BUILD_MAX}`] };
-  const r = await check(env, raw, null, get);
+  const r = await check(env, raw, null, get, more.say);
   if ('errors' in r) return r;
   const b = r.build;
-  const row = await env.DB.prepare(`INSERT INTO woof_builds (name, note, lat, lng, heading, parts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${COLS}`)
-    .bind(b.name, b.note, b.lat, b.lng, b.heading, JSON.stringify(b.parts), now, now)
+  const row = await env.DB.prepare(`INSERT INTO woof_builds (name, note, lat, lng, heading, parts, recipe, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${COLS}`)
+    .bind(b.name, b.note, b.lat, b.lng, b.heading, JSON.stringify(b.parts), more.recipe ?? null, now, now)
     .first<Row>();
   if (!row) return { errors: ['insert failed'] };
   return { build: toBuild(row), report: r.report };
 }
-/** 改之前的樣子留一份、換成新的（版本加一） */
-async function swap(env: Env, old: WoofBuild, b: BuildInput, now: number): Promise<WoofBuild | null> {
+/** 改之前的樣子留一份、換成新的（版本加一）；recipe 是新的配方，undefined 是照舊（零件沒換） */
+async function swap(env: Env, old: WoofBuild, b: BuildInput, recipe: string | null | undefined, now: number): Promise<WoofBuild | null> {
   const [, res] = await env.DB.batch<Row>([
-    env.DB.prepare('INSERT OR REPLACE INTO woof_build_versions (build_id, version, name, note, lat, lng, heading, parts, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
-      old.id,
-      old.version,
-      old.name,
-      old.note,
-      old.lat,
-      old.lng,
-      old.heading,
-      JSON.stringify(old.parts),
-      now,
-    ),
-    env.DB.prepare(`UPDATE woof_builds SET name = ?, note = ?, lat = ?, lng = ?, heading = ?, parts = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND removed = 0 RETURNING ${COLS}`).bind(
+    env.DB.prepare(
+      'INSERT OR REPLACE INTO woof_build_versions (build_id, version, name, note, lat, lng, heading, parts, recipe, created_at) SELECT id, version, name, note, lat, lng, heading, parts, recipe, ? FROM woof_builds WHERE id = ? AND version = ?',
+    ).bind(now, old.id, old.version),
+    env.DB.prepare(
+      `UPDATE woof_builds SET name = ?, note = ?, lat = ?, lng = ?, heading = ?, parts = ?${recipe === undefined ? '' : ', recipe = ?'}, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND removed = 0 RETURNING ${COLS}`,
+    ).bind(
       b.name,
       b.note,
       b.lat,
       b.lng,
       b.heading,
       JSON.stringify(b.parts),
+      ...(recipe === undefined ? [] : [recipe]),
       now,
       old.id,
       old.version,
@@ -167,13 +172,15 @@ async function swap(env: Env, old: WoofBuild, b: BuildInput, now: number): Promi
   return row ? toBuild(row) : null;
 }
 /** 改一個作品：沒給的欄位照舊（只移位置、只換零件都可以）；找不到回傳 null */
-export async function updateBuild(env: Env, id: number, raw: unknown, now: number, get: FetchJson = fetchWorld): Promise<SaveResult | SaveError | null> {
+export async function updateBuild(env: Env, id: number, raw: unknown, now: number, get: FetchJson = fetchWorld, more: SaveMore = {}): Promise<SaveResult | SaveError | null> {
   const old = await getBuild(env, id);
   if (!old) return null;
   const { name, note, lat, lng, heading, parts } = old;
-  const r = await check(env, { name, note, lat, lng, heading, parts, ...((raw ?? {}) as object) }, id, get);
+  const r = await check(env, { name, note, lat, lng, heading, parts, ...((raw ?? {}) as object) }, id, get, more.say);
   if ('errors' in r) return r;
-  const build = await swap(env, old, r.build, now);
+  // 換了零件、沒給配方的：舊的配方對不上了，拿掉
+  const newParts = (raw as { parts?: unknown } | null)?.parts !== undefined;
+  const build = await swap(env, old, r.build, more.recipe !== undefined ? more.recipe : newParts ? null : undefined, now);
   return build ? { build, report: r.report } : { errors: ['someone changed it at the same time, read it again'] };
 }
 /** 有哪幾版可以還原（新的在前） */
@@ -183,8 +190,12 @@ export async function buildVersions(env: Env, id: number): Promise<Array<{ versi
 }
 /** 還原成以前的某一版（現在的樣子也留一份；位置照樣檢查，旁邊後來蓋了別的會說） */
 export async function restoreBuild(env: Env, id: number, version: number, now: number, get: FetchJson = fetchWorld): Promise<SaveResult | SaveError | null> {
-  const v = await env.DB.prepare('SELECT name, note, lat, lng, heading, parts FROM woof_build_versions WHERE build_id = ? AND version = ?').bind(id, version).first<Omit<Row, 'id' | 'version' | 'public'>>();
-  return v ? updateBuild(env, id, { ...v, parts: JSON.parse(v.parts) }, now, get) : null;
+  const v = await env.DB.prepare('SELECT name, note, lat, lng, heading, parts, recipe FROM woof_build_versions WHERE build_id = ? AND version = ?')
+    .bind(id, version)
+    .first<Omit<Row, 'id' | 'version' | 'public'> & { recipe: string | null }>();
+  if (!v) return null;
+  const { recipe, ...b } = v;
+  return updateBuild(env, id, { ...b, parts: JSON.parse(b.parts) }, now, get, { recipe });
 }
 /** 拆掉（資料留著） */
 export async function removeBuild(env: Env, id: number, now: number): Promise<boolean> {
@@ -198,24 +209,42 @@ export async function setBuildPublic(env: Env, id: number, on: boolean, now: num
 }
 
 /**
- * 查一塊地（給建造者理解這個世界用的）：中間多高、這裡是什麼、離國館多遠、一張字元地圖、附近的房子、空地、已經有的作品，
- * 和能用的形狀、材質、限制
+ * 一塊地的樣子（給建造者理解這個世界用的）：中間多高、這裡是什麼、離國館多遠、一張字元地圖、附近的房子、空地、已經有的作品。
+ * 給了 from 的，位置、地面高度都從那裡算；沒給的位置從查的地方算、高度是國館 0
  */
-export async function inspectLand(env: Env, lat: number, lng: number, radius: number, get: FetchJson = fetchWorld): Promise<unknown> {
-  const c = toEN(lat, lng);
+export async function landReport(env: Env, c: Pt, radius: number, get: FetchJson = fetchWorld, from?: Pt) {
+  const o = from ?? c;
   const r = Math.max(20, Math.min(INSPECT_MAX_M, radius));
   const land = await loadLand(c, r + 40, get);
+  // 從別的地方算高度的，那裡的地也要載入
+  const zero = from ? (await loadLand(from, 1, get)).heightAt(from) : 0;
   const builds = (await listBuilds(env, true)).map((b) => ({ b, c: toEN(b.lat, b.lng), ring: ringOf(b) }));
   const near = builds.filter((x) => Math.hypot(x.c[0] - c[0], x.c[1] - c[1]) < r + BUILD_LIMITS.radius);
   const step = Math.max(2, Math.ceil(r / 30));
   const d1 = (v: number): number => Math.round(v * 10) / 10;
+  const [de, dn] = [c[0] - o[0], c[1] - o[1]];
+  const n = Math.round(r / step);
   return {
-    at: { lat, lng, kind: land.kindAt(c), height: d1(land.heightAt(c)), parkDistance: Math.round(land.parkDist(c)) },
-    map: { legend: '上北左西；# 房子 = 馬路 ~ 水 ^ 海 P 國館 , 綠地 . 空地 + 查的地方', step, rows: land.asciiMap(c, r, step) },
-    heights: [-1, -0.5, 0, 0.5, 1].map((y) => [-1, -0.5, 0, 0.5, 1].map((x) => d1(land.heightAt([c[0] + x * r, c[1] - y * r])))),
-    buildings: land.buildingsNear(c, r).slice(0, 40),
-    openSites: land.openSites(c, r, 8, 12, near.map((x) => x.ring)).filter((s) => land.parkDist([c[0] + s.e, c[1] + s.n]) >= s.r + PARK_GAP_M),
-    builds: near.map(({ b, c: p }) => ({ id: b.id, name: b.name, note: b.note, e: Math.round(p[0] - c[0]), n: Math.round(p[1] - c[1]), parts: b.parts.length, public: b.public })),
-    rules: { limits: BUILD_LIMITS, parkGap: PARK_GAP_M, slopeMax: SLOPE_MAX_M, shapes: BUILD_SHAPES, mats: BUILD_MATS },
+    at: { e: d1(de), n: d1(dn), kind: land.kindAt(c), height: d1(land.heightAt(c) - zero), parkDistance: Math.round(land.parkDist(c)) },
+    map: {
+      legend: '上北左西；# 房子 = 馬路 ~ 水 ^ 海 P 國館 , 綠地 . 空地 + 查的地方',
+      step,
+      west: d1(de - n * step),
+      north: d1(dn + n * step),
+      rows: land.asciiMap(c, r, step),
+    },
+    /** 五乘五點的地面高度，跟地圖一樣的範圍、上北左西 */
+    heights: [-1, -0.5, 0, 0.5, 1].map((y) => [-1, -0.5, 0, 0.5, 1].map((x) => d1(land.heightAt([c[0] + x * r, c[1] - y * r]) - zero))),
+    buildings: land.buildingsNear(c, r).slice(0, 40).map((b) => ({ ...b, e: Math.round(b.e + de), n: Math.round(b.n + dn) })),
+    openSites: land
+      .openSites(c, r, 5, 12, near.map((x) => x.ring))
+      .filter((s) => land.parkDist([c[0] + s.e, c[1] + s.n]) >= s.r + PARK_GAP_M)
+      .map((s) => ({ ...s, e: Math.round(s.e + de), n: Math.round(s.n + dn) })),
+    builds: near.map(({ b, c: p }) => ({ id: b.id, name: b.name, note: b.note, e: Math.round(p[0] - o[0]), n: Math.round(p[1] - o[1]), parts: b.parts.length, public: b.public })),
   };
+}
+/** 查一塊地（Claude Code 當建造者時用的）：加上能用的形狀、材質、限制 */
+export async function inspectLand(env: Env, lat: number, lng: number, radius: number, get: FetchJson = fetchWorld): Promise<unknown> {
+  const r = await landReport(env, toEN(lat, lng), radius, get);
+  return { ...r, at: { lat, lng, ...r.at }, rules: { limits: BUILD_LIMITS, parkGap: PARK_GAP_M, slopeMax: SLOPE_MAX_M, shapes: BUILD_SHAPES, mats: BUILD_MATS } };
 }

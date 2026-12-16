@@ -2787,6 +2787,20 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-attrib a { color: inherit; }
 .p3d-flying .p3d-attrib { display: none; }
 @media (pointer: coarse) { .p3d-panel { right: 8px; bottom: calc(150px + env(safe-area-inset-bottom)); width: calc(100% - 16px); } }
+/* 汪星的建造小幫手（2026-12-16，只有管理者）：點他、點作品打開的面板 */
+.p3d-builder { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); width: min(360px, calc(100% - 24px)); max-height: calc(100% - 140px); overflow-y: auto; padding: 12px; border: 2px solid #15171c; border-radius: 14px; background: rgba(244, 239, 230, 0.97); box-shadow: 3px 3px 0 #15171c; color: #15171c; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; z-index: 1; touch-action: pan-y; }
+.p3d-builder[hidden], .p3d-builder [hidden] { display: none; }
+.p3d-b-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.p3d-b-head b { font-size: 16px; }
+.p3d-b-close { padding: 4px 10px; }
+.p3d-b-say { display: flex; flex-direction: column; gap: 8px; }
+.p3d-b-say textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 2px solid #15171c; border-radius: 10px; font: inherit; font-size: 16px; line-height: 1.45; background: #fff; color: #15171c; resize: none; -webkit-user-select: text; user-select: text; }
+.p3d-b-say small { color: #55534c; }
+.p3d-b-state { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.p3d-b-state .chip { flex: 0 0 auto; }
+.p3d-builder button:disabled { opacity: 0.5; }
+.p3d:has(.p3d-builder:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-builder { display: none; }
+@media (pointer: coarse) { .p3d-builder { right: 8px; bottom: calc(156px + env(safe-area-inset-bottom)); width: calc(100% - 16px); max-height: calc(100% - 290px); } }
 
 /* 關鍵字（回報時抽的 #洋流 #飄帶）：清單卡片上一行小字、詳細資料可以點（搜尋）、搜尋框下面一排常見的 */
 .ev-tagline { margin-top: 3px; }

@@ -20,6 +20,7 @@ import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, stor
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
 import { classifyStoreSubs, fillStoreTags } from './storeSubs';
+import { addPhotos, askBuilder, builderState, startBuilder, stopBuilder } from './woofBuilder';
 import { addBuild, buildVersions, inspectLand, listBuilds, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
@@ -726,6 +727,20 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
       return jsonResponse(r, 'errors' in r ? 400 : 200);
     }
   }
+  // 3D 汪星的建造小幫手（woofBuilder.ts）：現在的狀態、請他蓋、給他看照片、叫他停
+  if (path === '/api/admin/woof-builder' && req.method === 'GET') return jsonResponse(await builderState(env, now));
+  if (path === '/api/admin/woof-builder' && req.method === 'POST') {
+    if (!env.WOOF_BUILDER) throw new HttpError(503, '建造小幫手還沒裝好');
+    const r = await askBuilder(env, await readJson<unknown>(req), now);
+    await startBuilder(env);
+    return jsonResponse(r);
+  }
+  if (path === '/api/admin/woof-builder/photos' && req.method === 'POST') {
+    const r = await addPhotos(env, await readJson<unknown>(req), now);
+    await startBuilder(env);
+    return jsonResponse(r);
+  }
+  if (path === '/api/admin/woof-builder/stop' && req.method === 'POST') return jsonResponse(await stopBuilder(env, now));
   // 中山公園的標記（路燈、長椅等，管理者在 3D 公園裡標的）：列出、新增、改（POST 到 /:id，整個換掉）、刪除
   if (path === '/api/admin/park-marks') {
     if (req.method === 'GET') return jsonResponse({ marks: await listParkMarks(env) });
@@ -1410,3 +1425,6 @@ export default {
     );
   },
 } satisfies ExportedHandler<Env>;
+
+// Durable Object 的類別要從主程式匯出
+export { WoofBuilder } from './woofBuilder';

@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
+import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilder, fetchWoofBuilds, saveParkMark, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
@@ -29,8 +29,9 @@ import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
-import { blockers, floorSpan, restLevel, STEP_UP, type Span } from './woof-build';
+import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } from './woof-build';
 import type { WoofBuilds } from './woof-build3d';
+import type { Builder, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
 import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-widths';
@@ -940,6 +941,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let city: WoofCity | null = null;
   /** 汪星國館外面的作品（2026-12-16 Claude 蓋的，woof-build3d.ts）：跟街道一起載入 */
   let builds: WoofBuilds | null = null;
+  /** 建造小幫手（woof-builder3d.ts，只有管理者） */
+  let builder: Builder | null = null;
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
    * 遠的房子慢慢沉下去。改的是畫到畫面上的位置（頂點著色器），影子、點擊照原本的位置算（80 公尺內差不到半公尺）；
@@ -3429,8 +3432,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     const k = Math.sqrt(1 - up * up) / (Math.hypot(d[0], d[1]) || 1);
     return new THREE.Vector3(d[0] * k, up, -d[1] * k);
   };
+  /** 拍照給建造小幫手看的時候用別的時間的天色；平常是現在 */
+  let skyTime: Date | null = null;
   function updateSky(): void {
-    const at = new Date();
+    const at = skyTime ?? new Date();
     // 汪星的天上是骨頭月（台北的月亮只在地球）
     const [sd, md] = [sunEnu(at, O[0], O[1]), world === 'woof' ? boneMoonEnu(at, O[0], O[1]) : moonEnu(at, O[0], O[1])];
     const [sAlt, mAlt, lit] = [altOf(sd), altOf(md), moonLit(sd, md)];
@@ -3603,10 +3608,14 @@ export function openPark3D(o: Park3DOptions): () => void {
     const hit = any && any.distance <= 80 ? any : undefined;
     // 椅子、映池邊（比銅像、火箭、小法近的才算）：問要不要坐
     const work = builds?.group.visible ? builds.pick(ray, pos) : null;
+    const him = world === 'woof' ? (builder?.pick(ray) ?? null) : null;
+    if (builder && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return builder.open();
     if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
     if (work && work.distance < Math.min(80, hit?.distance ?? Infinity)) {
       const s = work.seat;
+      // 管理者：打開面板（公開、請他改、拆掉）
+      if (!s && builder) return builder.open(work.build);
       if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開，只有你看得到）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
       if (Math.hypot(s.at[0] - pos[0], s.at[1] - pos[1]) > SEAT_REACH) return msg('走近一點再點，就可以坐下', 2500);
       if (window.confirm('要坐在這裡嗎？')) sitAt(s.at, s.yaw, s.seat, s.front, s.floor);
@@ -3772,6 +3781,22 @@ export function openPark3D(o: Park3DOptions): () => void {
       g.fillText(b.name, x + 9 * dpr, y);
     }
   }
+  /** 地圖上標建造小幫手：黃色小點（帽子的顏色）；round：圓的小地圖，太遠的貼在邊上指方向 */
+  function drawBuilderSpot(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, round: boolean): void {
+    const at = builder?.spot();
+    if (!at) return;
+    let [x, y] = [(at[0] - c[0]) / mpp, -(at[1] - c[1]) / mpp];
+    const edge = S / 2 - 7 * dpr;
+    const d = Math.hypot(x, y);
+    if (round && d > edge) [x, y] = [(x / d) * edge, (y / d) * edge];
+    g.beginPath();
+    g.arc(S / 2 + x, S / 2 + y, 4 * dpr, 0, Math.PI * 2);
+    g.fillStyle = '#f7c948';
+    g.strokeStyle = '#15171c';
+    g.lineWidth = 1.5 * dpr;
+    g.fill();
+    g.stroke();
+  }
   /** 小地圖、大地圖照你現在站的地方、面向重畫（走路時一秒最多十次；force：馬上畫） */
   function drawMaps(force = false): void {
     const show = !!city && world === 'woof' && mapOn;
@@ -3791,6 +3816,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       const g = miniMap.getContext('2d')!;
       city.drawMap(g, pos, (2 * MINI_M) / S, S, S);
       drawBuildSpots(g, pos, (2 * MINI_M) / S, S, dpr, false);
+      drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
     if (!bigMap.hidden) drawBig();
@@ -3815,6 +3841,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const g = bigCv.getContext('2d')!;
     city.drawMap(g, bigView.c, mpp, S, S);
     drawBuildSpots(g, bigView.c, mpp, S, dpr, bigView.mpp < 8);
+    drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }
   /** 大地圖上一點（CSS 像素，相對畫布左上）→ 汪星上的公尺座標 */
@@ -4018,14 +4045,16 @@ export function openPark3D(o: Park3DOptions): () => void {
         const c = city;
         builds = bm.createBuilds({ heightAt: c.heightAt, anisotropy: renderer.capabilities.getMaxAnisotropy() });
         scene.add(builds.group);
-        void buildList.then((list) => {
+        const showBuilds = (list: WoofBuild[]): void => {
           if (closed || !builds) return;
           c.setClear(builds.set(list));
           buildsWaitTo = 0;
           feetY = NaN;
           drawMaps(true);
           dirty = true;
-        });
+        };
+        void buildList.then(showBuilds);
+        if (o.token) void startBuilder(c, o.token, showBuilds);
         applyWorld();
         // 身邊的塊載入了（checkCity，每一格畫面看一次）才站過去、淡入
         city.load(pendingSpot ? en(pendingSpot.at) : pos);
@@ -4035,6 +4064,126 @@ export function openPark3D(o: Park3DOptions): () => void {
         msg('汪星的街道載入失敗，重新進來再試一次', 5000);
       })
       .finally(() => (cityLoading = false));
+  }
+  /** 建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋）：管理者才有；token 過期的（讀不到狀態）就不出現 */
+  async function startBuilder(c: WoofCity, token: string, showBuilds: (list: WoofBuild[]) => void): Promise<void> {
+    const ok = await fetchWoofBuilder(token).then(
+      () => true,
+      () => false,
+    );
+    if (!ok || closed) return;
+    const m = await import('./woof-builder3d');
+    if (closed) return;
+    const outOk = (p: Pt): boolean => {
+      if (inside(p, outline) || !c.canStand(p)) return false;
+      const spans = spansAt(p);
+      if (!spans.length) return true;
+      const z = restLevel(spans, floorAt(p));
+      return z - floorAt(p) < 0.7 && !floorSpan(spans, z)?.water;
+    };
+    builder = m.createBuilder({
+      root,
+      scene,
+      token,
+      active: () => world === 'woof' && !flight && !cityCover && c.group.visible,
+      you: () => ({ p: pos, yaw }),
+      inHall: (p) => inside(p, outline),
+      ok: outOk,
+      floor: (p) => restLevel(spansAt(p), floorAt(p)),
+      outsideNear: (p) => {
+        for (let r = 4; r <= 400; r += r < 60 ? 4 : 12)
+          for (let k = 0; k < 32; k++) {
+            const a = (k / 32) * Math.PI * 2;
+            const q: Pt = [p[0] + Math.sin(a) * r, p[1] + Math.cos(a) * r];
+            if (outOk(q)) return q;
+          }
+        return null;
+      },
+      ll: (p) => ll(p[0], p[1]),
+      frame: (id) => builds?.frame(id) ?? null,
+      reload: async () => showBuilds(await fetchWoofBuilds(token)),
+      ready: (p) => c.ready(p, 60),
+      shoot,
+      msg,
+      release: () => {
+        keys.clear();
+        [stick.x, stick.y, stick.id] = [0, 0, -1];
+        stopFollow();
+      },
+      redraw: () => (dirty = true),
+      redrawMaps: () => drawMaps(true),
+    });
+    dirty = true;
+  }
+  /**
+   * 拍照給建造小幫手看（JPEG，768×512）：另外一台鏡頭、照指定的時間換天色，畫在同一張畫布的角落馬上抄走，再換回你看到的樣子
+   * （在同一個工作裡做完，畫面不會閃）。虛線的人、小幫手不入鏡
+   */
+  function shoot(shots?: Shot[]): string[] {
+    const [W, H] = [768, 512];
+    const out: string[] = [];
+    const cv = document.createElement('canvas');
+    [cv.width, cv.height] = [W, H];
+    const g = cv.getContext('2d')!;
+    const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, camera.far);
+    cam.rotation.order = 'YXZ';
+    const el = renderer.domElement;
+    const px = renderer.getPixelRatio();
+    const [cw, ch] = [el.width / px, el.height / px];
+    const w = Math.min(cw, (ch * W) / H, W);
+    const h2 = (w * H) / W;
+    const him = scene.getObjectByName('woof-builder');
+    const hide = [him, body, bodyBehind].filter((x): x is THREE.Object3D => !!x).map((x) => ({ x, was: x.visible }));
+    for (const { x } of hide) x.visible = false;
+    /** 台北今天 hour 點 */
+    const hourAt = (hour: number): Date => {
+      const now = Date.now() + 8 * 3600_000;
+      return new Date(now - (now % 86_400_000) + (hour - 8) * 3600_000);
+    };
+    // 你現在看到的樣子：晚上照白天拍，才看得清楚附近有什麼
+    const list: Shot[] = shots ?? [{ from: [0, 0, 0], to: [0, 0, 0], hour: nightNow > 0.3 ? 10 : undefined }];
+    try {
+      for (const s of list) {
+        if (shots) {
+          cam.position.set(s.from[0], s.from[2], -s.from[1]);
+          const [e, n, z] = [s.to[0] - s.from[0], s.to[1] - s.from[1], s.to[2] - s.from[2]];
+          cam.rotation.set(Math.atan2(z, Math.hypot(e, n)), -Math.atan2(e, n), 0);
+        } else {
+          cam.position.copy(camera.position);
+          cam.rotation.copy(camera.rotation);
+          cam.fov = 60;
+          cam.updateProjectionMatrix();
+        }
+        cam.updateMatrixWorld();
+        skyTime = s.hour === undefined ? null : hourAt(s.hour);
+        updateSky();
+        const mid: Pt = shots ? [s.to[0], s.to[1]] : pos;
+        builds?.update(mid, nightNow);
+        city?.update(cam.position, pos, performance.now(), nightNow);
+        sun.target.position.set(mid[0], floorAt(mid), -mid[1]);
+        sun.position.copy(sun.target.position).addScaledVector(lightDir, 150);
+        sun.target.updateMatrixWorld();
+        renderer.shadowMap.needsUpdate = true;
+        skyGroup.position.copy(cam.position);
+        if (bendU.value) bendScene();
+        renderer.setScissorTest(true);
+        renderer.setScissor(0, 0, w, h2);
+        renderer.setViewport(0, 0, w, h2);
+        renderer.render(scene, cam);
+        // WebGL 的 (0, 0) 在左下角
+        g.drawImage(el, 0, el.height - h2 * px, w * px, h2 * px, 0, 0, W, H);
+        out.push(cv.toDataURL('image/jpeg', 0.82));
+      }
+    } finally {
+      skyTime = null;
+      for (const { x, was } of hide) x.visible = was;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, cw, ch);
+      updateSky();
+      updateBuilds();
+      dirty = true;
+    }
+    return out;
   }
   const cockpit = $<HTMLElement>('.p3d-cockpit');
   const gauge = $<HTMLElement>('.p3d-gauge');
@@ -4404,7 +4553,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   );
   // 右鍵不跳出瀏覽器的選單（畫布會有「另存圖片」）；備註欄照常可以按右鍵貼上
   root.addEventListener('contextmenu', (e) => {
-    if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    if (!typing(e)) e.preventDefault();
   });
   // 搖桿（手機）
   const stickEl = $<HTMLElement>('.p3d-stick');
@@ -4434,16 +4583,25 @@ export function openPark3D(o: Park3DOptions): () => void {
   stickEl.addEventListener('pointerup', stickUp);
   stickEl.addEventListener('pointercancel', stickUp);
   // 鍵盤：3D 打開時按鍵都不交給雷達（打備註時也不會走路）
-  const typing = (e: KeyboardEvent): boolean => e.target instanceof HTMLInputElement;
+  const typing = (e: Event): boolean => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
   const onKey = (e: KeyboardEvent): void => {
     e.stopPropagation();
     if (typing(e)) {
-      if (e.type === 'keydown' && e.key === 'Enter') void save();
+      // 注音、拼音選字按的 Enter 不算送出
+      if (e.type !== 'keydown' || e.isComposing) return;
+      if (e.target instanceof HTMLTextAreaElement) {
+        if (e.key === 'Escape') builder?.close();
+        else if (e.key === 'Enter' && !e.shiftKey && !touch) {
+          e.preventDefault();
+          builder?.send();
+        }
+      } else if (e.key === 'Enter') void save();
       return;
     }
     const k = e.key.toLowerCase();
     if (e.type === 'keydown') {
       if (k === 'escape' && !bigMap.hidden) bigMap.hidden = true;
+      else if (k === 'escape' && builder?.close()) return;
       else if (k === 'escape' && draft) {
         draft = null;
         drawMarks();
@@ -4662,6 +4820,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
     if (updateBuilds()) dirty = true;
+    if (builder?.update(now, dt)) dirty = true;
     checkCity();
     if (!dirty) return;
     // 眼睛的高度還在跟上：下一格再畫
@@ -4677,12 +4836,20 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   // 本機開發時看作品用（正式網站沒有）：鏡頭放在哪裡 [東, 北, 高, 面向, 仰角]（弧度）、站到某個高度
   let devCam: [number, number, number, number, number] | null = null;
+  const onScreen = (p: Pt | null, up: number): Pt | null => {
+    if (!p) return null;
+    const v = new THREE.Vector3(p[0], floorAt(p) + up, -p[1]).project(camera);
+    return [((v.x + 1) / 2) * root.clientWidth, ((1 - v.y) / 2) * root.clientHeight];
+  };
   if (import.meta.env.DEV)
     Object.assign(window, {
       p3dDev: {
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
+        // 小幫手、第一個作品在畫面上的哪裡（像素）
+        him: () => onScreen(builder?.spot() ?? null, 0.4),
+        build: () => onScreen(builds?.spots()[0]?.c ?? null, 3.4),
         stand: (p: Pt, z: number, y: number, pt = 0) => ((pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },
     });
@@ -4697,6 +4864,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (closed) return;
     closed = true;
     active3D = null;
+    builder?.dispose();
     cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
     stopFollow();

@@ -1,0 +1,549 @@
+/**
+ * 3D 汪星的建造小幫手（2026-12-16 使用者說在 3D 裡跟他說要蓋什麼；他不聊天，只把東西蓋出來、回一句話）。
+ * 一次請他蓋是一列 woof_jobs：一步問一次 Claude（Opus），他用工具看地、蓋草稿；蓋好請開著的 3D 拍幾張照片給他看，不對的他自己改，最後回一句。
+ * 在 Durable Object 的鬧鐘裡跑（網頁關掉也會做完）。只有管理者能用；每個月最多花 MONTH_CAP，問之前先把最多會花的記下來，超過就不問。
+ * 蓋的都是草稿（只有管理者看得到），公開要管理者自己按；公開了的他不能改、不能拆
+ */
+import Anthropic from '@anthropic-ai/sdk';
+import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
+import { toEN, toLL, type Pt } from '../../web/src/woof-land';
+import { withResilientDb } from './db';
+import type { Env } from './env';
+import { ReportError } from './reports';
+import { addBuild, getBuild, landReport, PARK_GAP_M, removeBuild, updateBuild, type FetchJson } from './woofbuilds';
+import { compileRecipe, mergeRecipe, type Recipe } from './woofRecipe';
+
+const MODEL = 'claude-opus-5-5';
+/** 百萬分之一美元／token（https://claude.com/pricing，2026-12：輸入 $4、快取寫入 $5、快取讀取 $0.2、輸出 $20） */
+const PRICE = { input: 4, write: 5, read: 0.2, output: 20 };
+const MAX_TOKENS = 32_000;
+/** 每個月、每一次請他蓋最多花多少（百萬分之一美元） */
+export const MONTH_CAP = 10_000_000;
+const JOB_CAP = 2_500_000;
+/** 一次最多問幾步 */
+const MAX_STEPS = 12;
+/** 等 3D 拍照等多久（秒；沒有人開著就不等了）、多久沒動靜算壞掉 */
+export const PHOTO_WAIT = 75;
+const STALE = 20 * 60;
+/** 離請他蓋的人最遠幾公尺 */
+const REACH_M = 250;
+export const PHOTO_MAX = 5;
+const PHOTO_BYTES = 400_000;
+
+type Json = Record<string, unknown>;
+/** 存的訊息：跟 Claude 的一樣，照片只記第幾張（送的時候才放進去） */
+type Block = Anthropic.ContentBlockParam | { type: 'photo'; k: number };
+interface Msg {
+  role: 'user' | 'assistant';
+  content: Block[];
+}
+export type JobStatus = 'think' | 'photos' | 'done' | 'failed';
+interface JobRow {
+  id: number;
+  text: string;
+  lat: number;
+  lng: number;
+  heading: number;
+  status: JobStatus;
+  build_id: number | null;
+  build_version: number | null;
+  messages: string | null;
+  steps: number;
+  micro: number;
+  reply: string;
+  created_at: number;
+  updated_at: number;
+}
+/** 給 3D 看的 */
+export interface BuilderJob {
+  id: number;
+  text: string;
+  status: JobStatus;
+  reply: string;
+  build: number | null;
+  version: number | null;
+  /** 花了多少美元 */
+  usd: number;
+  at: number;
+}
+export interface BuilderState {
+  job: BuilderJob | null;
+  /** 這個月花了多少、最多多少（美元） */
+  spent: number;
+  cap: number;
+}
+
+/** 台北的月份（2026-12） */
+export const monthOf = (now: number): string => new Date((now + 8 * 3600) * 1000).toISOString().slice(0, 7);
+const usd = (micro: number): number => Math.round(micro / 10_000) / 100;
+
+// ---- 他要知道的事（每次都一樣，Claude 那邊快取起來）
+const EXAMPLE = {
+  name: '池邊的小亭子',
+  note: '四根柱子撐著翹起來的屋頂，裡面兩張長椅面對面，晚上屋簷下的燈會亮。',
+  at: [4, 12],
+  heading: 200,
+  templates: {
+    post: [
+      { s: 'cyl', at: [0, 0, 0.3], size: [0.24, 0.24, 2.5], mat: 'wood', color: '#8c5a3c' },
+      { s: 'cyl', at: [0, 0, 0.3], size: [0.4, 0.4, 0.16], mat: 'stone' },
+    ],
+    lantern: [
+      { s: 'cyl', at: [0, 0, 0], size: [0.03, 0.03, 0.35], mat: 'metal' },
+      { s: 'ball', at: [0, 0, -0.26], size: [0.24, 0.24, 0.28], mat: 'light', sides: 10 },
+    ],
+  },
+  sections: {
+    base: [
+      { s: 'box', at: [0, 0, -0.7], size: [4.4, 4.4, 1], mat: 'stone' },
+      { s: 'box', at: [0, 2.55, -0.7], size: [1.6, 0.7, 0.85], mat: 'stone' },
+    ],
+    posts: [1.75, -1.75].map((x) => ({ use: 'post', at: [x, -1.75, 0], rep: { n: 2, d: [0, 3.5, 0] } })),
+    roof: [
+      { s: 'box', at: [0, 1.75, 2.8], size: [3.9, 0.16, 0.2], mat: 'wood', color: '#7a4c33', rep: { n: 2, d: [0, -3.5, 0] } },
+      { s: 'box', at: [1.75, 0, 2.8], size: [0.16, 3.34, 0.2], mat: 'wood', color: '#7a4c33', rep: { n: 2, d: [-3.5, 0, 0] } },
+      { s: 'roof', at: [0, 0, 2.98], size: [5.4, 5.4, 1.7], mat: 'tile', curve: 0.6, lift: 0.35 },
+      { s: 'ball', at: [0, 0, 4.7], size: [0.34, 0.34, 0.4], mat: 'paint', color: '#d9a441' },
+    ],
+    lights: [{ use: 'lantern', at: [0, 0, 2.6], ring: { n: 4, r: 1.5, from: 45 } }],
+    seats: [
+      { s: 'box', at: [-1.35, 0, 0.3], size: [2.2, 0.45, 0.42], turn: 90, mat: 'wood', sit: true },
+      { s: 'box', at: [1.35, 0, 0.3], size: [2.2, 0.45, 0.42], turn: -90, mat: 'wood', sit: true },
+    ],
+    garden: [{ s: 'flowers', at: [0, -3.1, 0], size: [3.5, 1, 0.4], color: '#f0a9bf' }],
+  },
+};
+const list = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `- ${k}: ${v}`).join('\n');
+
+export const SYSTEM = `You are the builder on Woof Planet (汪星), a planet of dogs inside a web app's walkable 3D world. A person walks up to you in that world, tells you what they would like and where, and you build it with your tools. You are not a chat partner: you understand the place, build, look at photos of the result, fix what is wrong, and finish with one short line.
+
+# The world
+Woof Planet is a copy of Taipei that nobody has used for a long time: the same streets, hills and rivers, ruined grey houses, grass and trees taking over, soft flat-shaded colours, Taipei's real time of day (so it is often night). In the middle is the Sun Yat-sen Memorial Hall park ("the hall", P on maps). You may only build outside it, at least ${PARK_GAP_M} m from its outline. Builds may not touch roads (=), houses (#), water (~), sea (^) or another build, and the ground under one may vary by at most 3 m.
+People walk through what you make. Eyes are 1.6 m up; a step of up to ${STEP_UP} m is walked up without jumping, a jump reaches 0.55 m, a person needs about 0.8 m of width and 2 m of headroom. Solid parts block and can be stood on.
+
+# Coordinates
+Places in the world are [east, north] in metres from where the person stood when they asked; heights in land reports are measured from the ground there. Headings are degrees clockwise from north (0 north, 90 east).
+Inside a build, positions are [right, forward, up] in metres from the build's centre; \`heading\` is the way its "forward" faces, so make forward the side people should arrive at. up = 0 is the ground at the centre. Ground elsewhere under the build can be higher or lower, so start floors and foundations below it (as in the example) and check \`ground\` in the result.
+
+# Parts
+A part is {s, at, size, mat, color, ...}. \`at\` is the middle of its bottom, \`size\` is [width (right), depth (forward), height]. turn: degrees clockwise from above; pitch: raises its front; roll: lowers its right side (applied roll, pitch, turn, about \`at\`).
+Shapes (s):
+${list(BUILD_SHAPES)}
+Sizes when left out: ${Object.entries(SIZE_DEFAULT).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')}; every other shape except lathe needs a size.
+Materials (mat) and their default colours; color "#rrggbb" replaces the colour: ${Object.entries(BUILD_MATS).map(([k, v]) => `${k} ${v}`).join(', ')}. light glows at night and lights the ground below it (pool: false for only the glow); water cannot be walked on; glass is see-through.
+Other fields: solid: false (can be walked through), sit: true (people can sit on it, facing its front; seat tops about 0.4 to 0.45 m above the floor).
+Repeating, on parts and on uses of a template:
+- ring {n, r, from, arc, face}: n copies on a circle of radius r around \`at\`, starting at \`from\` degrees (0 forward, clockwise) over \`arc\` (360); each turned outwards unless face: false
+- rep {n, d: [right, forward, up], turn}: n copies, each moved by d and turned by turn more than the one before (works together with ring)
+- scatter {n, area: [width, depth], gap, vary, seed}: n copies at random in an ellipse around \`at\`, with random turns and sizes varying by \`vary\` (0.2); for stones, trees, flowers. Not together with ring or rep
+
+# Recipes
+put_build takes \`sections\`, named lists of parts that are drawn, and \`templates\`, named lists of parts that are drawn only where a section (or another template) has {use: "name", at, turn, scale, mat, color, ring, rep, scatter}. mat and color on a use apply to the template's parts that set neither. To change a build, send only the sections or templates that change; null removes one. Every token costs the person money: use templates, ring, rep and scatter, and do not resend what stays the same.
+Limits: ${BUILD_LIMITS.radius} m from the centre, ${BUILD_LIMITS.up} m high, ${BUILD_LIMITS.down} m below ground, ${BUILD_LIMITS.parts} parts after templates are filled in, ${BUILD_LIMITS.pieces} after ring and rep, ${BUILD_LIMITS.tris} triangles. Most good small builds are 30 to 300 parts.
+Example (put_build input for "在我前面蓋個小亭子"):
+${JSON.stringify(EXAMPLE)}
+
+# Building well
+- Do what the person asked, at the size and in the place they meant: "here", "in front of me" and "over there" follow from where they stand and look, and from the photo of what they see. Leave them room to stand. What they did not say is yours to decide; make it something with its own character that belongs in this overgrown, gentle world, not a generic model.
+- Think in real construction: things rest on something, joints overlap by a few centimetres, roofs overhang, posts meet beams. Two faces in exactly the same plane flicker, so offset them by 0.02 m or more.
+- Bevels, trims, small irregularities and a few plants around the foot make it feel real. Vary colours a little. Keep it readable from 30 m away and interesting from 2 m.
+- Night matters: one to a few warm lights.
+- You see photos after every put_build when the person's 3D view is open. Look hard for parts that float, sink, poke through, flicker or block the way in, for wrong proportions, and for a side that looks empty. Fix real problems; usually one or two rounds are enough.
+- One request makes or changes one build. If the place does not work, pick the nearest that does and say so.
+- A public build cannot be changed or removed by you; the person has to take it back (收回) first. Say that if it is what they asked for.
+
+# Finishing
+End with a single short line in Traditional Chinese (under 40 characters), plain and concrete, no greeting and no question: what is there now and where, or why it could not be done. \`name\` (up to ${BUILD_LIMITS.name} characters) and \`note\` (up to ${BUILD_LIMITS.note}, what it is and what to look at) are shown to visitors, also in Traditional Chinese.`;
+
+const NAMED_PARTS = { type: 'object', additionalProperties: { type: ['array', 'null'], items: { type: 'object' } } };
+const TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'look_at_land',
+    description: 'What the ground is like around a place: a character map, ground heights, houses, open sites and existing builds. The first message already has this for 60 m around the person; use it for somewhere further away or to see finer detail (a smaller r gives a finer map).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        at: { type: 'array', items: { type: 'number' }, description: '[east, north] in metres from the person' },
+        r: { type: 'number', description: 'how far to look, 20 to 200 m' },
+      },
+      required: ['at', 'r'],
+    },
+  },
+  {
+    name: 'put_build',
+    description:
+      'Build something new (no id; name, at and sections are needed), or change a build (id, and only what changes). It is saved as a draft that only the person can see, and earlier versions are kept. Returns the problems if it does not fit or a part is wrong (then nothing was saved), otherwise its id, weight, parts that float, how the ground lies under it, and photos.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'the build to change' },
+        name: { type: 'string' },
+        note: { type: 'string' },
+        at: { type: 'array', items: { type: 'number' }, description: "the build's centre, [east, north] in metres from the person" },
+        heading: { type: 'number', description: 'which way its forward faces, degrees clockwise from north' },
+        templates: { ...NAMED_PARTS, description: 'named lists of parts drawn only where used' },
+        sections: { ...NAMED_PARTS, description: 'named lists of parts that are drawn' },
+      },
+    } as Anthropic.Tool.InputSchema,
+  },
+  {
+    name: 'read_build',
+    description: 'The recipe, place and state of a build you made earlier (ids are in the land reports).',
+    input_schema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+  },
+  {
+    name: 'remove_build',
+    description: 'Take a draft you made away. Only when the person asks for that.',
+    input_schema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+  },
+];
+
+// ---- 錢
+/** 這個月記一筆（最多會花的）；超過上限就不記、回傳 false */
+async function reserve(env: Env, month: string, micro: number): Promise<boolean> {
+  await env.DB.prepare('INSERT OR IGNORE INTO woof_spend (month, micro) VALUES (?, 0)').bind(month).run();
+  const r = await env.DB.prepare('UPDATE woof_spend SET micro = micro + ?1 WHERE month = ?2 AND micro + ?1 <= ?3').bind(micro, month, MONTH_CAP).run();
+  return (r.meta?.changes ?? 0) > 0;
+}
+/** 問完：先記的改成實際花的（這一次、這個月一起改） */
+async function settle(env: Env, job: number, month: string, reserved: number, actual: number): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare('UPDATE woof_spend SET micro = MAX(0, micro + ?) WHERE month = ?').bind(actual - reserved, month),
+    env.DB.prepare('UPDATE woof_jobs SET micro = MAX(0, micro + ?) WHERE id = ?').bind(actual - reserved, job),
+  ]);
+}
+export const costOf = (u: Pick<Anthropic.Usage, 'input_tokens' | 'output_tokens' | 'cache_creation_input_tokens' | 'cache_read_input_tokens'>): number =>
+  Math.ceil(u.input_tokens * PRICE.input + (u.cache_creation_input_tokens ?? 0) * PRICE.write + (u.cache_read_input_tokens ?? 0) * PRICE.read + u.output_tokens * PRICE.output);
+/** 問一次最多會花多少：輸入當作每一個字一個 token、都要寫進快取（一定算多），輸出寫到上限 */
+const worstOf = (messages: Msg[]): number => {
+  const photos = messages.reduce((n, m) => n + m.content.filter((b) => b.type === 'photo').length, 0);
+  // 說明、工具大概 5 千 token；中文一個字大約一個 token，英文數字大約三個字一個
+  const text = JSON.stringify(messages);
+  const wide = text.replace(/[\x00-\x7f]/g, '').length;
+  return Math.ceil((8000 + wide * 1.3 + (text.length - wide) / 2 + photos * 1600) * PRICE.write + MAX_TOKENS * PRICE.output);
+};
+
+// ---- 問 Claude（測試換成假的）
+export type Ask = (env: Env, messages: Anthropic.MessageParam[]) => Promise<Pick<Anthropic.Message, 'content' | 'stop_reason' | 'usage'>>;
+const askClaude: Ask = async (env, messages) => {
+  if (!env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 12 * 60_000 });
+  return client.messages
+    .stream({
+      model: MODEL,
+      max_tokens: MAX_TOKENS,
+      output_config: { effort: 'medium' },
+      // 說明和工具固定一份快取，對話的快取跟著往後移
+      cache_control: { type: 'ephemeral' },
+      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+      tools: TOOLS,
+      messages,
+    })
+    .finalMessage();
+};
+
+// ---- 一次請他蓋
+const COLS = 'id, text, lat, lng, heading, status, build_id, build_version, messages, steps, micro, reply, created_at, updated_at';
+const lastJob = (env: Env): Promise<JobRow | null> => env.DB.prepare(`SELECT ${COLS} FROM woof_jobs ORDER BY id DESC LIMIT 1`).first<JobRow>();
+const busy = (j: JobRow | null): j is JobRow => j?.status === 'think' || j?.status === 'photos';
+/** 做完（或沒蓋成）：對話、照片都清掉 */
+async function finish(env: Env, id: number, status: 'done' | 'failed', reply: string, now: number): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE woof_jobs SET status = ?, reply = ?, messages = NULL, updated_at = ? WHERE id = ? AND status IN ('think', 'photos')").bind(status, reply, now, id),
+    env.DB.prepare('DELETE FROM woof_photos WHERE job_id = ?').bind(id),
+  ]);
+}
+/** 最近一次；很久沒動靜的（伺服器中斷）當作沒做完 */
+async function currentJob(env: Env, now: number): Promise<JobRow | null> {
+  const j = await lastJob(env);
+  if (!busy(j) || now - j.updated_at < STALE) return j;
+  await finish(env, j.id, j.build_id ? 'done' : 'failed', j.build_id ? '中間斷掉了，先蓋到這裡' : '中間斷掉了，沒有蓋成', now);
+  return lastJob(env);
+}
+export async function builderState(env: Env, now: number): Promise<BuilderState> {
+  const [j, m] = await Promise.all([currentJob(env, now), env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(monthOf(now)).first<{ micro: number }>()]);
+  return {
+    job: j && { id: j.id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, usd: usd(j.micro), at: j.created_at },
+    spent: usd(m?.micro ?? 0),
+    cap: usd(MONTH_CAP),
+  };
+}
+
+const photoOf = (v: unknown): string => {
+  const m = typeof v === 'string' ? /^(?:data:image\/jpeg;base64,)?(\/9j\/[A-Za-z0-9+/]+=*)$/.exec(v) : null;
+  if (!m || m[1].length > PHOTO_BYTES) throw new ReportError(400, '照片要是 JPEG，而且不能太大');
+  return m[1];
+};
+const recipeOf = async (env: Env, id: number): Promise<Recipe | null> => {
+  const r = await env.DB.prepare('SELECT recipe FROM woof_builds WHERE id = ? AND removed = 0').bind(id).first<{ recipe: string | null }>();
+  return r?.recipe ? (JSON.parse(r.recipe) as Recipe) : null;
+};
+/** 作品現在的樣子（給他看的；位置從 o 算） */
+async function describe(env: Env, id: number, o: Pt): Promise<string> {
+  const b = await getBuild(env, id);
+  if (!b) return `There is no build #${id}.`;
+  const recipe = await recipeOf(env, id);
+  const c = toEN(b.lat, b.lng);
+  const head = { id, name: b.name, note: b.note, at: [c[0] - o[0], c[1] - o[1]].map((v) => Math.round(v * 10) / 10), heading: b.heading, public: b.public };
+  return recipe ? `${JSON.stringify(head)}\nRecipe: ${JSON.stringify(recipe)}` : `${JSON.stringify(head)}\nIt was not made with a recipe (${b.parts.length} parts), so you cannot change it.`;
+}
+const PLACE = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+
+/**
+ * 請他蓋：{ text, lat, lng, heading, build?, photo? }——人站在哪、面向哪、在看哪個作品（要改那一個）、現在看到的樣子。
+ * 正在蓋別的、這個月的額度用完的不收；回傳現在的狀態，之後由鬧鐘做（startBuilder）
+ */
+export async function askBuilder(env: Env, raw: unknown, now: number, get?: FetchJson): Promise<BuilderState> {
+  const b = (raw ?? {}) as Json;
+  const text = typeof b.text === 'string' ? [...b.text.trim()].slice(0, 500).join('') : '';
+  const [lat, lng, heading] = [b.lat, b.lng, b.heading].map(Number);
+  if (!text) throw new ReportError(400, '跟他說要蓋什麼');
+  if (![b.lat, b.lng, b.heading].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new ReportError(400, '缺少位置');
+  const photo = b.photo === undefined || b.photo === null ? null : photoOf(b.photo);
+  if (busy(await currentJob(env, now))) throw new ReportError(409, '他還在蓋上一個');
+  const spent = await env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(monthOf(now)).first<{ micro: number }>();
+  if ((spent?.micro ?? 0) + MAX_TOKENS * PRICE.output > MONTH_CAP) throw new ReportError(402, `這個月的 US$${usd(MONTH_CAP)} 用完了，下個月再蓋`);
+  let target: number | null = null;
+  if (b.build !== undefined && b.build !== null) {
+    target = Number(b.build);
+    const old = await getBuild(env, target);
+    if (!old) throw new ReportError(404, '找不到這個作品');
+    if (old.public) throw new ReportError(400, '公開的作品要先收回來才能改');
+    if (!(await recipeOf(env, target))) throw new ReportError(400, '這個作品不是他蓋的，他不會改');
+  }
+  const o = toEN(lat, lng);
+  const h = ((heading % 360) + 360) % 360;
+  const { results: before } = await env.DB.prepare("SELECT text, reply, build_id FROM woof_jobs WHERE status IN ('done', 'failed') ORDER BY id DESC LIMIT 4").all<{ text: string; reply: string; build_id: number | null }>();
+  const lines = [
+    `The person says: 「${text}」`,
+    `They stand at [0, 0] and face ${Math.round(h)}° (${PLACE[Math.round(h / 45) % 8]}); 10 m in front of them is [${[Math.sin((h * Math.PI) / 180), Math.cos((h * Math.PI) / 180)].map((v) => Math.round(v * 100) / 10).join(', ')}].`,
+    target !== null ? `They are looking at this build and mean it:\n${await describe(env, target, o)}` : '',
+    `The land within 60 m: ${JSON.stringify(await landReport(env, o, 60, get, o))}`,
+    before?.length
+      ? `Earlier requests, oldest first (only for what they may refer back to):\n${[...before]
+          .reverse()
+          .map((x) => `- 「${x.text}」 → ${x.reply}${x.build_id ? ` (build #${x.build_id})` : ''}`)
+          .join('\n')}`
+      : '',
+    photo ? 'What they see right now:' : '',
+  ].filter(Boolean);
+  const first: Msg = { role: 'user', content: [{ type: 'text', text: lines.join('\n\n') }, ...(photo ? [{ type: 'photo' as const, k: 0 }] : [])] };
+  // 兩個人同時按：只有一個排得進去
+  const row = await env.DB.prepare(
+    `INSERT INTO woof_jobs (text, lat, lng, heading, build_id, messages, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM woof_jobs WHERE status IN ('think', 'photos')) RETURNING id`,
+  )
+    .bind(text, lat, lng, h, target, JSON.stringify([first]), now, now)
+    .first<{ id: number }>();
+  if (!row) throw new ReportError(409, '他還在蓋上一個');
+  if (photo) await env.DB.prepare('INSERT OR REPLACE INTO woof_photos (job_id, k, data) VALUES (?, 0, ?)').bind(row.id, photo).run();
+  return builderState(env, now);
+}
+
+/** 3D 拍好的照片：{ job, version, photos: [{ name, data }] }，接在最後一則訊息後面讓他繼續（不是現在這一版的不收） */
+export async function addPhotos(env: Env, raw: unknown, now: number): Promise<BuilderState> {
+  const b = (raw ?? {}) as { job?: unknown; version?: unknown; photos?: unknown };
+  const list = (Array.isArray(b.photos) ? b.photos : []).slice(0, PHOTO_MAX).map((p: Json) => ({ name: typeof p?.name === 'string' ? p.name.slice(0, 120) : '', data: photoOf(p?.data) }));
+  const j = await currentJob(env, now);
+  if (!j || j.id !== b.job || (b.version !== undefined && b.version !== j.build_version) || j.status !== 'photos' || !j.messages) return builderState(env, now);
+  const messages = JSON.parse(j.messages) as Msg[];
+  const n = await env.DB.prepare('SELECT COALESCE(MAX(k), 0) AS k FROM woof_photos WHERE job_id = ?').bind(j.id).first<{ k: number }>();
+  const last = messages[messages.length - 1];
+  list.forEach((p, i) => last.content.push({ type: 'text', text: `Photo ${i + 1}: ${p.name}` }, { type: 'photo', k: (n?.k ?? 0) + 1 + i }));
+  if (!list.length) last.content.push({ type: 'text', text: NO_PHOTOS });
+  await env.DB.batch([
+    ...list.map((p, i) => env.DB.prepare('INSERT OR REPLACE INTO woof_photos (job_id, k, data) VALUES (?, ?, ?)').bind(j.id, (n?.k ?? 0) + 1 + i, p.data)),
+    env.DB.prepare("UPDATE woof_jobs SET status = 'think', messages = ?, updated_at = ? WHERE id = ? AND status = 'photos'").bind(JSON.stringify(messages), now, j.id),
+  ]);
+  return builderState(env, now);
+}
+const NO_PHOTOS = 'No photos this time: nobody has the 3D view open. Check the numbers yourself and finish.';
+
+/** 叫他停（已經蓋出來的草稿留著） */
+export async function stopBuilder(env: Env, now: number): Promise<BuilderState> {
+  const j = await currentJob(env, now);
+  if (busy(j)) await finish(env, j.id, j.build_version ? 'done' : 'failed', '停下來了', now);
+  return builderState(env, now);
+}
+
+// ---- 他的工具
+interface Turn {
+  text: string;
+  error?: boolean;
+  /** 蓋好了，要拍照 */
+  saved?: { id: number; version: number };
+}
+async function runTool(env: Env, j: JobRow, name: string, input: Json, now: number, get?: FetchJson): Promise<Turn> {
+  const o = toEN(j.lat, j.lng);
+  const no = (text: string): Turn => ({ text, error: true });
+  const point = (v: unknown): Pt | null => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) && Math.hypot(v[0], v[1]) <= REACH_M ? [o[0] + v[0], o[1] + v[1]] : null);
+  const id = Number.isInteger(input.id) ? (input.id as number) : null;
+  if (name === 'look_at_land') {
+    const c = point(input.at);
+    if (!c) return no(`at must be [east, north], at most ${REACH_M} m from the person`);
+    return { text: JSON.stringify(await landReport(env, c, Math.min(200, Number(input.r) || 60), get, o)) };
+  }
+  if (name === 'read_build') return id === null ? no('id is required') : { text: await describe(env, id, o) };
+  if (name === 'remove_build') {
+    if (id === null) return no('id is required');
+    const b = await getBuild(env, id);
+    if (!b) return no(`There is no build #${id}.`);
+    if (b.public || !(await recipeOf(env, id))) return no('You can only remove drafts you made yourself. The person can remove this one by tapping it.');
+    await removeBuild(env, id, now);
+    return { text: `Build #${id} is gone.` };
+  }
+  if (name !== 'put_build') return no(`There is no tool called ${name}.`);
+
+  let old: Recipe | null = null;
+  if (id !== null) {
+    const b = await getBuild(env, id);
+    if (!b) return no(`There is no build #${id}.`);
+    if (b.public) return no('This build is public. The person has to take it back (收回) before you can change it.');
+    old = await recipeOf(env, id);
+    if (!old) return no('This build was not made with a recipe, so you cannot change it.');
+  } else if (j.build_id !== null) return no(`This request already has build #${j.build_id}. Give id: ${j.build_id} to change it.`);
+  const c = input.at === undefined && id !== null ? undefined : point(input.at);
+  if (c === null) return no(`at must be [east, north], at most ${REACH_M} m from the person`);
+  const recipe = mergeRecipe(old, input);
+  if ('errors' in recipe) return no(`Nothing was saved:\n${recipe.errors.join('\n')}`);
+  const made = compileRecipe(recipe);
+  if ('errors' in made) return no(`Nothing was saved:\n${made.errors.join('\n')}`);
+  // 錯誤裡的第幾個零件換成配方的哪一段
+  const where = (s: string): string => s.replace(/parts\[(\d+)\]/g, (m, i: string) => made.from[Number(i)] ?? m);
+  const body: Json = { parts: made.parts };
+  for (const k of ['name', 'note', 'heading'] as const) if (input[k] !== undefined) body[k] = input[k];
+  if (c) [body.lat, body.lng] = toLL(c[0], c[1]);
+  const more = { recipe: JSON.stringify(recipe), say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]` };
+  const r = id === null ? await addBuild(env, body, now, get, more) : await updateBuild(env, id, body, now, get, more);
+  if (!r) return no(`There is no build #${id}.`);
+  if ('errors' in r) return no(`Nothing was saved:\n${[...new Set(r.errors.map(where))].join('\n')}`);
+  const { report, build } = r;
+  const float = [...new Set(report.floating.map((i) => made.from[i]))];
+  return {
+    text: [
+      `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.`,
+      `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
+      float.length ? `Not resting on anything (fine if you meant it): ${float.slice(0, 20).join(', ')}${float.length > 20 ? ` and ${float.length - 20} more` : ''}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    saved: { id: build.id, version: build.version },
+  };
+}
+
+/** 照片放進訊息裡（每次都一模一樣，Claude 那邊才快取得到） */
+async function toSend(env: Env, id: number, messages: Msg[]): Promise<Anthropic.MessageParam[]> {
+  const { results } = await env.DB.prepare('SELECT k, data FROM woof_photos WHERE job_id = ? ORDER BY k').bind(id).all<{ k: number; data: string }>();
+  const data = new Map((results ?? []).map((r) => [r.k, r.data]));
+  return messages.map((m) => ({
+    role: m.role,
+    content: m.content.map((b): Anthropic.ContentBlockParam => {
+      if (b.type !== 'photo') return b;
+      const d = data.get(b.k);
+      return d ? { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } } : { type: 'text', text: '(photo missing)' };
+    }),
+  }));
+}
+
+/**
+ * 做一步（問一次 Claude、用完他要的工具）。回傳多久以後再做下一步（秒；0 是馬上）、null 是沒事了。
+ * 一步最久十幾分鐘，鬧鐘一次做一步
+ */
+export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askClaude, get?: FetchJson): Promise<number | null> {
+  let j = await currentJob(env, clock());
+  if (!busy(j)) return null;
+  const id = j.id;
+  if (j.status === 'photos') {
+    const left = j.updated_at + PHOTO_WAIT - clock();
+    if (left > 0) return left;
+    await addPhotos(env, { job: id, photos: [] }, clock());
+    j = await currentJob(env, clock());
+    if (!busy(j) || j.id !== id) return null;
+  }
+  const messages = JSON.parse(j.messages ?? '[]') as Msg[];
+  const built = j.build_version !== null;
+  const month = monthOf(clock());
+  const worst = worstOf(messages);
+  if (j.steps >= MAX_STEPS || j.micro + worst > JOB_CAP) {
+    await finish(env, id, built ? 'done' : 'failed', built ? '先蓋到這裡' : '太複雜了，沒有蓋成；說小一點的試試看', clock());
+    return null;
+  }
+  if (!(await reserve(env, month, worst))) {
+    await finish(env, id, built ? 'done' : 'failed', `${built ? '先蓋到這裡，' : ''}這個月的 US$${usd(MONTH_CAP)} 用完了`, clock());
+    return null;
+  }
+  await env.DB.prepare('UPDATE woof_jobs SET steps = steps + 1, micro = micro + ?, updated_at = ? WHERE id = ?').bind(worst, clock(), id).run();
+  let msg: Awaited<ReturnType<Ask>>;
+  try {
+    msg = await ask(env, await toSend(env, id, messages));
+  } catch (e) {
+    console.warn('woof builder: ask failed', e);
+    // Claude 說不行的（額度、太忙）沒有收錢；連線中斷的不知道，照最多的算
+    if (e instanceof Anthropic.APIError && typeof e.status === 'number') await settle(env, id, month, worst, 0);
+    await finish(env, id, built ? 'done' : 'failed', built ? '連線斷了，先蓋到這裡' : '現在連不上 Claude，等一下再跟他說', clock());
+    return null;
+  }
+  await settle(env, id, month, worst, costOf(msg.usage));
+  // 等他想的時候被叫停了
+  const still = await env.DB.prepare("SELECT 1 AS n FROM woof_jobs WHERE id = ? AND status = 'think'").bind(id).first();
+  if (!still) return null;
+  const save = (status: JobStatus): Promise<unknown> => env.DB.prepare("UPDATE woof_jobs SET status = ?, messages = ?, updated_at = ? WHERE id = ? AND status = 'think'").bind(status, JSON.stringify(messages), clock(), id).run();
+  if (msg.stop_reason === 'refusal') {
+    await finish(env, id, built ? 'done' : 'failed', '這個他不能蓋', clock());
+    return null;
+  }
+  if (msg.stop_reason === 'max_tokens') {
+    // 寫到一半被切斷的不能用：請他寫短一點再來一次（那一次的話不留）
+    messages[messages.length - 1].content.push({ type: 'text', text: 'Your last answer was cut off because it was too long, and nothing of it was used. Send a shorter one: templates, ring, rep and scatter, and fewer sections at a time.' });
+    await save('think');
+    return 0;
+  }
+  const uses = msg.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+  if (!uses.length) {
+    const text = msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('').replace(/\s+/g, ' ').trim();
+    await finish(env, id, 'done', [...(text || (built ? '蓋好了' : '沒有蓋東西'))].slice(0, 120).join(''), clock());
+    return null;
+  }
+  messages.push({ role: 'assistant', content: msg.content as Anthropic.ContentBlockParam[] });
+  const results: Block[] = [];
+  let photos = false;
+  for (const u of uses) {
+    let t: Turn;
+    try {
+      t = await runTool(env, j, u.name, (u.input ?? {}) as Json, clock(), get);
+    } catch (e) {
+      console.warn(`woof builder: ${u.name} failed`, e);
+      t = { text: `${u.name} failed on our side; try once more.`, error: true };
+    }
+    if (t.saved) {
+      photos = true;
+      [j.build_id, j.build_version] = [t.saved.id, t.saved.version];
+      await env.DB.prepare('UPDATE woof_jobs SET build_id = ?, build_version = ? WHERE id = ?').bind(t.saved.id, t.saved.version, id).run();
+    }
+    results.push({ type: 'tool_result', tool_use_id: u.id, content: t.text, ...(t.error ? { is_error: true } : {}) });
+  }
+  messages.push({ role: 'user', content: results });
+  await save(photos ? 'photos' : 'think');
+  return photos ? PHOTO_WAIT : 0;
+}
+
+/** 在背景做的地方：整個網站只有一個，鬧鐘響了做一步、還沒做完就再設一個 */
+export class WoofBuilder {
+  constructor(
+    private readonly state: DurableObjectState,
+    private readonly env: Env,
+  ) {}
+  async fetch(): Promise<Response> {
+    await this.state.storage.setAlarm(Date.now());
+    return new Response('ok');
+  }
+  async alarm(): Promise<void> {
+    const next = await stepBuilder(withResilientDb(this.env), () => Math.floor(Date.now() / 1000));
+    // 做的時候有人叫（照片送到了）：鬧鐘已經設好，不要往後延
+    if (next !== null && (await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + next * 1000);
+  }
+}
+/** 叫他開始（或繼續） */
+export async function startBuilder(env: Env): Promise<void> {
+  if (!env.WOOF_BUILDER) throw new ReportError(503, '建造小幫手還沒裝好');
+  await env.WOOF_BUILDER.get(env.WOOF_BUILDER.idFromName('one')).fetch('https://woof-builder/start');
+}

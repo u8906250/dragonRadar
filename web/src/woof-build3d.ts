@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, ngon, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, ngon, pieceBox, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
 import { hash, toEN, type Pt } from './woof-land';
 
 /** 多近開始做、多遠不畫（公尺） */
@@ -23,8 +23,8 @@ const newGeo = (): Geo => ({ pos: [], nrm: [], uv: [] });
 /** 作品的座標（右、前、上）→ three（右、上、後） */
 const T = ([x, y, z]: V3): V3 => [x, z, -y];
 
-/** 平的一面：照法線鋪紋路（grain：紋路的直向，預設往上；木頭是最長的那一邊） */
-function flat(g: Geo, ps: V3[], grain: V3 = [0, 0, 1]): void {
+/** 平的一面：照法線鋪紋路（grain：紋路的直向，預設往上；木頭是最長的那一邊；uv：每個角的紋路位置自己給，公尺） */
+function flat(g: Geo, ps: V3[], grain: V3 = [0, 0, 1], uv?: Pt[]): void {
   const [a, b, c] = ps;
   const u: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const v: V3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -40,10 +40,12 @@ function flat(g: Geo, ps: V3[], grain: V3 = [0, 0, 1]): void {
   up = up.map((x) => x / ul) as V3;
   const side: V3 = [up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]];
   for (let i = 1; i + 1 < ps.length; i++)
-    for (const p of [ps[0], ps[i], ps[i + 1]]) {
+    for (const j of [0, i, i + 1]) {
+      const p = ps[j];
       g.pos.push(...T(p));
       g.nrm.push(...T(n));
-      g.uv.push(dot(p, side), dot(p, up));
+      if (uv) g.uv.push(...uv[j]);
+      else g.uv.push(dot(p, side), dot(p, up));
     }
 }
 /** three.js 的形狀（已經是 three 的座標）接進來；uvScale 把 0～1 的 uv 換成公尺 */
@@ -143,11 +145,24 @@ function shapeOf(p: Piece, seed: number): Made {
         return [(a[0] + (b[0] - a[0]) * u) * s * out, (a[1] + (b[1] - a[1]) * u) * s * out, h * t ** (1 + p.curve) + flare + dz];
       };
       for (let i = 0; i < p.sides; i++) {
+        // 上面的瓦：一道道跟屋簷垂直、一層層往上（照斜面走多遠算，彎的屋頂也接得起來）
+        const [a, b] = [base[i], base[(i + 1) % p.sides]];
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const run = [0];
+        for (let k = 1; k <= K; k++) {
+          const [q, r] = [at(i, (k - 1) / K, 0.5, 0), at(i, k / K, 0.5, 0)];
+          run.push(run[k - 1] + Math.hypot(r[0] - q[0], r[1] - q[1], r[2] - q[2]));
+        }
+        const uvOf = (q: V3, k: number): Pt => [((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / L, run[k]];
+        const top = (...v: Array<[number, number]>): void => {
+          const ps = v.map(([k, u]) => at(i, k / K, u, THICK));
+          flat(g, ps, undefined, ps.map((q, n) => uvOf(q, v[n][0])));
+        };
         for (let k = 0; k < K; k++)
           for (let m = 0; m < M; m++) {
             const [t0, t1, u0, u1] = [k / K, (k + 1) / K, m / M, (m + 1) / M];
-            flat(g, [at(i, t0, u0, THICK), at(i, t0, u1, THICK), at(i, t1, u1, THICK)]);
-            flat(g, [at(i, t0, u0, THICK), at(i, t1, u1, THICK), at(i, t1, u0, THICK)]);
+            top([k, u0], [k, u1], [k + 1, u1]);
+            top([k, u0], [k + 1, u1], [k + 1, u0]);
             flat(g, [at(i, t1, u1, 0), at(i, t0, u1, 0), at(i, t0, u0, 0)]);
             flat(g, [at(i, t1, u0, 0), at(i, t1, u1, 0), at(i, t0, u0, 0)]);
           }
@@ -601,6 +616,16 @@ export interface WoofBuilds {
   pick(r: THREE.Raycaster, you: Pt): { build: WoofBuild; distance: number; seat: BuildSeat | null } | null;
   /** 作品在哪（地圖上標） */
   spots(): Array<{ c: Pt; name: string; public: boolean }>;
+  /** 一個作品在哪、面向哪、地面多高、佔多遠、最低最高離地面多少（建造小幫手拍照、站旁邊用）；沒有回傳 null */
+  frame(id: number): BuildFrame | null;
+}
+export interface BuildFrame {
+  build: WoofBuild;
+  c: Pt;
+  base: number;
+  far: number;
+  lo: number;
+  hi: number;
 }
 export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: number }): WoofBuilds {
   const group = new THREE.Group();
@@ -714,5 +739,11 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       return { build: x.b, distance: hit.distance, seat };
     },
     spots: () => list.map((x) => ({ c: x.c, name: x.b.name, public: x.b.public })),
+    frame(id) {
+      const x = list.find((q) => q.b.id === id);
+      if (!x) return null;
+      const boxes = x.pieces.map(pieceBox);
+      return { build: x.b, c: x.c, base: o.heightAt(x.c), far: x.far, lo: Math.min(0, ...boxes.map((b) => b[0][2])), hi: Math.max(0, ...boxes.map((b) => b[1][2])) };
+    },
   };
 }
