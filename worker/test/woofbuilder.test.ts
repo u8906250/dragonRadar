@@ -12,7 +12,7 @@ import builds from '../migrations/0073_woof_builds.sql?raw';
 import builder from '../migrations/0075_woof_builder.sql?raw';
 import coins from '../migrations/0076_woof_builder_coins.sql?raw';
 import type { Env } from '../src/env';
-import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
+import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, CREATURE_EXAMPLE, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
 import { listBuilds, ownBuildAct, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
 
 const FILES: Record<string, unknown> = { 'index.json': W, 'c/-1_-1.json': a, 'c/-1_0.json': b, 'c/0_-1.json': c, 'c/0_0.json': d };
@@ -123,6 +123,26 @@ describe('建造小幫手', () => {
     await step(c.ask);
     await step(c.ask);
     expect((c.got[1][2].content as Anthropic.ToolResultBlockParam[])[0].content).toContain('roof[0]: size is required');
+  });
+
+  it('會動的生物：存得起來；走不動、東西沒貼著身體的跟他說；一個作品只能一隻', async () => {
+    const fox = { ...CREATURE_EXAMPLE, life: { ...CREATURE_EXAMPLE.life, roam: 1 } };
+    const fence = { s: 'box', at: [0, 0, -0.2], size: [6, 6, 1.4] };
+    const far = { ...fox, life: { ...fox.life, on: [{ to: 'head', s: 'box', at: [0, 0.5, 1.8], size: [0.1, 0.1, 0.1] }] } };
+    const c = fake(
+      { content: [use('put_build', { ...hut, sections: { fox: [CREATURE_EXAMPLE, CREATURE_EXAMPLE] } })] },
+      { content: [use('put_build', { ...hut, sections: { fox: [far], fence: [fence] } }, 'tu2')] },
+      { content: [says('好')] },
+    );
+    await request();
+    await step(c.ask);
+    await step(c.ask);
+    await step(c.ask, T0 + PHOTO_WAIT);
+    const result = (i: number): string => String((c.got[i][2 * i].content as Anthropic.ToolResultBlockParam[])[0].content);
+    expect(result(1)).toContain('only 1 creature');
+    expect(result(2)).toContain('creature: life.on[0] (box)');
+    expect(result(2)).toContain('creature: it found no way to walk');
+    expect((await listBuilds(env, true))[0].parts[0]).toMatchObject({ s: 'creature', life: { roam: 1 } });
   });
 
   it('這個月快用完：先擋下來，不會問', async () => {

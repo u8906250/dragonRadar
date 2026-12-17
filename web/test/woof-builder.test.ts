@@ -19,6 +19,12 @@ describe('拍作品給建造小幫手看', () => {
     expect(s[0].from[0]).toBeGreaterThan(100);
     expect(s[2].from[0]).toBeLessThan(100);
   });
+  it('有生物的：一樣五張，有牠站著的、晚上睡著的', () => {
+    const s = shotsOf({ ...hut, beast: { c: [101, 50], z: 2, r: 1, hi: 1.4, heading: 90 } }, flat, () => true);
+    expect(s).toHaveLength(5);
+    expect(s.filter((x) => x.asleep).map((x) => x.hour)).toEqual([23]);
+    expect(s.filter((x) => x.to[0] === 101).length).toBe(3);
+  });
   it('被房子擋住的換旁邊的角度，都擋住就照原本的', () => {
     const open = shotsOf(hut, flat, () => true)[0].from;
     const moved = shotsOf(hut, flat, (a) => Math.hypot(a[0] - open[0], a[1] - open[1]) > 1)[0].from;

@@ -15,6 +15,8 @@ export interface Shot {
   from: [number, number, number];
   to: [number, number, number];
   hour?: number;
+  /** 作品裡的生物睡著的樣子（沒寫是在家站著） */
+  asleep?: boolean;
 }
 export interface BuilderHost {
   root: HTMLElement;
@@ -124,8 +126,8 @@ function makeBody(): { root: THREE.Group; hammer: THREE.Group } {
   return { root, hammer };
 }
 
-/** 拍作品的五個角度（白天四張、晚上一張）；free 是鏡頭到作品中間有沒有被房子、樹幹擋住 */
-export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi'> & { heading: number }, ground: (p: Pt) => number, free: (a: Pt, b: Pt) => boolean): Array<Shot & { name: string }> {
+/** 拍作品的五個角度（白天四張、晚上一張；裡面有生物的，後面和近看換成拍牠、晚上拍牠睡覺）；free 是鏡頭到作品中間有沒有被房子、樹幹擋住 */
+export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi' | 'beast'> & { heading: number }, ground: (p: Pt) => number, free: (a: Pt, b: Pt) => boolean): Array<Shot & { name: string }> {
   // 剛好看得到整個作品（左右、上下）
   const D = Math.max(f.far * 1.85, f.hi * 1.4);
   const view = (name: string, around: number, up: number, hour: number, near = 1): Shot & { name: string } => {
@@ -141,9 +143,20 @@ export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi'> & { hea
     const mid = f.base + Math.min(f.hi * 0.5, f.hi);
     return { name, from: [p[0], p[1], Math.max(ground(p) + EYES, mid + d * Math.sin((up * Math.PI) / 180))], to: [f.c[0], f.c[1], mid], hour };
   };
+  const main = [view('by day, from the front and a little to its right', 25, 6, 10), view('by day, from high up in front on its left', -40, 42, 10)];
+  const b = f.beast;
+  if (b) {
+    /** 生物的近照：從牠的前面順時針 around 度 */
+    const near = (name: string, around: number, up: number, hour: number, asleep = false): Shot & { name: string } => {
+      const d = Math.max(0.8, Math.max(b.r * 2.6, b.hi * 1.9));
+      const a = ((b.heading + around) * Math.PI) / 180;
+      const z = f.base + b.z + b.hi * (asleep ? 0.3 : 0.5);
+      return { name, from: [b.c[0] + Math.sin(a) * d, b.c[1] + Math.cos(a) * d, z + Math.max(0.15, d * Math.tan((up * Math.PI) / 180))], to: [b.c[0], b.c[1], z], hour, asleep };
+    };
+    return [...main, near('the creature by day, standing, from its front right', 35, 10, 10), near('the creature by day, standing, from its left side', -95, 8, 10), near('the creature at night, asleep, from its front left', -35, 22, 23, true)];
+  }
   return [
-    view('by day, from the front and a little to its right', 25, 6, 10),
-    view('by day, from high up in front on its left', -40, 42, 10),
+    ...main,
     view('by day, from behind', 200, 14, 10),
     view('by day, what a person sees close up, coming from the front', 8, 0, 10, 0.5),
     view('at night, from the front on its left', -15, 4, 21, 0.75),

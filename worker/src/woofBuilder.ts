@@ -7,6 +7,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
+import { BONE_ROLES, CREATURE_LIMITS } from '../../web/src/woof-creature';
 import { toEN, toLL, type Pt } from '../../web/src/woof-land';
 import { classify, MODERATION_LABEL } from './bottles';
 import { withResilientDb } from './db';
@@ -132,6 +133,40 @@ const EXAMPLE = {
 };
 const list = (o: Record<string, string>): string => Object.entries(o).map(([k, v]) => `- ${k}: ${v}`).join('\n');
 
+/** 生物的例子：尾巴像一叢蕨的小狐獸（測試會檢查它過得了） */
+export const CREATURE_EXAMPLE = {
+  s: 'creature',
+  at: [0, 0, 0],
+  color: '#d9905a',
+  life: {
+    bones: [
+      { n: 'hips', p: [0, -0.26, 0.42], r: 0.17 },
+      { n: 'chest', to: 'hips', p: [0, 0.2, 0.45], r: 0.19 },
+      { n: 'neck', to: 'chest', p: [0, 0.42, 0.62], r: 0.11, role: 'head' },
+      { n: 'head', to: 'neck', p: [0, 0.52, 0.76], r: 0.15 },
+      { n: 'snout', to: 'head', p: [0, 0.71, 0.7], r: 0.065, color: '#f6ead8' },
+      { n: 'ear', to: 'head', p: [0.09, 0.48, 0.88], r: 0.055, role: 'ear', mirror: true },
+      { n: 'tip', to: 'ear', p: [0.13, 0.46, 1.04], r: 0.022, color: '#5b3a29' },
+      { n: 'shoulder', to: 'chest', p: [0.11, 0.22, 0.36], r: 0.09, role: 'leg', mirror: true },
+      { n: 'elbow', to: 'shoulder', p: [0.12, 0.19, 0.2], r: 0.055 },
+      { n: 'paw', to: 'elbow', p: [0.12, 0.23, 0.05], r: 0.052, color: '#5b3a29' },
+      { n: 'thigh', to: 'hips', p: [0.11, -0.26, 0.35], r: 0.11, role: 'leg', mirror: true },
+      { n: 'hock', to: 'thigh', p: [0.12, -0.33, 0.18], r: 0.055 },
+      { n: 'foot', to: 'hock', p: [0.12, -0.26, 0.05], r: 0.052, color: '#5b3a29' },
+      { n: 'tail', to: 'hips', p: [0, -0.52, 0.5], r: 0.09, role: 'tail' },
+      { n: 'brush', to: 'tail', p: [0, -0.8, 0.6], r: 0.13 },
+      { n: 'end', to: 'brush', p: [0, -1.02, 0.74], r: 0.05, color: '#f6ead8' },
+    ],
+    eyes: { to: 'head', at: [0.08, 0.64, 0.8], r: 0.026 },
+    on: [
+      { to: 'snout', s: 'ball', at: [0, 0.765, 0.695], size: [0.05, 0.04, 0.035], mat: 'paint', color: '#2c211c', sides: 8 },
+      { to: 'brush', s: 'reeds', at: [0, -0.8, 0.66], size: [0.16, 0.2, 0.3], color: '#7fae58' },
+    ],
+    belly: '#f6ead8',
+    fuzz: 0.035,
+    roam: 5,
+  },
+};
 export const SYSTEM = `You are the builder on Woof Planet (汪星), a planet of dogs inside a web app's walkable 3D world. A person walks up to you in that world, tells you what they would like and where, and you build it with your tools. You are not a chat partner: you understand the place, build, look at photos of the result, fix what is wrong, and finish with one short line.
 
 # The world
@@ -159,6 +194,16 @@ put_build takes \`sections\`, named lists of parts that are drawn, and \`templat
 Limits: ${BUILD_LIMITS.radius} m from the centre, ${BUILD_LIMITS.up} m high, ${BUILD_LIMITS.down} m below ground, ${BUILD_LIMITS.parts} parts after templates are filled in, ${BUILD_LIMITS.pieces} after ring and rep, ${BUILD_LIMITS.tris} triangles. Most good small builds are 30 to 300 parts.
 Example (put_build input for "在我前面蓋個小亭子"):
 ${JSON.stringify(EXAMPLE)}
+
+# Creatures
+{s: "creature", at, turn, color, life} is one living animal: a soft body with one continuous skin that breathes, blinks, wags, walks around, naps, sleeps at night and looks up when somebody comes near. Use it when the person wants something alive; the page does all the moving, you only give its body and habits. At most one in a build. Only animals and imagined creatures: never a person or anything with a human body or face.
+life has:
+- bones: balls joined into a tree, at most ${CREATURE_LIMITS.bones}. Each is {n: name, to: the bone it hangs on (the first has none), p: [right, forward, up] from the point on the ground under its middle (it faces forward), r: radius, role, color, mirror}. Flesh fills in between a bone and the one it hangs on, and everything melts into one skin, so a few well placed balls are enough. mirror: true also makes the left one (give the right one, right > 0); what hangs on it is mirrored too. role and color carry on along a limb. Roles: ${Object.entries(BONE_ROLES).map(([k, v]) => `${k} ${v}`).join('；')}
+- Keep feet at p[2] = r. Legs need a gap between them and a belly that is off the ground; without legs it glides like a snail, and with a body well above the ground it floats.
+- eyes {to, at, r, color} near the skin of the head (they are moved onto it; right 0 gives a single eye). on: ordinary parts that grow on it, each with \`to\` (and mirror), at measured like p: nose, horns, beak, shell, wings made of a thin prism, plants on its back. They move with that bone.
+- belly (a lighter colour underneath), patches {color, size}, fuzz (fur or moss length, 0.02 to 0.12), blend (0 to 1, how softly limbs melt into the body), glow (0 to 1, shines at night)
+- roam: how far from \`at\` it wanders, 0 to ${CREATURE_LIMITS.roam} m; that whole circle plus its own length must be free ground and belongs to the build, and it walks around solid parts and water inside it. speed in m/s (left out: from its legs). sleep: night, day or never.
+Example (standing about 0.9 m high): ${JSON.stringify(CREATURE_EXAMPLE)}
 
 # Building well
 - Do what the person asked, at the size and in the place they meant: "here", "in front of me" and "over there" follow from where they stand and look, and from the photo of what they see. Leave them room to stand. What they did not say is yours to decide; make it something with its own character that belongs in this overgrown, gentle world, not a generic model.
@@ -509,6 +554,7 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
     text: [
       `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.`,
       `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
+      ...report.notes.map((n) => `creature: ${n}`),
       float.length ? `Not resting on anything (fine if you meant it): ${float.slice(0, 20).join(', ')}${float.length > 20 ? ` and ${float.length - 20} more` : ''}` : '',
     ]
       .filter(Boolean)

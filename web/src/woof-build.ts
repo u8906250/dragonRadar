@@ -6,6 +6,7 @@
  * 座標（公尺）：作品中心是 [0, 0, 0]（地面），[往右, 往前, 往上]；heading 是「前」朝哪（0 北、90 東，順時針）。
  * 零件的 at 是底部的中心，size 是 [寬（左右）, 深（前後）, 高]；turn 從上面看順時針轉幾度，pitch 前面往上抬幾度，roll 右邊往下傾幾度（都繞著 at）
  */
+import { creatureBox, FUZZ_MAX, parseCreature, SKIN_TRIS, territory, type Creature } from './woof-creature';
 import { inRing, type Pt } from './woof-land';
 
 export type V3 = [number, number, number];
@@ -28,6 +29,7 @@ export const BUILD_SHAPES = {
   bush: '矮灌木',
   flowers: '一片小花（size 寬深是範圍），color 是花的顏色；不擋路',
   reeds: '一片細長的草葉（水邊的蘆葦、芒草）；不擋路',
+  creature: '活的生物：軟軟的身體是一整張皮，會呼吸、眨眼、搖尾巴、在地盤裡走、睡覺、抬頭看人；寫在 life，一個作品最多一隻',
 } as const;
 export type BuildShape = keyof typeof BUILD_SHAPES;
 
@@ -84,6 +86,8 @@ export interface BuildPart {
   sit?: boolean;
   /** mat 是 light 的：false 就只有自己亮，不照亮底下的地（很多盞擠在一起的時候用） */
   pool?: boolean;
+  /** creature：骨架、眼睛、走多遠（woof-creature.ts） */
+  life?: Creature;
 }
 export interface BuildInput {
   /** 叫什麼、為什麼蓋（點作品看得到） */
@@ -119,6 +123,8 @@ export const BUILD_LIMITS = {
   tris: 90_000,
   /** 存的資料多大 */
   bytes: 240_000,
+  /** 幾隻生物（每一格都要重畫，手機才不會慢） */
+  creatures: 1,
 } as const;
 
 /** 展開以後的一個零件：位置、方向、大小都算好了 */
@@ -142,6 +148,7 @@ export interface Piece {
   solid: boolean;
   sit: boolean;
   pool: boolean;
+  life?: Creature;
   /** 第幾個零件展開的 */
   part: number;
 }
@@ -182,16 +189,17 @@ export const SIZE_DEFAULT: Partial<Record<BuildShape, V3>> = { tree: [4, 4, 6], 
 const PLANTS = new Set<BuildShape>(['tree', 'pine', 'bush', 'flowers', 'reeds']);
 
 function base(p: BuildPart, i: number): Piece {
-  const mat = p.mat ?? (PLANTS.has(p.s) ? 'leaf' : 'stone');
+  const mat = p.mat ?? (PLANTS.has(p.s) ? 'leaf' : p.s === 'creature' ? 'paint' : 'stone');
+  const box = p.life && creatureBox(p.life);
   return {
     s: p.s,
     at: p.at,
-    size: p.size ?? SIZE_DEFAULT[p.s] ?? [1, 1, 1],
+    size: box ? (box[1].map((v, k) => v - box[0][k]) as V3) : (p.size ?? SIZE_DEFAULT[p.s] ?? [1, 1, 1]),
     turn: p.turn ?? 0,
     pitch: p.pitch ?? 0,
     roll: p.roll ?? 0,
     mat,
-    color: p.color ?? (p.s === 'flowers' ? '#f3b8c8' : BUILD_MATS[mat]),
+    color: p.color ?? (p.s === 'flowers' ? '#f3b8c8' : p.s === 'creature' ? '#c9b79c' : BUILD_MATS[mat]),
     sides: p.sides ?? (p.s === 'roof' ? 4 : 16),
     top: p.top ?? (p.s === 'roof' ? 0 : 1),
     curve: p.curve ?? 0.5,
@@ -200,9 +208,10 @@ function base(p: BuildPart, i: number): Piece {
     thick: p.thick ?? 0.25,
     pts: p.pts ?? [],
     smooth: p.smooth !== false,
-    solid: p.solid !== false && p.s !== 'tube' && p.s !== 'flowers' && p.s !== 'reeds',
+    solid: p.solid !== false && p.s !== 'tube' && p.s !== 'flowers' && p.s !== 'reeds' && p.s !== 'creature',
     sit: p.sit === true,
     pool: p.pool !== false,
+    ...(p.life ? { life: p.life } : {}),
     part: i,
   };
 }
@@ -231,6 +240,7 @@ export function expandParts(parts: BuildPart[]): Piece[] {
 /** 零件自己座標的 [最小, 最大] */
 function localBox(p: Piece): [V3, V3] {
   const [w, d, h] = p.size;
+  if (p.life) return creatureBox(p.life);
   if (p.s === 'prism' || p.s === 'lathe' || p.s === 'tube') {
     const lo: V3 = [Infinity, Infinity, p.s === 'prism' ? 0 : Infinity];
     const hi: V3 = [-Infinity, -Infinity, p.s === 'prism' ? h : -Infinity];
@@ -264,12 +274,17 @@ export function pieceBox(p: Piece): [V3, V3] {
       }
   return [lo, hi];
 }
-/** 作品佔的地（凸包，作品的座標；樹冠不算，只算樹幹旁邊一點） */
+/** 作品佔的地（凸包，作品的座標；樹冠不算，只算樹幹旁邊一點；生物算整個地盤） */
 export function footprint(pieces: Piece[]): Pt[] {
   const pts: Pt[] = [];
   for (const p of pieces) {
     if (p.s === 'tree' || p.s === 'pine') {
       for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) pts.push([p.at[0] + x, p.at[1] + y]);
+      continue;
+    }
+    if (p.life) {
+      const r = territory(p.life);
+      for (let k = 0; k < 16; k++) pts.push([p.at[0] + Math.sin((k * Math.PI) / 8) * r, p.at[1] + Math.cos((k * Math.PI) / 8) * r]);
       continue;
     }
     const [a, b] = localBox(p);
@@ -334,6 +349,10 @@ export function trisOf(p: Piece): number {
       return flowerCount(p) * 26;
     case 'reeds':
       return reedCount(p) * 2;
+    case 'creature': {
+      const on = p.life?.on ?? [];
+      return SKIN_TRIS * 1.2 + (p.life?.fuzz ? FUZZ_MAX : 0) + 400 + expandParts(on).reduce((a, q) => a + trisOf(q) * (on[q.part].mirror ? 2 : 1), 0);
+    }
   }
 }
 /** 樹冠除了中間那一團，旁邊還有幾團 */
@@ -349,83 +368,97 @@ const r2 = (v: number): number => Math.round(v * 100) / 100;
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : '');
 const COLOR = /^#[0-9a-f]{6}$/i;
 
-/** 檢查一串零件：對的整理成存的格式，不對的每一個說明第幾個零件、哪裡不對（最多 12 個） */
+/** 檢查一個零件：對的整理成存的格式，不對的說哪裡不對 */
+function parsePart(x: unknown): BuildPart | string {
+  const b = (x ?? {}) as Record<string, unknown>;
+  const s = b.s as BuildShape;
+  if (typeof s !== 'string' || !Object.prototype.hasOwnProperty.call(BUILD_SHAPES, s)) return `s must be one of ${Object.keys(BUILD_SHAPES).join(', ')}`;
+  const vec = (v: unknown, n: number): number[] | null => (Array.isArray(v) && v.length === n && v.every(isNum) ? v.map(r2) : null);
+  const at = vec(b.at, 3);
+  if (!at) return 'at must be [right, forward, up] in metres';
+  const p: BuildPart = { s, at: at as V3 };
+  if (s === 'creature') {
+    const odd = ['size', 'mat', 'pitch', 'roll', 'ring', 'rep', 'sit'].filter((k) => b[k] !== undefined);
+    if (odd.length) return `a creature has no ${odd.join(', ')} (its shape is in life)`;
+    const life = parseCreature(b.life, parsePart);
+    if (typeof life === 'string') return life;
+    p.life = life;
+  } else if (b.life !== undefined) return 'life is only for s: "creature"';
+  if (b.size !== undefined) {
+    const size = vec(b.size, 3);
+    if (!size || size.some((v) => v < 0.01 || v > 80)) return 'size must be [width, depth, height], each 0.01–80';
+    p.size = size as V3;
+  } else if (!SIZE_DEFAULT[s] && s !== 'lathe' && s !== 'creature') return 'size is required';
+  if (b.mat !== undefined) {
+    if (typeof b.mat !== 'string' || !Object.prototype.hasOwnProperty.call(BUILD_MATS, b.mat)) return `mat must be one of ${Object.keys(BUILD_MATS).join(', ')}`;
+    p.mat = b.mat as BuildMat;
+  }
+  if (b.color !== undefined) {
+    if (typeof b.color !== 'string' || !COLOR.test(b.color)) return 'color must be #rrggbb';
+    p.color = b.color.toLowerCase();
+  }
+  const ranges = { turn: [-3600, 3600], pitch: [-90, 90], roll: [-180, 180], sides: [3, 32], top: [0, 4], curve: [0, 1], lift: [0, 3], thick: [0.02, 5] } as const;
+  for (const [k, [lo, hi]] of Object.entries(ranges)) {
+    const v = b[k];
+    if (v === undefined) continue;
+    if (!isNum(v) || v < lo || v > hi) return `${k} must be ${lo}–${hi}`;
+    p[k as keyof typeof ranges] = k === 'sides' ? Math.round(v) : r2(v);
+  }
+  if (s === 'roof' && (p.sides ?? 4) > 12) return 'roof sides must be 3–12';
+  if (s === 'arch') {
+    const open = vec(b.open, 2);
+    if (!open || open[0] <= 0 || open[1] <= 0 || open[0] >= p.size![0] || open[1] >= p.size![2]) return 'open must be [width, height], smaller than the wall';
+    p.open = open as [number, number];
+  }
+  if (s === 'prism' || s === 'lathe' || s === 'tube') {
+    const n = s === 'tube' ? 3 : 2;
+    const pts = Array.isArray(b.pts) ? b.pts.map((q) => vec(q, n)) : [];
+    if (pts.length < (s === 'prism' ? 3 : 2) || pts.length > 60 || pts.some((q) => !q)) return `pts must be ${s === 'prism' ? '3' : '2'}–60 points of ${n} numbers`;
+    if (s === 'lathe' && pts.some((q, k) => q![0] < 0 || (k > 0 && q![1] < pts[k - 1]![1]))) return 'lathe pts must be [radius ≥ 0, height] from bottom to top';
+    p.pts = pts as number[][];
+  }
+  if (b.smooth === false) p.smooth = false;
+  if (b.solid === false) p.solid = false;
+  if (b.sit === true) p.sit = true;
+  if (b.pool === false) p.pool = false;
+  if (b.ring !== undefined) {
+    const g = (b.ring ?? {}) as Record<string, unknown>;
+    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) return `ring needs n 1–200 and r 0–${BUILD_LIMITS.radius}`;
+    p.ring = { n: Math.round(g.n), r: r2(g.r) };
+    if (isNum(g.from)) p.ring.from = r2(g.from);
+    if (isNum(g.arc)) p.ring.arc = r2(g.arc);
+    if (g.face === false) p.ring.face = false;
+  }
+  if (b.rep !== undefined) {
+    const g = (b.rep ?? {}) as Record<string, unknown>;
+    const d = vec(g.d, 3);
+    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !d) return 'rep needs n 1–200 and d [right, forward, up]';
+    p.rep = { n: Math.round(g.n), d: d as V3 };
+    if (isNum(g.turn)) p.rep.turn = r2(g.turn);
+  }
+  return p;
+}
+/** 檢查一串零件：不對的每一個說明第幾個零件、哪裡不對（最多 12 個） */
 export function parseParts(raw: unknown): { parts: BuildPart[] } | { errors: string[] } {
   if (!Array.isArray(raw) || !raw.length) return { errors: ['parts must be a non-empty array'] };
   if (raw.length > BUILD_LIMITS.parts) return { errors: [`too many parts: ${raw.length} > ${BUILD_LIMITS.parts}（重複的用 rep、ring）`] };
   const errors: string[] = [];
   const parts: BuildPart[] = [];
   raw.forEach((x: unknown, i) => {
-    const b = (x ?? {}) as Record<string, unknown>;
-    const bad = (m: string): void => void errors.push(`parts[${i}]: ${m}`);
-    const s = b.s as BuildShape;
-    if (typeof s !== 'string' || !Object.prototype.hasOwnProperty.call(BUILD_SHAPES, s)) return bad(`s must be one of ${Object.keys(BUILD_SHAPES).join(', ')}`);
-    const vec = (v: unknown, n: number): number[] | null => (Array.isArray(v) && v.length === n && v.every(isNum) ? v.map(r2) : null);
-    const at = vec(b.at, 3);
-    if (!at) return bad('at must be [right, forward, up] in metres');
-    const p: BuildPart = { s, at: at as V3 };
-    if (b.size !== undefined) {
-      const size = vec(b.size, 3);
-      if (!size || size.some((v) => v < 0.01 || v > 80)) return bad('size must be [width, depth, height], each 0.01–80');
-      p.size = size as V3;
-    } else if (!SIZE_DEFAULT[s] && s !== 'lathe') return bad('size is required');
-    if (b.mat !== undefined) {
-      if (typeof b.mat !== 'string' || !Object.prototype.hasOwnProperty.call(BUILD_MATS, b.mat)) return bad(`mat must be one of ${Object.keys(BUILD_MATS).join(', ')}`);
-      p.mat = b.mat as BuildMat;
-    }
-    if (b.color !== undefined) {
-      if (typeof b.color !== 'string' || !COLOR.test(b.color)) return bad('color must be #rrggbb');
-      p.color = b.color.toLowerCase();
-    }
-    const ranges = { turn: [-3600, 3600], pitch: [-90, 90], roll: [-180, 180], sides: [3, 32], top: [0, 4], curve: [0, 1], lift: [0, 3], thick: [0.02, 5] } as const;
-    for (const [k, [lo, hi]] of Object.entries(ranges)) {
-      const v = b[k];
-      if (v === undefined) continue;
-      if (!isNum(v) || v < lo || v > hi) return bad(`${k} must be ${lo}–${hi}`);
-      p[k as keyof typeof ranges] = k === 'sides' ? Math.round(v) : r2(v);
-    }
-    if (s === 'roof' && (p.sides ?? 4) > 12) return bad('roof sides must be 3–12');
-    if (s === 'arch') {
-      const open = vec(b.open, 2);
-      if (!open || open[0] <= 0 || open[1] <= 0 || open[0] >= p.size![0] || open[1] >= p.size![2]) return bad('open must be [width, height], smaller than the wall');
-      p.open = open as [number, number];
-    }
-    if (s === 'prism' || s === 'lathe' || s === 'tube') {
-      const n = s === 'tube' ? 3 : 2;
-      const pts = Array.isArray(b.pts) ? b.pts.map((q) => vec(q, n)) : [];
-      if (pts.length < (s === 'prism' ? 3 : 2) || pts.length > 60 || pts.some((q) => !q)) return bad(`pts must be ${s === 'prism' ? '3' : '2'}–60 points of ${n} numbers`);
-      if (s === 'lathe' && pts.some((q, k) => q![0] < 0 || (k > 0 && q![1] < pts[k - 1]![1]))) return bad('lathe pts must be [radius ≥ 0, height] from bottom to top');
-      p.pts = pts as number[][];
-    }
-    if (b.smooth === false) p.smooth = false;
-    if (b.solid === false) p.solid = false;
-    if (b.sit === true) p.sit = true;
-    if (b.pool === false) p.pool = false;
-    if (b.ring !== undefined) {
-      const g = (b.ring ?? {}) as Record<string, unknown>;
-      if (!isNum(g.n) || g.n < 1 || g.n > 200 || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) return bad(`ring needs n 1–200 and r 0–${BUILD_LIMITS.radius}`);
-      p.ring = { n: Math.round(g.n), r: r2(g.r) };
-      if (isNum(g.from)) p.ring.from = r2(g.from);
-      if (isNum(g.arc)) p.ring.arc = r2(g.arc);
-      if (g.face === false) p.ring.face = false;
-    }
-    if (b.rep !== undefined) {
-      const g = (b.rep ?? {}) as Record<string, unknown>;
-      const d = vec(g.d, 3);
-      if (!isNum(g.n) || g.n < 1 || g.n > 200 || !d) return bad('rep needs n 1–200 and d [right, forward, up]');
-      p.rep = { n: Math.round(g.n), d: d as V3 };
-      if (isNum(g.turn)) p.rep.turn = r2(g.turn);
-    }
-    parts.push(p);
+    const p = parsePart(x);
+    if (typeof p === 'string') errors.push(`parts[${i}]: ${p}`);
+    else parts.push(p);
   });
   if (errors.length) return { errors: errors.slice(0, 12) };
   let n = 0;
   for (const p of parts) n += (p.ring?.n ?? 1) * (p.rep?.n ?? 1);
+  const alive = parts.filter((p) => p.s === 'creature').length;
+  if (alive > BUILD_LIMITS.creatures) return { errors: [`only ${BUILD_LIMITS.creatures} creature in a build, this has ${alive}`] };
   if (n > BUILD_LIMITS.pieces) return { errors: [`too many pieces after ring/rep: ${n} > ${BUILD_LIMITS.pieces}`] };
   const pieces = expandParts(parts);
   for (const p of pieces) {
     const [lo, hi] = pieceBox(p);
-    const far = Math.max(Math.hypot(lo[0], lo[1]), Math.hypot(hi[0], hi[1]), Math.hypot(lo[0], hi[1]), Math.hypot(hi[0], lo[1]));
+    const far = p.life ? Math.hypot(p.at[0], p.at[1]) + territory(p.life) : Math.max(Math.hypot(lo[0], lo[1]), Math.hypot(hi[0], hi[1]), Math.hypot(lo[0], hi[1]), Math.hypot(hi[0], lo[1]));
     if (far > BUILD_LIMITS.radius * 1.15) errors.push(`parts[${p.part}]: reaches ${far.toFixed(1)} m from the centre, max ${BUILD_LIMITS.radius}`);
     else if (hi[2] > BUILD_LIMITS.up) errors.push(`parts[${p.part}]: ${hi[2].toFixed(1)} m high, max ${BUILD_LIMITS.up}`);
     else if (lo[2] < -BUILD_LIMITS.down - 0.01) errors.push(`parts[${p.part}]: ${lo[2].toFixed(1)} m below ground, max ${BUILD_LIMITS.down}`);
@@ -459,7 +492,8 @@ export function parseBuild(raw: unknown): { build: BuildInput } | { errors: stri
 export function floating(pieces: Piece[]): number[] {
   const GAP = 0.08;
   const bs = pieces.map(pieceBox);
-  const ok = bs.map(([lo]) => lo[2] <= GAP);
+  // 飄著的生物不算浮在半空
+  const ok = bs.map(([lo], i) => lo[2] <= GAP || !!pieces[i].life);
   const queue = ok.flatMap((v, i) => (v ? [i] : []));
   const touch = (a: [V3, V3], b: [V3, V3]): boolean => [0, 1, 2].every((k) => a[0][k] <= b[1][k] + GAP && b[0][k] <= a[1][k] + GAP);
   while (queue.length) {
@@ -654,6 +688,24 @@ export class BuildSolids {
     }
     return out;
   }
+}
+/** 生物走到 [右, 前]（從牠的 at 算）行不行：不踩水、不穿過石頭和樹幹、不從台子上掉下去 */
+export function freeFor(p: Piece, solids: BuildSolids): (x: number, y: number) => boolean {
+  const seen = new Map<number, boolean>();
+  const tall = p.size[2];
+  return (x, y) => {
+    const [i, j] = [Math.round(x / 0.2), Math.round(y / 0.2)];
+    const key = (i + 500) * 1000 + j + 500;
+    let ok = seen.get(key);
+    if (ok === undefined) {
+      const q = place(p, [i * 0.2, j * 0.2, 0]);
+      const spans = solids.at(q[0], q[1]);
+      const floor = floorSpan(spans, q[2]);
+      ok = !floor?.water && (q[2] < 0.5 || (!!floor && floor.hi > q[2] - 0.5)) && !spans.some((s) => (s.water && s.hi > q[2] - 0.05) || (s.hi > q[2] + STEP_UP && s.lo < q[2] + tall));
+      seen.set(key, ok);
+    }
+    return ok;
+  };
 }
 /** 走路一步上得去多高（公尺，更高的要跳）；人多高（頭上的東西比這高就走得過去） */
 export const STEP_UP = 0.3;

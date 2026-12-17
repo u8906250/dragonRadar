@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { expandParts, parseParts, type BuildPart, type Piece } from '../../web/src/woof-build';
-import { SYSTEM } from '../src/woofBuilder';
+import { creatureNotes, skeletonOf, tourOf } from '../../web/src/woof-creature';
+import { CREATURE_EXAMPLE, SYSTEM } from '../src/woofBuilder';
 import { compileRecipe, mergeRecipe, type Recipe } from '../src/woofRecipe';
 
 const pieces = (sections: Recipe['sections'], templates: Recipe['templates'] = {}): Piece[] => {
@@ -19,6 +20,21 @@ describe('配方展開成零件', () => {
     const p = pieces(ex.sections, ex.templates);
     expect(p.filter((x) => x.s === 'ball' && x.mat === 'light')).toHaveLength(4);
     expect(p.filter((x) => x.sit)).toHaveLength(2);
+  });
+  it('說明裡的生物範例可以直接蓋：身上的東西都貼著皮、走得動', () => {
+    expect(SYSTEM).toContain(JSON.stringify(CREATURE_EXAMPLE));
+    const [p] = pieces({ fox: [CREATURE_EXAMPLE] });
+    expect(creatureNotes(p.life!)).toEqual([]);
+    expect(tourOf(p.life!, skeletonOf(p.life!), 1, () => true).length).toBeGreaterThan(5);
+  });
+  it('用樣板放大生物：整隻一起大，地盤也是', () => {
+    const [a] = pieces({ a: [CREATURE_EXAMPLE] });
+    const [b] = pieces({ a: [{ use: 'fox', at: [3, 0, 0], scale: 2, mat: 'wood' }] }, { fox: [CREATURE_EXAMPLE] });
+    const [k, l] = [skeletonOf(a.life!), skeletonOf(b.life!)];
+    expect(l.height).toBeCloseTo(k.height * 2, 1);
+    expect(b.life!.roam).toBe(10);
+    near(b.at, [3, 0, 0]);
+    expect(creatureNotes(b.life!)).toEqual([]);
   });
   it('用樣板：轉了再移、放大', () => {
     const [p] = pieces({ a: [{ use: 't', at: [10, 0, 1], turn: 90, scale: 2 }] }, { t: [box([0, 3, 1], { turn: 10 })] });

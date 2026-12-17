@@ -43,7 +43,7 @@ export function mergeRecipe(old: Recipe | null, raw: { templates?: unknown; sect
   return size > RECIPE_MAX ? { errors: [`the recipe is too long: ${size} characters, max ${RECIPE_MAX}`] } : out;
 }
 
-const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'scatter']);
+const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'life', 'scatter']);
 const USE_KEYS = new Set(['use', 'at', 'turn', 'scale', 'mat', 'color', 'ring', 'rep', 'scatter']);
 
 /** 樣板放在哪裡：移到 at、轉 turn 度、放大 scale 倍；樣板裡沒寫材質、顏色的零件用這裡的 */
@@ -123,6 +123,19 @@ function framesOf(it: Item, key: string): Frame[] {
   return list;
 }
 
+/** 生物放大 k 倍：骨架、眼睛、身上長的東西、毛、走多遠都放大（不對的照原樣，檢查的時候會說） */
+function growLife(life: Item, k: number): Item {
+  const num = (v: unknown): unknown => (isNum(v) ? v * k : v);
+  const vec = (v: unknown): unknown => (Array.isArray(v) ? v.map(num) : v);
+  const out: Item = { ...life };
+  if (Array.isArray(life.bones)) out.bones = life.bones.map((b) => (isObj(b) ? { ...b, p: vec(b.p), r: num(b.r) } : b));
+  if (isObj(life.eyes)) out.eyes = { ...life.eyes, at: vec(life.eyes.at), r: num(life.eyes.r) };
+  if (Array.isArray(life.on)) out.on = life.on.map((x) => (isObj(x) ? putIn({ at: [0, 0, 0], turn: 0, scale: k }, x) : x));
+  if (isObj(life.patches) && life.patches.size !== undefined) out.patches = { ...life.patches, size: num(life.patches.size) };
+  for (const key of ['fuzz', 'roam']) if (life[key] !== undefined) out[key] = num(life[key]);
+  return out;
+}
+
 /** 把一個零件放進樣板的位置（轉、放大、移動） */
 function putIn(f: Frame, it: Item): Item {
   const { at, turn, scale: k } = f;
@@ -145,10 +158,12 @@ function putIn(f: Frame, it: Item): Item {
     if (Array.isArray(it.open)) out.open = it.open.map((v) => (isNum(v) ? v * k : v));
     if (Array.isArray(it.pts)) out.pts = it.pts.map((t) => (Array.isArray(t) ? t.map((v) => (isNum(v) ? v * k : v)) : t));
     for (const key of ['thick', 'lift']) if (isNum(it[key])) out[key] = (it[key] as number) * k;
+    if (isObj(it.life)) out.life = growLife(it.life, k);
   }
   // 樣板裡材質、顏色都沒寫的零件才用這裡的
   if (it.mat === undefined && it.color === undefined) {
-    if (f.mat !== undefined) out.mat = f.mat;
+    // 生物沒有材質，只換顏色
+    if (f.mat !== undefined && it.s !== 'creature') out.mat = f.mat;
     if (f.color !== undefined) out.color = f.color;
   }
   return out;

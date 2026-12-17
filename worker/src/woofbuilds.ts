@@ -4,7 +4,8 @@
  * 作品是資料不是程式，格式和檢查在 web/src/woof-build.ts、土地在 web/src/woof-land.ts（跟畫 3D 的同一份）。
  * 用管理 token（Claude Code 當建造者）或 3D 裡的建造小幫手（woofBuilder.ts）蓋；新蓋的先只有管理者（和請小幫手蓋的那個人）看得到，公開要管理者另外按
  */
-import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, expandParts, floating, parseBuild, trisOf, worldFootprint, type BuildInput, type BuildPart, type WoofBuild } from '../../web/src/woof-build';
+import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, BuildSolids, expandParts, floating, freeFor, parseBuild, trisOf, worldFootprint, type BuildInput, type BuildPart, type Piece, type WoofBuild } from '../../web/src/woof-build';
+import { creatureNotes, skeletonOf, tourOf } from '../../web/src/woof-creature';
 import { boxOf, inRing, ringDist, toEN, toLL, WoofLand, type LandCell, type LandWorld, type Pt } from '../../web/src/woof-land';
 import { ZHONGSHAN_PARK } from '../../web/src/zhongshan';
 import type { Env } from './env';
@@ -123,8 +124,8 @@ export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: nu
 
 export interface SaveResult {
   build: WoofBuild;
-  /** 給建造者看的：幾個零件、畫出來多少三角形、浮在半空的零件（不擋，要浮著也可以）、佔的地最低最高比中心低多少高多少 */
-  report: { parts: number; pieces: number; tris: number; floating: number[]; ground: [number, number] };
+  /** 給建造者看的：幾個零件、畫出來多少三角形、浮在半空的零件（不擋，要浮著也可以）、佔的地最低最高比中心低多少高多少、生物的提醒 */
+  report: { parts: number; pieces: number; tris: number; floating: number[]; ground: [number, number]; notes: string[] };
 }
 /** 存的時候另外帶的：配方（建造小幫手寫的，之後改才看得懂）、位置怎麼寫 */
 export interface SaveMore {
@@ -134,6 +135,15 @@ export interface SaveMore {
   who?: Who;
 }
 export type SaveError = { errors: string[] };
+/** 生物的提醒：身上長的東西有沒有離開皮、地盤裡走不走得動 */
+function lifeNotes(pieces: Piece[], id: number): string[] {
+  const p = pieces.find((q) => q.life);
+  if (!p?.life) return [];
+  const notes = creatureNotes(p.life);
+  if ((p.life.roam ?? 0) >= 0.5 && !tourOf(p.life, skeletonOf(p.life), id, freeFor(p, new BuildSolids(pieces))).length)
+    notes.push('it found no way to walk in its territory (too small for it, or too many solid parts, water and edges), so it stays in one place');
+  return notes;
+}
 async function check(env: Env, raw: unknown, id: number | null, get: FetchJson, { say, who = null }: SaveMore): Promise<{ build: BuildInput; report: SaveResult['report'] } | SaveError> {
   const r = parseBuild(raw);
   if ('errors' in r) return r;
@@ -146,7 +156,7 @@ async function check(env: Env, raw: unknown, id: number | null, get: FetchJson, 
   const errors = placeProblems(land, ring, others, say);
   if (errors.length) return { errors };
   const hs = ring.map((p) => Math.round((land.heightAt(p) - land.heightAt(c)) * 100) / 100);
-  return { build: b, report: { parts: b.parts.length, pieces: pieces.length, tris: pieces.reduce((a, p) => a + trisOf(p), 0), floating: floating(pieces), ground: [Math.min(0, ...hs), Math.max(0, ...hs)] } };
+  return { build: b, report: { parts: b.parts.length, pieces: pieces.length, tris: pieces.reduce((a, p) => a + trisOf(p), 0), floating: floating(pieces), ground: [Math.min(0, ...hs), Math.max(0, ...hs)], notes: lifeNotes(pieces, id ?? 1) } };
 }
 
 /** 蓋一個新的（先只有管理者看得到） */

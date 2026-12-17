@@ -3614,6 +3614,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
     if (work && work.distance < Math.min(80, hit?.distance ?? Infinity)) {
       const s = work.seat;
+      // 點到生物：開心一下
+      if (work.alive) builds?.pet(work.build.id);
       // 管理者、請他蓋的人：打開面板（請他改、拆掉、公開）
       if (!s && builder?.owns(work.build)) return builder.open(work.build);
       if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
@@ -4176,6 +4178,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         updateSky();
         const mid: Pt = shots ? [s.to[0], s.to[1]] : pos;
         builds?.update(mid, nightNow);
+        if (shots) builds?.animate({ ms: Date.now(), dt: 0, you: mid, eye: s.from[2], night: nightNow, still: s.asleep ? 'sleep' : 'stand' });
         city?.update(cam.position, pos, performance.now(), nightNow);
         sun.target.position.set(mid[0], floorAt(mid), -mid[1]);
         sun.position.copy(sun.target.position).addScaledVector(lightDir, 150);
@@ -4837,6 +4840,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
     if (updateBuilds()) dirty = true;
+    if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
     checkCity();
     if (!dirty) return;
@@ -4863,6 +4867,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       p3dDev: {
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
+        ground: (p: Pt) => floorAt(p),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
         // 小幫手、第一個作品在畫面上的哪裡（像素）
         him: () => onScreen(builder?.spot() ?? null, 0.4),

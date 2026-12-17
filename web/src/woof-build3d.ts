@@ -4,12 +4,18 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, ngon, pieceBox, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, freeFor, ngon, pieceBox, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { createLiving, type Living } from './woof-creature3d';
 import { hash, toEN, type Pt } from './woof-land';
 
 /** 多近開始做、多遠不畫（公尺） */
 const MAKE_M = 500;
 const FAR_M = 900;
+/** 生物：多近才長出來、多近每一格都動（再遠的一秒動十幾下）、多遠就不動了 */
+const LIVE_M = 170;
+const SMOOTH_M = 35;
+const MOVE_M = 130;
+const SLOW_S = 0.07;
 /** 離得遠的燈不畫光暈 */
 const GLOW_M = 260;
 
@@ -281,6 +287,9 @@ function shapeOf(p: Piece, seed: number): Made {
       }
       return { main: g, extra: { geo: t, mat: 'leaf', color: '#79a94f' } };
     }
+    case 'creature':
+      // 會動的另外做（woof-creature3d.ts）
+      break;
     case 'reeds': {
       const n = reedCount(p);
       for (let k = 0; k < n; k++) {
@@ -322,7 +331,7 @@ const speckle = (g: CanvasRenderingContext2D, S: number, n: number, seed: number
 };
 
 const OVER = { transparent: true, depthWrite: false, opacity: 0, visible: false } as const;
-function makeMats(anisotropy: number): { get: (m: BuildMat) => THREE.MeshLambertMaterial; night: (k: number) => void; halo: (size: number) => THREE.PointsMaterial; pool: THREE.MeshBasicMaterial } {
+function makeMats(anisotropy: number): { get: (m: BuildMat, skinned?: boolean) => THREE.MeshLambertMaterial; self: { value: number }; night: (k: number) => void; halo: (size: number) => THREE.PointsMaterial; pool: THREE.MeshBasicMaterial } {
   const S = 256;
   const maps: Partial<Record<BuildMat, () => THREE.CanvasTexture>> = {
     stone: () =>
@@ -421,7 +430,7 @@ function makeMats(anisotropy: number): { get: (m: BuildMat) => THREE.MeshLambert
     sand: () => tex(S, anisotropy, 1.6, (g) => speckle(g, S, 1800, 61, 'rgba(140,116,70,0.14)', 'rgba(255,255,255,0.5)', 2.4)),
     metal: () => tex(S, anisotropy, 1, (g) => speckle(g, S, 300, 67, 'rgba(80,60,40,0.08)', 'rgba(255,255,255,0.3)', 5)),
   };
-  const made = new Map<BuildMat, THREE.MeshLambertMaterial>();
+  const made = new Map<string, THREE.MeshLambertMaterial>();
   let dark = 0;
   const glow = (a: string, b: string): THREE.CanvasTexture => {
     const cv = document.createElement('canvas');
@@ -469,10 +478,13 @@ function makeMats(anisotropy: number): { get: (m: BuildMat) => THREE.MeshLambert
       return m;
     },
     pool,
-    get(k) {
-      let m = made.get(k);
+    self: self.paint,
+    // 跟著骨頭動的（生物身上長的）另外一份：同一份材質輪流畫兩種，每一格都要重新設定
+    get(k, skinned = false) {
+      const key = skinned ? `${k}|skin` : k;
+      let m = made.get(key);
       if (m) return m;
-      m = new THREE.MeshLambertMaterial({ vertexColors: true, map: maps[k]?.() ?? null });
+      m = new THREE.MeshLambertMaterial({ vertexColors: true, map: made.get(skinned ? k : `${k}|skin`)?.map ?? maps[k]?.() ?? null });
       if (k === 'glass') Object.assign(m, { transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
       if (k === 'water') Object.assign(m, { transparent: true, opacity: 0.86 });
       if (k === 'cloth' || k === 'leaf') m.side = THREE.DoubleSide;
@@ -481,31 +493,34 @@ function makeMats(anisotropy: number): { get: (m: BuildMat) => THREE.MeshLambert
         m.emissive.setHex(0xffd694);
         lightUp(m);
       }
-      made.set(k, m);
+      made.set(key, m);
       return m;
     },
     night(k) {
       dark = k;
       selfUp();
-      const l = made.get('light');
-      if (l) lightUp(l);
+      for (const l of [made.get('light'), made.get('light|skin')]) if (l) lightUp(l);
       for (const m of [...halos.values(), pool]) shine(m);
     },
   };
 }
 type Mats = ReturnType<typeof makeMats>;
 
-/** 光暈多大（公尺） */
-const GLOW_SIZES = [1.2, 1.8, 2.6, 4, 6];
-const POOL_GEO = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
-/** 一個作品的模型：同一種材質合成一份（零件再多也只畫幾次） */
-function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats): { root: THREE.Group; glows: THREE.Object3D[] } {
-  const root = new THREE.Group();
-  const byMat = new Map<BuildMat, THREE.BufferGeometry[]>();
+/** 一個零件做好放在作品裡的位置（一種材質一份；three 的座標） */
+export function bakePart(p: Piece, seed: number): Array<{ mat: BuildMat; geo: THREE.BufferGeometry }> {
+  const made = shapeOf(p, seed + 1);
+  // 花、草葉很小，照每一片的方向打光會一片黑一片白：都當成朝上
+  if (p.s === 'flowers' || p.s === 'reeds') for (const g of [made.main, made.extra?.geo]) g?.nrm.forEach((_, k) => (g.nrm[k] = k % 3 === 1 ? 1 : 0));
   const c = new THREE.Color();
-  const m4 = new THREE.Matrix4();
-  const put = (p: Piece, g: Geo, mat: BuildMat, color: string, seed: number): void => {
-    if (!g.pos.length) return;
+  // 跟 woof-build.ts 的 place 一樣的轉法：三個軸轉好以後的方向
+  const o = p.at;
+  const ax = (v: V3): THREE.Vector3 => {
+    const q = place(p, v);
+    return new THREE.Vector3(...T([q[0] - o[0], q[1] - o[1], q[2] - o[2]]));
+  };
+  const m4 = new THREE.Matrix4().makeBasis(ax([1, 0, 0]), ax([0, 0, 1]), ax([0, -1, 0])).setPosition(new THREE.Vector3(...T(o)));
+  return [{ geo: made.main, mat: p.mat, color: p.color }, ...(made.extra ? [made.extra] : [])].flatMap(({ geo: g, mat, color }) => {
+    if (!g.pos.length) return [];
     const n = g.pos.length / 3;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
@@ -521,27 +536,26 @@ function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats): { root: THRE
       col.set([c.r * s, c.g * s, c.b * s], i * 3);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    // 跟 woof-build.ts 的 place 一樣的轉法：三個軸轉好以後的方向
-    const o = p.at;
-    const ax = (v: V3): THREE.Vector3 => {
-      const q = place(p, v);
-      return new THREE.Vector3(...T([q[0] - o[0], q[1] - o[1], q[2] - o[2]]));
-    };
-    m4.makeBasis(ax([1, 0, 0]), ax([0, 0, 1]), ax([0, -1, 0])).setPosition(new THREE.Vector3(...T(o)));
-    geo.applyMatrix4(m4);
-    const l = byMat.get(mat);
-    if (l) l.push(geo);
-    else byMat.set(mat, [geo]);
-  };
+    return [{ mat, geo: geo.applyMatrix4(m4) }];
+  });
+}
+
+/** 光暈多大（公尺） */
+const GLOW_SIZES = [1.2, 1.8, 2.6, 4, 6];
+const POOL_GEO = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
+/** 一個作品的模型：同一種材質合成一份（零件再多也只畫幾次） */
+function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats): { root: THREE.Group; glows: THREE.Object3D[] } {
+  const root = new THREE.Group();
+  const byMat = new Map<BuildMat, THREE.BufferGeometry[]>();
   const glows: THREE.Object3D[] = [];
   const halos = new Map<number, number[]>();
   const pools: THREE.BufferGeometry[] = [];
   pieces.forEach((p, i) => {
-    const made = shapeOf(p, i + 1);
-    // 花、草葉很小，照每一片的方向打光會一片黑一片白：都當成朝上
-    if (p.s === 'flowers' || p.s === 'reeds') for (const g of [made.main, made.extra?.geo]) g?.nrm.forEach((_, k) => (g.nrm[k] = k % 3 === 1 ? 1 : 0));
-    put(p, made.main, p.mat, p.color, i);
-    if (made.extra) put(p, made.extra.geo, made.extra.mat, made.extra.color, i);
+    for (const { mat, geo } of bakePart(p, i)) {
+      const l = byMat.get(mat);
+      if (l) l.push(geo);
+      else byMat.set(mat, [geo]);
+    }
     if (p.mat === 'light') {
       // 晚上的光暈、底下地上的一圈光
       const mid = place(p, [0, 0, p.size[2] / 2]);
@@ -594,6 +608,8 @@ interface Placed {
   far: number;
   base: number;
   made: { root: THREE.Group; glows: THREE.Object3D[] } | null;
+  /** 裡面的生物（走近才長出來）：哪個零件、上次動是幾秒前 */
+  beast: { p: Piece; live: Living | null; since: number } | null;
 }
 export interface BuildSeat {
   at: Pt;
@@ -610,10 +626,14 @@ export interface WoofBuilds {
   set(list: WoofBuild[]): Pt[][];
   /** 照你在哪做出來、不畫遠的；有變回傳 true */
   update(you: Pt, night: number): boolean;
-  /** 這一點上下實心的地方（汪星的高度） */
+  /** 生物照現在的時間動：你在哪、眼睛多高、鏡頭看不看得到；有動回傳 true（要重畫，影子不用）。still 是拍照用的：在家站著、睡著 */
+  animate(v: { ms: number; dt: number; you: Pt; eye: number; camera?: THREE.Camera; night: number; still?: 'stand' | 'sleep' }): boolean;
+  /** 點了生物：搖尾巴、看你 */
+  pet(id: number): void;
+  /** 這一點上下實心的地方（汪星的高度；生物現在站的地方也算） */
   spansAt(p: Pt): Span[];
   /** 畫面上點到哪一個作品（坐得下的地方另外給） */
-  pick(r: THREE.Raycaster, you: Pt): { build: WoofBuild; distance: number; seat: BuildSeat | null } | null;
+  pick(r: THREE.Raycaster, you: Pt): { build: WoofBuild; distance: number; seat: BuildSeat | null; alive?: boolean } | null;
   /** 作品在哪（地圖上標） */
   spots(): Array<{ c: Pt; name: string; public: boolean }>;
   /** 一個作品在哪、面向哪、地面多高、佔多遠、最低最高離地面多少（建造小幫手拍照、站旁邊用）；沒有回傳 null */
@@ -626,6 +646,8 @@ export interface BuildFrame {
   far: number;
   lo: number;
   hi: number;
+  /** 裡面的生物：家在哪、腳下離地多高、多大、多高、面向哪（度） */
+  beast?: { c: Pt; z: number; r: number; hi: number; heading: number };
 }
 export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: number }): WoofBuilds {
   const group = new THREE.Group();
@@ -633,8 +655,32 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
   const mats = makeMats(o.anisotropy);
   let list: Placed[] = [];
   let dark = -1;
+  const frustum = new THREE.Frustum();
+  const m4 = new THREE.Matrix4();
+  /** 生物的 at 在汪星哪裡 */
+  const homeOf = (x: Placed, p: Piece): Pt => {
+    const [e, n] = toWorld(x.b.heading, p.at[0], p.at[1]);
+    return [x.c[0] + e, x.c[1] + n];
+  };
+  /** 長出生物：走過的地面照作品的地板、地形 */
+  const grow = (x: Placed, p: Piece): Living => {
+    const floor = (a: number, b: number): number => {
+      const q = place(p, [a, b, 0]);
+      const on = floorSpan(x.solids.at(q[0], q[1]), q[2])?.hi ?? -Infinity;
+      const [e, n] = toWorld(x.b.heading, q[0], q[1]);
+      return Math.max(on, o.heightAt([x.c[0] + e, x.c[1] + n]) - x.base) - p.at[2];
+    };
+    return createLiving(p, x.b.id, { bake: bakePart, mat: (k) => mats.get(k, true), self: mats.self, free: freeFor(p, x.solids), floor });
+  };
+  /** 汪星的位置 → 從生物的 at 算 */
+  const fromBeast = (x: Placed, p: Piece, at: Pt): Pt => {
+    const q = toLocal(x.b.heading, at[0] - x.c[0], at[1] - x.c[1]);
+    return toLocal(p.turn, q[0] - p.at[0], q[1] - p.at[1]);
+  };
   const drop = (x: Placed): void => {
     if (!x.made) return;
+    x.beast?.live?.dispose();
+    if (x.beast) x.beast.live = null;
     group.remove(x.made.root);
     x.made.root.traverse((m) => (m instanceof THREE.Mesh || m instanceof THREE.Points) && m.geometry.dispose());
     x.made = null;
@@ -658,7 +704,8 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         const c = toEN(b.lat, b.lng);
         const pieces = expandParts(b.parts);
         const ring = worldFootprint(b, c, pieces);
-        return { b, c, pieces, solids: new BuildSolids(pieces), ring, far: Math.max(0, ...ring.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), base: o.heightAt(c), made: null };
+        const beast = pieces.find((p) => p.life);
+        return { b, c, pieces, solids: new BuildSolids(pieces), ring, far: Math.max(0, ...ring.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), base: o.heightAt(c), made: null, beast: beast ? { p: beast, live: null, since: 0 } : null };
       });
       for (const x of old.values()) drop(x);
       return list.map((x) => x.ring);
@@ -695,6 +742,12 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
           x.made.root.position.set(x.c[0], base, -x.c[1]);
           changed = true;
         }
+        if (x.beast && !x.beast.live && d < LIVE_M) {
+          x.beast.live = grow(x, x.beast.p);
+          x.beast.since = Infinity;
+          x.made.root.add(x.beast.live.root);
+          changed = true;
+        }
         const glow = d < GLOW_M;
         for (const g of x.made.glows)
           if (g.visible !== glow) {
@@ -704,7 +757,41 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       }
       return changed;
     },
-    spansAt: (p) => list.flatMap((x) => (Math.hypot(p[0] - x.c[0], p[1] - x.c[1]) <= x.far + 1 ? spansIn(x, p) : [])),
+    animate({ ms, dt, you, eye, camera, night, still }) {
+      let moved = false;
+      for (const x of list) {
+        const l = x.beast?.live;
+        if (!l || !x.beast || !x.made?.root.visible) continue;
+        const p = x.beast.p;
+        const home = homeOf(x, p);
+        const d = Math.hypot(home[0] - you[0], home[1] - you[1]);
+        x.beast.since += dt;
+        const first = x.beast.since === Infinity;
+        if (!first && !still) {
+          if (d > MOVE_M || (d > SMOOTH_M && x.beast.since < SLOW_S)) continue;
+          // 在背後、看不到的不用動（近的照樣動，轉過來才不會跳一下）
+          if (camera && d > 12) {
+            frustum.setFromProjectionMatrix(m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+            const r = (p.life!.roam ?? 0) + Math.max(...p.size);
+            if (!frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(home[0], x.base + p.at[2] + 1, -home[1]), r))) continue;
+          }
+        }
+        l.pose({ ms, dt: first ? 0 : x.beast.since, you: [...fromBeast(x, p, you), eye - x.base - p.at[2]], night, still });
+        x.beast.since = still ? Infinity : 0;
+        moved = true;
+      }
+      return moved;
+    },
+    pet: (id) => list.find((x) => x.b.id === id)?.beast?.live?.pet(),
+    spansAt: (p) =>
+      list.flatMap((x) => {
+        if (Math.hypot(p[0] - x.c[0], p[1] - x.c[1]) > x.far + 1) return [];
+        const spans = spansIn(x, p);
+        const beast = x.beast;
+        const in_ = beast?.live?.body(...fromBeast(x, beast.p, p));
+        if (beast && in_) spans.push({ lo: in_[0] + x.base + beast.p.at[2], hi: in_[1] + x.base + beast.p.at[2], water: false, id: x.b.id * 100_000 + 99_999, piece: beast.p });
+        return spans;
+      }),
     pick(r, you) {
       let best: { x: Placed; hit: THREE.Intersection } | null = null;
       for (const x of list) {
@@ -712,6 +799,12 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         const hit = r.intersectObjects(x.made.root.children.filter((m) => m instanceof THREE.Mesh && !m.userData.glow), false)[0];
         if (hit && (!best || hit.distance < best.hit.distance)) best = { x, hit };
       }
+      let beast: { build: WoofBuild; distance: number } | null = null;
+      for (const x of list) {
+        const d = x.made?.root.visible ? (x.beast?.live?.hit(r.ray) ?? null) : null;
+        if (d !== null && d < Math.min(best?.hit.distance ?? Infinity, beast?.distance ?? Infinity)) beast = { build: x.b, distance: d };
+      }
+      if (beast) return { ...beast, seat: null, alive: true };
       if (!best) return null;
       const { x, hit } = best;
       const p: Pt = [hit.point.x, -hit.point.z];
@@ -743,7 +836,11 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       const x = list.find((q) => q.b.id === id);
       if (!x) return null;
       const boxes = x.pieces.map(pieceBox);
-      return { build: x.b, c: x.c, base: o.heightAt(x.c), far: x.far, lo: Math.min(0, ...boxes.map((b) => b[0][2])), hi: Math.max(0, ...boxes.map((b) => b[1][2])) };
+      // 拍照照看得到的東西多大（生物的地盤不算）
+      const far = x.beast ? Math.max(1, ...boxes.flatMap(([a, b]) => [Math.hypot(a[0], a[1]), Math.hypot(b[0], b[1]), Math.hypot(a[0], b[1]), Math.hypot(b[0], a[1])])) : x.far;
+      const p = x.beast?.p;
+      const beast = p && { c: homeOf(x, p), z: p.at[2], r: Math.max(p.size[0], p.size[1]) / 2, hi: p.size[2], heading: x.b.heading + p.turn };
+      return { build: x.b, c: x.c, base: o.heightAt(x.c), far, ...(beast ? { beast } : {}), lo: Math.min(0, ...boxes.map((b) => b[0][2])), hi: Math.max(0, ...boxes.map((b) => b[1][2])) };
     },
   };
 }
