@@ -19,6 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
 import { dogPose, dogTurned, happyWag } from './dogs';
@@ -182,16 +183,16 @@ const BENCH_PROFILE: Pt[] = [
   [0.04, 0.6], [0.0, 0.49], [-0.07, 0.44], [-0.19, 0.43], [-0.26, 0.41], [-0.29, 0.37], [-0.27, 0.31], [-0.2, 0.22], [-0.12, 0.1],
 ];
 
-/** 眼睛多高、走多快（公尺／秒，比真的走路快一點；Shift 快走 2.5 倍）、點地面最遠多遠 */
-const EYE = 1.6;
+/** 走多快（公尺／秒，比真的走路快一點；Shift 快走 2.5 倍）、蹲著走是用爬的（2026-12-17 使用者說要慢） */
 const WALK = 2.2;
+const CRAWL = 0.75;
+/** 跳起來在空中：改方向、沒按方向時慢下來多快（每秒靠近的比例；跑著跳會照原本的速度往前飛） */
+const AIR_TURN = 4;
+const AIR_DRAG = 0.4;
 /**
- * 跳、蹲下（2026-12-14 使用者說 3D 新增跳以及坐下兩種動作，之後說坐下改成蹲下）：跳起來的速度（公尺／秒，約跳高 0.6 公尺、0.7 秒落地）、重力；
- * 蹲著眼睛多高、坐在椅子上眼睛比座面高多少、站起來蹲下多快（每秒靠近的比例）、坐下時移過去多久（毫秒）、點椅子多近才能坐（公尺）
+ * 跳、蹲下（2026-12-14 使用者說 3D 新增跳以及坐下兩種動作，之後說坐下改成蹲下；怎麼跳、姿勢在 body-motion.ts）：
+ * 坐在椅子上眼睛比座面高多少、站起來蹲下多快（每秒靠近的比例）、坐下時移過去多久（毫秒）、點椅子多近才能坐（公尺）
  */
-const JUMP_V = 3.4;
-const GRAVITY = 9.8;
-const CROUCH_EYE = 0.95;
 const SEAT_EYE = 0.75;
 const SIT_RATE = 7;
 const SEAT_MOVE_MS = 650;
@@ -233,6 +234,7 @@ const CAM_PINCH = 0.02;
 const CAM_LIFT = -0.3;
 /** 走一步多遠（公尺，手腳擺一次來回是兩步） */
 const STRIDE_M = 0.75;
+const CRAWL_STRIDE_M = 0.4;
 /** 轉頭多快：方向鍵左右每秒最多幾弧度（約 52 度，按下去 TURN_RAMP_S 秒慢慢加速）、拖曳左右每像素幾弧度（上下看照 LOOK_DRAG） */
 const TURN_KEY = 0.9;
 const TURN_RAMP_S = 0.35;
@@ -3058,9 +3060,13 @@ export function openPark3D(o: Park3DOptions): () => void {
   let shadowAt: Pt = [Infinity, Infinity];
   /** 腳下的高度（眼睛跟著慢慢變：跳下碑林、上下石階不會一下子跳） */
   let eyeFloor = NaN;
-  /** 跳起來離地多高、往上的速度（落地是 0） */
-  let jumpH = 0;
-  let jumpV = 0;
+  /** 跳（離地多高是 jumper.h） */
+  const jumper = new Jumper();
+  /** 現在往哪走多快（公尺／秒）：跳起來照這個往前飛 */
+  let vel: Pt = [0, 0];
+  /** 蹲著的時候最後一次走動是什麼時候：還在走就是用爬的 */
+  let crawledAt = -Infinity;
+  const crawling = (): boolean => crouching && performance.now() - crawledAt < 350;
   /** 蹲著嗎（2026-12-14 使用者說坐下改成蹲下）、眼睛現在離地多高（蹲下、坐下、站起來慢慢變） */
   let crouching = false;
   let eyeH = EYE;
@@ -3081,7 +3087,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     crouchBtn.textContent = down ? '站起來' : '蹲下';
     crouchBtn.title = `${down ? '站起來' : '蹲下'}${touch ? '' : '（C）'}`;
   };
-  const airborne = (): boolean => jumpH > 0 || jumpV !== 0;
+  const airborne = (): boolean => jumper.airborne || jumper.prepping;
+  const running = (): boolean => Math.hypot(vel[0], vel[1]) > WALK * 1.2;
   /** 從椅子上站起來：站到座位前面（站不住就站最近站得住的地方） */
   function standUp(): void {
     if (seat) {
@@ -3095,11 +3102,15 @@ export function openPark3D(o: Park3DOptions): () => void {
     syncCrouch();
     dirty = true;
   }
-  /** 跳：在空中不能再跳；蹲著、坐著按跳是站起來 */
+  /** 跳：先微蹲再跳起來（跑著也可以跳）；快落地時按的落地再跳；蹲著、坐著按跳是站起來 */
   function jump(): void {
-    if (flight || airborne()) return;
-    if (crouching || seat) standUp();
-    else jumpV = JUMP_V;
+    if (flight) return;
+    if ((crouching || seat) && !airborne()) standUp();
+    else if (!crouching) {
+      jumper.press(running());
+      // 從椅子上站起來之後：姿勢換回一般的
+      if (eyeH === EYE) poseKind = 'crouch';
+    }
     dirty = true;
   }
   /** 蹲下、站起來（在空中不行；坐著按是站起來） */
@@ -3127,17 +3138,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     dirty = true;
   }
   /** 眼睛要多高：坐著是座面加上 SEAT_EYE、蹲著 CROUCH_EYE */
-  const eyeGoal = (): number => (seat ? seat.seat + SEAT_EYE : crouching ? CROUCH_EYE : EYE);
+  const eyeGoal = (): number => (seat ? seat.seat + SEAT_EYE : crouching ? (crawling() ? CRAWL_EYE : CROUCH_EYE) : EYE);
   /** 這一格的跳、蹲下、坐下：還在動回傳 true（要重畫） */
   function stepBody(dt: number): boolean {
-    let busy = false;
-    if (airborne()) {
-      // 照拋物線算（畫面很慢、一格很久也跳得一樣高）
-      jumpH += jumpV * dt - (GRAVITY * dt * dt) / 2;
-      jumpV -= GRAVITY * dt;
-      if (jumpH <= 0) [jumpH, jumpV] = [0, 0];
-      busy = true;
-    }
+    let busy = jumper.step(dt, running());
+    // 爬到一半停下來：等一下變回蹲著
+    if (crawling()) busy = true;
     if (seatMove) {
       const k = Math.min(1, (performance.now() - seatMove.t0) / SEAT_MOVE_MS);
       const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
@@ -3204,7 +3210,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   const BODY_R = 0.22;
   const buildBlocks = (from: Pt, to: Pt): boolean => {
     if (!builds || world !== 'woof') return false;
-    const z = feet() + jumpH;
+    const z = feet() + jumper.h;
     const here = spansAt(to);
     const floor = floorSpan(here, z);
     if (floor?.water && floor.hi > floorAt(to) - 0.5) return true;
@@ -3289,46 +3295,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     camGoal = g;
     dirty = true;
   };
-  type V3 = [number, number, number];
-  type Joint = 'head' | 'neck' | 'shoulder' | 'elbow' | 'hand' | 'hip' | 'knee' | 'heel' | 'toe';
-  /** 站著、蹲著、坐在椅子上（座面 0.45 公尺）的人（公尺，面向 -Z、腳底是 0；左右只列左邊，右邊 x 反過來） */
-  const POSE: Record<'stand' | 'crouch' | 'chair', Record<Joint, V3>> = {
-    stand: { head: [0, 1.56, 0], neck: [0, 1.4, 0], shoulder: [-0.2, 1.38, 0], elbow: [-0.25, 1.1, 0], hand: [-0.27, 0.84, 0], hip: [-0.11, 0.95, 0], knee: [-0.11, 0.5, 0], heel: [-0.11, 0.04, 0.03], toe: [-0.11, 0.04, -0.14] },
-    crouch: { head: [0, 0.97, -0.08], neck: [0, 0.82, -0.05], shoulder: [-0.2, 0.8, -0.05], elbow: [-0.24, 0.6, -0.22], hand: [-0.2, 0.48, -0.36], hip: [-0.12, 0.46, 0.12], knee: [-0.14, 0.56, -0.3], heel: [-0.12, 0.04, -0.02], toe: [-0.12, 0.04, -0.18] },
-    chair: { head: [0, 1.2, 0.02], neck: [0, 1.05, 0.03], shoulder: [-0.2, 1.03, 0.03], elbow: [-0.24, 0.76, -0.05], hand: [-0.2, 0.56, -0.26], hip: [-0.11, 0.52, 0.06], knee: [-0.11, 0.53, -0.4], heel: [-0.11, 0.04, -0.46], toe: [-0.11, 0.04, -0.61] },
-  };
   /**
-   * 平面的虛線人（頭是圓圈、身體和手腳是線）：k 0 站、1 是 kind 那個姿勢，swing 是走路手腳擺多少（-1～1）。
-   * 試過虛線畫的立體人形、Q 版（v1.1022～v1.1026），2026-12-15 使用者說 3D 看起來很怪，改回原本的樣子
+   * 平面的虛線人（姿勢在 body-motion.ts）。試過虛線畫的立體人形、Q 版（v1.1022～v1.1026），
+   * 2026-12-15 使用者說 3D 看起來很怪，改回原本的樣子
    */
-  function bodySegments(kind: 'crouch' | 'chair', k: number, swing: number): number[] {
-    const at = (j: Joint, side: 1 | -1, sw: number): V3 => {
-      const [a, b] = [POSE.stand[j], POSE[kind][j]];
-      const p = a.map((v, i) => v + (b[i] - v) * k) as V3;
-      return [p[0] * side, p[1], p[2] + sw * (1 - k)];
-    };
-    const out: number[] = [];
-    const seg = (a: V3, b: V3): void => void out.push(...a, ...b);
-    const line = (pts: V3[]): void => pts.slice(1).forEach((p, i) => seg(pts[i], p));
-    const h = at('head', 1, 0);
-    // 頭：兩個交叉的圓（從哪個方向看都是圓的）
-    for (const plane of [0, 1])
-      line(
-        Array.from({ length: 17 }, (_, i): V3 => {
-          const a = (i / 16) * Math.PI * 2;
-          return plane ? [h[0], h[1] + Math.sin(a) * 0.13, h[2] + Math.cos(a) * 0.13] : [h[0] + Math.cos(a) * 0.13, h[1] + Math.sin(a) * 0.13, h[2]];
-        }),
-      );
-    const hipC = at('hip', 1, 0);
-    line([at('neck', 1, 0), [0, hipC[1], hipC[2]]]);
-    for (const side of [1, -1] as const) {
-      // 左腳往前時左手往後（走路的樣子）
-      const leg = swing * side;
-      line([at('neck', 1, 0), at('shoulder', side, 0), at('elbow', side, -leg * 0.1), at('hand', side, -leg * 0.2)]);
-      line([[0, hipC[1], hipC[2]], at('hip', side, 0), at('knee', side, leg * 0.18), at('heel', side, leg * 0.32), at('toe', side, leg * 0.32)]);
-    }
-    return out;
-  }
   // 虛線、橘色（白天草地、晚上都看得到），粗細照螢幕像素
   const bodyMat = new LineMaterial({ color: 0xea611d, linewidth: 2.5, dashed: true, dashSize: 0.07, gapSize: 0.05 });
   const bodyGeo = new LineSegmentsGeometry();
@@ -3346,6 +3316,11 @@ export function openPark3D(o: Park3DOptions): () => void {
   let bodyKey = '';
   let walkPhase = 0;
   let walkSwing = 0;
+  /** 跑得多快（0 走、1 快走）、在空中（0～1，慢慢變）、起跳時是不是跑著的、哪一腳在前 */
+  let runK = 0;
+  let airK = 0;
+  let leap = 0;
+  let lead: 1 | -1 = 1;
   let lastBodyAt: Pt = [NaN, NaN];
   /** 人跟著站的地方、面向、蹲下坐下跳起來、走路擺手腳；回傳還在擺（要重畫） */
   function updateBody(dt: number): boolean {
@@ -3357,38 +3332,48 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     const moved = Number.isFinite(lastBodyAt[0]) ? Math.hypot(pos[0] - lastBodyAt[0], pos[1] - lastBodyAt[1]) : 0;
     lastBodyAt = [pos[0], pos[1]];
-    // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
-    const walking = moved > 0.0005 && !airborne() && !seat && moved < 2;
-    if (walking) walkPhase += (moved / STRIDE_M) * Math.PI;
-    walkSwing += ((walking ? 1 : 0) - walkSwing) * Math.min(1, dt * 8);
-    if (walkSwing < 0.01) walkSwing = 0;
-    // 姿勢：眼睛從站著的高度降到那個姿勢的高度走了多少
+    // 姿勢：眼睛從站著的高度降到那個姿勢的高度走了多少；蹲著再低下去是爬
     const low = poseKind === 'chair' ? (seat?.seat ?? 0.45) + SEAT_EYE : CROUCH_EYE;
     const k = Math.max(0, Math.min(1, (EYE - eyeH) / (EYE - low)));
-    const swing = Math.sin(walkPhase) * walkSwing;
-    const key = `${poseKind}|${k.toFixed(3)}|${swing.toFixed(3)}`;
+    const crawl = poseKind === 'crouch' ? Math.max(0, Math.min(1, (CROUCH_EYE - eyeH) / (CROUCH_EYE - CRAWL_EYE))) : 0;
+    // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
+    const speed = Math.hypot(vel[0], vel[1]);
+    const walking = moved > 0.0005 && !jumper.airborne && !seat && moved < 2;
+    const toward = (v: number, to: number, rate: number): number => (Math.abs(to - v) < 0.01 ? to : v + (to - v) * Math.min(1, dt * rate));
+    runK = toward(runK, walking ? Math.max(0, Math.min(1, (speed / WALK - 1) / (FAST - 1))) : jumper.airborne ? runK : 0, 8);
+    if (walking) walkPhase += (moved / (STRIDE_M * (1 + 0.7 * runK) + (CRAWL_STRIDE_M - STRIDE_M) * crawl)) * Math.PI;
+    walkSwing = toward(walkSwing, walking ? 1 : 0, 8);
+    if (jumper.airborne && airK === 0) {
+      leap = Math.max(0, Math.min(1, speed / WALK - 0.6));
+      lead = Math.sin(walkPhase) > 0 ? -1 : 1;
+    }
+    airK = toward(airK, jumper.airborne ? Math.min(1, jumper.h / 0.12) : 0, 16);
+    const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead };
+    const key = `${poseKind}|${lead}|${[k, crawl, walkSwing && walkPhase, walkSwing, runK, m.bend, airK, leap].map((v) => v.toFixed(3)).join()}`;
     if (key !== bodyKey) {
       bodyKey = key;
-      bodyGeo.setPositions(bodySegments(poseKind, k, swing));
+      bodyGeo.setPositions(bodySegments(m));
       body.computeLineDistances();
     }
     // 坐在椅子上：人畫在座位那裡（照座面高度往上挪，姿勢是照 0.45 公尺的座面畫的）
     const lift = poseKind === 'chair' && seat ? (seat.seat - 0.45) * k : 0;
-    body.position.set(pos[0], (Number.isFinite(eyeFloor) ? eyeFloor : standFloor(pos)) + jumpH + lift, -pos[1]);
+    body.position.set(pos[0], (Number.isFinite(eyeFloor) ? eyeFloor : standFloor(pos)) + jumper.h + lift, -pos[1]);
     body.rotation.set(0, -yaw, 0);
-    return walkSwing > 0;
+    return walkSwing > 0 || runK > 0 || airK > 0;
   }
   function updateCamera(dt = 1): boolean {
     // 坐著的時候腳在地上（座位的高度算在眼睛裡）；站在椅子、映池邊上照頂面
     const floor = seat ? (seat.floor ?? floorAt(pos)) : standFloor(pos);
     eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
-    camera.position.set(pos[0], eyeFloor + eyeH + jumpH, -pos[1]);
+    // 膝蓋彎下去眼睛跟著低（蹲著、爬的時候少一點）
+    const eyeUp = eyeH + jumper.h - jumper.dip * (crouching ? 0.35 : 1);
+    camera.position.set(pos[0], eyeFloor + eyeUp, -pos[1]);
     camera.rotation.set(pitch, -yaw, 0);
     // 拉遠：鏡頭從眼睛上面一點往後退（跟著轉頭繞著人轉），不鑽到地面下
     camDist = Math.abs(camGoal - camDist) < 0.01 ? camGoal : camDist + (camGoal - camDist) * Math.min(1, dt * 10);
     if (camDist > 0.01) {
       const [cp, sp, cy, sy] = [Math.cos(pitch), Math.sin(pitch), Math.cos(yaw), Math.sin(yaw)];
-      const base = eyeFloor + eyeH + jumpH + CAM_LIFT * Math.min(1, camDist / CAM_MIN);
+      const base = eyeFloor + eyeH + jumper.h + CAM_LIFT * Math.min(1, camDist / CAM_MIN);
       const at = (d: number): [number, number, number] => [pos[0] - cp * sy * d, base - sp * d, -pos[1] + cp * cy * d];
       // 後面是紀念館的牆：鏡頭停在牆前面
       let d = camDist;
@@ -3408,7 +3393,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     const [lat, lng] = ll(pos[0], pos[1]);
     root.dataset.at = `${lat.toFixed(7)},${lng.toFixed(7)},${(((((yaw * 180) / Math.PI) % 360) + 360) % 360).toFixed(1)}`;
     // 眼睛離地多高（跳、坐下；測試看得到）
-    root.dataset.eye = (eyeH + jumpH).toFixed(2);
+    root.dataset.eye = eyeUp.toFixed(2);
+    root.dataset.foot = jumper.h.toFixed(2);
     // 影子的範圍跟著人（每 20 公尺挪一次，影子才不會一直閃）
     const snap: Pt = [Math.round(pos[0] / 20) * 20, Math.round(pos[1] / 20) * 20];
     if (snap[0] !== shadowAt[0] || snap[1] !== shadowAt[1]) {
@@ -3545,21 +3531,30 @@ export function openPark3D(o: Park3DOptions): () => void {
     const l = Math.hypot(f, s);
     // 手機：搖桿推到底超過 STICK_RUN_S 秒，再 0.6 秒慢慢加速到快走（跟電腦按 Shift 一樣快），圓鈕變橘色
     const full = stick.id >= 0 && Math.hypot(stick.x, stick.y) > 0.92;
-    stickHeld = full ? stickHeld + dt : 0;
+    // 用爬的、在空中不會越來越快
+    stickHeld = full && !crouching ? stickHeld + (jumper.airborne ? 0 : dt) : 0;
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
-    if (l < 0.05) return !!turn;
-    // 蹲著、坐著走路：先站起來（眼睛慢慢升高，邊站邊走；坐著的先站到椅子前面）
-    if (seatMove) return true;
-    if (seat || crouching) standUp();
-    const k = (Math.min(1, l) / l) * WALK * (keys.has('shift') ? FAST : boost) * dt;
+    const go = l >= 0.05;
+    if (go) {
+      if (seatMove) return true;
+      // 坐著走路：先站到椅子前面（眼睛慢慢升高，邊站邊走）；蹲著走是用爬的（2026-12-17 使用者說的，按「站起來」或跳才站起來）
+      if (seat) standUp();
+      if (crouching) crawledAt = performance.now();
+    }
+    const v = go ? (Math.min(1, l) / l) * (crouching ? CRAWL : WALK * (keys.has('shift') ? FAST : boost)) : 0;
     const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
-    const d: Pt = [(fx * f + fy * s) * k, (fy * f - fx * s) * k];
+    const want: Pt = [(fx * f + fy * s) * v, (fy * f - fx * s) * v];
+    // 在空中照起跳的速度往前飛，只能慢慢改方向
+    const a = jumper.airborne ? 1 - Math.exp(-dt * (go ? AIR_TURN : AIR_DRAG)) : 1;
+    vel = [vel[0] + (want[0] - vel[0]) * a, vel[1] + (want[1] - vel[1]) * a];
+    if (seat || Math.hypot(vel[0], vel[1]) < 0.02) return !!turn;
+    const d: Pt = [vel[0] * dt, vel[1] * dt];
     // 撞到了就沿著牆滑過去
     for (const step of [d, [d[0], 0] as Pt, [0, d[1]] as Pt]) {
       const next: Pt = [pos[0] + step[0], pos[1] + step[1]];
       // 一下子高低差太多（平台的邊、不是石階的地方）上不去、下不來；碑林左右兩邊可以直接跳下去
-      const [f0, f1] = [standFloor(pos), standFloor(next, jumpH)];
+      const [f0, f1] = [standFloor(pos), standFloor(next, jumper.h)];
       const dh = f1 - f0;
       if (!standOk(next) || markBlocks(pos, next) || buildBlocks(pos, next)) continue;
       // 作品的台階剛好一步高（STEP_UP）的也走得上去；國館的旗台 0.3 公尺照舊要跳
@@ -3570,10 +3565,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         return true;
       }
       // 跳起來的時候：比跳的高度矮的台子跳得上去（眼睛的高度不變，離地變少）
-      if (dh >= 0.3 && jumpH > dh) {
+      if (dh >= 0.3 && jumper.h > dh) {
         pos = next;
         feetY = f1;
-        jumpH -= dh;
+        jumper.h -= dh;
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
       }
@@ -3581,7 +3576,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (dh <= -0.3 && f0 > floorAt(pos) + 0.01) {
         pos = next;
         feetY = f1;
-        jumpH -= dh;
+        jumper.h -= dh;
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
       }
@@ -4656,10 +4651,22 @@ export function openPark3D(o: Park3DOptions): () => void {
     ['.p3d-jump', jump],
     ['.p3d-crouch', toggleCrouch],
   ] as const)
-    $<HTMLButtonElement>(cls).addEventListener('click', (e) => {
+  {
+    const b = $<HTMLButtonElement>(cls);
+    // 手指一碰到就算：一隻手指推著搖桿時，第二隻手指點的瀏覽器不會給 click（手機才能邊跑邊跳，2026-12-17 使用者說的）
+    let done = false;
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      done = true;
       act();
-      (e.currentTarget as HTMLButtonElement).blur();
     });
+    // 鍵盤、報讀軟體按的
+    b.addEventListener('click', (e) => {
+      if (!done || e.detail === 0) act();
+      done = false;
+      b.blur();
+    });
+  }
   syncCrouch();
   // 指北針：手機上點一下開關「跟著手機轉」（v1.802）；電腦沒有方向感測器，點一下轉回面向北（轉最近的那一邊）
   const compassEl = $<HTMLButtonElement>('.p3d-compass');
