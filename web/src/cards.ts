@@ -6,7 +6,7 @@
  * 卡片的內容寫在這裡（照片在 public/cards/），拿到的卡、道具存在伺服器（裝置代碼，worker/src/cards.ts），
  * 這個瀏覽器另外記一份（dr.cards、dr.items、dr.picks）：點小法時拿過的就不再問伺服器
  */
-import { accountToken, buyItem, cachedNickname, claimCard, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
+import { accountToken, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
 
 export interface CardDef {
   /** 跟伺服器的 CARDS 一樣 */
@@ -531,7 +531,7 @@ export function openItems(): void {
       const d = ITEM_DEFS.find((y) => y.id === x.item)!;
       const inner = `<span class="tc-item-icon"><img src="${d.img}" alt="" draggable="false"><span class="tc-item-count" aria-label="${x.count} ${esc(d.unit)}">×${x.count}</span></span><span class="tc-item-name">${esc(d.name)}</span>`;
       // 順幣點了選許願、瞬間移動（v1.816）或買雞肉乾（2026-12-17）
-      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願、瞬間移動、買雞肉乾">${inner}</button></li>` : `<li class="tc-item">${inner}</li>`;
+      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願、瞬間移動、買雞肉乾">${inner}</button></li>` : `<li class="tc-item"><button type="button" class="tc-item-tap" data-jerky title="餵小法">${inner}</button></li>`;
     });
     return `<div class="tc-head"><h2>道具</h2><button type="button" class="chip" data-close>關閉</button></div>
       ${pickRow}
@@ -546,8 +546,45 @@ export function openItems(): void {
     const t = e.target as HTMLElement;
     if (t.closest('[data-open-pick]')) openPick(false, redraw);
     if (t.closest('[data-coin]')) openCoin(redraw);
+    if (t.closest('[data-jerky]')) openJerky();
   });
   syncMine(el, redraw);
+}
+
+/** 餵小法（park3d.ts 開著的時候設定）：小法在不在你旁邊、餵牠 */
+export interface FeedHook {
+  near: () => boolean;
+  feed: () => void;
+}
+let feedHook: FeedHook | null = null;
+export function setFeed(h: FeedHook | null): void {
+  feedHook = h;
+}
+/** 餵掉一包雞肉乾：伺服器扣好了才回 ok，這台的道具跟著更新 */
+export async function feedJerky(): Promise<{ ok: true } | { ok: false; message: string }> {
+  const r = await feedDog();
+  if (!r.ok) return { ok: false, message: r.message };
+  saveItems(r.data.items);
+  return { ok: true };
+}
+/** 點雞肉乾（2026-12-17 使用者說可以拿去餵小法）：寫怎麼餵；在 3D 裡、小法就在旁邊的話直接餵 */
+function openJerky(): void {
+  const near = !!feedHook?.near() && jerkyCount() > 0;
+  const el = overlay(
+    'tc-coin',
+    `<div class="tc-box"><div class="tc-main"><div class="tc-head"><h2>雞肉乾</h2><button type="button" class="chip" data-close>關閉</button></div>
+      <p class="tc-wish-coins">你有 <b>${jerkyCount()}</b> 包</p>
+      <div class="tc-coin-opt">
+        <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
+        <div class="tc-coin-what"><b>餵小法</b><small>在 3D 裡走到小法旁邊就可以餵。牠吃完會跟著你走，走出國館也跟；你離開，牠才回國館。</small></div>
+        ${near ? '<button type="button" class="chip primary" data-feed>餵一包</button>' : ''}
+      </div></div></div>`,
+  );
+  el.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-feed]')) return;
+    for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
+    feedHook?.feed();
+  });
 }
 
 /** 瞬間移動（main.ts 設定）：你現在在哪一顆、移過去（白光一閃，落點跟「定位」一樣） */
@@ -761,6 +798,8 @@ export function setCoins(n: number): void {
   saveItems(list);
 }
 
+/** 有幾包雞肉乾 */
+export const jerkyCount = (): number => myItems().find((x) => x.item === 'jerky')?.count ?? 0;
 const coinsNow = (): number => myItems().find((x) => x.item === 'coin')?.count ?? 0;
 
 /** 「願望」裡的許願區：有幾枚順幣、順幣夠才能按；許過的有「我的願望」（有新進度亮小紅點） */

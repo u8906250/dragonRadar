@@ -664,6 +664,11 @@ export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b'): Promise<Resul
   return deviceJson('/api/cards/teleport', 'POST', { to });
 }
 
+/** 餵小法一包雞肉乾（2026-12-17），回傳這台現在的道具 */
+export function feedDog(): Promise<Result<{ items: ItemCount[] }>> {
+  return deviceJson('/api/cards/feed', 'POST', {});
+}
+
 /** 用順幣買道具（2026-12-17；目前只有 jerky，一包雞肉乾 5 枚），回傳這台現在的道具 */
 export function buyItem(item: 'jerky'): Promise<Result<{ item: string; items: ItemCount[] }>> {
   return deviceJson('/api/cards/buy', 'POST', { item });

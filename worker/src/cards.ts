@@ -150,6 +150,19 @@ export async function spendTeleport(env: Env, device: string | null, body: unkno
 }
 
 /**
+ * 餵小法一包雞肉乾（2026-12-17 使用者說「雞肉乾可以拿去餵小法 餵食後 小法會跟你走」）：伺服器只扣一包（used_for = feed:xiaofa），
+ * 小法跟著你走是 3D 裡自己算的（web dog-pal.ts），離開 3D 就回國館
+ */
+export async function feedDog(env: Env, device: string | null, now: number): Promise<{ items: ItemCount[] }> {
+  if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
+  const r = await env.DB.prepare("UPDATE item_grants SET used_at = ?, used_for = 'feed:xiaofa' WHERE id = (SELECT id FROM item_grants WHERE device_id = ? AND item = 'jerky' AND used_at IS NULL ORDER BY id LIMIT 1) AND used_at IS NULL")
+    .bind(now, device)
+    .run();
+  if (!r.meta.changes) throw new ReportError(400, '沒有雞肉乾了，點順幣可以買');
+  return { items: (await myCards(env, device)).items };
+}
+
+/**
  * 用順幣買道具（2026-12-17 使用者說「順幣加入買雞肉乾的功能 一包5枚」）：目前只有雞肉乾，一次買一包。
  * 同一個 batch（一起成功或一起取消）：順幣夠才給一包，有給才扣順幣（used_for = buy:…，跟那一包的 reason 一樣）
  */

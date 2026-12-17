@@ -1572,6 +1572,7 @@ function open3D(): void {
         },
         onWorld: (to) => void landIn3D(to),
         onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
+        onDogHome: () => showBanner(bannerEl, '小法回國館了', 3000),
       });
     })
     .catch(() => {

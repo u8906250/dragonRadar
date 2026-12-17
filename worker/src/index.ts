@@ -12,7 +12,7 @@ import { apifyTrial } from './sources/apify';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources/link';
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
-import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport, buyItem, creditReport } from './cards';
+import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport, buyItem, creditReport, feedDog } from './cards';
 import { addIssueUpdate, adminDecideUpdate, adminListIssues, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
@@ -397,6 +397,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 瞬間移動：花一枚順幣（換到哪一顆是瀏覽器記的）
   // 用順幣買道具（2026-12-17）：{ item: 'jerky' }，一包雞肉乾 5 枚
   if (req.method === 'POST' && path === '/api/cards/buy') return jsonResponse(await buyItem(env, await deviceId(env, req), await readJson<unknown>(req), now));
+  // 餵小法一包雞肉乾（2026-12-17）
+  if (req.method === 'POST' && path === '/api/cards/feed') return jsonResponse(await feedDog(env, await deviceId(env, req), now));
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 引繼碼（換裝置，選單的「說明」裡）：舊裝置產生、新裝置輸入，卡片、道具搬過去
   if (req.method === 'POST' && path === '/api/cards/transfer') {

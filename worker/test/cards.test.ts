@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import cardsSql from '../migrations/0043_card_claims.sql?raw';
 import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
 import wishesSql from '../migrations/0048_wishes.sql?raw';
-import { buyItem, cleanCode, creditReport, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import { buyItem, cleanCode, creditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
 import type { Env } from '../src/env';
 
 describe('parseClaim', () => {
@@ -144,5 +144,10 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
     const both = await Promise.allSettled([buyItem(env, 'A', { item: 'jerky' }, NOW), buyItem(env, 'A', { item: 'jerky' }, NOW)]);
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(await have('A')).toEqual({ coin: 1, jerky: 1 });
+  });
+  it('feeds one pack to 小法, and none when the bag is empty', async () => {
+    expect((await feedDog(env, 'A', NOW)).items).toEqual([{ item: 'coin', count: 1 }]);
+    await expect(feedDog(env, 'A', NOW)).rejects.toThrow('沒有雞肉乾');
+    await expect(feedDog(env, null, NOW)).rejects.toThrow('裝置代碼');
   });
 });

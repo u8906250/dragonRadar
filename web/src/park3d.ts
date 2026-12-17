@@ -22,10 +22,11 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
-import { dogPose, dogTurned, happyWag } from './dogs';
+import { DogPal, palPose } from './dog-pal';
+import { dogPose, dogTurned, happyWag, type DogSeg } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { openItems, setCoins, spendTeleportCoin, teleportFlash } from './cards';
+import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
@@ -485,6 +486,8 @@ export interface Park3DOptions {
   onWorld?: (to: 'earth' | 'woof') => void;
   /** 點到小法（main.ts：還沒有小法卡就拿一張） */
   onPetDog?: (id: string) => void;
+  /** 離開的時候小法還跟著你：牠回國館了 */
+  onDogHome?: () => void;
   /** 離開（at：最後站的台北經緯度、在哪一邊；main.ts 把雷達上的汪星轉到那裡） */
   onExit: (at?: [number, number], world?: 'earth' | 'woof') => void;
 }
@@ -531,6 +534,25 @@ const DOG_FAR_M = 120;
 const DOG_HIT_M = 0.45;
 /** 小法的頭（眼睛）大概多高（抬頭看你時照這個算往上看幾度） */
 const DOG_HEAD_Y = 0.3;
+/** 離小法多近可以餵牠（公尺） */
+const FEED_M = 4;
+/** 小愛心 */
+function heartTex(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  [cv.width, cv.height] = [64, 64];
+  const g = cv.getContext('2d')!;
+  g.fillStyle = '#ff8fab';
+  g.beginPath();
+  g.moveTo(32, 56);
+  g.bezierCurveTo(2, 34, 6, 8, 22, 8);
+  g.bezierCurveTo(29, 8, 32, 14, 32, 18);
+  g.bezierCurveTo(32, 14, 35, 8, 42, 8);
+  g.bezierCurveTo(58, 8, 62, 34, 32, 56);
+  g.fill();
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 const wrap = (deg: number): number => ((((deg % 360) + 540) % 360) - 180);
 /**
  * 汪星的弧度（openPark3D 的 bendMat）：照 three.js 的 project_vertex 算，只是先換到世界座標，照離鏡頭的水平距離 d 往下沉 d² × uBend（= 1/2R）
@@ -648,6 +670,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-hint"></div>
     <div class="p3d-cross" hidden></div>
     <div class="p3d-stick" hidden><div class="p3d-knob"></div></div>
+    <!-- 餵小法（2026-12-17）：有雞肉乾、走到小法旁邊才出現 -->
+    <button type="button" class="p3d-feed" hidden></button>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
       <button type="button" class="p3d-act p3d-crouch" aria-pressed="false">蹲下</button>
@@ -2868,31 +2892,145 @@ export function openPark3D(o: Park3DOptions): () => void {
     return c;
   };
   const v3 = (q: [number, number, number]): THREE.Vector3 => new THREE.Vector3(q[0], q[1], q[2]);
+  // ---- 餵了雞肉乾的小法跟著你走（2026-12-17 使用者說的，dog-pal.ts）：可以離開國館；你離開 3D、去地球，牠就回國館（照牠平常的作息）
+  let pal: DogPal | null = null;
+  let palAt = 0;
+  /** 你去了地球：回去說一聲 */
+  let palHome = false;
+  /** 一小步走不走得過去（跟人一樣：房子、水、樹、作品的牆；一步最多高低 0.36 公尺） */
+  const palStep = (a: Pt, b: Pt, z: number): number | null => {
+    if (!canStand(b) || markBlocks(a, b)) return null;
+    const [g, spans] = [floorAt(b), spansAt(b)];
+    if (Number.isNaN(z)) return restLevel(spans, g);
+    const f = floorSpan(spans, z);
+    if ((f?.water && f.hi > g - 0.5) || blockers(spans, z).length) return null;
+    const h = Math.max(g, f?.hi ?? -Infinity);
+    return Math.abs(h - z) > 0.36 ? null : h;
+  };
+  const palYou = () => ({ at: pos, z: Math.max(floorAt(pos), floorSpan(spansAt(pos), feet())?.hi ?? -Infinity), yaw, vel: seat ? ([0, 0] as Pt) : vel });
+  /** 吃的時候咬在嘴巴前面的雞肉乾（越吃越短）、飄上去的小愛心 */
+  const treat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.026, 0.014), unlitMat(0xa5542c));
+  treat.visible = false;
+  dogRoot.add(treat);
+  const heartMat = new THREE.SpriteMaterial({ map: heartTex(), transparent: true, depthWrite: false });
+  const hearts: Array<{ s: THREE.Sprite; t0: number; x: number; y: number }> = [];
+  const loveFrom = (now: number): void => {
+    for (let i = 0; i < 4; i++) {
+      const s = new THREE.Sprite(heartMat.clone());
+      s.visible = false;
+      dogRoot.add(s);
+      hearts.push({ s, t0: now + i * 260, x: 0.1 + 0.06 * ((i * 7) % 3), y: ((i % 2 ? 1 : -1) * (0.06 + 0.04 * i)) / 1.5 });
+    }
+  };
+  /** 小愛心：往上飄、慢慢淡掉；回傳還有沒有 */
+  function floatHearts(now: number): boolean {
+    for (let i = hearts.length - 1; i >= 0; i--) {
+      const h = hearts[i];
+      const t = (now - h.t0) / 1500;
+      h.s.visible = t > 0;
+      if (t <= 0) continue;
+      if (t >= 1) {
+        dogRoot.remove(h.s);
+        h.s.material.dispose();
+        hearts.splice(i, 1);
+        continue;
+      }
+      const k = 0.11 * Math.min(1, t * 5);
+      h.s.scale.set(k, k, k);
+      h.s.position.set(h.x, h.y + 0.02 * Math.sin(t * 9), 0.4 + 0.38 * t);
+      h.s.material.opacity = Math.min(1, (1 - t) * 2);
+    }
+    return hearts.length > 0;
+  }
+  /** 小法現在在哪、在做什麼：跟著你的照 dog-pal.ts，平常的照牠在國館的作息；b0 → b1 是這一段從面向哪轉到面向哪 */
+  const bearing = (dir: Pt): number => (Math.atan2(dir[1] * MX, dir[0] * MY) * 180) / Math.PI;
+  function dogNow(now: number): { p: Pt; z: number; s: DogSeg; e: number; b0: number; b1: number } {
+    if (pal) {
+      const [b0, b1] = pal.turn ?? [pal.heading, pal.heading];
+      return { p: pal.at, z: pal.z, s: pal.seg, e: pal.e, b0, b1 };
+    }
+    const d = xiaofa.now(now);
+    const p = en(d.at);
+    return { p, z: floorAt(p), s: d.seg, e: d.e, b0: bearing(d.seg.dir0), b1: bearing(d.seg.dir) };
+  }
+  /** 餵得到牠嗎：汪星、牠沒在跟著你、在你旁邊 */
+  const canFeed = (): boolean => {
+    if (world !== 'woof' || pal || flight || cityCover || feeding) return false;
+    const p = en(xiaofa.now().at);
+    return Math.hypot(p[0] - pos[0], p[1] - pos[1]) <= FEED_M;
+  };
+  let feeding = false;
+  const feedBtn = $<HTMLButtonElement>('.p3d-feed');
+  let feedShown = '';
+  /** 走到小法旁邊、有雞肉乾：出現「餵小法」 */
+  function showFeed(): void {
+    const n = canFeed() ? jerkyCount() : 0;
+    const want = n ? String(n) : '';
+    if (want === feedShown) return;
+    feedShown = want;
+    feedBtn.hidden = !n;
+    if (n) feedBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">餵小法一包雞肉乾<small>有 ${n} 包</small>`;
+  }
+  function feedDog(): void {
+    if (!canFeed()) return;
+    feeding = true;
+    feedBtn.hidden = true;
+    feedShown = '';
+    void feedJerky().then((r) => {
+      feeding = false;
+      if (!r.ok) return msg(r.message, 4000);
+      if (closed || world !== 'woof' || pal) return;
+      const now = performance.now();
+      const d = dogNow(now);
+      const deg = wrap(d.b1 - d.b0);
+      pal = new DogPal(d.p, d.z, d.b0 + deg * dogTurned(d.s, d.e), { seg: d.s, e: d.e, deg });
+      palAt = now;
+      xiaofa.glance = null;
+      dirty = true;
+    });
+  }
+  feedBtn.addEventListener('click', feedDog);
+  setFeed({ near: canFeed, feed: feedDog });
+  /** 跟著你的小法走一步 */
+  function stepPal(now: number): void {
+    if (!pal) return;
+    const dt = Math.min(0.1, Math.max(0, (now - palAt) / 1000));
+    palAt = now;
+    // 搭火箭、街道還沒載入：先不動
+    if (flight || cityCover) return;
+    const was = pal.mode;
+    pal.step(dt, palYou(), palStep);
+    if (was === 'eat' && pal.mode !== 'eat') {
+      loveFrom(now);
+      msg('小法跟著你了，走出國館牠也會跟。你離開，牠才回國館', 6000);
+    }
+  }
+
   /** 擺好小法（離你太遠就藏起來）；回傳要不要一直重畫 */
   function drawDog(now: number): boolean {
     // 地球的中山公園沒有小法（小法只在汪星）
     if (world !== 'woof') {
+      if (pal) [pal, palHome] = [null, true];
       dogRoot.visible = false;
       return false;
     }
-    const d = xiaofa.now(now);
-    const p = en(d.at);
+    stepPal(now);
+    const d = dogNow(now);
+    const p = d.p;
     if (Math.hypot(p[0] - pos[0], p[1] - pos[1]) > DOG_FAR_M) {
       dogRoot.visible = false;
       return false;
     }
     dogRoot.visible = true;
-    const s = d.seg;
+    const { s, b0, b1 } = d;
     // 面向哪（度，0 是北、順時針）：從上一段的方向轉到這一段的方向
-    const bearing = (dir: Pt): number => (Math.atan2(dir[1] * MX, dir[0] * MY) * 180) / Math.PI;
-    const [b0, b1] = [bearing(s.dir0), bearing(s.dir)];
     const turn = wrap(b1 - b0);
     const headDeg = b0 + turn * dogTurned(s, d.e);
     const B = (headDeg * Math.PI) / 180;
     // 狗自己的座標（往前、往左、往上）→ 公園（x 往東、y 往上、z 往南）
     const fwd = new THREE.Vector3(Math.sin(B), 0, -Math.cos(B));
     const left = new THREE.Vector3(-Math.cos(B), 0, -Math.sin(B));
-    dogRoot.matrix.makeBasis(fwd, left, new THREE.Vector3(0, 1, 0)).setPosition(p[0], floorAt(p), -p[1]);
+    dogRoot.matrix.makeBasis(fwd, left, new THREE.Vector3(0, 1, 0)).setPosition(p[0], (dogZ = pal && Math.abs(d.z - dogZ) < 1 ? dogZ + (d.z - dogZ) * 0.3 : d.z), -p[1]);
     dogRoot.matrixWorldNeedsUpdate = true;
     // 點的範圍：身體中間，半徑 DOG_HIT_M，5 公尺外照距離放大（15 公尺外約 1.35 公尺）
     const hr = DOG_HIT_M * Math.max(1, Math.hypot(p[0] - pos[0], p[1] - pos[1]) / 5);
@@ -2900,12 +3038,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     dogHit.matrixWorldNeedsUpdate = true;
     // 點了轉頭看你：頭轉向你站的地方（最多 80 度）、抬頭看你（照你們之間多遠、你的眼睛多高，抬六成五，越近抬越高：3～40 度，坐著少 8 度）；
     // 轉過來面向你坐下的時候，轉好了也抬頭看你
-    let pose = dogPose(s, d.e, turn);
+    let pose = pal ? palPose(pal) : dogPose(s, d.e, turn);
     const g = Math.max(xiaofa.glancing(now), s.pet ? dogTurned(s, d.e) : 0);
     if (g > 0) {
       const toYou = (Math.atan2(pos[0] - p[0], pos[1] - p[1]) * 180) / Math.PI;
       const look = Math.max(-80, Math.min(80, -wrap(toYou - headDeg)));
-      const up = (Math.atan2(floorAt(pos) + EYE - (floorAt(p) + DOG_HEAD_Y), Math.hypot(pos[0] - p[0], pos[1] - p[1])) * 180) / Math.PI;
+      const up = (Math.atan2(camera.position.y - (dogZ + DOG_HEAD_Y), Math.hypot(pos[0] - p[0], pos[1] - p[1])) * 180) / Math.PI;
       // 抬六成五就有在看你的感覺（抬太多頭會仰到天上），越近抬越高（站在旁邊 40 度）；坐下時身體已經仰起來，頭少抬 8 度（近的時候一樣抬得比較高）
       const lift = Math.max(3, Math.min(40, up * 0.65) - (s.do === 'sit' ? 8 : 0));
       // 尾巴翹起來開心地搖
@@ -3002,8 +3140,22 @@ export function openPark3D(o: Park3DOptions): () => void {
       mesh.visible = true;
     }
     for (const [k, m] of dogMeshes) if (!used.has(k)) m.visible = false;
+    // 正在吃的雞肉乾
+    const eaten = pal?.eaten ?? 1;
+    treat.visible = eaten < 0.96;
+    if (treat.visible) {
+      // 咬在嘴巴前面：照頭朝哪裡，從鼻子下面往前伸出來
+      const [h, n] = ['head', 'nose'].map((k) => v3(all.find((x) => x.key === k)!.c));
+      const to = n.clone().sub(h).normalize();
+      treat.scale.set(1 - eaten, 1, 1);
+      treat.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), to);
+      treat.position.copy(n).addScaledVector(to, 0.06 * (1 - eaten) - 0.005);
+      treat.position.z -= 0.018;
+    }
+    floatHearts(now);
     return true;
   }
+  let dogZ = 0;
 
   // ---- 走路、轉頭
   let pos: Pt = en(START);
@@ -3623,6 +3775,15 @@ export function openPark3D(o: Park3DOptions): () => void {
     let g: THREE.Object3D | null = hit.object;
     while (g && g !== statue && g !== rk.group && g !== dogRoot) g = g.parent;
     if (g === dogRoot) {
+      // 跟著你的小法：轉頭看你、開心一下（趴著的坐起來）
+      if (pal) {
+        if (pal.mode === 'eat' || pal.mode === 'come') return;
+        if (!pal.pet(palYou())) xiaofa.glance = { start: performance.now(), ms: 2600 };
+        loveFrom(performance.now());
+        o.onPetDog?.(xiaofa.id);
+        dirty = true;
+        return;
+      }
       // 點小法：轉頭看你，或轉過來面向你坐下（跟雷達上一樣，「你」是你站的地方）
       const at = xiaofa.now().at;
       const you = ll(pos[0], pos[1]);
@@ -4851,6 +5012,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (stepBody(dt)) dirty = true;
     // 小法在附近就每一格都畫（會動）
     if (drawDog(now)) dirty = true;
+    if (palHome) {
+      palHome = false;
+      msg('回到地球了，小法回國館了');
+    }
+    showFeed();
     if (now - rememberedAt > 2000) {
       rememberedAt = now;
       remember();
@@ -4889,6 +5055,9 @@ export function openPark3D(o: Park3DOptions): () => void {
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
         ground: (p: Pt) => floorAt(p),
+        can: (p: Pt) => canStand(p),
+        step: palStep,
+        pal: () => (pal ? { at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw } : null),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
         // 小幫手、第一個作品在畫面上的哪裡（像素）
         him: () => onScreen(builder?.spot() ?? null, 0.4),
@@ -4907,6 +5076,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (closed) return;
     closed = true;
     active3D = null;
+    setFeed(null);
+    if (pal) o.onDogHome?.();
     builder?.dispose();
     cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
