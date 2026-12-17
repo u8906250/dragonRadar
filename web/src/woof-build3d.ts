@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, freeFor, ngon, pieceBox, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { flowOf } from './water';
+import { flowingWater } from './water3d';
 import { createLiving, type Living } from './woof-creature3d';
 import { hash, toEN, type Pt } from './woof-land';
 
@@ -486,7 +488,10 @@ function makeMats(anisotropy: number): { get: (m: BuildMat, skinned?: boolean) =
       if (m) return m;
       m = new THREE.MeshLambertMaterial({ vertexColors: true, map: made.get(skinned ? k : `${k}|skin`)?.map ?? maps[k]?.() ?? null });
       if (k === 'glass') Object.assign(m, { transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
-      if (k === 'water') Object.assign(m, { transparent: true, opacity: 0.86 });
+      if (k === 'water') {
+        Object.assign(m, { transparent: true, opacity: 0.86 });
+        flowingWater(m);
+      }
       if (k === 'cloth' || k === 'leaf') m.side = THREE.DoubleSide;
       if (k === 'paint' || k === 'leaf') selfColor(m, self[k]);
       if (k === 'light') {
@@ -506,6 +511,39 @@ function makeMats(anisotropy: number): { get: (m: BuildMat, skinned?: boolean) =
 }
 type Mats = ReturnType<typeof makeMats>;
 
+/** 會流的水：三角形切細一點（順著彎彎的河道），每一點記往哪裡流（aFlow） */
+function waterFlow(p: Piece, g: Geo): { geo: Geo; flow: Float32Array } {
+  const f = flowOf(p);
+  const src = g.pos.length / 9;
+  const out = newGeo();
+  type V = number[];
+  const stack: V[][] = [];
+  for (let i = src - 1; i >= 0; i--)
+    stack.push([0, 1, 2].map((k) => [...g.pos.slice((i * 3 + k) * 3, (i * 3 + k) * 3 + 3), ...g.nrm.slice((i * 3 + k) * 3, (i * 3 + k) * 3 + 3), ...g.uv.slice((i * 3 + k) * 2, (i * 3 + k) * 2 + 2)]));
+  while (stack.length) {
+    const t = stack.pop()!;
+    const len = [0, 1, 2].map((k) => Math.hypot(...[0, 1, 2].map((c) => t[k][c] - t[(k + 1) % 3][c])));
+    const k = len.indexOf(Math.max(...len));
+    if (f.split && len[k] > f.split && t.every((v) => v[4] > 0.3)) {
+      const [a, b, c] = [t[k], t[(k + 1) % 3], t[(k + 2) % 3]];
+      const m = a.map((v, q) => (v + b[q]) / 2);
+      stack.push([a, m, c], [m, b, c]);
+      continue;
+    }
+    for (const v of t) {
+      out.pos.push(v[0], v[1], v[2]);
+      out.nrm.push(v[3], v[4], v[5]);
+      out.uv.push(v[6], v[7]);
+    }
+  }
+  const flow = new Float32Array((out.pos.length / 3) * 4);
+  for (let i = 0; i < out.pos.length / 3; i++) {
+    const [x, y, z] = out.pos.slice(i * 3, i * 3 + 3);
+    const [a, b, c] = out.nrm.slice(i * 3, i * 3 + 3);
+    flow.set(f.at([x, -z, y], [a, -c, b]), i * 4);
+  }
+  return { geo: out, flow };
+}
 /** 一個零件做好放在作品裡的位置（一種材質一份；three 的座標） */
 export function bakePart(p: Piece, seed: number): Array<{ mat: BuildMat; geo: THREE.BufferGeometry }> {
   const made = shapeOf(p, seed + 1);
@@ -519,8 +557,10 @@ export function bakePart(p: Piece, seed: number): Array<{ mat: BuildMat; geo: TH
     return new THREE.Vector3(...T([q[0] - o[0], q[1] - o[1], q[2] - o[2]]));
   };
   const m4 = new THREE.Matrix4().makeBasis(ax([1, 0, 0]), ax([0, 0, 1]), ax([0, -1, 0])).setPosition(new THREE.Vector3(...T(o)));
-  return [{ geo: made.main, mat: p.mat, color: p.color }, ...(made.extra ? [made.extra] : [])].flatMap(({ geo: g, mat, color }) => {
-    if (!g.pos.length) return [];
+  return [{ geo: made.main, mat: p.mat, color: p.color }, ...(made.extra ? [made.extra] : [])].flatMap(({ geo: raw, mat, color }) => {
+    if (!raw.pos.length) return [];
+    const wet = mat === 'water' ? waterFlow(p, raw) : null;
+    const g = wet?.geo ?? raw;
     const n = g.pos.length / 3;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
@@ -536,6 +576,7 @@ export function bakePart(p: Piece, seed: number): Array<{ mat: BuildMat; geo: TH
       col.set([c.r * s, c.g * s, c.b * s], i * 3);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (wet) geo.setAttribute('aFlow', new THREE.BufferAttribute(wet.flow, 4));
     return [{ mat, geo: geo.applyMatrix4(m4) }];
   });
 }

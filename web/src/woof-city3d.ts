@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+import { drifting } from './water3d';
 import { BIKE_PILE, b64Int16, boxOf, decodeQ, ESTIMATE_H, FLOOR_H, Grid, hash, hashAt, inBox, inRing, parkBlend, ringArea, ROAD_W, RUIN_H, ringDist, sampleTerrain, SEA_FLOOR_M, segDist, type Box, type Pt } from './woof-land';
 
 /** 一塊（1 公里）多近開始載入、多遠卸載（公尺，塊的邊算起）；一格（200 公尺）多遠拆掉 */
@@ -652,7 +653,8 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   });
   const roadMat = new THREE.MeshLambertMaterial({ map: roadTex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
   const lineMat = new THREE.MeshLambertMaterial({ color: 0xf4f1e6, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
-  const waterMat = new THREE.MeshLambertMaterial({ color: 0x8fbdb2, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  // 河、湖的光紋往西北漂（台北盆地的河大多往關渡那邊流）
+  const waterMat = drifting(new THREE.MeshLambertMaterial({ color: 0x8fbdb2, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), 1, -0.3, 0.28);
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7c6248 });
   const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const lampMat = new THREE.MeshLambertMaterial({ color: 0x8e6d57 });
@@ -1325,7 +1327,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   seaGeo.setAttribute('position', new THREE.Float32BufferAttribute(gPos.map((v, i) => (i % 3 === 1 ? 0 : v)), 3));
   seaGeo.setAttribute('normal', new THREE.Float32BufferAttribute(gPos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
   seaGeo.setIndex(gTris);
-  const sea = new THREE.Mesh(seaGeo, new THREE.MeshLambertMaterial({ color: 0x86bfd0 }));
+  const sea = new THREE.Mesh(seaGeo, drifting(new THREE.MeshLambertMaterial({ color: 0x86bfd0 }), 0.6, 0.15, -0.1));
   sea.frustumCulled = false;
   sea.receiveShadow = true;
   group.add(sea);

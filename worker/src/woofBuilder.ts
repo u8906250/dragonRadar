@@ -182,7 +182,7 @@ A part is {s, at, size, mat, color, ...}. \`at\` is the middle of its bottom, \`
 Shapes (s):
 ${list(BUILD_SHAPES)}
 Sizes when left out: ${Object.entries(SIZE_DEFAULT).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')}; every other shape except lathe needs a size.
-Materials (mat) and their default colours; color "#rrggbb" replaces the colour: ${Object.entries(BUILD_MATS).map(([k, v]) => `${k} ${v}`).join(', ')}. light glows at night and lights the ground below it (pool: false for only the glow); water cannot be walked on; glass is see-through.
+Materials (mat) and their default colours; color "#rrggbb" replaces the colour: ${Object.entries(BUILD_MATS).map(([k, v]) => `${k} ${v}`).join(', ')}. light glows at night and lights the ground below it (pool: false for only the glow); water cannot be walked on and moves by itself: a box or prism top at least three times as long as it is wide is a stream that flows along it (downhill, or from the end where its pts start), a steep face on water 0.6 m high or more falls like a waterfall, a tube runs from its first point to its last, and other water ripples; glass is see-through.
 Other fields: solid: false (can be walked through), sit: true (people can sit on it, facing its front; seat tops about 0.4 to 0.45 m above the floor).
 Repeating, on parts and on uses of a template:
 - ring {n, r, from, arc, face}: n copies on a circle of radius r around \`at\`, starting at \`from\` degrees (0 forward, clockwise) over \`arc\` (360); each turned outwards unless face: false

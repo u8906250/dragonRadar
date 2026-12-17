@@ -34,6 +34,7 @@ import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } fr
 import type { WoofBuilds } from './woof-build3d';
 import type { Builder, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
+import { drifting, setWaterTime } from './water3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
 import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-widths';
 
@@ -1237,7 +1238,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const pool = i === 0;
     const y = pool ? POOL_WATER : LAKE_WATER;
     const inner = pool ? inset(w.outer, RIM_W) : w.outer;
-    add(flatGeo([shapeOf(inner, w.islands)], y), mat(pool ? 0x4f95c4 : 0x3f84b0));
+    add(flatGeo([shapeOf(inner, w.islands)], y), drifting(new THREE.MeshLambertMaterial({ color: pool ? 0x4f95c4 : 0x3f84b0 }), 1.5));
     add(wallGeo(w.outer, -BANK_DEPTH, 0.01), mat(0x9d9585, { side: THREE.DoubleSide }));
     // 小島：草地或石頭，岸一樣
     for (const isl of w.islands) {
@@ -4784,12 +4785,22 @@ export function openPark3D(o: Park3DOptions): () => void {
   const ro = new ResizeObserver(resize);
   ro.observe(root);
   resize();
+  /** 看得到附近的湖、映池嗎（水會動，要一直畫；在汪星本來就一直畫） */
+  const waterBoxes = waters.map((w) => new THREE.Box3().setFromPoints(w.outer.map((p) => new THREE.Vector3(p[0], 0, -p[1]))));
+  const waterView = new THREE.Frustum();
+  const waterM4 = new THREE.Matrix4();
+  const waterInView = (): boolean => {
+    waterView.setFromProjectionMatrix(waterM4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    return waterBoxes.some((b) => b.distanceToPoint(camera.position) < 90 && waterView.intersectsBox(b));
+  };
+  let drawnAt = 0;
   let last = performance.now();
   let frame = 0;
   const loop = (now: number): void => {
     frame = requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    setWaterTime(now);
     if (flight) {
       const sc = flightStep(now);
       if (flight) {
@@ -4850,7 +4861,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
     checkCity();
+    // 只有水在動的時候一秒 25 格就好
+    if (!dirty && now - drawnAt > 38 && waterInView()) dirty = true;
     if (!dirty) return;
+    drawnAt = now;
     // 眼睛的高度還在跟上：下一格再畫
     dirty = updateCamera(dt);
     if (import.meta.env.DEV && devCam) {
