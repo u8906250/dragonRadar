@@ -84,17 +84,19 @@ export const taipeiDayStart = (now: number): number => Math.floor((now + 8 * 360
  * 累計滿 5 則拿到肉乾卡；每一則給一枚順幣（v1.827 使用者說「一個活動就拿到一枚順幣」，以前是每滿 5 則一枚，
  * v1.542–v1.578 是一份獎勵讓他選肉乾或順幣，pickReward 留給舊網頁）。
  * 原因記累計到第幾則（reports:n），同一個數字只給一次：刪掉再貼回到同一個數字不會再給；改版前的 reports:5、reports:10… 照舊算，
- * 以前沒給的（每 5 則中間那幾則）不補（v1.541 以前直接給肉乾，原因一樣是 reports:n，所以照原因判斷、不管是哪個道具）
+ * 以前沒給的（每 5 則中間那幾則）不補（v1.541 以前直接給肉乾，原因一樣是 reports:n，所以照原因判斷、不管是哪個道具）。
+ * 台派雷達的補充貼文算進台派分數也記一則（2026-12-17 使用者說「補充的貼文也可以拿到順幣」）：一則貼文一枚，補充到好幾家店、自己也放上雷達的還是一枚
  */
 export async function creditReport(env: Env, device: string | null, postId: string, now: number): Promise<ReportReward | null> {
   if (!device) return null;
   const today = await env.DB.prepare('SELECT COUNT(*) AS n FROM report_credits WHERE device_id = ? AND created_at >= ?').bind(device, taipeiDayStart(now)).first<{ n: number }>();
   const total = async (): Promise<number> => (await env.DB.prepare('SELECT COUNT(*) AS n FROM report_credits WHERE device_id = ?').bind(device).first<{ n: number }>())?.n ?? 0;
   if ((today?.n ?? 0) >= CREDITS_PER_DAY) return { credits: await total(), items: [], capped: true };
-  await env.DB.prepare('INSERT OR IGNORE INTO report_credits (post_id, device_id, created_at) VALUES (?, ?, ?)').bind(postId, device, now).run();
+  const added = await env.DB.prepare('INSERT OR IGNORE INTO report_credits (post_id, device_id, created_at) VALUES (?, ?, ?)').bind(postId, device, now).run();
   const credits = await total();
   const reward: ReportReward = { credits, items: [] };
-  if (credits < 1) return reward;
+  // 這則已經算過了（同一則補充到另一家店、補充過又放上雷達）：不再給
+  if (credits < 1 || !added.meta.changes) return reward;
   const [item, card] = await env.DB.batch([
     // 獎勵不用選，直接給一枚順幣（v1.579 使用者說「雞肉乾在拿到卡後，獎勵就不用再出現選擇」；以前還沒選的 pick 在 migration 0051 改成順幣）
     env.DB.prepare("INSERT OR IGNORE INTO item_grants (device_id, item, reason, created_at) SELECT ?, 'coin', ?, ? WHERE NOT EXISTS (SELECT 1 FROM item_grants WHERE device_id = ? AND reason = ?)").bind(device, `reports:${credits}`, now, device, `reports:${credits}`),
@@ -145,6 +147,31 @@ export async function spendTeleport(env: Env, device: string | null, body: unkno
     .run();
   if (!r.meta.changes) throw new ReportError(400, `順幣不夠：瞬間移動要 ${TELEPORT_COST} 枚`);
   return { to: to as TeleportTo, items: (await myCards(env, device)).items };
+}
+
+/**
+ * 用順幣買道具（2026-12-17 使用者說「順幣加入買雞肉乾的功能 一包5枚」）：目前只有雞肉乾，一次買一包。
+ * 同一個 batch（一起成功或一起取消）：順幣夠才給一包，有給才扣順幣（used_for = buy:…，跟那一包的 reason 一樣）
+ */
+export const SHOP = { jerky: 5 } as const;
+export type ShopItem = keyof typeof SHOP;
+export const parseBuy = (body: unknown): ShopItem | null => {
+  const item = (body as { item?: unknown } | null)?.item;
+  return typeof item === 'string' && Object.prototype.hasOwnProperty.call(SHOP, item) ? (item as ShopItem) : null;
+};
+export async function buyItem(env: Env, device: string | null, body: unknown, now: number): Promise<{ item: ShopItem; items: ItemCount[] }> {
+  if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
+  const item = parseBuy(body);
+  if (!item) throw new ReportError(400, '沒有賣這個道具');
+  const cost = SHOP[item];
+  const reason = `buy:${item}:${crypto.randomUUID()}`;
+  const coins = "FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL";
+  const [got] = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO item_grants (device_id, item, reason, created_at) SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) ${coins}) >= ?`).bind(device, item, reason, now, device, cost),
+    env.DB.prepare(`UPDATE item_grants SET used_at = ?, used_for = ? WHERE id IN (SELECT id ${coins} ORDER BY id LIMIT ?) AND EXISTS (SELECT 1 FROM item_grants WHERE device_id = ? AND reason = ?)`).bind(now, reason, device, cost, device, reason),
+  ]);
+  if (!got.meta.changes) throw new ReportError(400, `順幣不夠：一包雞肉乾要 ${cost} 枚`);
+  return { item, items: (await myCards(env, device)).items };
 }
 
 /** 回報的人自己刪掉：這則不算了（已經給的卡、道具不收回） */
@@ -255,6 +282,8 @@ export function moveOwned(env: Env, from: string, to: string): D1PreparedStateme
     // 請建造小幫手蓋的作品（還沒公開的只有自己看得到）、正在蓋的那一次（暫扣的順幣在 item_grants 跟著搬了）
     env.DB.prepare('UPDATE woof_builds SET device_id = ? WHERE device_id = ?').bind(to, from),
     env.DB.prepare('UPDATE woof_jobs SET device_id = ? WHERE device_id = ?').bind(to, from),
+    // 台派雷達還在等審核的補充貼文：通過時順幣給搬過去的這一台（2026-12-17）
+    env.DB.prepare('UPDATE taipai_supports SET device = ? WHERE device = ?').bind(to, from),
   ];
 }
 

@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { cleanCode, CREDITS_PER_DAY, makeCode, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import { Miniflare } from 'miniflare';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import cardsSql from '../migrations/0043_card_claims.sql?raw';
+import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
+import wishesSql from '../migrations/0048_wishes.sql?raw';
+import { buyItem, cleanCode, creditReport, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import type { Env } from '../src/env';
 
 describe('parseClaim', () => {
   it('takes a known card and one of its places', () => {
@@ -98,5 +103,46 @@ describe('瞬間移動（花一枚順幣）', () => {
     await expect(spendTeleport(fakeDb(0).env, 'dev', { to: 'woof' }, 100)).rejects.toThrow('順幣不夠');
     await expect(spendTeleport(fakeDb(1).env, null, { to: 'woof' }, 100)).rejects.toThrow('裝置代碼');
     await expect(spendTeleport(fakeDb(1).env, 'dev', { to: 'mars' }, 100)).rejects.toThrow('不能瞬間移動');
+  });
+});
+
+describe('用順幣買雞肉乾（一包 5 枚）', () => {
+  it('sells jerky only', () => {
+    expect(SHOP.jerky).toBe(5);
+    expect(parseBuy({ item: 'jerky' })).toBe('jerky');
+    expect(parseBuy({ item: 'coin' })).toBeNull();
+    expect(parseBuy({ item: 'toString' })).toBeNull();
+    expect(parseBuy(null)).toBeNull();
+  });
+  it('refuses without a device or an unknown item', async () => {
+    await expect(buyItem({} as never, null, { item: 'jerky' }, 100)).rejects.toThrow('裝置代碼');
+    await expect(buyItem({} as never, 'dev', { item: 'coin' }, 100)).rejects.toThrow('沒有賣');
+  });
+});
+
+describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
+  const mf = new Miniflare({ modules: true, script: 'export default { fetch: () => new Response() }', d1Databases: ['DB'] });
+  let env: Env;
+  beforeAll(async () => {
+    const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
+    for (const sql of [cardsSql, rewardsSql, wishesSql]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
+    env = { DB } as Env;
+  }, 30_000);
+  afterAll(() => mf.dispose());
+  const NOW = 1797500000;
+  const have = async (d: string): Promise<Record<string, number>> => Object.fromEntries((await myCards(env, d)).items.map((i) => [i.item, i.count]));
+
+  it('gives one coin per post, however many stores it is added to', async () => {
+    expect((await creditReport(env, 'A', 'link-1.taipai', NOW))?.items).toEqual([{ item: 'coin', count: 1 }]);
+    expect((await creditReport(env, 'A', 'link-1.taipai', NOW))?.items).toEqual([]);
+    expect(await have('A')).toEqual({ coin: 1 });
+  });
+  it('sells a pack for 5 coins, and never twice for the same coins', async () => {
+    await expect(buyItem(env, 'A', { item: 'jerky' }, NOW)).rejects.toThrow('順幣不夠');
+    expect(await have('A')).toEqual({ coin: 1 });
+    for (let i = 2; i <= 6; i++) await creditReport(env, 'A', `link-${i}`, NOW);
+    const both = await Promise.allSettled([buyItem(env, 'A', { item: 'jerky' }, NOW), buyItem(env, 'A', { item: 'jerky' }, NOW)]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await have('A')).toEqual({ coin: 1, jerky: 1 });
   });
 });

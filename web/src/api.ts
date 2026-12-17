@@ -468,7 +468,7 @@ export const supportStore = (
   adminToken?: string,
   /** 留下的新標籤（回報結果列的，拿掉不適合的；沒給照全部） */
   tags?: string[],
-): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; tagsAdded?: string[]; event: EventOut | null }>> =>
+): Promise<Result<{ ok: true; status: 'approved' | 'pending'; eventId: number; storeTitle: string; tagsAdded?: string[]; event: EventOut | null; reward?: SubmitResult['reward'] }>> =>
   deviceJson('/api/reports/support', 'POST', { ...c, eventId, ...(tags ? { tags } : {}) }, false, adminAuth(adminToken));
 /** 洋流的活動：直接改每一場的標題、時間、地點、地圖位置，回傳新的預覽。時間是活動當地的（localTimes），伺服器看地點換算 */
 export const editReport = (c: { postId: string; token: string }, items: EditInput[], adminToken?: string): Promise<Result<SubmitResult>> =>
@@ -662,6 +662,11 @@ export function pickReward(item: string): Promise<Result<{ item: string; items: 
 /** 瞬間移動（v1.816）：花一枚順幣，回傳去哪裡、這台現在的道具（換到哪一顆是瀏覽器自己記的） */
 export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b'): Promise<Result<{ to: string; items: ItemCount[] }>> {
   return deviceJson('/api/cards/teleport', 'POST', { to });
+}
+
+/** 用順幣買道具（2026-12-17；目前只有 jerky，一包雞肉乾 5 枚），回傳這台現在的道具 */
+export function buyItem(item: 'jerky'): Promise<Result<{ item: string; items: ItemCount[] }>> {
+  return deviceJson('/api/cards/buy', 'POST', { item });
 }
 
 /** 引繼碼（換裝置）：舊裝置產生，24 小時內在新裝置輸入（卡、道具、漂流瓶收藏一起搬） */

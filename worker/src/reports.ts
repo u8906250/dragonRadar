@@ -755,7 +755,7 @@ export async function supportStore(
   now: number,
   device: string | null,
   admin: boolean,
-): Promise<AddSupportResult & { event: EventOut | null }> {
+): Promise<AddSupportResult & { event: EventOut | null; reward?: ReportReward }> {
   const post = await checkConfirm(env, body);
   if (moduleOf(post.module) !== 'taipai') throw new ReportError(400, '只有台派雷達的店家可以補充貼文');
   const eventId = typeof body.eventId === 'number' && Number.isSafeInteger(body.eventId) && body.eventId > 0 ? body.eventId : 0;
@@ -768,8 +768,14 @@ export async function supportStore(
   // 標籤：回報結果列出的新標籤，回報的人拿掉不適合的（body.tags 是留下的）
   const sp = supportPostOf(post, plan, keepChosenTags(supportTagsOf(plan, items, eventId), body.tags));
   const r = await addSupport(env, eventId, sp, plan.taipaiWord ?? null, admin, device, ip, now, mergeTagsAt(env, now));
-  return { ...r, event: await getEvent(env, eventId, now) };
+  // 直接算進去的（管理者補充的）當場拿到順幣；送審核的通過時才給（adminDecideSupport）
+  const reward = r.status === 'approved' ? await creditSupport(env, device, post.id, now) : null;
+  return { ...r, event: await getEvent(env, eventId, now), ...(reward ? { reward } : {}) };
 }
+
+/** 補充貼文算進台派分數了：補充的人記一則、拿到一枚順幣（2026-12-17；算失敗不影響補充） */
+const creditSupport = (env: Env, device: string | null, postId: string, now: number): Promise<ReportReward | null> =>
+  creditReport(env, device, postId, now).catch((e) => (console.warn('support credit failed', e), null));
 
 /** 補充的那則回報要存的 */
 const supportPostOf = (post: PostRow, plan: StoredPlan, tags: string[]): SupportPost => ({
@@ -1886,6 +1892,7 @@ export async function adminDecideReview(env: Env, id: string, body: unknown, now
   if (!keepsPlan(post, result.reasons)) return { outcome, events: result.events.length };
   await env.DB.prepare('UPDATE posts SET confirm_plan = ? WHERE id = ?').bind(post.confirm_plan ?? null, id).run();
   const supported = await supportApproved(env, post, plan, word, sub?.device ?? null, now).catch((e) => (console.warn('review support failed', e), []));
+  if (supported.length > 0) await creditSupport(env, sub?.device ?? null, post.id, now);
   return { outcome, events: result.events.length, supported };
 }
 

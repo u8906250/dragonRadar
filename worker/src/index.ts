@@ -12,7 +12,7 @@ import { apifyTrial } from './sources/apify';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources/link';
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
-import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport } from './cards';
+import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport, buyItem, creditReport } from './cards';
 import { addIssueUpdate, adminDecideUpdate, adminListIssues, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
@@ -395,6 +395,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 回報滿 5 則的獎勵：選一包肉乾或一枚順幣（v1.579 起不用選了，留給舊網頁）
   if (req.method === 'POST' && path === '/api/cards/pick') return jsonResponse(await pickReward(env, await deviceId(env, req), await readJson<unknown>(req)));
   // 瞬間移動：花一枚順幣（換到哪一顆是瀏覽器記的）
+  // 用順幣買道具（2026-12-17）：{ item: 'jerky' }，一包雞肉乾 5 枚
+  if (req.method === 'POST' && path === '/api/cards/buy') return jsonResponse(await buyItem(env, await deviceId(env, req), await readJson<unknown>(req), now));
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 引繼碼（換裝置，選單的「說明」裡）：舊裝置產生、新裝置輸入，卡片、道具搬過去
   if (req.method === 'POST' && path === '/api/cards/transfer') {
@@ -1204,7 +1206,7 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   // 補充貼文記標籤（2026-12-14）之前就補充的：從存的判讀結果補記標籤、已經通過的補到店家上（跑一次）
   if (req.method === 'POST' && path === '/api/admin/taipai-supports/fill-tags') return jsonResponse({ filled: await fillSupportTags(env, now) });
   const adminSupport = /^\/api\/admin\/taipai-supports\/(\d+)$/.exec(path);
-  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now, mergeTagsAt(env, now), keepChosenTags));
+  if (req.method === 'POST' && adminSupport) return jsonResponse(await adminDecideSupport(env, Number(adminSupport[1]), await readJson<unknown>(req), now, mergeTagsAt(env, now), keepChosenTags, (device, postId) => creditReport(env, device, postId, now)));
   if (req.method === 'GET' && path === '/api/admin/wishes') return jsonResponse({ wishes: await adminListWishes(env, url.searchParams.get('scope')) });
   const adminWish = /^\/api\/admin\/wishes\/(\d+)$/.exec(path);
   if (req.method === 'POST' && adminWish) return jsonResponse({ wish: await adminSetWish(env, Number(adminWish[1]), await readJson<unknown>(req), now) });

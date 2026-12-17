@@ -76,6 +76,9 @@ export type MergeTags = (postId: string, placeKey: string, tags: string[]) => Pr
 /** 管理者審核時勾掉不適合的標籤（reports.ts keepChosenTags） */
 export type ChooseTags = (tags: string[], chosen: unknown) => string[];
 
+/** 通過時給補充的人一枚順幣（cards.ts creditReport；這裡不 import 免得互相 import） */
+export type CreditSupport = (device: string, supportId: string) => Promise<unknown>;
+
 /** 卡片上的台派分數：原本那則算 1，每一則審核通過的補充貼文 +1 */
 export const taipaiScore = (supports: readonly unknown[] | undefined): number => 1 + (supports?.length ?? 0);
 
@@ -285,7 +288,8 @@ export async function adminListSupports(env: Env, scope: string | null): Promise
 
 /**
  * 管理者處理：{ action: approve（通過，算進台派分數）| reject（不通過）| delete（刪掉，算進去的也拿掉） }。
- * 通過時這則讀到、店家沒有的標籤補到店家上（mergeTags，2026-12-14）；刪掉、改成不通過時補上的標籤不拿掉（要拿掉在店家的回報問題改）
+ * 通過時這則讀到、店家沒有的標籤補到店家上（mergeTags，2026-12-14）；刪掉、改成不通過時補上的標籤不拿掉（要拿掉在店家的回報問題改）。
+ * 通過時補充的人拿到一枚順幣（credit，2026-12-17 使用者說的；之後刪掉不收回，30 天後清掉裝置的就給不了）
  */
 export async function adminDecideSupport(
   env: Env,
@@ -294,11 +298,12 @@ export async function adminDecideSupport(
   now: number,
   mergeTags?: MergeTags,
   chooseTags?: ChooseTags,
+  credit?: CreditSupport,
 ): Promise<{ ok: true; id: number; status: string | null; tagsAdded: string[] }> {
   const b = (body ?? {}) as { action?: unknown; tags?: unknown };
-  const row = await env.DB.prepare('SELECT post_id, place_key, status, tags FROM taipai_supports WHERE id = ?')
+  const row = await env.DB.prepare('SELECT post_id, place_key, status, tags, support_id, device FROM taipai_supports WHERE id = ?')
     .bind(id)
-    .first<{ post_id: string; place_key: string; status: string; tags: string | null }>();
+    .first<{ post_id: string; place_key: string; status: string; tags: string | null; support_id: string; device: string | null }>();
   if (!row) throw new PushError(404, '找不到這則補充貼文，可能已經刪掉了');
   let status: string | null = row.status;
   if (b.action === 'approve' || b.action === 'reject') {
@@ -317,6 +322,8 @@ export async function adminDecideSupport(
   const tagsAdded = status === 'approved' && row.status !== 'approved' && mergeTags && tags.length ? await mergeTags(row.post_id, row.place_key, tags) : [];
   // 卡片上的台派分數有變（通過、拿掉算進去的）
   if (status === 'approved' || row.status === 'approved') await touchStore(env, row.post_id, now);
+  // 給順幣失敗不影響審核
+  if (status === 'approved' && row.status !== 'approved' && row.device && credit) await credit(row.device, row.support_id).catch((e) => console.warn('support credit failed', e));
   return { ok: true, id, status, tagsAdded };
 }
 

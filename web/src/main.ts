@@ -12182,17 +12182,21 @@ function duplicateText(found: EventOut[]): string {
 }
 /**
  * 台派雷達：雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13；2026-12-16 起 AI 看不出是台派的也可以，unsure）；
- * 管理者直接算進去，其他人送給管理者審核。每一家一塊，按了換成現在的狀態
+ * 管理者直接算進去，其他人送給管理者審核。每一家一塊，按了換成現在的狀態。
+ * coin：這一則補充了會拿到一枚順幣（2026-12-17 使用者說的；一則貼文一枚，自己也會放上雷達的不寫，免得以為有兩枚）
  */
-function supportOfferText(o: SupportOffer, title: string): string {
+function supportOfferText(o: SupportOffer, title: string, coin = false): string {
   const t = `「${esc(title)}」`;
-  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數。`;
+  if (o.status === 'pending') return `這則貼文已經補充到${t}，等管理者審核，通過就會算進台派分數${coin ? '，你也會拿到一枚順幣' : ''}。`;
   if (o.status === 'approved') return `這則貼文已經補充到${t}，算進台派分數了。`;
   if (o.status === 'rejected') return `管理者審核沒有通過這則補充到${t}。`;
   const admin = !!lsGet(LS_ADMIN_TOKEN);
-  if (o.unsure) return `AI 看不出這則貼文寫了${t}是台派。你看得出來的話，可以補充到雷達上的這家店，台派分數 +1${admin ? '' : '（管理者審核通過才算）'}。`;
-  return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，台派分數 +1${admin ? '' : '（管理者審核通過才算）'}。`;
+  const plus = `台派分數 +1${coin ? '，你也會拿到一枚順幣' : ''}`;
+  if (o.unsure) return `AI 看不出這則貼文寫了${t}是台派。你看得出來的話，可以補充到雷達上的這家店，${plus}${admin ? '' : '（管理者審核通過才算）'}。`;
+  return `這則貼文也寫了${t}是台派，可以補充到雷達上的這家店，${plus}${admin ? '' : '（管理者審核通過才算）'}。`;
 }
+/** 補充這一則會不會拿到順幣：整則都是雷達上已經有的店家、還沒補充到別家（一則貼文只算一次） */
+const supportPays = (r: SubmitResult, eventId: number): boolean => r.outcome === 'duplicate' && !(r.supports ?? []).some((o) => o.eventId !== eventId && o.status !== 'new');
 function supportOffersHtml(r: SubmitResult): string {
   return (r.supports ?? [])
     .map((o) => {
@@ -12207,7 +12211,7 @@ function supportOffersHtml(r: SubmitResult): string {
             .map((t) => `<button type="button" class="chip support-tag" aria-pressed="true" data-stag="${o.eventId}" data-tag="${esc(t)}">#${esc(t)}<span class="st-mark" aria-hidden="true">✕</span></button>`)
             .join('')}</div>`
         : '';
-      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, title)}</p>${o.unsure && o.status === 'new' && r.note && r.outcome === 'duplicate' ? `<p class="muted sheet-note">AI 的判斷：${esc(r.note)}</p>` : ''}${tagsHtml}${
+      return `<div class="support-offer" data-offer="${o.eventId}"><p class="muted sheet-note">${supportOfferText(o, title, supportPays(r, o.eventId) && o.status === 'new')}</p>${o.unsure && o.status === 'new' && r.note && r.outcome === 'duplicate' ? `<p class="muted sheet-note">AI 的判斷：${esc(r.note)}</p>` : ''}${tagsHtml}${
         o.status === 'new' ? `<div class="sheet-actions"><button type="button" class="btn${r.outcome === 'duplicate' ? ' primary' : ''}" data-support="${o.eventId}">${admin ? '補充到這家店' : '補充，送給管理者審核'}</button></div>` : ''
       }</div>`;
     })
@@ -12242,9 +12246,10 @@ function wireSupportOffers(r: SubmitResult): void {
       // 管理者補充的：這則讀到、店家原本沒有的標籤也補上了（2026-12-14）
       const added = res.data.status === 'pending' ? (kept ?? []) : (res.data.tagsAdded ?? []);
       const tagsNote = added.length ? `${res.data.status === 'pending' ? '通過時會補上標籤' : '也補上了標籤'}：${added.map((t) => `#${esc(t)}`).join(' ')}。` : '';
-      if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle)}${tagsNote}</p>`;
+      if (box) box.innerHTML = `<p class="msg">${supportOfferText({ eventId: id, status: res.data.status }, ev ? titleOf(ev) : res.data.storeTitle, res.data.status === 'pending' && supportPays(r, id))}${tagsNote}</p>`;
       r.supports = (r.supports ?? []).map((o) => (o.eventId === id ? { ...o, status: res.data.status } : o));
-      // 管理者補充的直接算進去：卡片上的台派分數要重抓
+      // 管理者補充的直接算進去：當場拿到順幣，卡片上的台派分數要重抓
+      void gotReward(res.data.reward, (msg) => showBanner(bannerEl, msg, 4500));
       if (res.data.status === 'approved') await refresh();
     });
   }

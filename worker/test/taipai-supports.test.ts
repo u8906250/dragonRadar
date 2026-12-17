@@ -13,7 +13,7 @@ interface Store {
 
 /** 假的 D1：照 SQL 的樣子回答，記下寫入的 */
 function fakeEnv(
-  opts: { store?: Store | null; had?: string | null; count?: number; rows?: Array<{ post_id: string; place_key: string; status: string }>; decide?: { post_id: string; status: string; place_key?: string; tags?: string | null } | null } = {},
+  opts: { store?: Store | null; had?: string | null; count?: number; rows?: Array<{ post_id: string; place_key: string; status: string }>; decide?: { post_id: string; status: string; place_key?: string; tags?: string | null; device?: string | null } | null } = {},
 ) {
   const writes: Array<{ q: string; args: unknown[] }> = [];
   const store = opts.store === undefined ? { id: 2218, post_id: 'prof-wumeowcafe.taipai', kind: 'store', title: '武喵咖啡', place_text: '台北市大同區 迪化街一段14巷37號', module: 'taipai' } : opts.store;
@@ -24,7 +24,7 @@ function fakeEnv(
         if (q.includes('FROM events e JOIN posts p')) return store;
         if (q.includes('COUNT(*)')) return { n: opts.count ?? 0 };
         if (q.startsWith('SELECT status FROM taipai_supports')) return opts.had ? { status: opts.had } : null;
-        if (q.startsWith('SELECT post_id, place_key, status, tags FROM taipai_supports')) return opts.decide ? { place_key: 'k', tags: null, ...opts.decide } : null;
+        if (q.startsWith('SELECT post_id, place_key, status, tags, support_id, device FROM taipai_supports')) return opts.decide ? { place_key: 'k', tags: null, support_id: SUPPORT.id, device: 'dev', ...opts.decide } : null;
         throw new Error(`unexpected first: ${q}`);
       },
       async all() {
@@ -112,6 +112,24 @@ describe('台派雷達的補充貼文（2026-12-13）', () => {
     expect(d.writes.some((w) => w.q.startsWith('UPDATE events SET updated_at'))).toBe(true);
     await expect(adminDecideSupport(fakeEnv().env, 3, { action: 'approve' }, NOW)).rejects.toThrow('找不到');
     await expect(adminDecideSupport(fakeEnv({ decide: { post_id: 'x', status: 'pending' } }).env, 3, { action: 'nope' }, NOW)).rejects.toThrow('action');
+  });
+
+  /** 2026-12-17 使用者說「補充的貼文也可以拿到順幣」 */
+  it('pays the person who sent it once it is approved, not before and not twice', async () => {
+    const paid: Array<[string, string]> = [];
+    const credit = async (device: string, postId: string) => void paid.push([device, postId]);
+    const decide = (status: string, action: string, device: string | null = 'dev') =>
+      adminDecideSupport(fakeEnv({ decide: { post_id: 'prof-wumeowcafe.taipai', status, device } }).env, 3, { action }, NOW, undefined, undefined, credit);
+    await decide('pending', 'reject');
+    await decide('approved', 'approve');
+    await decide('approved', 'delete');
+    await decide('pending', 'approve', null);
+    expect(paid).toEqual([]);
+    await decide('pending', 'approve');
+    expect(paid).toEqual([['dev', SUPPORT.id]]);
+    // 給順幣失敗照樣通過
+    const r = await adminDecideSupport(fakeEnv({ decide: { post_id: 'x', status: 'pending' } }).env, 3, { action: 'approve' }, NOW, undefined, undefined, async () => Promise.reject(new Error('db')));
+    expect(r.status).toBe('approved');
   });
 
   /** 2026-12-14 使用者說「補充台派 如果有新的標籤也幫我補進去」 */

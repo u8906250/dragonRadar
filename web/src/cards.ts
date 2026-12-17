@@ -6,7 +6,7 @@
  * 卡片的內容寫在這裡（照片在 public/cards/），拿到的卡、道具存在伺服器（裝置代碼，worker/src/cards.ts），
  * 這個瀏覽器另外記一份（dr.cards、dr.items、dr.picks）：點小法時拿過的就不再問伺服器
  */
-import { accountToken, cachedNickname, claimCard, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
+import { accountToken, buyItem, cachedNickname, claimCard, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
 
 export interface CardDef {
   /** 跟伺服器的 CARDS 一樣 */
@@ -530,8 +530,8 @@ export function openItems(): void {
     const cells = have.map((x) => {
       const d = ITEM_DEFS.find((y) => y.id === x.item)!;
       const inner = `<span class="tc-item-icon"><img src="${d.img}" alt="" draggable="false"><span class="tc-item-count" aria-label="${x.count} ${esc(d.unit)}">×${x.count}</span></span><span class="tc-item-name">${esc(d.name)}</span>`;
-      // 順幣點了選許願或瞬間移動（v1.816）
-      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願或瞬間移動">${inner}</button></li>` : `<li class="tc-item">${inner}</li>`;
+      // 順幣點了選許願、瞬間移動（v1.816）或買雞肉乾（2026-12-17）
+      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願、瞬間移動、買雞肉乾">${inner}</button></li>` : `<li class="tc-item">${inner}</li>`;
     });
     return `<div class="tc-head"><h2>道具</h2><button type="button" class="chip" data-close>關閉</button></div>
       ${pickRow}
@@ -564,6 +564,9 @@ export function setTeleport(h: TeleportHook): void {
 /** 瞬間移動要幾枚順幣（跟伺服器的 TELEPORT_COST 一樣）、可以去哪裡（之後可以再加；不能去自己在的那一顆） */
 export const TELEPORT_COST = 1;
 
+/** 一包雞肉乾要幾枚順幣（跟伺服器的 SHOP 一樣；2026-12-17 使用者說「順幣加入買雞肉乾的功能 一包5枚」） */
+export const JERKY_COST = 5;
+
 /** 花一枚順幣瞬間移動（道具欄、3D 的大地圖、雷達上選一點都用這個）：伺服器扣好了才回 ok，這台的道具跟著更新 */
 export async function spendTeleportCoin(to: 'woof' | 'earth' | 'kepler22b'): Promise<{ ok: true } | { ok: false; message: string }> {
   const r = await spendTeleport(to);
@@ -589,18 +592,19 @@ const TELEPORT_PLACES: Array<{ to: 'woof' | 'earth' | 'kepler22b'; name: string 
 ];
 
 /**
- * 點順幣（v1.816 使用者說點順幣出現兩個選項）：許願（花 WISH_COST 枚，打開許願表單）、瞬間移動（花 TELEPORT_COST 枚，去你不在的另外幾顆）
+ * 點順幣（v1.816 使用者說點順幣出現兩個選項）：許願（花 WISH_COST 枚，打開許願表單）、瞬間移動（花 TELEPORT_COST 枚，去你不在的另外幾顆）、
+ * 買雞肉乾（花 JERKY_COST 枚，一次一包，放進道具）
  */
 function openCoin(onDone?: () => void): void {
-  const html = (msg = ''): string => {
+  const html = (msg = '', good = false): string => {
     const n = coinsNow();
     const where = teleportHook?.where() ?? 'earth';
     const places = TELEPORT_PLACES.filter((p) => p.to !== where);
-    const short = (cost: number): string => (n < cost ? `（還差 ${cost - n} 枚）` : '');
+    const short = (cost: number): string => (n < cost ? `<span class="tc-coin-short">（還差 ${cost - n} 枚）</span>` : '');
     return `<div class="tc-head"><h2>順幣</h2><button type="button" class="chip" data-close>關閉</button></div>
       <p class="tc-wish-coins">你有 <b>${n}</b> 枚順幣</p>
       <div class="tc-coin-opt">
-        <div class="tc-coin-what"><b>許願</b><small>花 ${WISH_COST} 枚：寫下你希望留下什麼在洋流雷達${short(WISH_COST)}</small></div>
+        <div class="tc-coin-what"><b>許願</b><small>花 ${WISH_COST} 枚：寫下你希望留下什麼在活動雷達${short(WISH_COST)}</small></div>
         <button type="button" class="chip primary" data-coin-wish ${n < WISH_COST ? 'disabled' : ''}>許願</button>
       </div>
       <div class="tc-coin-opt">
@@ -610,7 +614,12 @@ function openCoin(onDone?: () => void): void {
           where === 'woof' ? `<button type="button" class="chip primary" data-teleport-pick ${n < TELEPORT_COST ? 'disabled' : ''}>地圖上選一點</button>` : ''
         }</div>
       </div>
-      <p class="tc-coin-msg" role="status">${esc(msg)}</p>`;
+      <div class="tc-coin-opt">
+        <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
+        <div class="tc-coin-what"><b>雞肉乾</b><small>花 ${JERKY_COST} 枚：一包五條${short(JERKY_COST)}</small></div>
+        <button type="button" class="chip primary" data-buy-jerky ${n < JERKY_COST ? 'disabled' : ''}>買一包</button>
+      </div>
+      <p class="tc-coin-msg${good ? ' good' : ''}" role="status">${esc(msg)}</p>`;
   };
   const el = overlay('tc-coin', `<div class="tc-box"><div class="tc-main">${html()}</div></div>`, onDone);
   const main = el.querySelector<HTMLElement>('.tc-main')!;
@@ -626,6 +635,17 @@ function openCoin(onDone?: () => void): void {
     if (t.closest('[data-teleport-pick]') && teleportHook) {
       for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
       teleportHook.pick();
+      return;
+    }
+    if (t.closest('[data-buy-jerky]')) {
+      if (busy || !window.confirm(`花 ${JERKY_COST} 枚順幣買一包雞肉乾？`)) return;
+      busy = true;
+      el.querySelectorAll<HTMLButtonElement>('.tc-coin-opt button').forEach((b) => (b.disabled = true));
+      void buyItem('jerky').then((r) => {
+        busy = false;
+        if (r.ok) saveItems(r.data.items);
+        if (el.isConnected) main.innerHTML = r.ok ? html(`買到一包雞肉乾！現在有 ${r.data.items.find((x) => x.item === 'jerky')?.count ?? 1} 包，放在「道具」裡`, true) : html(r.message);
+      });
       return;
     }
     const btn = t.closest<HTMLButtonElement>('[data-teleport]');
