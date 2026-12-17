@@ -300,8 +300,6 @@ export function createBuilder(h: BuilderHost): Builder {
     const j = job();
     $('.p3d-b-head b').textContent = b ? `${b.name}${b.public ? '' : !admin ? '（還沒公開）' : b.asked ? '（別人請他蓋的，還沒公開）' : '（草稿，只有你看得到）'}` : '建造小幫手';
     const note = $('.p3d-b-note');
-    note.textContent = b ? b.note : '';
-    note.hidden = !note.textContent;
     $('.p3d-b-acts').hidden = !b || (!admin && b.public);
     if (b) {
       $('[data-act=public]').textContent = b.public ? '收回' : '公開';
@@ -313,7 +311,11 @@ export function createBuilder(h: BuilderHost): Builder {
     // 現在不能請他蓋的原因
     const wait = why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的${admin ? ` US$${state.cap} ` : '額度'}用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他蓋一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
     $('.p3d-b-say').hidden = busy() || !!wait;
-    text.placeholder = b ? '要他改什麼？例如：屋頂換成紅色、旁邊多種幾棵樹' : '想蓋什麼、蓋在哪裡？例如：在我前面蓋一座小木橋，旁邊種花';
+    // 可以請他蓋什麼（2026-12-17 起有會動的生物，使用者說要更新說明）
+    note.textContent = b ? b.note : busy() || wait ? '' : '房子、橋、花草樹木都可以，也可以是會動的動物或想像的生物：牠會自己走路、睡覺，走近會看你。';
+    note.hidden = !note.textContent;
+    const alive = b?.parts.some((p) => p.s === 'creature');
+    text.placeholder = b ? `要他改什麼？例如：${alive ? '尾巴長一點、背上多長幾朵花' : '屋頂換成紅色、旁邊多種幾棵樹'}` : '想蓋什麼、蓋在哪裡？例如：在我前面蓋一座小木橋，旁邊種花；或是養一隻尾巴像蕨葉的小狐狸';
     $('[data-act=send]').textContent = `${b ? '請他改' : '請他蓋'}${cost ? `（${cost} 枚順幣）` : ''}`;
     $('.p3d-b-say small').textContent = admin ? `這個月用了 US$${state.spent!.toFixed(2)}，最多 US$${state.cap}` : `你有 ${coins} 枚。蓋好先只有你看得到，管理者看過才公開`;
     const doing = j?.status === 'photos' ? '蓋好了，他在看照片檢查…' : j?.version ? '他在修…' : '他在想怎麼蓋…要幾分鐘，可以先去逛逛，蓋好會跟你說';
