@@ -580,7 +580,10 @@ export function dogPose(s: DogSeg, e: number, deg = 0): DogPose {
   // 嘴唇線只在站著（包括發呆）、走路、快走時畫（嘴巴閉著）
   // 跑步時尾巴捲在背上跟著一步一步彈（往後放一點點再捲回來）
   const bounce = s.do === 'run' ? 0.12 * Math.max(0, -Math.sin((2 * Math.PI * e) / 370)) : 0;
-  return { ...p, tail: Math.min(1, tailNow(s, e) + bounce), blink: Math.max(p.blink, blink), lips: (s.do === 'stand' && !s.pant) || s.do === 'idle' || s.do === 'walk' || s.do === 'trot' };
+  // 張嘴笑：站著、坐著、走路、快走的時候大約六成的段落（大相簿裡在外面常這樣）；被摸、跟著你坐下來一定笑
+  const calm = (s.do === 'stand' && !s.pant) || s.do === 'walk' || s.do === 'trot' || s.do === 'sit';
+  const smile = calm && !s.nose && e > 500 && (!!s.pet || Math.floor(s.start / 1000) % 5 >= 2);
+  return { ...p, smile, tail: Math.min(1, tailNow(s, e) + bounce), blink: Math.max(p.blink, blink), lips: (s.do === 'stand' && !s.pant) || s.do === 'idle' || s.do === 'walk' || s.do === 'trot' };
 }
 
 /** 從姿勢 a 慢慢變成 b（t 0～1） */

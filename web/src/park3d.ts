@@ -524,8 +524,12 @@ function saveSpot(w: 'earth' | 'woof', at: Pt, yaw: number, pitch: number): void
  * 小法（照雷達上的畫法）：每個部位一個橢球（毛底下的身體，撐胖一點點 FUR_BASE 倍的毛長），表面長出一根根的毛（跟雷達上同一批位置：
  * 從表面往外長、捲成 C 字、往下垂，照太陽分亮中暗三種顏色），整隻 DOG_HAIRS 根照面積分；眼睛、鼻子、嘴唇往外推 FUR_PUFF 倍的毛長（在毛的外面）
  */
-const FUR_PUFF = 0.7;
+const FUR_PUFF = 0.42;
 const FUR_BASE = 0.3;
+/** 最暗的地方（肚子下面、毛的縫裡）剩多少光（紅、綠、藍） */
+const FUR_DARK = [0.62, 0.6, 0.6];
+/** 毛照畫面上朝哪邊（往右、往上、朝你）多亮：0 最暗～1 最亮，光從左上前方來 */
+const furShade = (x: number, y: number, z: number): number => Math.max(0, Math.min(1, 0.4 - 0.16 * x + 0.46 * y + 0.34 * z));
 const DOG_HAIRS = 3600;
 /** 一根毛分幾段畫（二次曲線） */
 const HAIR_SEGS = 3;
@@ -946,7 +950,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 天球的北極（世界座標：x 往東、y 往上、-z 往北），月亮的北邊朝這裡 */
   const POLE = new THREE.Vector3(0, Math.sin((O[0] * Math.PI) / 180), -Math.cos((O[0] * Math.PI) / 180));
   /** 不照光的東西（簷下、小法）：晚上跟著變暗（乘上 nightTint） */
-  const unlit: Array<{ m: THREE.MeshBasicMaterial; base: THREE.Color }> = [];
+  const unlit: Array<{ m: THREE.MeshBasicMaterial | THREE.MeshMatcapMaterial; base: THREE.Color }> = [];
   const nightTint = new THREE.Color(1, 1, 1);
   const unlitMat = (color: number | string, more: THREE.MeshBasicMaterialParameters = {}): THREE.MeshBasicMaterial => {
     const m = new THREE.MeshBasicMaterial({ color, ...more });
@@ -2862,6 +2866,32 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (!m) dogMats.set(fill, (m = unlitMat(fill)));
     return m;
   };
+  // 毛底下的身體有明暗（v1.1043：以前整隻一片白，看不出身體、腳、頭的層次）：照畫面上朝哪邊（matcap），跟一根根的毛同一個算法（furShade）
+  const furMats = new Map<string, THREE.MeshMatcapMaterial>();
+  let furCap: THREE.DataTexture | null = null;
+  const furMat = (fill: string): THREE.MeshMatcapMaterial => {
+    let m = furMats.get(fill);
+    if (m) return m;
+    if (!furCap) {
+      const N = 64;
+      const px = new Uint8Array(N * N * 4);
+      for (let i = 0; i < N * N; i++) {
+        let [x, y] = [((i % N) / (N - 1)) * 2 - 1, (Math.floor(i / N) / (N - 1)) * 2 - 1];
+        const l = Math.hypot(x, y);
+        if (l > 1) [x, y] = [x / l, y / l];
+        const v = furShade(x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y)));
+        px.set([FUR_DARK[0] + (1 - FUR_DARK[0]) * v, FUR_DARK[1] + (1 - FUR_DARK[1]) * v, FUR_DARK[2] + (1 - FUR_DARK[2]) * v, 1].map((q) => Math.round(q * 255)), i * 4);
+      }
+      furCap = new THREE.DataTexture(px, N, N);
+      furCap.magFilter = furCap.minFilter = THREE.LinearFilter;
+      furCap.needsUpdate = true;
+    }
+    m = new THREE.MeshMatcapMaterial({ color: fill, matcap: furCap });
+    unlit.push({ m, base: m.color.clone() });
+    m.color.multiply(nightTint);
+    furMats.set(fill, m);
+    return m;
+  };
   // 地上的影子：小法自己的座標是（往前、往左、往上），圓本來就躺在「前、左」那一面（不用轉；以前轉成直立的，影子立在身體正中間，
   // 站著被毛蓋住看不到，趴下來身體變矮就從背上露出來，像身上一塊黑黑的），前後長、左右窄，離地 3 公釐不跟地面搶
   const dogShadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
@@ -2909,7 +2939,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   const palYou = () => ({ at: pos, z: Math.max(floorAt(pos), floorSpan(spansAt(pos), feet())?.hi ?? -Infinity), yaw, vel: seat ? ([0, 0] as Pt) : vel });
   /** 吃的時候咬在嘴巴前面的雞肉乾（越吃越短）、飄上去的小愛心 */
-  const treat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.026, 0.014), unlitMat(0xa5542c));
+  const treat = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.012), unlitMat(0xa5542c));
   treat.visible = false;
   dogRoot.add(treat);
   const heartMat = new THREE.SpriteMaterial({ map: heartTex(), transparent: true, depthWrite: false });
@@ -3051,7 +3081,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     const all = dogParts(xiaofa.look, pose);
     // 毛：照面積分 DOG_HAIRS 根（臉附近密一點），每一根從表面往外長、捲成 C 字、往下垂；跟雷達上一樣：
-    // 背對你的不畫，照「左上前方」的光（照你看過去的方向，不是太陽）分亮中暗，粗細照畫面上約 0.6 公分、最細 0.6 像素、最粗 2 像素
+    // 背對你的不畫，照「左上前方」的光（照你看過去的方向，不是太陽）從暗到亮（furShade），粗細照畫面上約 0.6 公分、最細 0.6 像素、最粗 2 像素
     {
       const look = xiaofa.look;
       const furred = all.filter((x) => x.hair > 0);
@@ -3068,31 +3098,35 @@ export function openPark3D(o: Park3DOptions): () => void {
       const toward = norm3([cam.x, cam.y, cam.z - 0.25]);
       const right = norm3(cross3([0, 0, 1], toward));
       const upS = cross3(toward, right);
-      const light = norm3([0, 1, 2].map((j) => -0.5 * right[j] + 0.7 * upS[j] + 0.5 * toward[j]));
       const dist = Math.hypot(cam.x, cam.y, cam.z - 0.25);
       const pxPerM = root.clientHeight / (2 * dist * Math.tan((camera.fov * Math.PI) / 360));
       const half = Math.max(0.6, Math.min(2, 0.006 * pxPerM)) / pxPerM / 2;
       let k = 0;
       const cap = HAIR_MAX * HAIR_SEGS;
+      const bare = all.filter((x) => /^(rim|nose$|mouth)/.test(x.key)).map((x): [number[], number] => [x.c, Math.hypot(...x.a[1]) * (x.key === 'nose' ? 1.2 : 1.3)]);
       for (const part of furred) {
         const n = Math.round((DOG_HAIRS * dogPartArea(part.a) * part.dense) / total);
         const hs = dogHairRoots(part.key, n);
         const [a0, a1, a2] = part.a;
         const r2 = [dotv(a0, a0), dotv(a1, a1), dotv(a2, a2)];
-        const tones = part.tones.map(rgbOf);
+        const [light, dark] = [rgbOf(part.tones[0]), rgbOf(part.tones[1]).map((v, j) => v * FUR_DARK[j])];
+        const onFace = /^(head|crown|muzzle|cheek|chin)/.test(part.key);
         for (let i = 0; i < n && k < cap - HAIR_SEGS; i++) {
           const h = hs[i];
           const nr = norm3([0, 1, 2].map((j) => (a0[j] * h.s[0]) / r2[0] + (a1[j] * h.s[1]) / r2[1] + (a2[j] * h.s[2]) / r2[2]));
           if (dotv(nr, toward) < -0.25) continue;
           const root0 = [0, 1, 2].map((j) => part.c[j] + a0[j] * h.s[0] + a1[j] * h.s[1] + a2[j] * h.s[2]);
-          const L = dotv(nr, light);
-          const col = tones[L > 0.2 ? 0 : L > -0.55 ? 1 : 2];
+          // 眼睛、鼻子、嘴巴上不長毛（不會被毛蓋住）
+          if (onFace && bare.some(([c, r]) => (root0[0] - c[0]) ** 2 + (root0[1] - c[1]) ** 2 + (root0[2] - c[2]) ** 2 < r * r)) continue;
+          // 每一根的深淺差一點點，看得出一束一束的毛
+          const v = Math.max(0, Math.min(1, furShade(dotv(nr, right), dotv(nr, upS), dotv(nr, toward)) - 0.03 + (h.len - 0.95) * 0.3));
+          const col = light.map((a, j) => dark[j] + (a - dark[j]) * v);
           const len = part.hair * h.len;
           // 旁邊的方向（捲的方向）
           const side = norm3(Math.abs(nr[2]) > 0.95 ? cross3(nr, [1, 0, 0]) : cross3(nr, [0, 0, 1]));
           const A = root0.map((v, j) => v - nr[j] * len * 0.25);
-          const Cc = root0.map((v, j) => v + nr[j] * len * (0.6 + 0.3 * look.curl) + side[j] * len * look.curl * 0.9 * h.curl);
-          const T = root0.map((v, j) => v + nr[j] * len * (0.65 - 0.25 * look.curl) + (j === 2 ? -len * (0.45 - 0.15 * look.curl) * part.droop : 0));
+          const Cc = root0.map((v, j) => v + nr[j] * len * (0.6 + 0.3 * part.curl) + side[j] * len * part.curl * 0.9 * h.curl);
+          const T = root0.map((v, j) => v + nr[j] * len * (0.65 - 0.25 * part.curl) + (j === 2 ? -len * (0.45 - 0.15 * part.curl) * part.droop : 0));
           let prev = A;
           for (let g = 1; g <= HAIR_SEGS; g++) {
             const t = g / HAIR_SEGS;
@@ -3116,13 +3150,14 @@ export function openPark3D(o: Park3DOptions): () => void {
     const used = new Set<string>();
     for (const part of all) {
       let mesh = dogMeshes.get(part.key);
+      const skin = part.hair > 0 ? furMat(part.fill) : dogMat(part.fill);
       if (!mesh) {
-        mesh = new THREE.Mesh(dogBall, dogMat(part.fill));
+        mesh = new THREE.Mesh(dogBall, skin);
         mesh.matrixAutoUpdate = false;
         dogMeshes.set(part.key, mesh);
         dogRoot.add(mesh);
       }
-      if (mesh.material !== dogMat(part.fill)) mesh.material = dogMat(part.fill);
+      if (mesh.material !== skin) mesh.material = skin;
       used.add(part.key);
       let c = v3(part.c);
       let axes = part.a.map(v3);
@@ -3132,9 +3167,9 @@ export function openPark3D(o: Park3DOptions): () => void {
         axes = axes.map((a) => a.multiplyScalar(1 + h / (a.length() || 1)));
       } else {
         // 貼在臉上的（眼睛、鼻子、嘴唇）：往外推到毛的外面
-        const onMouth = /^(nose|nostril|noseshine|philtrum|lip|tongue)/.test(part.key);
+        const onMouth = /^(nose|nostril|noseshine|philtrum|lip|mouth|tongue)/.test(part.key);
         const dir = part.facing ? v3(part.facing).normalize() : muzzle ? c.clone().sub(v3(muzzle.c)).normalize() : new THREE.Vector3(1, 0, 0);
-        c = c.addScaledVector(dir, (onMouth ? mouthPuff : headPuff) + part.bias + 0.003);
+        c = c.addScaledVector(dir, (onMouth ? mouthPuff * 0.45 : headPuff) + part.bias + 0.002);
       }
       mesh.matrix.makeBasis(axes[0], axes[1], axes[2]).setPosition(c);
       mesh.visible = true;

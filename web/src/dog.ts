@@ -50,22 +50,24 @@ export interface DogFace {
 }
 
 /**
- * 使用者的馬爾濟斯（照相簿，v1.451 再照使用者給的影片調）：幾乎全白的捲毛（暗的地方也只有一點點米白，耳朵尾端一點點米色），頭毛茸茸圓圓的，
- * 耳朵從頭頂兩側貼著頭長長垂下來、又寬又蓬，垂到嘴巴、下巴的高度，腳像穿了毛褲、腳掌圓圓一團，尾巴長毛往上捲。
- * 臉：平平的，很黑的眼睛（深色的眼眶、亮亮的反光），不會太大（影片裡不像卡通那麼大）；黑鼻子，側面看得出一小截嘴巴（不要太長，使用者說的）；
- * 眼睛內側往下沿著鼻子一道淡淡的米色淚痕；鼻子旁邊的毛蓬蓬的、長長往兩邊往下垂（嘴邊的毛跟身體一樣白，使用者說的）；臉頰的毛蓬蓬的、臉看起來寬
+ * 使用者的馬爾濟斯（小法）。v1.1043 照使用者給的大相簿重新量比例（2018～2024 年最常出現的樣子，不穿衣服）：
+ * - 幾乎全白的捲毛；身體的毛剪得短、瘦瘦的，離地約 15 公分，四隻腳蓬蓬的像柱子、越下面越寬；
+ * - 頭圓圓的（連耳朵寬約 22 公分），耳朵跟頭毛連成一片，垂到嘴巴高度、下緣往外翹，像鮑伯頭；
+ * - 尾巴是一大把散開的長毛（約 17 公分寬），捲在背上；
+ * - 臉：很黑很圓的眼睛、黑鼻子離眼睛很近，嘴巴短短的（不要太長，使用者說的），嘴邊的毛蓬蓬地往兩邊垂、跟身體一樣白（使用者說的），
+ *   眼睛內側往下一道淡淡的米色淚痕；在外面常張嘴笑
  */
 export const MALTESE: DogLook = {
   name: '馬爾濟斯',
   size: 1,
   fur: ['#ffffff', '#fbf9f4', '#ece6db'],
-  ear: '#f8f3ea',
+  ear: '#fcf8f1',
   hair: 0.024,
   curl: 1,
   ears: 'drop',
   tail: 'plume',
   muzzle: 0.033,
-  face: { eye: 0.013, gap: 27, up: 11, iris: '#1f150e', rim: '#2b211d', nose: 0.016, noseColor: '#1e1917', stain: '#ecdcc2', beard: 2.1, beardColor: '#fbf9f4', cheek: 1 },
+  face: { eye: 0.0132, gap: 29, up: 11, iris: '#17100b', rim: '#2b211d', nose: 0.0165, noseColor: '#1e1917', stain: '#f0e4d0', beard: 2.1, beardColor: '#fbf9f4', cheek: 1 },
 };
 
 /** 頭頂多高（公尺） */
@@ -90,12 +92,14 @@ export interface DogPose {
   wag: number;
   tail: number;
   tongue: boolean;
+  /** 張嘴笑（吐一點點舌頭） */
+  smile: boolean;
   lie: number;
   blink: number;
   lips: boolean;
   curl: number;
 }
-export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, lie: 0, blink: 0, lips: false, curl: 0 };
+export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0 };
 
 const RAD = Math.PI / 180;
 /** 從水平往下看幾度（跟銅像、火箭差不多，看得到背） */
@@ -129,6 +133,8 @@ interface Part {
   droop?: number;
   /** 毛密幾倍（臉附近密一點，拉近時看得清楚） */
   dense?: number;
+  /** 這裡的毛多捲（沒寫照 DogLook；耳朵、尾巴的長毛比較直） */
+  curl?: number;
   tones: [string, string, string];
   bias?: number;
   /** 貼在表面上朝哪邊（眼睛、鼻孔、淚痕）：轉到幾乎看不到時不畫（不會凸在輪廓外面） */
@@ -175,31 +181,32 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   // 脖子和頭繞肩膀轉：低頭聞（nod，鼻子湊到地上）、左右看（look），坐下時轉回來平平地看；捲起來時頭再往左轉、低到地上，靠到尾巴旁邊
   const neck = joint(fore, S([0.09, 0, 0.22]), -(pose.nod + sit * 20 + pose.curl * 22) * RAD, (pose.look + pose.curl * 62) * RAD);
   // 尾巴繞連到屁股的地方：往後放下來（垂在後面）、左右搖；捲起來時繞到前面
-  const B = S([-0.155, 0, 0.25]);
+  const B = S([-0.15, 0, 0.262]);
   const tail = joint(hind, B, pose.tail * 145 * RAD, (pose.wag - pose.curl * 95) * RAD);
   const H = look.hair;
   const out: Part[] = [];
-  const furry = (key: string, e: Ell, hair = H, tones = fur, fill = fur[1], dense = 1): void => void out.push({ key, e, fill, hair, tones, dense });
+  const furry = (key: string, e: Ell, hair = H, tones = fur, fill = fur[1], dense = 1, more: Partial<Part> = {}): void => void out.push({ key, e, fill, hair, tones, dense, ...more });
   /** 臉附近的毛密一點 */
   const FACE = 2.5;
-  furry('body', move(ell(S([0, 0, 0.205]), 0.135 * s * (1 - 0.35 * pose.curl), 0.096 * s, 0.08 * s), body));
-  furry('rump', move(ell(S([-0.095, 0, 0.205]), 0.078 * s, 0.093 * s, 0.082 * s), hind));
-  furry('chest', move(ell(S([0.09, 0, 0.2]), 0.08 * s, 0.096 * s, 0.092 * s), fore), H * 1.15);
-  furry('neck', move(ell(S([0.13, 0, 0.255]), 0.05 * s, 0.06 * s, 0.066 * s), neck));
+  // 身體的毛剪得短，瘦瘦的、離地高，看得出四隻腳（使用者給的大相簿量的：肚子離地約 15 公分、身體厚約 14 公分）
+  furry('body', move(ell(S([0, 0, 0.216]), 0.135 * s * (1 - 0.35 * pose.curl), 0.07 * s, 0.059 * s), body), H * 0.6);
+  furry('rump', move(ell(S([-0.095, 0, 0.216]), 0.072 * s, 0.074 * s, 0.066 * s), hind), H * 0.65);
+  furry('chest', move(ell(S([0.085, 0, 0.212]), 0.074 * s, 0.077 * s, 0.073 * s), fore), H);
+  furry('neck', move(ell(S([0.118, 0, 0.254]), 0.055 * s, 0.064 * s, 0.066 * s), neck), H);
   // 頭（大大圓圓、毛茸茸，頭頂一團蓬蓬的毛）、嘴巴（藏在毛裡）、臉頰、下巴的鬍子、鼻子（鼻孔、一點光澤）、眼睛、淚痕、舌頭（只有跑步時）
   const F = look.face;
-  const Hc = S([0.175, 0, 0.292]);
-  const rH = 0.081 * s;
-  furry('head', move(ell(Hc, 0.079 * s, 0.085 * s, 0.079 * s), neck), H * 0.95, fur, fur[1], FACE);
-  furry('crown', move(ell(add(Hc, S([-0.012, 0, 0.05])), 0.058 * s, 0.064 * s, 0.034 * s), neck), H * 1.1, fur, fur[1], FACE);
+  const Hc = S([0.172, 0, 0.3]);
+  const rH = 0.074 * s;
+  furry('head', move(ell(Hc, 0.07 * s, 0.077 * s, 0.071 * s), neck), H * 0.85, fur, fur[1], FACE);
+  furry('crown', move(ell(add(Hc, S([-0.012, 0, 0.043])), 0.054 * s, 0.063 * s, 0.032 * s), neck), H * 1.05, fur, fur[1], FACE);
   const mu = look.muzzle + 0.006;
-  const M = add(Hc, S([0.058 + look.muzzle * 0.5, 0, -0.026]));
+  const M = add(Hc, S([0.046 + look.muzzle * 0.5, 0, -0.026]));
   const beardTones: [string, string, string] = [shade(F.beardColor, 0.5), F.beardColor, shade(F.beardColor, -0.06)];
   const beard = (key: string, e: Ell, hair: number): void => void out.push({ key, e, fill: F.beardColor, hair, droop: 1.8, dense: FACE, tones: beardTones });
   // 鼻子旁邊的毛蓬蓬的（鬍子往兩邊、往下張開，鼻子像埋在一團毛裡；使用者給的照片）
-  beard('muzzle', move(ell(M, mu * s, 0.052 * s, 0.035 * s), neck), H * 0.55 * F.beard);
+  beard('muzzle', move(ell(M, mu * s, 0.05 * s, 0.035 * s), neck), H * 0.55 * F.beard);
   if (F.cheek > 0)
-    for (const side of [1, -1]) furry(`cheek${side}`, move(ell(add(Hc, S([0.03, 0.044 * side, -0.036])), 0.034 * s * F.cheek, 0.03 * s * F.cheek, 0.032 * s * F.cheek), neck), H * 0.9 * F.beard, fur, fur[1], FACE);
+    for (const side of [1, -1]) furry(`cheek${side}`, move(ell(add(Hc, S([0.024, 0.043 * side, -0.034])), 0.034 * s * F.cheek, 0.032 * s * F.cheek, 0.033 * s * F.cheek), neck), H * 0.8 * F.beard, fur, fur[1], FACE);
   beard('chin', move(ell(add(M, S([-0.006, 0, -0.024])), 0.022 * s, 0.026 * s, 0.014 * s), neck), H * 0.7 * F.beard);
   const solid = (key: string, e: Ell, fill: string, bias = 0.004, facing?: V): void => void out.push({ key, e, fill, hair: 0, tones: [fill, fill, fill], bias: bias * s, facing });
   /** 貼在表面上的一片（朝 n 的方向）：半徑、往兩個方向拉長多少 */
@@ -210,19 +217,25 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     return { c, a: [mul(n, 0.002 * s), mul(a, r * sx * s), mul(b, r * sy * s)] };
   };
   // 鼻子：大大的、有鼻孔、上面一點光澤
-  const N = add(M, S([mu * 0.95, 0, 0.01]));
+  const N = add(M, S([mu * 0.93, 0, 0.009]));
   const fn = norm([1, 0, 0.25]);
   solid('nose', move(ell(N, F.nose * 0.8 * s, F.nose * s, F.nose * 0.72 * s), neck), F.noseColor);
   for (const side of [1, -1]) solid(`nostril${side}`, move(patch(add(N, S([F.nose * 0.72, F.nose * 0.42 * side, -F.nose * 0.12])), fn, F.nose * 0.24, 1, 0.7), neck), '#050404', 0.0045, neck.d(fn));
   solid('noseshine', move(patch(add(N, S([F.nose * 0.55, 0, F.nose * 0.45])), norm([0.6, 0, 0.8]), F.nose * 0.3, 1.4, 0.6), neck), shade(F.noseColor, 0.35), 0.005);
   // 嘴唇線（站著、走路時）：鼻子下面一小段直的，接著一條兩端往下彎的深色嘴唇
-  if (pose.lips) {
+  if (pose.smile || pose.tongue) {
+    // 張嘴笑（大相簿裡在外面常這樣）：深色的嘴巴、下面露一點粉紅色的舌頭
+    const fm = norm([1, 0, -0.3]);
+    solid('mouth', move(patch(add(M, S([mu * 0.78, 0, -0.019])), fm, 0.0125, 1.1, 0.8), neck), '#3a2022', 0.0042, neck.d(fm));
+    if (!pose.tongue) solid('tongue', move(patch(add(M, S([mu * 0.78, 0, -0.0225])), fm, 0.0085, 1, 0.75), neck), '#e8828c', 0.0052, neck.d(fm));
+  } else if (pose.lips) {
     const fm = norm([1, 0, -0.35]);
     const lip = shade(F.noseColor, 0.12);
     solid('philtrum', move(patch(add(M, S([mu * 0.93, 0, -0.006])), fm, 0.0042, 0.25, 1), neck), lip, 0.0042, neck.d(fm));
     for (const side of [1, -1]) solid(`lip${side}`, move(patch(add(M, S([mu * 0.86, 0.008 * side, -0.013])), norm([1, 0.25 * side, -0.35]), 0.0095, 1, 0.22, -0.3 * side), neck), lip, 0.0042, neck.d(fm));
   }
-  if (pose.tongue) solid('tongue', move(ell(add(M, S([mu * 0.55, 0, -0.026])), 0.013 * s, 0.011 * s, 0.005 * s), neck), '#e8828c', 0.002);
+  // 跑步、喘、喝水：舌頭伸出來
+  if (pose.tongue) solid('tongue', move(ell(add(M, S([mu * 0.8, 0, -0.026])), 0.011 * s, 0.0095 * s, 0.006 * s), neck), '#e8828c', 0.006);
   // 眼睛：深色的眼眶、深棕色的眼珠、黑瞳孔、兩點反光（朝光的那邊）；內側往下淡淡的淚痕
   for (const side of [1, -1]) {
     const [g, u] = [F.gap * RAD, F.up * RAD];
@@ -251,24 +264,28 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   for (const side of [1, -1]) {
     if (look.ears === 'drop') {
       // 從頭頂兩側（眼睛後面）長出來，貼著頭長長垂下來，又寬又蓬的捲毛垂到嘴巴、下巴的高度，下面往外張開一點（使用者給的照片）
-      const c = add(Hc, S([-0.028, 0.078 * side, -0.004]));
+      // 下緣蓬蓬地往外翹，像剪了鮑伯頭（大相簿裡最常的樣子）：上半貼著頭，下半是往外散開的長毛
+      const c = add(Hc, S([-0.016, 0.068 * side, 0.004]));
       // 以耳朵上緣為支點：往後飛（ear）、往外往上甩（flap，左耳往左、右耳往右）
-      const pivot = add(c, S([0, 0, 0.062]));
+      const pivot = add(c, S([0, 0, 0.05]));
       const out = (q: V): V => rotUW(rotVW(q, side * pose.flap * RAD), -pose.ear * RAD);
       const ear: Xf = { p: (q) => neck.p(add(out(sub(q, pivot)), pivot)), d: (q) => neck.d(out(q)) };
       // 長軸往上是往頭裡面靠（上面貼著頭），往下是往外（下面像鐘一樣散開）
-      furry(`ear${side}`, move({ c, a: [[0.034 * s, 0, 0], [0, 0.03 * s, 0], [0, -0.026 * s * side, 0.066 * s]] }, ear), H * 1.35, earTones, look.ear);
+      const strands = { curl: 0.3, droop: 1.5 };
+      furry(`ear${side}`, move({ c, a: [[0.042 * s, 0, 0], [0, 0.03 * s, 0], [0, -0.018 * s * side, 0.056 * s]] }, ear), H * 1.1, earTones, look.ear, 1.7, strands);
+      furry(`ear${side}tip`, move({ c: add(c, S([0.002, 0.014 * side, -0.038])), a: [[0.045 * s, 0, 0], [0, 0.033 * s, -0.004 * s * side], [0, -0.012 * s * side, 0.032 * s]] }, ear), H * 1.35, earTones, look.ear, 2, strands);
     } else furry(`ear${side}`, move(ell(add(Hc, S([-0.005, 0.042 * side, 0.072])), 0.02 * s, 0.012 * s, 0.045 * s), neck), H * 0.5, earTones, look.ear);
   }
   // 尾巴：一串長毛往上捲過背，或直直往後翹
   const knots: Array<[V, number]> =
     look.tail === 'plume'
-      ? [[[-0.02, 0, 0.04], 0.03], [[0, 0, 0.085], 0.036], [[0.04, 0, 0.105], 0.034]]
+      ? [[[-0.014, 0, 0.03], 0.026], [[-0.022, 0, 0.07], 0.036], [[0.008, 0, 0.098], 0.044], [[0.05, 0, 0.088], 0.04], [[0.078, 0, 0.052], 0.028]]
       : [[[-0.035, 0, 0.02], 0.016], [[-0.07, 0, 0.045], 0.014]];
-  knots.forEach(([q, r], i) => furry(`tail${i}`, move(ell(add(B, S(q)), r * s, r * s, r * s), tail), H * 1.4));
+  // 一大把散開的長毛（約 17 公分寬），捲過背往前、往兩邊垂
+  knots.forEach(([q, r], i) => furry(`tail${i}`, move(ell(add(B, S(q)), r * s, r * s * 1.05, r * s), tail), H * (look.tail === 'plume' ? 1.9 : 1.4), fur, fur[1], 1.2, look.tail === 'plume' ? { curl: 0.35, droop: 1.4 } : {}));
   // 腳（像穿了毛褲）：照姿勢前後擺、抬起來；坐下時前腳直直撐著地、後腳往前折，屁股旁邊一團大腿
   const legR = 0.032 * s;
-  const hips: Array<[number, number, boolean]> = [[0.09, 0.05, true], [0.09, -0.05, true], [-0.095, 0.052, false], [-0.095, -0.052, false]];
+  const hips: Array<[number, number, boolean]> = [[0.09, 0.047, true], [0.09, -0.047, true], [-0.1, 0.048, false], [-0.1, -0.048, false]];
   hips.forEach(([u, v, front], i) => {
     const [deg, lift] = pose.legs[i] ?? [0, 0];
     const hip = (front ? fore : hind).p(S([u, v, 0.16]));
@@ -286,8 +303,11 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     const a1 = mul(dir, 0.5 + legR / (len || 1));
     const a3 = mul(norm(cross(dir, [0, 1, 0])), legR);
     const key = `leg${front ? 'f' : 'h'}${v > 0 ? 'l' : 'r'}`;
-    furry(key, { c: mix(hip, end, 0.5), a: [a1, [0, legR, 0], a3] }, H * 0.7);
-    furry(`${key}paw`, ell(add(foot, S([0.01, 0, 0.02])), 0.04 * s, 0.035 * s, 0.022 * s), H * 0.5);
+    furry(key, { c: mix(hip, end, 0.5), a: [a1, [0, legR, 0], a3] }, H * 0.8);
+    // 小腿蓬蓬的、越下面越寬，腳掌圓圓一團
+    const up = norm(sub(hip, end));
+    furry(`${key}cuff`, { c: add(mix(end, hip, 0.2), mul(up, 0.006 * s)), a: [mul(up, 0.045 * s), [0, 0.036 * s, 0], mul(norm(cross(up, [0, 1, 0])), 0.038 * s)] }, H * 0.8);
+    furry(`${key}paw`, ell(add(foot, S([0.01, 0, 0.022])), 0.042 * s, 0.036 * s, 0.023 * s), H * 0.55);
     const fold = Math.max(sit, pose.lie);
     if (!front && fold > 0.05) furry(`${key}thigh`, ell(add(hip, S([0.015, v > 0 ? 0.03 : -0.03, -0.012])), 0.075 * s * fold, 0.045 * s * fold, 0.062 * s * fold), H * 0.8);
   });
@@ -301,8 +321,8 @@ function parts(look: DogLook, pose: DogPose): Part[] {
 export function dogParts(
   look: DogLook,
   pose: DogPose,
-): Array<{ key: string; c: V; a: [V, V, V]; fill: string; hair: number; bias: number; facing?: V; tones: [string, string, string]; droop: number; dense: number }> {
-  return parts(look, pose).map((p) => ({ key: p.key, c: p.e.c, a: p.e.a, fill: p.fill, hair: p.hair, bias: p.bias ?? 0, facing: p.facing, tones: p.tones, droop: p.droop ?? 1, dense: p.dense ?? 1 }));
+): Array<{ key: string; c: V; a: [V, V, V]; fill: string; hair: number; bias: number; facing?: V; tones: [string, string, string]; droop: number; dense: number; curl: number }> {
+  return parts(look, pose).map((p) => ({ key: p.key, c: p.e.c, a: p.e.a, fill: p.fill, hair: p.hair, bias: p.bias ?? 0, facing: p.facing, tones: p.tones, droop: p.droop ?? 1, dense: p.dense ?? 1, curl: p.curl ?? look.curl }));
 }
 /** 3D 公園用：每個部位的毛長在哪（跟雷達上的同一批：單位球上的方向、捲的方向、長短） */
 export const dogHairRoots = (key: string, n: number): Array<{ s: V; curl: number; len: number }> => hairsOf(key, n);
@@ -392,6 +412,7 @@ export function dogSvg(look: DogLook, pose: DogPose, yaw: number, k: number): st
     if (p.hair > 0) {
       // 一根根的毛：從表面往外長、往下垂、捲一點，背對看的人的不畫，照光分三種顏色
       const d = ['', '', ''];
+      const curl = p.curl ?? look.curl;
       const r2 = p.e.a.map((ax) => dot(ax, ax));
       const n = Math.ceil((area(p.e) * (p.dense ?? 1)) / (gap * gap));
       const hs = hairsOf(p.key, n);
@@ -407,9 +428,9 @@ export function dogSvg(look: DogLook, pose: DogPose, yaw: number, k: number): st
         const side = norm(Math.abs(nr[2]) > 0.95 ? cross(nr, [1, 0, 0]) : cross(nr, [0, 0, 1]));
         // 捲的毛彎成 C 字（往旁邊彎），直的毛往外長再往下垂
         const a = view(sub(root, mul(nr, len * 0.25)));
-        const ctl = view(add(add(root, mul(nr, len * (0.6 + 0.3 * look.curl))), mul(side, len * look.curl * 0.9 * h.curl)));
+        const ctl = view(add(add(root, mul(nr, len * (0.6 + 0.3 * curl))), mul(side, len * curl * 0.9 * h.curl)));
         const droop = p.droop ?? 1;
-        const tip = view(add(add(root, mul(nr, len * (0.65 - 0.25 * look.curl))), [0, 0, -len * (0.45 - 0.15 * look.curl) * droop]));
+        const tip = view(add(add(root, mul(nr, len * (0.65 - 0.25 * curl))), [0, 0, -len * (0.45 - 0.15 * curl) * droop]));
         d[tone] += `M${f(a[0] * k)} ${f(a[1] * k)}Q${f(ctl[0] * k)} ${f(ctl[1] * k)} ${f(tip[0] * k)} ${f(tip[1] * k)}`;
       }
       // 暗的先畫、亮的蓋在上面
