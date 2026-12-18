@@ -4241,12 +4241,18 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigView.c = [bigView.c[0] + before[0] - after[0], bigView.c[1] + before[1] - after[1]];
     redrawBig();
   };
-  const cvXY = (e: PointerEvent | WheelEvent): [number, number] => {
+  /** 螢幕上一點 → 畫布裡的 CSS 像素（扣掉 2 像素的外框，不然縮放的中心偏一點、越縮越跑掉） */
+  const cvAt = (cx: number, cy: number): [number, number] => {
     const r = bigCv.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
+    return [cx - r.left - bigCv.clientLeft, cy - r.top - bigCv.clientTop];
   };
+  const cvXY = (e: PointerEvent | WheelEvent): [number, number] => cvAt(e.clientX, e.clientY);
   bigCv.addEventListener('pointerdown', (e) => {
-    bigCv.setPointerCapture(e.pointerId);
+    try {
+      bigCv.setPointerCapture(e.pointerId);
+    } catch {
+      /* 抓不到就算了 */
+    }
     bigPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (bigPtrs.size === 1) bigDrag = { x: e.clientX, y: e.clientY, c: [...bigView.c] as Pt, moved: false };
     else if (bigPtrs.size === 2) {
@@ -4260,9 +4266,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (bigPinch && bigPtrs.size === 2) {
       const [a, b] = [...bigPtrs.values()];
-      const r = bigCv.getBoundingClientRect();
-      const [mx, my] = [(a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top];
-      zoomBig((bigPinch.mpp * bigPinch.d) / (Math.hypot(a.x - b.x, a.y - b.y) || 1) / bigView.mpp, mx, my);
+      zoomBig((bigPinch.mpp * bigPinch.d) / (Math.hypot(a.x - b.x, a.y - b.y) || 1) / bigView.mpp, ...cvAt((a.x + b.x) / 2, (a.y + b.y) / 2));
       return;
     }
     if (!bigDrag) return;
@@ -4274,8 +4278,13 @@ export function openPark3D(o: Park3DOptions): () => void {
   });
   const bigUp = (e: PointerEvent): void => {
     if (!bigPtrs.delete(e.pointerId)) return;
-    if (bigPtrs.size < 2) bigPinch = null;
     const d = bigDrag;
+    // 兩指縮放放開一指：剩下那一指從現在的位置、現在的地圖接著拖（2026-12-18 使用者說縮放後位置會跑掉：以前接著用縮放前按下去的位置和中心，地圖跳回去）
+    if (bigPinch && bigPtrs.size === 1) {
+      const [rest] = [...bigPtrs.values()];
+      bigDrag = { x: rest.x, y: rest.y, c: [...bigView.c] as Pt, moved: true };
+    }
+    if (bigPtrs.size < 2) bigPinch = null;
     if (bigPtrs.size === 0) bigDrag = null;
     if (e.type === 'pointerup' && d && !d.moved && bigPtrs.size === 0) tapBig(...cvXY(e));
   };
@@ -5204,6 +5213,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   if (import.meta.env.DEV)
     Object.assign(window, {
       p3dDev: {
+        big: () => ({ c: [...bigView.c], mpp: bigView.mpp, css: bigCss, open: !bigMap.hidden, ptrs: bigPtrs.size, drag: bigDrag && { ...bigDrag }, pinch: !!bigPinch, at: (x: number, y: number) => bigAt(x, y) }),
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
         ground: (p: Pt) => floorAt(p),

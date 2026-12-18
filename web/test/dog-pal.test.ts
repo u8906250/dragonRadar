@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DogPal, EAT_MS, type PalStep, type PalYou } from '../src/dog-pal';
+import { DogPal, EAT_MS, ROAM_M, type PalStep, type PalYou } from '../src/dog-pal';
 
 type Pt = [number, number];
 const open: PalStep = () => 0;
@@ -28,18 +28,24 @@ const wait = (pal: DogPal, you: PalYou, s: number, step: PalStep): void => {
   for (let t = 0; t < s; t += DT) pal.step(DT, you, step);
 };
 const start = (at: Pt = [0, 5]): { pal: DogPal; you: PalYou } => ({ pal: new DogPal(at, 0, 90), you: { at: [0, 0], z: 0, yaw: 0, vel: [0, 0] } });
+/** 吃完了、坐在你面前看你 */
 const fed = (step = open): { pal: DogPal; you: PalYou } => {
   const g = start();
-  wait(g.pal, g.you, 9 + EAT_MS / 1000, step);
+  for (let t = 0; t < 20 && g.pal.mode !== 'stay'; t += DT) g.pal.step(DT, g.you, step);
   return g;
 };
+const seeded = (pal: DogPal, x: number): void => {
+  pal.rand = () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
+};
+const dist = (pal: DogPal, you: PalYou): number => Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]);
+const THINGS = (at: Pt, r: number): Pt[] => ([[4, 3], [-3, 6], [2, 12], [-6, 14], [6, -5], [-7, -2]] as Pt[]).filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r);
 
 describe('餵了雞肉乾的小法跟著你', () => {
   it('跑到你面前吃完，再坐下來看你', () => {
     const { pal, you } = start();
     const seen: string[] = [];
     let top = 0;
-    for (let t = 0; t < 14; t += DT) {
+    for (let t = 0; t < 14 && !(pal.mode === 'stay' && pal.e > 2500); t += DT) {
       pal.step(DT, you, open);
       if (seen[seen.length - 1] !== pal.mode) seen.push(pal.mode);
       top = Math.max(top, pal.eaten ?? 0);
@@ -54,26 +60,58 @@ describe('餵了雞肉乾的小法跟著你', () => {
     const toYou = (Math.atan2(-pal.at[0], -pal.at[1]) * 180) / Math.PI;
     expect(Math.cos(((toYou - pal.heading) * Math.PI) / 180)).toBeGreaterThan(0.98);
   });
-  it('你走牠就跟，用跑的也跟得上，走的時候在你前面看得到', () => {
+  it('自由探索：你站著，牠在你附近到處逛、聞東西、張望，偶爾回來坐著看你，站久了找地方趴著休息，不會跑出範圍', () => {
+    for (const seed of [7, 11, 23]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      const did = new Set<string>();
+      const spots: Pt[] = [];
+      let far = 0;
+      let back = 0;
+      let wasGo = false;
+      for (let t = 0; t < 180; t += DT) {
+        pal.step(DT, you, open, THINGS);
+        did.add(pal.seg.do);
+        far = Math.max(far, dist(pal, you));
+        if (pal.mode === 'nose' && pal.seg.do !== 'walk' && pal.seg.do !== 'trot' && !spots.some((p) => Math.hypot(p[0] - pal.at[0], p[1] - pal.at[1]) < 2)) spots.push([pal.at[0], pal.at[1]]);
+        if (pal.mode === 'go') wasGo = true;
+        else if (wasGo && pal.mode === 'stay') [back, wasGo] = [back + 1, false];
+      }
+      // 去了好幾個不同的地方，聞東西、張望、趴著休息都有
+      expect(spots.length).toBeGreaterThan(4);
+      expect([...did].filter((d) => ['sniff', 'idle', 'lie'].includes(d)).sort()).toEqual(['idle', 'lie', 'sniff']);
+      expect(back).toBeGreaterThan(0);
+      expect(far).toBeLessThan(ROAM_M);
+    }
+  });
+  it('你走遠了牠才跟上：在範圍裡照樣逛（往你前面），超過範圍就跑過來，用跑的也跟得上', () => {
     for (const speed of [2.2, 5.5]) {
       const { pal, you } = fed();
+      seeded(pal, 5);
       let worst = 0;
       let ahead = 0;
       let n = 0;
-      walk(pal, you, [[0, 40], [30, 60]], speed, open, (d) => {
+      let roamed = 0;
+      let chased = 0;
+      walk(pal, you, [[0, 60], [40, 90]], speed, open, (d) => {
         worst = Math.max(worst, d);
         n++;
-        if ((pal.at[0] - you.at[0]) * Math.sin(you.yaw) + (pal.at[1] - you.at[1]) * Math.cos(you.yaw) > 1) ahead++;
+        if ((pal.at[0] - you.at[0]) * Math.sin(you.yaw) + (pal.at[1] - you.at[1]) * Math.cos(you.yaw) > 0) ahead++;
+        if (pal.mode === 'nose') roamed++;
+        if (pal.mode === 'go' && d > ROAM_M) chased++;
       });
-      expect(worst).toBeLessThan(6);
-      expect(ahead / n).toBeGreaterThan(0.8);
-      // 你停了：到你面前坐下
-      wait(pal, you, 5, open);
-      expect([pal.mode, pal.seg.do]).toEqual(['stay', 'sit']);
-      expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(3);
-      // 坐久了趴下
-      wait(pal, you, 17, open);
-      expect(pal.seg.do).toBe('lie');
+      // 走路的時候邊逛邊跟（常常在你前面）；用跑的把牠甩開了才追上來
+      expect(roamed / n).toBeGreaterThan(0.25);
+      if (speed < 3) expect(ahead / n).toBeGreaterThan(0.4);
+      else expect(chased).toBeGreaterThan(0);
+      expect(worst).toBeLessThan(ROAM_M + 3);
+      // 你停了：在範圍裡逛
+      let far = 0;
+      for (let t = 0; t < 30; t += DT) {
+        pal.step(DT, you, open);
+        if (t > 8) far = Math.max(far, dist(pal, you));
+      }
+      expect(far).toBeLessThan(ROAM_M);
     }
   });
   it('你往坐在面前的牠走過去，牠讓開，不會從牠身上走過去', () => {
@@ -82,19 +120,6 @@ describe('餵了雞肉乾的小法跟著你', () => {
     const to: Pt = [pal.at[0] * 4, pal.at[1] * 4];
     walk(pal, you, [to], 2.2, open, (d) => (near = Math.min(near, d)));
     expect(near).toBeGreaterThan(0.45);
-  });
-  it('轉頭很久看不到牠，牠跑到你看得到的地方；看一眼就轉回來的不動', () => {
-    const { pal, you } = fed();
-    const at = [...pal.at];
-    you.yaw = Math.PI;
-    wait(pal, you, 1, open);
-    you.yaw = 0;
-    wait(pal, you, 1, open);
-    expect(pal.at).toEqual(at);
-    you.yaw = Math.PI;
-    wait(pal, you, 7, open);
-    expect(pal.mode).toBe('stay');
-    expect(pal.at[1]).toBeLessThan(-1);
   });
   it('隔著牆照你走過的路繞過來，不會穿牆', () => {
     const { pal, you } = fed(wall);
@@ -105,13 +130,16 @@ describe('餵了雞肉乾的小法跟著你', () => {
       before = pal.at[1];
     };
     walk(pal, you, [[9.5, 1], [9.5, 9], [0, 10]], 5.5, wall, look);
-    for (let t = 0; t < 8; t += DT) {
+    // 繞過來了（之後在範圍裡逛，也不會穿牆）
+    let closest = 99;
+    for (let t = 0; t < 30; t += DT) {
       pal.step(DT, you, wall);
       look();
+      if (t < 8 && pal.at[1] > 6.2) closest = Math.min(closest, dist(pal, you));
     }
     expect(crossed).toBe(false);
-    expect(pal.at[1]).toBeGreaterThan(6.2);
-    expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(4);
+    expect(closest).toBeLessThan(4);
+    expect(dist(pal, you)).toBeLessThan(ROAM_M);
   });
   it('你站到椅子上、高台上：牠在旁邊坐著等，不會一直閃來閃去', () => {
     // 中間半徑 1 公尺的高台（1.5 公尺高）上不去
@@ -120,16 +148,26 @@ describe('餵了雞肉乾的小法跟著你', () => {
       return Number.isNaN(z) || Math.abs(h - z) < 0.36 ? h : null;
     };
     const { pal, you } = fed(tower);
+    seeded(pal, 3);
     walk(pal, you, [[20, 18.5]], 2.2, tower);
     you.at = [20, 20];
     you.z = 1.5;
-    wait(pal, you, 6, tower);
-    expect(pal.seg.do).toBe('sit');
-    expect(pal.z).toBe(0);
-    const at = [...pal.at];
-    expect(Math.hypot(at[0] - 20, at[1] - 20)).toBeLessThan(4);
-    wait(pal, you, 8, tower);
-    expect(pal.at).toEqual(at);
+    // 逛一逛回來看你：上不去，在旁邊坐著等
+    let t = 0;
+    for (; t < 60 && !(pal.seg.do === 'sit' && pal.mode === 'stay' && Math.hypot(pal.at[0] - 20, pal.at[1] - 20) < 4); t += DT) {
+      pal.step(DT, you, tower);
+      expect(pal.z).toBe(0);
+    }
+    expect(t).toBeLessThan(60);
+    // 坐著的時候不會閃來閃去（坐完照樣去逛，也不會跑到高台上）
+    let at: Pt | null = null;
+    for (let k = 0; k < 20; k += DT) {
+      pal.step(DT, you, tower);
+      expect(pal.z).toBe(0);
+      if (pal.mode !== 'stay' || pal.seg.do !== 'sit') at = null;
+      else if (!at) at = [pal.at[0], pal.at[1]];
+      else expect(Math.hypot(pal.at[0] - at[0], pal.at[1] - at[1])).toBeLessThan(0.01);
+    }
   });
   it('你瞬間移動、跳到牠下不去的地方：從你旁邊出現', () => {
     const { pal, you } = fed();
@@ -141,44 +179,22 @@ describe('餵了雞肉乾的小法跟著你', () => {
     wait(pal, you, 4, box);
     you.at = [906, -396.5];
     wait(pal, you, 0.1, box);
-    you.at = [909.5, -393];
-    wait(pal, you, 8, box);
-    expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(4);
-  });
-  it('好奇：自己跑去聞附近的東西、聞完跑回來；你在走時偶爾衝到前面張望', () => {
-    const { pal, you } = fed();
-    pal.rand = (() => {
-      let x = 7;
-      return () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
-    })();
-    const things = (at: Pt, r: number): Pt[] => [[4, 3], [-3, 6], [2, 12], [-6, 14]].filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r) as Pt[];
-    const modes = new Set<string>();
-    let sniffed = 0;
-    let far = 0;
-    for (let t = 0; t < 60; t += DT) {
-      pal.step(DT, you, open, things);
-      modes.add(pal.mode);
-      if (pal.seg.do === 'sniff') sniffed += DT;
-      far = Math.max(far, Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]));
+    // 走到離牠超過範圍的地方：牠想跟過來、出不去，就從你旁邊出現
+    you.at = [912, -388];
+    let closest = 99;
+    for (let t = 0; t < 8; t += DT) {
+      pal.step(DT, you, box);
+      closest = Math.min(closest, dist(pal, you));
     }
-    expect(modes.has('nose')).toBe(true);
-    expect(sniffed).toBeGreaterThan(2);
-    // 不會跑太遠（離你 12 公尺內）
-    expect(far).toBeLessThan(12);
-    // 走一走：一樣跟得上
-    let worst = 0;
-    walk(pal, you, [[0, 30], [20, 30]], 2.2, open, (d) => (worst = Math.max(worst, d)));
-    for (let t = 0; t < 30; t += DT) pal.step(DT, you, open, things);
-    expect(worst).toBeLessThan(13);
-    expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(10);
+    expect(closest).toBeLessThan(4);
+    expect(Math.hypot(pal.at[0] - 900, pal.at[1] + 400)).toBeGreaterThan(8);
   });
   it('點了：趴著的常常翻肚，坐著的有時候跑過來搭腳，搭完退回去坐著', () => {
     let belly = 0;
     let hug = 0;
     for (let i = 0; i < 10; i++) {
       const { pal, you } = fed();
-      let x = 3 + i * 7;
-      pal.rand = () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
+      seeded(pal, 3 + i * 7);
       // 坐著：點了
       pal.pet(you);
       if (pal.mode === 'hug') {
@@ -192,18 +208,23 @@ describe('餵了雞肉乾的小法跟著你', () => {
         }
         expect(up).toBe(1);
         expect(closest).toBeLessThan(0.4);
-        wait(pal, you, 6, open);
-        expect(pal.mode).toBe('stay');
+        for (let t = 0; t < 6 && (pal.mode as string) !== 'stay'; t += DT) pal.step(DT, you, open);
+        expect(pal.mode as string).toBe('stay');
         expect(Math.hypot(...pal.at)).toBeGreaterThan(1.5);
       }
-      // 坐久了趴著：點了
-      wait(pal, you, 20, open);
+      // 逛累了趴著休息：點了
+      for (let t = 0; t < 120 && pal.seg.do !== 'lie'; t += DT) pal.step(DT, you, open, THINGS);
+      wait(pal, you, 1, open);
       if (pal.seg.do === 'lie') {
         pal.pet(you);
         if ((pal.seg.do as string) === 'belly') {
           belly++;
-          wait(pal, you, 10, open);
-          expect(pal.seg.do).toBe('sit');
+          let sat = false;
+          for (let t = 0; t < 10 && !sat; t += DT) {
+            pal.step(DT, you, open);
+            sat = (pal.seg.do as string) === 'sit';
+          }
+          expect(sat).toBe(true);
         }
       }
     }
