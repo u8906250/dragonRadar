@@ -932,22 +932,14 @@ export function openPark3D(o: Park3DOptions): () => void {
     orion.add(sp);
     return sp;
   };
-  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）、淡淡的線、名字
-  const constellations = CONSTELLATIONS.map((c) => {
-    const lines = new THREE.LineSegments(
-      new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(c.lines.length * 6), 3)),
-      new THREE.LineBasicMaterial({ color: 0xaebdff, transparent: true, opacity: 0, depthWrite: false, fog: false }),
-    );
-    lines.renderOrder = -9;
-    orion.add(lines);
-    return {
-      c,
-      stars: c.stars.map((s) => ({ ...starDot(s, false), alpha: null as number | null, px: null as number | null })),
-      soft: c.soft.map((x) => ({ ...starDot(x.s, true), alpha: x.alpha as number | null, px: x.px as number | null })),
-      lines,
-      label: nameSprite(c.name),
-    };
-  });
+  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）、名字
+  // （連接線 2026-12-18 使用者說拿掉）
+  const constellations = CONSTELLATIONS.map((c) => ({
+    c,
+    stars: c.stars.map((s) => ({ ...starDot(s, false), alpha: null as number | null, px: null as number | null })),
+    soft: c.soft.map((x) => ({ ...starDot(x.s, true), alpha: x.alpha as number | null, px: x.px as number | null })),
+    label: nameSprite(c.name),
+  }));
   /** 星等 → 畫多大（CSS 像素，中間亮的那一點約三成）、多亮（暗的星在城市裡淡一點） */
   // 2026-11-30 使用者說獵戶座太亮：小一點、淡一點（原本 17.5 − 3 × 星等、1.15 − 0.17 × 星等）
   const starPx = (mag: number): number => Math.max(4, 12 - 2 * mag);
@@ -3861,8 +3853,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       m.opacity = look.night * (m.userData.k as number);
       m.visible = look.night > 0.02;
     }
-    // 星座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）
-    const dark = Math.max(0, Math.min(1, (look.night - 0.2) / 0.6));
+    // 星座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）；汪星是別的星球，看不到地球的獵戶座、金牛座（2026-12-18 使用者說的）
+    const dark = world === 'woof' ? 0 : Math.max(0, Math.min(1, (look.night - 0.2) / 0.6));
     const px = renderer.getPixelRatio();
     for (const k of constellations) {
       for (const st of [...k.stars, ...k.soft]) {
@@ -3873,19 +3865,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         st.mat.size = (st.px ?? starPx(st.s.mag)) * px;
         st.p.visible = a > 0.01;
       }
-      const lp = k.lines.geometry.getAttribute('position') as THREE.BufferAttribute;
-      k.c.lines.forEach(([i, j], n) => {
-        const [a, b] = [k.stars[i].p.position, k.stars[j].p.position];
-        lp.setXYZ(n * 2, a.x, a.y, a.z);
-        lp.setXYZ(n * 2 + 1, b.x, b.y, b.z);
-      });
-      lp.needsUpdate = true;
-      // 線、字照一顆星的高度淡出（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
+      // 名字照一顆星的高度淡出（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
       const anchor = k.c.stars[k.c.anchor];
       const ad = starEnu(at, anchor.ra, anchor.dec, O[0], O[1]);
       const up = dark * rise(altOf(ad) - 4);
-      k.lines.material.opacity = 0.14 * up;
-      k.lines.visible = up > 0.01;
       k.label.position.copy(toWorld(starEnu(at, k.c.label.ra, k.c.label.dec, O[0], O[1]))).multiplyScalar(STAR_D);
       k.label.material.opacity = 0.45 * up;
       k.label.visible = up > 0.01;
