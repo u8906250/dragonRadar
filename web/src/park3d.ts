@@ -3057,7 +3057,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (want === feedShown) return;
     feedShown = want;
     feedBtn.hidden = !n;
-    if (n) feedBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">餵小法一包雞肉乾<small>有 ${n} 包</small>`;
+    if (n) feedBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">餵小法一根雞肉乾<small>還有 ${n} 根</small>`;
   }
   function feedDog(): void {
     if (!canFeed()) return;
@@ -3148,10 +3148,10 @@ export function openPark3D(o: Park3DOptions): () => void {
       pose = { ...pose, wide: Math.max(pose.wide, 0.8 * curious), tilt: pose.tilt * (1 - curious) + tiltNow * curious, ear: pose.ear - 8 * curious, flap: pose.flap + 10 * curious };
       pose = { ...pose, look: pose.look * (1 - g) + look * g, nod: pose.nod * (1 - g) + (pose.rear * 58 - lift) * g, blink: g > 0.9 ? 0 : pose.blink, wag: pose.wag * (1 - g) + happyWag(now) * g, tail: pose.tail * (1 - g) };
     }
-    // 剛被摸：開心地瞇眼笑（不是好奇的睜大眼）；站起來搭腳、翻肚的有自己的表情
+    // 剛被摸：開心地張嘴笑（不是好奇的睜大眼、不瞇眼）；站起來搭腳、翻肚的有自己的表情
     const tj = (now - petJoy) / 2800;
     const joy = tj >= 0 && tj < 1 ? Math.min(1, 3 * Math.sin(Math.PI * tj)) * (1 - Math.min(1, 3 * (pose.rear + pose.roll))) : 0;
-    if (joy > 0) pose = { ...pose, squint: Math.max(pose.squint, 0.85 * joy), wide: pose.wide * (1 - joy), tilt: pose.tilt * (1 - 0.5 * joy), smile: pose.smile || joy > 0.3 };
+    if (joy > 0) pose = { ...pose, wide: pose.wide * (1 - joy), tilt: pose.tilt * (1 - 0.5 * joy), smile: pose.smile || joy > 0.3 };
     // 跑過來搭腳：第一人稱的話慢慢低頭看牠（站起來後 1.4 秒內；你已經在往下看就不動）
     lookDown = null;
     if (s.do === 'paws' && camGoal === 0 && camDist < 0.05 && !follow) {
@@ -3296,7 +3296,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     dirty = true;
   }
   let dogZ = 0;
-  /** 上次摸小法的時間（performance.now）：摸完 2.8 秒內開心地瞇眼笑 */
+  /** 上次摸小法的時間（performance.now）：摸完 2.8 秒內開心地張嘴笑 */
   let petJoy = -1e9;
   /** 搭腳時要低頭看到哪裡（弧度）；沒有是 null */
   let lookDown: number | null = null;

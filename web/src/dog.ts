@@ -81,8 +81,9 @@ export const dogHeight = (look: DogLook): number => 0.38 * look.size;
  * lips 畫嘴唇線（站著、走路時），curl 身體捲起來多少（0～1，睡覺：前半身和屁股往左彎成一圈，頭靠到尾巴旁邊），
  * roll 翻肚（0 沒有～1 肚子朝天：整隻繞身體的長軸翻過去、背貼地，腳朝天；多一點少一點是在地上扭來扭去），
  * rear 搭腳（0 沒有～1 用後腳站起來、身體往上仰，前腳往前伸出去搭在人的腳上）；
- * 表情（2026-12-18 使用者說表情多一點、照當下的情緒）：wide 眼睛睜大（好奇、期待、興奮，0～1）、lid 上眼皮垂下來（放鬆、想睡、專心）、
- * squint 開心瞇眼（下眼皮往上推，眼睛變成彎彎的一條：被摸、翻肚）、tilt 歪頭（度，正的往左歪：好奇、聽你說話）、yawn 打哈欠（0～1：嘴巴張很大、眼睛閉起來）
+ * 表情（2026-12-18 使用者說表情多一點、照當下的情緒）：wide 眼睛睜大（好奇、期待、興奮，0～1）、
+ * tilt 歪頭（度，正的往左歪：好奇、聽你說話）、yawn 打哈欠（0～1：嘴巴張很大、眼睛閉起來）；
+ * 不畫瞇眼、眼皮半垂（同一天使用者說「不要有瞇眼 感覺不真實」）
  */
 export interface DogPose {
   legs: Array<[number, number]>;
@@ -105,12 +106,10 @@ export interface DogPose {
   roll: number;
   rear: number;
   wide: number;
-  lid: number;
-  squint: number;
   tilt: number;
   yawn: number;
 }
-export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0, roll: 0, rear: 0, wide: 0, lid: 0, squint: 0, tilt: 0, yawn: 0 };
+export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0, roll: 0, rear: 0, wide: 0, tilt: 0, yawn: 0 };
 
 const RAD = Math.PI / 180;
 /** 從水平往下看幾度（跟銅像、火箭差不多，看得到背） */
@@ -280,29 +279,16 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     if (F.stain) solid(`stain${side}`, move(patch(on(0.6 * r * side, 1.4 * r), n, r * 0.55, 0.95, 1.8, 0.35 * side), neck), F.stain, 0.003, toward);
     // 閉眼睛（眨眼、睡覺）：眼睛壓扁成一條，看不到眼珠的反光
     // 閉起來時外側往下斜一點（睏睏的，不會像在生氣）
-    // 打哈欠時眼睛也閉起來；想睡、放鬆、專心的上眼皮垂下來一半（眼睛從上面壓扁、外側低一點）
-    const [lid, squint] = [pose.lid ?? 0, pose.squint ?? 0];
-    const shut = Math.max(pose.blink, 0.95 * yawn, 0.55 * lid);
-    // 開心瞇眼：先壓扁（往上縮），瞇到一半以上畫成彎彎的一條（^ ^）
-    const happy = shut < 0.5 && squint > 0.5;
-    const narrow = shut < 0.5 ? Math.min(1, squint * 2) * 0.55 : 0;
-    const open = 1 - 0.85 * Math.max(shut, narrow);
+    // 打哈欠時眼睛也閉起來（不畫瞇眼、眼皮半垂：2026-12-18 使用者說不真實）
+    const shut = Math.max(pose.blink, 0.95 * yawn);
+    const open = 1 - 0.85 * shut;
     const droop = -0.35 * side * shut;
-    const dv = 0.3 * r * (1 - open) * (narrow > shut ? -1 : 1);
-    if (happy) {
-      // 五小段深色的短線沿著一段往上拱的弧排起來（兩邊往下彎）
-      ['a', 'b', '', 'c', 'd'].forEach((k, i) => {
-        const f = ((i - 2) / 2) * 1.05;
-        solid(`eye${side}${k}`, move(patch(on(0.72 * r * Math.sin(f), 0.5 * r - 0.72 * r * Math.cos(f)), n, r * 0.34, 1, 0.42, f), neck), F.iris, 0.006, toward);
-      });
-    } else {
-      solid(`rim${side}`, move(patch(on(0, dv), n, r * 1.16, 1, open, droop), neck), F.rim, 0.005, toward);
-      solid(`eye${side}`, move(patch(on(0, dv), n, r, 1, open, droop), neck), F.iris, 0.006, toward);
-    }
-    if (shut < 0.5 && !happy) {
-      solid(`pupil${side}`, move(patch(on(0, dv + 0.04 * r * open), n, r * (0.66 + 0.08 * wide), 1, open), neck), '#070505', 0.007, toward);
-      solid(`shine${side}`, move(patch(on(-0.3 * r, dv - 0.34 * r * open), n, r * 0.28 * Math.min(1, 0.4 + open)), neck), '#ffffff', 0.008, toward);
-      solid(`glint${side}`, move(patch(on(0.32 * r, dv + 0.36 * r * open), n, r * 0.12 * Math.min(1, 0.4 + open)), neck), '#ffffff', 0.009, toward);
+    solid(`rim${side}`, move(patch(eye, n, r * 1.16, 1, open, droop), neck), F.rim, 0.005, toward);
+    solid(`eye${side}`, move(patch(eye, n, r, 1, open, droop), neck), F.iris, 0.006, toward);
+    if (shut < 0.5) {
+      solid(`pupil${side}`, move(patch(on(0, 0.04 * r * open), n, r * (0.66 + 0.08 * wide), 1, open), neck), '#070505', 0.007, toward);
+      solid(`shine${side}`, move(patch(on(-0.3 * r, -0.34 * r * open), n, r * 0.28), neck), '#ffffff', 0.008, toward);
+      solid(`glint${side}`, move(patch(on(0.32 * r, 0.36 * r * open), n, r * 0.12), neck), '#ffffff', 0.009, toward);
     }
   }
   // 耳朵：垂下來的（跑步時往後飛、往外甩），或豎起來的

@@ -58,7 +58,8 @@ export async function myCards(env: Env, device: string | null): Promise<{ cards:
   if (!device) return { cards: [], items: [], picks: 0 };
   const [c, i] = await env.DB.batch([
     env.DB.prepare(`${SELECT} WHERE c.device_id = ? ORDER BY c.id`).bind(device),
-    env.DB.prepare('SELECT item, COUNT(*) AS count FROM item_grants WHERE device_id = ? AND used_at IS NULL GROUP BY item ORDER BY MIN(id)').bind(device),
+    // 雞肉乾算還有幾根（一包 JERKY_STICKS 根，扣掉吃掉的），其他道具一筆一個
+    env.DB.prepare(`SELECT item, SUM(CASE WHEN item = 'jerky' THEN ${JERKY_STICKS} - eaten ELSE 1 END) AS count FROM item_grants WHERE device_id = ? AND used_at IS NULL GROUP BY item ORDER BY MIN(id)`).bind(device),
   ]);
   const all = (i.results ?? []) as Array<{ item: string; count: number }>;
   return {
@@ -149,13 +150,20 @@ export async function spendTeleport(env: Env, device: string | null, body: unkno
   return { to: to as TeleportTo, items: (await myCards(env, device)).items };
 }
 
+/** 一包雞肉乾有幾根 */
+export const JERKY_STICKS = 5;
 /**
- * 餵小法一包雞肉乾（2026-12-17 使用者說「雞肉乾可以拿去餵小法 餵食後 小法會跟你走」）：伺服器只扣一包（used_for = feed:xiaofa），
+ * 餵小法一根雞肉乾（2026-12-17 使用者說「雞肉乾可以拿去餵小法 餵食後 小法會跟你走」；2026-12-18 改成一次一根，原本一次一包）：
+ * 伺服器從最早那一包扣一根（eaten + 1），吃完第五根那一包才記用掉（used_for = feed:xiaofa）；
  * 小法跟著你走是 3D 裡自己算的（web dog-pal.ts），離開 3D 就回國館
  */
 export async function feedDog(env: Env, device: string | null, now: number): Promise<{ items: ItemCount[] }> {
   if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
-  const r = await env.DB.prepare("UPDATE item_grants SET used_at = ?, used_for = 'feed:xiaofa' WHERE id = (SELECT id FROM item_grants WHERE device_id = ? AND item = 'jerky' AND used_at IS NULL ORDER BY id LIMIT 1) AND used_at IS NULL")
+  const done = `eaten + 1 >= ${JERKY_STICKS}`;
+  const r = await env.DB.prepare(
+    `UPDATE item_grants SET eaten = eaten + 1, used_at = CASE WHEN ${done} THEN ? END, used_for = CASE WHEN ${done} THEN 'feed:xiaofa' END
+      WHERE id = (SELECT id FROM item_grants WHERE device_id = ? AND item = 'jerky' AND used_at IS NULL ORDER BY id LIMIT 1) AND used_at IS NULL`,
+  )
     .bind(now, device)
     .run();
   if (!r.meta.changes) throw new ReportError(400, '沒有雞肉乾了，點順幣可以買');

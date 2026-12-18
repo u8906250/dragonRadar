@@ -730,25 +730,22 @@ describe('翻肚、搭腳（2026-12-18 使用者說加）', () => {
 describe('表情照當下的情緒（2026-12-18 使用者說）', () => {
   const seg = (d: DogSeg['do'], x: Partial<DogSeg> = {}): DogSeg => ({ do: d, from: [0, 0], to: [0, 0], start: 0, ms: 20_000, dir0: [1, 0], dir: [1, 0], ring: 0, ...x });
   const top = (f: (e: number) => number, a: number, b: number): number => Math.max(...Array.from({ length: 60 }, (_, i) => f(a + ((b - a) * i) / 59)));
-  it('happy squint when patted, curious head tilt when idle, yawns when lying or stretching, sleepy lids, wide eyes when standing up on you', () => {
-    expect(top((e) => dogPose(seg('sit', { pet: true }), e).squint, 0, 8000)).toBeGreaterThan(0.7);
+  it('curious head tilt when idle, yawns when lying or stretching, wide eyes when standing up on you', () => {
     expect(top((e) => Math.abs(dogPose(seg('idle', { start: 7 }), e).tilt), 0, 4000)).toBeGreaterThan(12);
     expect(dogPose(seg('idle'), 2000).wide).toBeGreaterThan(0.5);
     expect(top((e) => dogPose(seg('lie', { start: 0 }), e).yawn, 2000, 6000)).toBeGreaterThan(0.9);
     expect(top((e) => dogPose(seg('lie', { start: 11 }), e).yawn, 0, 20000)).toBe(0);
-    expect(dogPose(seg('lie'), 2000).lid).toBeGreaterThan(0.3);
     expect(top((e) => dogPose(seg('stretch', { ms: 3400 }), e).yawn, 0, 3400)).toBeGreaterThan(0.9);
     expect(dogPose(seg('paws', { ms: 3800 }), 2000).wide).toBeGreaterThan(0.9);
-    expect(dogPose(seg('belly', { ms: 8000 }), 4000).squint).toBeGreaterThan(0.6);
   });
-  it('draws eyelids, a yawning mouth and a tilted head', () => {
-    const keys = (p: Partial<typeof STILL>) => dogParts(MALTESE, { ...STILL, ...p }).map((x) => x.key);
-    // 開心瞇眼畫成彎彎的弧線（沒有眼眶、瞳孔），想睡的眼睛壓扁
-    expect(keys({ squint: 0.8 })).toEqual(expect.arrayContaining(['eye1a', 'eye1', 'eye1c']));
-    expect(keys({ squint: 0.8 })).not.toContain('pupil1');
-    expect(keys({})).not.toContain('eye1a');
+  it('never squints (only blinking and yawning close the eyes), draws a yawning mouth and a tilted head', () => {
     const eyeH = (p: Partial<typeof STILL>) => Math.hypot(...dogParts(MALTESE, { ...STILL, ...p }).find((x) => x.key === 'eye1')!.a[2]);
-    expect(eyeH({ lid: 0.6 })).toBeLessThan(eyeH({}) * 0.8);
+    // 不瞇眼（2026-12-18 使用者說不真實）：開心、翻肚、被摸、喘氣、趴著的眼睛都是張開的
+    const seg8 = (d: DogSeg['do'], x: Partial<DogSeg> = {}) => seg(d, { ms: 8000, ...x });
+    for (const [s, e] of [[seg8('sit', { pet: true }), 2500], [seg8('belly'), 4000], [seg8('lie', { start: 11 }), 2000], [seg8('drink'), 2000]] as Array<[DogSeg, number]>) {
+      const p = dogPose(s, e);
+      if (p.blink < 0.1 && p.yawn < 0.05) expect(eyeH(p)).toBeCloseTo(eyeH({}), 6);
+    }
     const mouth = (p: Partial<typeof STILL>) => dogParts(MALTESE, { ...STILL, ...p }).find((x) => x.key === 'mouth');
     expect(mouth({ yawn: 1 })).toBeTruthy();
     expect(Math.hypot(...mouth({ yawn: 1 })!.a[2])).toBeGreaterThan(Math.hypot(...mouth({ smile: true })!.a[2]) * 1.8);

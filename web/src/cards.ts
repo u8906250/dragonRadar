@@ -88,12 +88,13 @@ export interface ItemDef {
  * 順幣：金幣中間一個「順」、下面一道橘色的小浪（順著洋流），圖是 SVG 畫好轉成 webp 的（v1.542）
  */
 export const ITEM_DEFS: ItemDef[] = [
-  { id: 'jerky', name: '五條雞肉乾', img: `${BASE}items/jerky.webp`, unit: '包' },
+  // 雞肉乾算根數（2026-12-18 起餵小法一次一根，一包五根）
+  { id: 'jerky', name: '雞肉乾', img: `${BASE}items/jerky.webp`, unit: '根' },
   { id: 'coin', name: '順幣', img: `${BASE}items/coin.webp`, unit: '枚' },
 ];
 /** 回報滿 5 則的獎勵可以選哪些（跟伺服器的 PICKABLE 一樣）：選項上寫的名字、一句話 */
 const PICK_OPTS: Array<{ id: string; label: string; sub: string }> = [
-  { id: 'jerky', label: '一包古錐媽的肉乾', sub: '五條手工雞肉乾' },
+  { id: 'jerky', label: '一包古錐媽的肉乾', sub: '五根手工雞肉乾' },
   { id: 'coin', label: '一枚順幣', sub: '順著洋流的金幣' },
 ];
 
@@ -560,7 +561,7 @@ let feedHook: FeedHook | null = null;
 export function setFeed(h: FeedHook | null): void {
   feedHook = h;
 }
-/** 餵掉一包雞肉乾：伺服器扣好了才回 ok，這台的道具跟著更新 */
+/** 餵掉一根雞肉乾（2026-12-18 使用者說改成一根，原本一包）：伺服器扣好了才回 ok，這台的道具跟著更新 */
 export async function feedJerky(): Promise<{ ok: true } | { ok: false; message: string }> {
   const r = await feedDog();
   if (!r.ok) return { ok: false, message: r.message };
@@ -573,11 +574,11 @@ function openJerky(): void {
   const el = overlay(
     'tc-coin',
     `<div class="tc-box"><div class="tc-main"><div class="tc-head"><h2>雞肉乾</h2><button type="button" class="chip" data-close>關閉</button></div>
-      <p class="tc-wish-coins">你有 <b>${jerkyCount()}</b> 包</p>
+      <p class="tc-wish-coins">你有 <b>${jerkyCount()}</b> 根</p>
       <div class="tc-coin-opt">
         <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
         <div class="tc-coin-what"><b>餵小法</b><small>在 3D 裡走到小法旁邊就可以餵。牠吃完會跟著你走，走出國館也跟；你離開，牠才回國館。</small></div>
-        ${near ? '<button type="button" class="chip primary" data-feed>餵一包</button>' : ''}
+        ${near ? '<button type="button" class="chip primary" data-feed>餵一根</button>' : ''}
       </div></div></div>`,
   );
   el.addEventListener('click', (e) => {
@@ -653,7 +654,7 @@ function openCoin(onDone?: () => void): void {
       </div>
       <div class="tc-coin-opt">
         <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
-        <div class="tc-coin-what"><b>雞肉乾</b><small>花 ${JERKY_COST} 枚：一包五條${short(JERKY_COST)}</small></div>
+        <div class="tc-coin-what"><b>雞肉乾</b><small>花 ${JERKY_COST} 枚：一包五根${short(JERKY_COST)}</small></div>
         <button type="button" class="chip primary" data-buy-jerky ${n < JERKY_COST ? 'disabled' : ''}>買一包</button>
       </div>
       <p class="tc-coin-msg${good ? ' good' : ''}" role="status">${esc(msg)}</p>`;
@@ -681,7 +682,7 @@ function openCoin(onDone?: () => void): void {
       void buyItem('jerky').then((r) => {
         busy = false;
         if (r.ok) saveItems(r.data.items);
-        if (el.isConnected) main.innerHTML = r.ok ? html(`買到一包雞肉乾！現在有 ${r.data.items.find((x) => x.item === 'jerky')?.count ?? 1} 包，放在「道具」裡`, true) : html(r.message);
+        if (el.isConnected) main.innerHTML = r.ok ? html(`買到一包雞肉乾！現在有 ${r.data.items.find((x) => x.item === 'jerky')?.count ?? 5} 根，放在「道具」裡`, true) : html(r.message);
       });
       return;
     }
@@ -798,7 +799,7 @@ export function setCoins(n: number): void {
   saveItems(list);
 }
 
-/** 有幾包雞肉乾 */
+/** 還有幾根雞肉乾 */
 export const jerkyCount = (): number => myItems().find((x) => x.item === 'jerky')?.count ?? 0;
 const coinsNow = (): number => myItems().find((x) => x.item === 'coin')?.count ?? 0;
 

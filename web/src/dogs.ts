@@ -639,8 +639,8 @@ const tailNow = (s: DogSeg, e: number): number => {
  * - 被點了：從原本的姿勢慢慢站好（pose0、rise），原地轉身時（turn，身體要轉 deg 度，順時針是正的）頭先轉過去、四隻腳一步一步踏著轉；
  * - 翻肚：趴下來、翻過去肚子朝天（尾巴平平地擺在後面、在地上掃），腳朝天一下一下踢、身體左右扭，頭歪一邊、張嘴笑，最後翻回來站起來；
  * - 搭腳：轉好了用後腳站起來、身體往上仰，前腳往前伸出去一下一下輪流搭著，抬頭看你、張嘴笑、尾巴快快搖，最後放下來；
- * - 表情照當下的情緒（2026-12-18 使用者說）：被摸坐著看你一陣一陣開心瞇眼，翻肚瞇眼吐舌頭，搭腳、跑步眼睛睜大，
- *   發呆的時候好奇地盯著看、耳朵往前、中間歪一下頭，聞東西、喝水眼皮垂一點（專心），趴著放鬆眼皮半垂、有時候打哈欠，伸完懶腰打個哈欠，喘的時候瞇眼笑
+ * - 表情照當下的情緒（2026-12-18 使用者說）：翻肚吐舌頭，搭腳、跑步眼睛睜大，發呆的時候好奇地盯著看、耳朵往前、中間歪一下頭，
+ *   趴著有時候打哈欠，伸完懶腰打個哈欠；不瞇眼、眼皮不半垂（同一天使用者說「不要有瞇眼 感覺不真實」）
  */
 export function dogPose(s: DogSeg, e: number, deg = 0): DogPose {
   let p = motion(s, e);
@@ -682,8 +682,6 @@ function blend(a: DogPose, b: DogPose, t: number): DogPose {
     roll: m(a.roll, b.roll),
     rear: m(a.rear, b.rear),
     wide: m(a.wide, b.wide),
-    lid: m(a.lid, b.lid),
-    squint: m(a.squint, b.squint),
     tilt: m(a.tilt, b.tilt),
     yawn: m(a.yawn, b.yawn),
     tongue: t < 0.5 ? !!a.tongue : b.tongue,
@@ -792,15 +790,13 @@ function motion(s: DogSeg, e: number): DogPose {
     case 'sniff': {
       // 走到路燈、樹旁邊的：轉向它了才低頭
       const r = ramp(450, settled(s));
-      return { ...STILL, nod: (50 + 4 * wave(380)) * r, lean: 12 * r, look: 12 * wave(1800) * r, wag: 6 * wave(900), lid: 0.35 * r, ear: -6 * r };
+      return { ...STILL, nod: (50 + 4 * wave(380)) * r, lean: 12 * r, look: 12 * wave(1800) * r, wag: 6 * wave(900), ear: -6 * r };
     }
     case 'sit':
       // 被點的：站好、轉好了才坐下
       // 被點的：開心地快快搖尾巴
-      // 被點了坐著看你：一陣一陣開心地瞇眼（約 4 秒一次），耳朵往後放鬆；自己坐著的眼皮放鬆一點
-      return s.pet
-        ? { ...STILL, sit: ramp(550, Math.max(0, settled(s) - 100)), wag: happyWag(e), squint: 0.85 * once(settled(s) + 900, settled(s) + 2300) + 0.85 * Math.max(0, Math.sin((2 * Math.PI * (e - settled(s))) / 4200)) ** 6, ear: 6 }
-        : { ...STILL, sit: ramp(550), wag: 12 * wave(650), lid: 0.2 };
+      // 被點了坐著看你：耳朵往後放鬆（不瞇眼：2026-12-18 使用者說不真實）
+      return s.pet ? { ...STILL, sit: ramp(550, Math.max(0, settled(s) - 100)), wag: happyWag(e), ear: 6 } : { ...STILL, sit: ramp(550), wag: 12 * wave(650) };
     case 'sleep': {
       const r = ramp(1500);
       const shut = smooth(Math.max(0, Math.min(1, (e - 1100) / 800, (s.ms - e - 300) / 500)));
@@ -825,8 +821,7 @@ function motion(s: DogSeg, e: number): DogPose {
         look: 14 * wave(5200) * r * (1 - rest),
         blink: rest,
         wag: 3 * wave(1400) * (1 - rest),
-        // 放鬆：眼皮半垂；三次有一次中間打個哈欠
-        lid: 0.45 * r * (1 - rest),
+        // 三次有一次中間打個哈欠
         yawn: !s.rest && Math.floor(s.start / 11) % 3 === 0 ? once(3200, 5200) : 0,
       };
     }
@@ -834,7 +829,7 @@ function motion(s: DogSeg, e: number): DogPose {
       // 轉向水了才低頭
       const r = ramp(500, settled(s));
       const lap = Math.sin((2 * Math.PI * e) / 300);
-      return { ...STILL, lean: 15 * r, nod: (58 + 5 * lap) * r, wag: 8 * wave(800), tongue: r > 0.8 && lap > 0, lid: 0.4 * r };
+      return { ...STILL, lean: 15 * r, nod: (58 + 5 * lap) * r, wag: 8 * wave(800), tongue: r > 0.8 && lap > 0 };
     }
     case 'belly': {
       // 趴下去（本來就趴著的不用）→ 翻過去 → 肚子朝天扭一扭、腳一下一下踢 → 翻回來 → 站起來
@@ -854,8 +849,7 @@ function motion(s: DogSeg, e: number): DogPose {
         look: 32 * side * roll,
         ear: 85 * roll,
         wag: (3 + 19 * roll) * wave(420),
-        // 舒服得瞇起眼睛、舌頭掛在嘴邊
-        squint: 0.75 * roll,
+        // 舒服得舌頭掛在嘴邊
         tongue: roll > 0.7,
       };
     }
@@ -883,7 +877,7 @@ function motion(s: DogSeg, e: number): DogPose {
     }
     default:
       // 暴衝完站著喘：吐舌頭、張嘴，身體跟著很快的呼吸一起一伏，尾巴快快地搖
-      if (s.pant) return { ...STILL, tongue: true, bob: 0.002 * Math.abs(wave(380)), nod: -2 + 2 * Math.abs(wave(380)), wag: 18 * wave(500), squint: 0.45 };
+      if (s.pant) return { ...STILL, tongue: true, bob: 0.002 * Math.abs(wave(380)), nod: -2 + 2 * Math.abs(wave(380)), wag: 18 * wave(500) };
       return { ...STILL, wag: 14 * wave(900) };
   }
 }

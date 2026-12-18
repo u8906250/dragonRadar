@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import cardsSql from '../migrations/0043_card_claims.sql?raw';
 import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
 import wishesSql from '../migrations/0048_wishes.sql?raw';
+import sticksSql from '../migrations/0077_jerky_sticks.sql?raw';
 import { buyItem, cleanCode, creditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
 import type { Env } from '../src/env';
 
@@ -125,7 +126,7 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
   let env: Env;
   beforeAll(async () => {
     const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
-    for (const sql of [cardsSql, rewardsSql, wishesSql]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
+    for (const sql of [cardsSql, rewardsSql, wishesSql, sticksSql]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
     env = { DB } as Env;
   }, 30_000);
   afterAll(() => mf.dispose());
@@ -143,10 +144,17 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
     for (let i = 2; i <= 6; i++) await creditReport(env, 'A', `link-${i}`, NOW);
     const both = await Promise.allSettled([buyItem(env, 'A', { item: 'jerky' }, NOW), buyItem(env, 'A', { item: 'jerky' }, NOW)]);
     expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(await have('A')).toEqual({ coin: 1, jerky: 1 });
+    // 一包五根
+    expect(await have('A')).toEqual({ coin: 1, jerky: 5 });
   });
-  it('feeds one pack to 小法, and none when the bag is empty', async () => {
+  it('feeds one stick at a time to 小法, and none when the bag is empty', async () => {
+    for (let left = 4; left >= 1; left--) expect((await feedDog(env, 'A', NOW)).items).toEqual([{ item: 'coin', count: 1 }, { item: 'jerky', count: left }]);
+    // 吃到第五根，這一包才算用掉
+    const open = await env.DB.prepare("SELECT eaten, used_at FROM item_grants WHERE device_id = 'A' AND item = 'jerky'").first<{ eaten: number; used_at: number | null }>();
+    expect(open).toEqual({ eaten: 4, used_at: null });
     expect((await feedDog(env, 'A', NOW)).items).toEqual([{ item: 'coin', count: 1 }]);
+    const done = await env.DB.prepare("SELECT eaten, used_at, used_for FROM item_grants WHERE device_id = 'A' AND item = 'jerky'").first();
+    expect(done).toEqual({ eaten: 5, used_at: NOW, used_for: 'feed:xiaofa' });
     await expect(feedDog(env, 'A', NOW)).rejects.toThrow('沒有雞肉乾');
     await expect(feedDog(env, null, NOW)).rejects.toThrow('裝置代碼');
   });

@@ -664,7 +664,7 @@ export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b'): Promise<Resul
   return deviceJson('/api/cards/teleport', 'POST', { to });
 }
 
-/** 餵小法一包雞肉乾（2026-12-17），回傳這台現在的道具 */
+/** 餵小法一根雞肉乾（2026-12-17；2026-12-18 起一次一根），回傳這台現在的道具 */
 export function feedDog(): Promise<Result<{ items: ItemCount[] }>> {
   return deviceJson('/api/cards/feed', 'POST', {});
 }
