@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dogParts, dogSvg, MALTESE, STILL, dogHeight, type DogLook } from '../src/dog';
-import { Dog, dogById, dogPose, dogTurned, lookAtViewer, NATURE, speedOf, type DogSeg, type DogYard } from '../src/dogs';
+import { Dog, dogById, dogPose, dogTurned, lookAtViewer, NATURE, PAWS_AT, speedOf, type DogSeg, type DogYard } from '../src/dogs';
 
 /** 兩塊 40 公尺見方的草皮，中間隔 20 公尺的地面（緯經度當公尺用，1 度 = 1 公尺） */
 const lawn = (ring: number, rand: () => number): [number, number] => [rand() * 40, ring * 60 + rand() * 40];
@@ -50,7 +50,7 @@ describe('會動的狗（dogs.ts）', () => {
       }
     }
     // （白天偶爾打個盹）
-    expect(new Set(list.map((s) => s.do))).toEqual(new Set(['stand', 'idle', 'sniff', 'sit', 'lie', 'sleep', 'stretch', 'drink', 'walk', 'trot', 'run']));
+    expect(new Set(list.map((s) => s.do))).toEqual(new Set(['stand', 'idle', 'sniff', 'sit', 'lie', 'sleep', 'stretch', 'drink', 'walk', 'trot', 'run', 'belly']));
     for (const s of list.filter((x) => x.do === 'sleep')) expect(s.ms).toBeLessThanOrEqual(600_000);
     // 跑完不一定休息：趴下來、停下來發呆，或改成走路（不再跑）
     const afterRun = list.filter((s, i) => i > 0 && list[i - 1].do === 'run' && !list[i - 1].goal && !list[i - 1].via?.length);
@@ -251,8 +251,8 @@ describe('會動的狗（dogs.ts）', () => {
       list.forEach((s, i) => {
         const next = list[i + 1];
         if (!next || !(s.do === 'sit' || s.do === 'lie' || s.do === 'sleep')) return;
-        // 被點了又被點（再多坐一下）的還沒站起來，不算
-        if (next.pet || next.start < s.start + s.ms - 1) return;
+        // 被點了又被點（再多坐一下）的還沒站起來、趴完直接翻肚（翻完才站起來）的，不算
+        if (next.pet || next.start < s.start + s.ms - 1 || next.do === 'belly') return;
         note(s.pet ? 'pat' : s.do, next.do === 'stretch');
       });
     }
@@ -649,5 +649,113 @@ describe('3D 公園的小法', () => {
     const seg: DogSeg = { do: 'walk', from: [25.04, 121.56], to: [25.0401, 121.56], start: 0, ms: 5000, dir0: [0, 1e-5], dir: [1e-5, 0], ring: 0 };
     expect(dogTurned(seg, 0)).toBe(0);
     expect(dogTurned(seg, 5000)).toBe(1);
+  });
+});
+
+describe('翻肚、搭腳（2026-12-18 使用者說加）', () => {
+  it('rolls belly-up: legs in the air, back on the ground, then rolls back and stands up', () => {
+    const seg: DogSeg = { do: 'belly', from: [0, 0], to: [0, 0], start: 0, ms: 8000, dir0: [1, 0], dir: [1, 0], ring: 0 };
+    const at = (e: number) => dogPose(seg, e);
+    expect(at(4000).roll).toBeGreaterThan(0.9);
+    expect(at(4000).smile).toBe(true);
+    expect(at(100).roll).toBe(0);
+    expect(at(7990).roll).toBe(0);
+    expect(at(7990).lie).toBeLessThan(0.05);
+    const parts = dogParts(MALTESE, at(4000));
+    const z = (k: string) => parts.find((p) => p.key === k)!.c[2];
+    // 背貼地（身體中間不高）、腳朝天（腳掌比身體高）、整隻不會鑽到地下
+    expect(z('body')).toBeLessThan(0.12);
+    for (const k of ['legflpaw', 'legfrpaw', 'leghlpaw', 'leghrpaw']) expect(z(k)).toBeGreaterThan(z('body') + 0.05);
+    for (const p of parts) expect(p.c[2]).toBeGreaterThan(-0.02);
+  });
+  it('stands up with front paws reaching forward', () => {
+    const parts = dogParts(MALTESE, { ...STILL, rear: 1, legs: [[72, 0], [72, 0], [10, 0], [10, 0]] });
+    const c = (k: string) => parts.find((p) => p.key === k)!.c;
+    expect(c('head')[2]).toBeGreaterThan(0.4);
+    expect(c('legflpaw')[2]).toBeGreaterThan(0.2);
+    expect(c('legflpaw')[0]).toBeGreaterThan(c('head')[0]);
+    expect(c('leghlpaw')[2]).toBeLessThan(0.05);
+  });
+  it('a lying dog often rolls over when patted; lying down sometimes ends belly-up on its own', () => {
+    let rolled = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const rand = seeded(seed);
+      const dog = new Dog({ id: `test-belly-${seed}`, name: '測試', look: MALTESE, yard: YARD, hour: noon });
+      dog.place(rand, 0);
+      dog.seg = { do: 'lie', from: [10, 10], to: [10, 10], start: 0, ms: 30_000, dir0: [1, 0], dir: [1, 0], ring: 0 };
+      dog.pet(5000, rand);
+      if (dog.now(5001, rand).seg.do === 'belly') rolled++;
+    }
+    expect(rolled).toBeGreaterThan(6);
+    expect(rolled).toBeLessThan(20);
+    const rand = seeded(4);
+    const dog = new Dog({ id: 'test-belly-own', name: '測試', look: MALTESE, yard: YARD, hour: noon });
+    dog.place(rand, 0);
+    let own = 0;
+    for (let t = 0; t <= 6 * 3_600_000; t += 500) {
+      const d = dog.now(t, rand);
+      if (d.seg.do === 'belly' && d.e < 500) own++;
+    }
+    expect(own).toBeGreaterThan(3);
+  });
+  it('in 3D, patting it close by sometimes makes it run over and put its paws on you, then sit facing you', () => {
+    let hugs = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const rand = seeded(seed * 7919 + 13);
+      rand();
+      const dog = new Dog({ id: `test-paws-${seed}`, name: '測試', look: MALTESE, yard: YARD, hour: noon });
+      dog.seg = { do: 'stand', from: [10, 10], to: [10, 10], start: 0, ms: 60_000, dir0: [1, 0], dir: [1, 0], ring: 0 };
+      const you: [number, number] = [12, 10];
+      dog.pet(1000, rand, [2, 0], you);
+      const seen: string[] = [];
+      let paws: DogSeg | null = null;
+      for (let t = 1000; t < 20_000; t += 100) {
+        const d = dog.now(t, rand);
+        if (seen[seen.length - 1] !== d.seg.do) seen.push(d.seg.do);
+        if (d.seg.do === 'paws') paws = d.seg;
+      }
+      if (!paws) continue;
+      hugs++;
+      expect(seen.slice(0, 3)).toEqual(['trot', 'paws', 'sit']);
+      // 站在你前面 PAWS_AT 公尺、面向你，站起來（rear 接近 1）
+      expect(Math.hypot(paws.to[0] - you[0], paws.to[1] - you[1])).toBeCloseTo(PAWS_AT, 1);
+      expect(paws.dir[0]).toBeGreaterThan(0);
+      expect(dogPose(paws, 2000).rear).toBeGreaterThan(0.9);
+    }
+    expect(hugs).toBeGreaterThan(2);
+    expect(hugs).toBeLessThan(12);
+  });
+});
+
+describe('表情照當下的情緒（2026-12-18 使用者說）', () => {
+  const seg = (d: DogSeg['do'], x: Partial<DogSeg> = {}): DogSeg => ({ do: d, from: [0, 0], to: [0, 0], start: 0, ms: 20_000, dir0: [1, 0], dir: [1, 0], ring: 0, ...x });
+  const top = (f: (e: number) => number, a: number, b: number): number => Math.max(...Array.from({ length: 60 }, (_, i) => f(a + ((b - a) * i) / 59)));
+  it('happy squint when patted, curious head tilt when idle, yawns when lying or stretching, sleepy lids, wide eyes when standing up on you', () => {
+    expect(top((e) => dogPose(seg('sit', { pet: true }), e).squint, 0, 8000)).toBeGreaterThan(0.7);
+    expect(top((e) => Math.abs(dogPose(seg('idle', { start: 7 }), e).tilt), 0, 4000)).toBeGreaterThan(12);
+    expect(dogPose(seg('idle'), 2000).wide).toBeGreaterThan(0.5);
+    expect(top((e) => dogPose(seg('lie', { start: 0 }), e).yawn, 2000, 6000)).toBeGreaterThan(0.9);
+    expect(top((e) => dogPose(seg('lie', { start: 11 }), e).yawn, 0, 20000)).toBe(0);
+    expect(dogPose(seg('lie'), 2000).lid).toBeGreaterThan(0.3);
+    expect(top((e) => dogPose(seg('stretch', { ms: 3400 }), e).yawn, 0, 3400)).toBeGreaterThan(0.9);
+    expect(dogPose(seg('paws', { ms: 3800 }), 2000).wide).toBeGreaterThan(0.9);
+    expect(dogPose(seg('belly', { ms: 8000 }), 4000).squint).toBeGreaterThan(0.6);
+  });
+  it('draws eyelids, a yawning mouth and a tilted head', () => {
+    const keys = (p: Partial<typeof STILL>) => dogParts(MALTESE, { ...STILL, ...p }).map((x) => x.key);
+    // 開心瞇眼畫成彎彎的弧線（沒有眼眶、瞳孔），想睡的眼睛壓扁
+    expect(keys({ squint: 0.8 })).toEqual(expect.arrayContaining(['eye1a', 'eye1', 'eye1c']));
+    expect(keys({ squint: 0.8 })).not.toContain('pupil1');
+    expect(keys({})).not.toContain('eye1a');
+    const eyeH = (p: Partial<typeof STILL>) => Math.hypot(...dogParts(MALTESE, { ...STILL, ...p }).find((x) => x.key === 'eye1')!.a[2]);
+    expect(eyeH({ lid: 0.6 })).toBeLessThan(eyeH({}) * 0.8);
+    const mouth = (p: Partial<typeof STILL>) => dogParts(MALTESE, { ...STILL, ...p }).find((x) => x.key === 'mouth');
+    expect(mouth({ yawn: 1 })).toBeTruthy();
+    expect(Math.hypot(...mouth({ yawn: 1 })!.a[2])).toBeGreaterThan(Math.hypot(...mouth({ smile: true })!.a[2]) * 1.8);
+    const eye = (t: number) => dogParts(MALTESE, { ...STILL, tilt: t }).filter((x) => /^eye/.test(x.key)).map((x) => x.c[2]);
+    const [l, r] = eye(18);
+    expect(Math.abs(l - r)).toBeGreaterThan(0.01);
+    const [l0, r0] = eye(0);
+    expect(Math.abs(l0 - r0)).toBeLessThan(1e-9);
   });
 });

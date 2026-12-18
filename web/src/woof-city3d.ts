@@ -94,6 +94,8 @@ interface Chunk {
   root: THREE.Group | null;
   trees: THREE.Object3D[];
   flowers: THREE.Object3D | null;
+  /** 狗會想過去聞的東西（汽車、機車、公車、路燈、地上的樹）：蓋好才有 */
+  sniffs: Pt[];
 }
 
 /** 整顆汪星的總覽（woof3d/index.json，gen-woof-world.mjs 產生） */
@@ -156,6 +158,8 @@ export interface WoofCity {
   drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void;
   /** 作品佔的地（woof-build3d.ts）：樹、車子、路燈、小花讓開，已經蓋好的格子重蓋 */
   setClear(rings: Pt[][]): void;
+  /** p 附近 r 公尺內狗會想過去聞的東西（2026-12-18 使用者說帶小法出去要多一點好奇、探險）：汽車、機車、公車、路燈、樹、紅綠燈、公車亭（蓋好的格子才有） */
+  sniffs(p: Pt, r: number): Pt[];
 }
 
 /** 畫一張重複鋪的圖（S 像素見方，左右上下接得起來：畫在邊上的東西另一邊也畫一份） */
@@ -225,7 +229,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     const [i, j] = [Math.floor(p[0] / CHUNK), Math.floor(p[1] / CHUNK)];
     const key = `${i},${j}`;
     let ch = chunks.get(key);
-    if (!ch) chunks.set(key, (ch = { c: [(i + 0.5) * CHUNK, (j + 0.5) * CHUNK], cell, trunkList: [], bs: [], roads: [], lights: [], shelters: [], maxH: 0, root: null, trees: [], flowers: null }));
+    if (!ch) chunks.set(key, (ch = { c: [(i + 0.5) * CHUNK, (j + 0.5) * CHUNK], cell, trunkList: [], bs: [], roads: [], lights: [], shelters: [], maxH: 0, root: null, trees: [], flowers: null, sniffs: [] }));
     return ch;
   };
   type Seg = { a: Pt; b: Pt; hw: number };
@@ -409,6 +413,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     ch.root = null;
     ch.trees = [];
     ch.flowers = null;
+    ch.sniffs = [];
     for (const [b, v] of ch.trunkList) trunkGrid.remove(b, v);
     ch.trunkList = [];
   }
@@ -1016,6 +1021,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 31) < 0.5 ? Math.PI : 0) + (hash(k * 37) - 0.5) * 0.12;
             const m = mtx(p, 0, yaw, (hash(k * 41) - 0.5) * 0.05, (hash(k * 43) - 0.5) * 0.04);
             buses.push({ m, c: pick(CAR_PAINT, hash(k * 47)) });
+            ch.sniffs.push(p);
             if (hash(k * 53) < 0.7) busMoss.push({ m, c: pick(MOSS_TONES, hash(k * 59)) });
             for (const q of along) block(q, 1.3);
           } else if (k < carP) {
@@ -1025,6 +1031,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 31) < 0.5 ? Math.PI : 0) + (hash(k * 37) - 0.5) * 0.25;
             const m = mtx(p, 0, yaw, (hash(k * 41) - 0.5) * 0.06, (hash(k * 43) - 0.5) * 0.08);
             cars.push({ m, c: pick(CAR_PAINT, hash(k * 47)) });
+            ch.sniffs.push(p);
             if (hash(k * 53) < 0.6) carMoss.push({ m, c: pick(MOSS_TONES, hash(k * 59)) });
             if (hash(k * 61) < 0.35) carFlowers.push({ m: mtx(p, 1.62, yaw, 0, 0, 1.3), c: pick(FLOWERS, hash(k * 67)) });
             for (const d of [-1.4, 0, 1.4]) block([p[0] + ux * d, p[1] + uy * d], 0.95);
@@ -1037,6 +1044,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 79) < 0.5 ? Math.PI : 0) + (hash(k * 81) - 0.5) * 1.2;
             const m = mtx(p, fallen ? 0.12 : 0, yaw, fallen ? (hash(k * 85) < 0.5 ? 1.42 : -1.42) : 0, (hash(k * 89) - 0.5) * 0.08);
             scooters.push({ m, c: pick(CAR_PAINT, hash(k * 97)) });
+            ch.sniffs.push(p);
             if (hash(k * 91) < 0.45) scooterMoss.push({ m, c: pick(MOSS_TONES, hash(k * 93)) });
             block(p, 0.5);
           }
@@ -1213,6 +1221,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
           tmpE.set((hash(k * 31) - 0.5) * 0.5, toRoad, (hash(k * 37) - 0.5) * 0.5, 'YXZ');
           lamps.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], heightAt(p), -p[1]), tmpQ.setFromEuler(tmpE), new THREE.Vector3(1, 1, 1)));
           trunks.add([p[0] - 0.2, p[1] - 0.2, p[0] + 0.2, p[1] + 0.2], [p[0], p[1], 0.12]);
+          ch.sniffs.push(p);
         }
         walked += len;
       }
@@ -1231,6 +1240,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
         const s = hash(k * 501);
         const [h, r] = green ? [8 + s * 6, 3 + s * 2] : road ? [3 + s * 2, 1.2 + s * 0.8] : [5 + s * 4, 2 + s * 1.5];
         trees.push({ p, y: heightAt(p), h, r, k });
+        ch.sniffs.push(p);
         trunks.add([p[0] - 1, p[1] - 1, p[0] + 1, p[1] + 1], [p[0], p[1], 0.12 + r * 0.05]);
       }
     // 屋頂上長出來的小樹（大一點、不太高的房子）
@@ -1593,6 +1603,17 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   return {
     group,
     bounds,
+    sniffs(p, r) {
+      const out: Pt[] = [];
+      const [i0, i1, j0, j1] = [Math.floor((p[0] - r) / CHUNK), Math.floor((p[0] + r) / CHUNK), Math.floor((p[1] - r) / CHUNK), Math.floor((p[1] + r) / CHUNK)];
+      for (let i = i0; i <= i1; i++)
+        for (let j = j0; j <= j1; j++) {
+          const ch = chunks.get(`${i},${j}`);
+          if (!ch?.root) continue;
+          for (const q of [...ch.sniffs, ...ch.lights.map((x) => x.p), ...ch.shelters.map((x) => x.p)]) if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= r) out.push(q);
+        }
+      return out;
+    },
     isSea,
     heightAt,
     ready: (p, radiusM) => cellsNear(p, radiusM + W.cell).every(([key, d]) => d > radiusM + W.cell * 0.5 || cellReady(key)),

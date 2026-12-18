@@ -62,7 +62,7 @@ export const MALTESE: DogLook = {
   size: 1,
   fur: ['#ffffff', '#fbf9f4', '#ece6db'],
   ear: '#fcf8f1',
-  hair: 0.024,
+  hair: 0.029,
   curl: 1,
   ears: 'drop',
   tail: 'plume',
@@ -78,7 +78,11 @@ export const dogHeight = (look: DogLook): number => 0.38 * look.size;
  * lean 身體前面往下幾度（跑步時前後搖、聞的時候前面低下去），nod 脖子和頭往下低幾度，look 頭往左轉幾度，
  * ear 耳朵往後飛幾度（跑步），flap 耳朵往外、往上甩幾度（跑步時一跳一甩），wag 尾巴往左右搖幾度，tail 尾巴放下來多少（0 往上捲過背～1 垂在後面），tongue 吐舌頭，
  * lie 趴下多少（0 站著～1 整個貼地：前腳往前伸平、後腳收在身體兩側），blink 眼睛閉起來多少（眨眼、趴著睡覺），
- * lips 畫嘴唇線（站著、走路時），curl 身體捲起來多少（0～1，睡覺：前半身和屁股往左彎成一圈，頭靠到尾巴旁邊）
+ * lips 畫嘴唇線（站著、走路時），curl 身體捲起來多少（0～1，睡覺：前半身和屁股往左彎成一圈，頭靠到尾巴旁邊），
+ * roll 翻肚（0 沒有～1 肚子朝天：整隻繞身體的長軸翻過去、背貼地，腳朝天；多一點少一點是在地上扭來扭去），
+ * rear 搭腳（0 沒有～1 用後腳站起來、身體往上仰，前腳往前伸出去搭在人的腳上）；
+ * 表情（2026-12-18 使用者說表情多一點、照當下的情緒）：wide 眼睛睜大（好奇、期待、興奮，0～1）、lid 上眼皮垂下來（放鬆、想睡、專心）、
+ * squint 開心瞇眼（下眼皮往上推，眼睛變成彎彎的一條：被摸、翻肚）、tilt 歪頭（度，正的往左歪：好奇、聽你說話）、yawn 打哈欠（0～1：嘴巴張很大、眼睛閉起來）
  */
 export interface DogPose {
   legs: Array<[number, number]>;
@@ -98,8 +102,15 @@ export interface DogPose {
   blink: number;
   lips: boolean;
   curl: number;
+  roll: number;
+  rear: number;
+  wide: number;
+  lid: number;
+  squint: number;
+  tilt: number;
+  yawn: number;
 }
-export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0 };
+export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0, roll: 0, rear: 0, wide: 0, lid: 0, squint: 0, tilt: 0, yawn: 0 };
 
 const RAD = Math.PI / 180;
 /** 從水平往下看幾度（跟銅像、火箭差不多，看得到背） */
@@ -173,13 +184,16 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   // 身體繞後腳連到身體的地方轉：坐下前面往上、聞和跑步時前面往下（lean），整個往下坐；走、跑時一上一下
   const P = S([-0.1, 0, 0.16]);
   const drop = (sit * 0.07 + pose.lie * 0.115 - pose.bob) * s;
-  const body = joint({ p: (q) => [q[0], q[1], q[2] - drop], d: (q) => q }, P, (sit * 26 - pose.lean) * RAD);
+  const rear = pose.rear ?? 0;
+  const roll = pose.roll ?? 0;
+  // 搭腳：身體以後腳為支點往上仰 REAR_DEG 度
+  const body = joint({ p: (q) => [q[0], q[1], q[2] - drop], d: (q) => q }, P, (sit * 26 - pose.lean + rear * REAR_DEG) * RAD);
   // 捲起來睡覺：前半身（胸、脖子、頭、前腳）和後半身（屁股、尾巴、後腳）繞身體中間都往左彎，彎成一圈
   const curl = pose.curl * 52 * RAD;
   const fore = joint(body, S([0, 0, 0.2]), 0, curl);
   const hind = joint(body, S([0, 0, 0.2]), 0, -curl);
   // 脖子和頭繞肩膀轉：低頭聞（nod，鼻子湊到地上）、左右看（look），坐下時轉回來平平地看；捲起來時頭再往左轉、低到地上，靠到尾巴旁邊
-  const neck = joint(fore, S([0.09, 0, 0.22]), -(pose.nod + sit * 20 + pose.curl * 22) * RAD, (pose.look + pose.curl * 62) * RAD);
+  const neck0 = joint(fore, S([0.09, 0, 0.22]), -(pose.nod + sit * 20 + pose.curl * 22 - (pose.yawn ?? 0) * 14) * RAD, (pose.look + pose.curl * 62) * RAD);
   // 尾巴繞連到屁股的地方：往後放下來（垂在後面）、左右搖；捲起來時繞到前面
   const B = S([-0.15, 0, 0.262]);
   const tail = joint(hind, B, pose.tail * 145 * RAD, (pose.wag - pose.curl * 95) * RAD);
@@ -188,17 +202,25 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   const furry = (key: string, e: Ell, hair = H, tones = fur, fill = fur[1], dense = 1, more: Partial<Part> = {}): void => void out.push({ key, e, fill, hair, tones, dense, ...more });
   /** 臉附近的毛密一點 */
   const FACE = 2.5;
-  // 身體的毛剪得短，瘦瘦的、離地高，看得出四隻腳（使用者給的大相簿量的：肚子離地約 15 公分、身體厚約 14 公分）
-  furry('body', move(ell(S([0, 0, 0.216]), 0.135 * s * (1 - 0.35 * pose.curl), 0.07 * s, 0.059 * s), body), H * 0.6);
-  furry('rump', move(ell(S([-0.095, 0, 0.216]), 0.072 * s, 0.074 * s, 0.066 * s), hind), H * 0.65);
-  furry('chest', move(ell(S([0.085, 0, 0.212]), 0.074 * s, 0.077 * s, 0.073 * s), fore), H);
-  furry('neck', move(ell(S([0.118, 0, 0.254]), 0.055 * s, 0.064 * s, 0.066 * s), neck), H);
+  // 身體：v1.1043 照大相簿剪短、變瘦，2026-12-18 使用者說要毛多一點、蓬一點、毛茸茸的、不要太瘦：身體加厚、毛留長（離地還是看得到腳）
+  // 身上的毛密一點（3D 從側面、後面看才不會像一顆顆光滑的白球）
+  const COAT = 1.6;
+  // 身上的毛鬆鬆的、捲度小一點，往外蓬出去
+  const loose = { curl: 0.55, droop: 1.15 };
+  furry('body', move(ell(S([0, 0, 0.218]), 0.138 * s * (1 - 0.35 * pose.curl), 0.08 * s, 0.066 * s), body), H * 1.3, fur, fur[1], COAT, loose);
+  furry('rump', move(ell(S([-0.095, 0, 0.214]), 0.076 * s, 0.082 * s, 0.074 * s), hind), H * 1.3, fur, fur[1], COAT, loose);
+  furry('chest', move(ell(S([0.087, 0, 0.21]), 0.078 * s, 0.085 * s, 0.081 * s), fore), H * 1.35, fur, fur[1], COAT, loose);
+  furry('neck', move(ell(S([0.12, 0, 0.255]), 0.057 * s, 0.07 * s, 0.07 * s), neck0), H * 1.2, fur, fur[1], COAT, loose);
   // 頭（大大圓圓、毛茸茸，頭頂一團蓬蓬的毛）、嘴巴（藏在毛裡）、臉頰、下巴的鬍子、鼻子（鼻孔、一點光澤）、眼睛、淚痕、舌頭（只有跑步時）
   const F = look.face;
   const Hc = S([0.172, 0, 0.3]);
-  const rH = 0.074 * s;
-  furry('head', move(ell(Hc, 0.07 * s, 0.077 * s, 0.071 * s), neck), H * 0.85, fur, fur[1], FACE);
-  furry('crown', move(ell(add(Hc, S([-0.012, 0, 0.043])), 0.054 * s, 0.063 * s, 0.032 * s), neck), H * 1.05, fur, fur[1], FACE);
+  // 歪頭：頭繞著往前的方向（脖子接頭的地方）轉
+  const tilt = (pose.tilt ?? 0) * RAD;
+  const tp = add(Hc, S([-0.03, 0, -0.03]));
+  const neck: Xf = tilt ? { p: (q) => neck0.p(add(rotVW(sub(q, tp), tilt), tp)), d: (q) => neck0.d(rotVW(q, tilt)) } : neck0;
+  const rH = 0.075 * s;
+  furry('head', move(ell(Hc, 0.071 * s, 0.079 * s, 0.073 * s), neck), H * 0.9, fur, fur[1], FACE);
+  furry('crown', move(ell(add(Hc, S([-0.012, 0, 0.045])), 0.056 * s, 0.066 * s, 0.034 * s), neck), H * 1.15, fur, fur[1], FACE);
   const mu = look.muzzle + 0.006;
   const M = add(Hc, S([0.046 + look.muzzle * 0.5, 0, -0.026]));
   const beardTones: [string, string, string] = [shade(F.beardColor, 0.5), F.beardColor, shade(F.beardColor, -0.06)];
@@ -223,7 +245,13 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   for (const side of [1, -1]) solid(`nostril${side}`, move(patch(add(N, S([F.nose * 0.72, F.nose * 0.42 * side, -F.nose * 0.12])), fn, F.nose * 0.24, 1, 0.7), neck), '#050404', 0.0045, neck.d(fn));
   solid('noseshine', move(patch(add(N, S([F.nose * 0.55, 0, F.nose * 0.45])), norm([0.6, 0, 0.8]), F.nose * 0.3, 1.4, 0.6), neck), shade(F.noseColor, 0.35), 0.005);
   // 嘴唇線（站著、走路時）：鼻子下面一小段直的，接著一條兩端往下彎的深色嘴唇
-  if (pose.smile || pose.tongue) {
+  const yawn = pose.yawn ?? 0;
+  if (yawn > 0.05) {
+    // 打哈欠：嘴巴張得又大又圓，裡面一條捲起來的舌頭
+    const fm = norm([1, 0, -0.3]);
+    solid('mouth', move(patch(add(M, S([mu * 0.74, 0, -0.02 - 0.01 * yawn])), fm, 0.0125 * (1 + 0.45 * yawn), 1.05, 0.8 + 1.3 * yawn), neck), '#3a2022', 0.0042, neck.d(fm));
+    solid('tongue', move(patch(add(M, S([mu * 0.76, 0, -0.024 - 0.017 * yawn])), fm, 0.009 * (1 + 0.3 * yawn), 1, 0.7), neck), '#e8828c', 0.0052, neck.d(fm));
+  } else if (pose.smile || pose.tongue) {
     // 張嘴笑（大相簿裡在外面常這樣）：深色的嘴巴、下面露一點粉紅色的舌頭
     const fm = norm([1, 0, -0.3]);
     solid('mouth', move(patch(add(M, S([mu * 0.78, 0, -0.019])), fm, 0.0125, 1.1, 0.8), neck), '#3a2022', 0.0042, neck.d(fm));
@@ -235,7 +263,7 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     for (const side of [1, -1]) solid(`lip${side}`, move(patch(add(M, S([mu * 0.86, 0.008 * side, -0.013])), norm([1, 0.25 * side, -0.35]), 0.0095, 1, 0.22, -0.3 * side), neck), lip, 0.0042, neck.d(fm));
   }
   // 跑步、喘、喝水：舌頭伸出來
-  if (pose.tongue) solid('tongue', move(ell(add(M, S([mu * 0.8, 0, -0.026])), 0.011 * s, 0.0095 * s, 0.006 * s), neck), '#e8828c', 0.006);
+  if (pose.tongue && yawn <= 0.05) solid('tongue', move(ell(add(M, S([mu * 0.8, 0, -0.026])), 0.011 * s, 0.0095 * s, 0.006 * s), neck), '#e8828c', 0.006);
   // 眼睛：深色的眼眶、深棕色的眼珠、黑瞳孔、兩點反光（朝光的那邊）；內側往下淡淡的淚痕
   for (const side of [1, -1]) {
     const [g, u] = [F.gap * RAD, F.up * RAD];
@@ -244,20 +272,37 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     const t1 = norm(cross(n, [0, 0, 1]));
     const t2 = cross(n, t1);
     const on = (du: number, dv: number): V => add(add(eye, mul(t1, du * s)), mul(t2, dv * s));
-    const r = F.eye;
+    // 睜大眼睛（好奇、期待）：眼睛、瞳孔大一點
+    const wide = pose.wide ?? 0;
+    const r = F.eye * (1 + 0.12 * wide);
     const toward = neck.d(n);
     // 淚痕：眼睛內側往下、沿著鼻子旁邊一道淡淡的米色
     if (F.stain) solid(`stain${side}`, move(patch(on(0.6 * r * side, 1.4 * r), n, r * 0.55, 0.95, 1.8, 0.35 * side), neck), F.stain, 0.003, toward);
     // 閉眼睛（眨眼、睡覺）：眼睛壓扁成一條，看不到眼珠的反光
     // 閉起來時外側往下斜一點（睏睏的，不會像在生氣）
-    const open = 1 - 0.85 * pose.blink;
-    const droop = -0.35 * side * pose.blink;
-    solid(`rim${side}`, move(patch(on(0, 0.3 * r * (1 - open)), n, r * 1.16, 1, open, droop), neck), F.rim, 0.005, toward);
-    solid(`eye${side}`, move(patch(on(0, 0.3 * r * (1 - open)), n, r, 1, open, droop), neck), F.iris, 0.006, toward);
-    if (pose.blink < 0.5) {
-      solid(`pupil${side}`, move(patch(on(0, 0.04 * r), n, r * 0.66, 1, open), neck), '#070505', 0.007, toward);
-      solid(`shine${side}`, move(patch(on(-0.3 * r, -0.34 * r * open), n, r * 0.28), neck), '#ffffff', 0.008, toward);
-      solid(`glint${side}`, move(patch(on(0.32 * r, 0.36 * r * open), n, r * 0.12), neck), '#ffffff', 0.009, toward);
+    // 打哈欠時眼睛也閉起來；想睡、放鬆、專心的上眼皮垂下來一半（眼睛從上面壓扁、外側低一點）
+    const [lid, squint] = [pose.lid ?? 0, pose.squint ?? 0];
+    const shut = Math.max(pose.blink, 0.95 * yawn, 0.55 * lid);
+    // 開心瞇眼：先壓扁（往上縮），瞇到一半以上畫成彎彎的一條（^ ^）
+    const happy = shut < 0.5 && squint > 0.5;
+    const narrow = shut < 0.5 ? Math.min(1, squint * 2) * 0.55 : 0;
+    const open = 1 - 0.85 * Math.max(shut, narrow);
+    const droop = -0.35 * side * shut;
+    const dv = 0.3 * r * (1 - open) * (narrow > shut ? -1 : 1);
+    if (happy) {
+      // 五小段深色的短線沿著一段往上拱的弧排起來（兩邊往下彎）
+      ['a', 'b', '', 'c', 'd'].forEach((k, i) => {
+        const f = ((i - 2) / 2) * 1.05;
+        solid(`eye${side}${k}`, move(patch(on(0.72 * r * Math.sin(f), 0.5 * r - 0.72 * r * Math.cos(f)), n, r * 0.34, 1, 0.42, f), neck), F.iris, 0.006, toward);
+      });
+    } else {
+      solid(`rim${side}`, move(patch(on(0, dv), n, r * 1.16, 1, open, droop), neck), F.rim, 0.005, toward);
+      solid(`eye${side}`, move(patch(on(0, dv), n, r, 1, open, droop), neck), F.iris, 0.006, toward);
+    }
+    if (shut < 0.5 && !happy) {
+      solid(`pupil${side}`, move(patch(on(0, dv + 0.04 * r * open), n, r * (0.66 + 0.08 * wide), 1, open), neck), '#070505', 0.007, toward);
+      solid(`shine${side}`, move(patch(on(-0.3 * r, dv - 0.34 * r * open), n, r * 0.28 * Math.min(1, 0.4 + open)), neck), '#ffffff', 0.008, toward);
+      solid(`glint${side}`, move(patch(on(0.32 * r, dv + 0.36 * r * open), n, r * 0.12 * Math.min(1, 0.4 + open)), neck), '#ffffff', 0.009, toward);
     }
   }
   // 耳朵：垂下來的（跑步時往後飛、往外甩），或豎起來的
@@ -284,35 +329,48 @@ function parts(look: DogLook, pose: DogPose): Part[] {
   // 一大把散開的長毛（約 17 公分寬），捲過背往前、往兩邊垂
   knots.forEach(([q, r], i) => furry(`tail${i}`, move(ell(add(B, S(q)), r * s, r * s * 1.05, r * s), tail), H * (look.tail === 'plume' ? 1.9 : 1.4), fur, fur[1], 1.2, look.tail === 'plume' ? { curl: 0.35, droop: 1.4 } : {}));
   // 腳（像穿了毛褲）：照姿勢前後擺、抬起來；坐下時前腳直直撐著地、後腳往前折，屁股旁邊一團大腿
-  const legR = 0.032 * s;
+  const legR = 0.035 * s;
   const hips: Array<[number, number, boolean]> = [[0.09, 0.047, true], [0.09, -0.047, true], [-0.1, 0.048, false], [-0.1, -0.048, false]];
   hips.forEach(([u, v, front], i) => {
     const [deg, lift] = pose.legs[i] ?? [0, 0];
     const hip = (front ? fore : hind).p(S([u, v, 0.16]));
     const th = deg * RAD;
-    // 腳從連到身體的地方到地上；往前伸很多時（伸懶腰）照腳的長度伸出去，腳往下壓（lift 是負的）就貼在地上
+    // 腳從連到身體的地方到地上；往前伸很多時（伸懶腰）照腳的長度伸出去，腳往下壓（lift 是負的）就貼在地上；翻肚時腳往兩邊張開
     const L = Math.max(0.02 * s, hip[2], 0.17 * s * Math.abs(Math.sin(th)));
-    const step: V = [hip[0] + L * Math.sin(th), hip[1], Math.max(0, hip[2] - L * Math.cos(th) + lift * s)];
+    const spread = hip[1] * Math.min(1, roll) * (front ? 0.4 : 1);
+    const step: V = [hip[0] + L * Math.sin(th), hip[1] + spread, Math.max(0, hip[2] - L * Math.cos(th) + lift * s)];
+    // 搭腳：前腳從肩膀照腳的長度往前伸出去（搭在人的腳上）
+    const reach: V = [hip[0] + 0.135 * s * Math.sin(th), hip[1], hip[2] - 0.135 * s * Math.cos(th)];
     const sat: V = [hip[0] + (front ? 0.015 : 0.1) * s, hip[1], 0];
     // 趴著：後腳收在身體兩側（腳掌往前），前腳照姿勢往前伸平
     const lay: V = [hip[0] + 0.09 * s, hip[1] * 1.5, 0];
-    const foot = front ? mix(step, sat, sit) : mix(mix(step, sat, sit), lay, pose.lie);
+    const foot = front ? mix(mix(step, sat, sit), reach, rear) : mix(mix(step, sat, sit), lay, pose.lie);
     const end: V = [foot[0], foot[1], foot[2] + 0.02 * s];
     const dir = sub(end, hip);
     const len = Math.hypot(...dir);
     const a1 = mul(dir, 0.5 + legR / (len || 1));
     const a3 = mul(norm(cross(dir, [0, 1, 0])), legR);
     const key = `leg${front ? 'f' : 'h'}${v > 0 ? 'l' : 'r'}`;
-    furry(key, { c: mix(hip, end, 0.5), a: [a1, [0, legR, 0], a3] }, H * 0.8);
+    furry(key, { c: mix(hip, end, 0.5), a: [a1, [0, legR, 0], a3] }, H * 0.95);
     // 小腿蓬蓬的、越下面越寬，腳掌圓圓一團
     const up = norm(sub(hip, end));
-    furry(`${key}cuff`, { c: add(mix(end, hip, 0.2), mul(up, 0.006 * s)), a: [mul(up, 0.045 * s), [0, 0.036 * s, 0], mul(norm(cross(up, [0, 1, 0])), 0.038 * s)] }, H * 0.8);
-    furry(`${key}paw`, ell(add(foot, S([0.01, 0, 0.022])), 0.042 * s, 0.036 * s, 0.023 * s), H * 0.55);
+    furry(`${key}cuff`, { c: add(mix(end, hip, 0.2), mul(up, 0.006 * s)), a: [mul(up, 0.047 * s), [0, 0.039 * s, 0], mul(norm(cross(up, [0, 1, 0])), 0.041 * s)] }, H * 0.95);
+    furry(`${key}paw`, ell(add(foot, S([0.01, 0, 0.022])), 0.043 * s, 0.037 * s, 0.023 * s), H * 0.6);
     const fold = Math.max(sit, pose.lie);
     if (!front && fold > 0.05) furry(`${key}thigh`, ell(add(hip, S([0.015, v > 0 ? 0.03 : -0.03, -0.012])), 0.075 * s * fold, 0.045 * s * fold, 0.062 * s * fold), H * 0.8);
   });
-  return out;
+  if (roll <= 0) return out;
+  // 翻肚：照上面擺好（站著、腳收起來），整隻繞身體的長軸翻 ROLL_DEG 度（往右邊翻過去），身體中間降到背貼著地的高度
+  const zb = 0.218 * s - drop;
+  const zt = zb + (ROLL_Z * s - zb) * Math.min(1, roll * 1.8);
+  const ang = roll * ROLL_DEG * RAD;
+  const flip: Xf = { p: (q) => add(rotVW(sub(q, [0, 0, zb]), ang), [0, 0, zt]), d: (q) => rotVW(q, ang) };
+  return out.map((p) => ({ ...p, e: move(p.e, flip), facing: p.facing && flip.d(p.facing) }));
 }
+/** 搭腳時身體往上仰幾度；翻肚翻幾度（比 180 少一點，有點側躺）、肚子朝天時身體中間離地多高 */
+const REAR_DEG = 58;
+const ROLL_DEG = 174;
+const ROLL_Z = 0.1;
 
 /**
  * 3D 公園用：照姿勢擺好的每個部位（狗自己的座標：往前、往左、往上，公尺）：橢球的中心和三個半軸、顏色、毛多長、

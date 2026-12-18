@@ -145,4 +145,69 @@ describe('餵了雞肉乾的小法跟著你', () => {
     wait(pal, you, 8, box);
     expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(4);
   });
+  it('好奇：自己跑去聞附近的東西、聞完跑回來；你在走時偶爾衝到前面張望', () => {
+    const { pal, you } = fed();
+    pal.rand = (() => {
+      let x = 7;
+      return () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
+    })();
+    const things = (at: Pt, r: number): Pt[] => [[4, 3], [-3, 6], [2, 12], [-6, 14]].filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r) as Pt[];
+    const modes = new Set<string>();
+    let sniffed = 0;
+    let far = 0;
+    for (let t = 0; t < 60; t += DT) {
+      pal.step(DT, you, open, things);
+      modes.add(pal.mode);
+      if (pal.seg.do === 'sniff') sniffed += DT;
+      far = Math.max(far, Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]));
+    }
+    expect(modes.has('nose')).toBe(true);
+    expect(sniffed).toBeGreaterThan(2);
+    // 不會跑太遠（離你 12 公尺內）
+    expect(far).toBeLessThan(12);
+    // 走一走：一樣跟得上
+    let worst = 0;
+    walk(pal, you, [[0, 30], [20, 30]], 2.2, open, (d) => (worst = Math.max(worst, d)));
+    for (let t = 0; t < 30; t += DT) pal.step(DT, you, open, things);
+    expect(worst).toBeLessThan(13);
+    expect(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1])).toBeLessThan(10);
+  });
+  it('點了：趴著的常常翻肚，坐著的有時候跑過來搭腳，搭完退回去坐著', () => {
+    let belly = 0;
+    let hug = 0;
+    for (let i = 0; i < 10; i++) {
+      const { pal, you } = fed();
+      let x = 3 + i * 7;
+      pal.rand = () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
+      // 坐著：點了
+      pal.pet(you);
+      if (pal.mode === 'hug') {
+        hug++;
+        let up = 0;
+        let closest = 9;
+        for (let t = 0; t < 8; t += DT) {
+          pal.step(DT, you, open);
+          if (pal.seg.do === 'paws') up = Math.max(up, pal.seg.ms ? 1 : 0);
+          closest = Math.min(closest, Math.hypot(...pal.at));
+        }
+        expect(up).toBe(1);
+        expect(closest).toBeLessThan(0.4);
+        wait(pal, you, 6, open);
+        expect(pal.mode).toBe('stay');
+        expect(Math.hypot(...pal.at)).toBeGreaterThan(1.5);
+      }
+      // 坐久了趴著：點了
+      wait(pal, you, 20, open);
+      if (pal.seg.do === 'lie') {
+        pal.pet(you);
+        if ((pal.seg.do as string) === 'belly') {
+          belly++;
+          wait(pal, you, 10, open);
+          expect(pal.seg.do).toBe('sit');
+        }
+      }
+    }
+    expect(hug).toBeGreaterThan(1);
+    expect(belly).toBeGreaterThan(1);
+  });
 });

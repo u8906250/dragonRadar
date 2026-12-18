@@ -869,9 +869,9 @@ export function dogAt(id: string): Pt | null {
   return dogById(id)?.now().at ?? null;
 }
 
-/** 點了這隻狗：轉過來面向你坐下（或只轉頭看你） */
-export function petDog(id: string, face?: Pt): void {
-  dogById(id)?.pet(undefined, undefined, face);
+/** 點了這隻狗：轉過來面向你坐下（或只轉頭看你；趴著的常常翻肚；3D 裡給了你站在哪 you，夠近的話有時候跑過來搭腳） */
+export function petDog(id: string, face?: Pt, you?: Pt): void {
+  dogById(id)?.pet(undefined, undefined, face, you);
 }
 
 /** 公園裡這一點在哪一區（收集卡寫在哪裡找到的）：碑林、翠湖、映池、國父紀念館、櫻花步道，其他的是中山公園（名字要跟 worker/src/cards.ts 的 CARDS 一樣） */
