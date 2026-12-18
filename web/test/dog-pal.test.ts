@@ -123,6 +123,8 @@ describe('餵了雞肉乾的小法跟著你', () => {
   });
   it('隔著牆照你走過的路繞過來，不會穿牆', () => {
     const { pal, you } = fed(wall);
+    // 固定亂數（用 Math.random 約 1% 剛好在附近逛、8 秒內沒走回你 4 公尺內，不是穿牆）
+    seeded(pal, 11);
     let crossed = false;
     let before = pal.at[1];
     const look = (): void => {

@@ -681,8 +681,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-hint"></div>
     <div class="p3d-cross" hidden></div>
     <div class="p3d-stick" hidden><div class="p3d-knob"></div></div>
-    <!-- 餵小法（2026-12-17）：有雞肉乾、走到小法旁邊才出現 -->
-    <button type="button" class="p3d-feed" hidden></button>
+    <!-- 小法的按鈕：跟著小法（2026-12-18，點了小法才出現）、餵小法（2026-12-17：有雞肉乾、走到小法旁邊才出現） -->
+    <div class="p3d-dogacts">
+      <button type="button" class="p3d-trail" hidden>跟著小法</button>
+      <button type="button" class="p3d-feed" hidden></button>
+    </div>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
       <button type="button" class="p3d-act p3d-crouch" aria-pressed="false">蹲下</button>
@@ -3327,29 +3330,79 @@ export function openPark3D(o: Park3DOptions): () => void {
     petDog(xiaofa.id, [you[0] - at[0], you[1] - at[1]], you);
     o.onPetDog?.(xiaofa.id);
     dirty = true;
-    offerFeed();
+    offerTrail();
   }
-  /**
-   * 點小法也可以讓牠跟著你（2026-12-18 使用者說的，選了「點了問要不要餵一根」）：有雞肉乾、在旁邊才問，
-   * 摸了牠轉過來看你才問；離太遠的說一次走近一點
-   */
-  let askingFeed = false;
-  let feedFarSaid = false;
-  function offerFeed(): void {
-    if (askingFeed || feeding || world !== 'woof' || pal || !jerkyCount()) return;
-    if (!canFeed()) {
-      if (!feedFarSaid) msg('走近一點再點小法，就可以餵牠雞肉乾', 2500);
-      feedFarSaid = true;
-      return;
+
+  // ---- 跟著小法走（2026-12-18 使用者說「在3D裡面也可以點選小法進入跟隨模式」「我是指我跟著他走」，像雷達上點小狗出現「鎖定」）：
+  // 點了小法出現「跟著小法」（10 秒沒按就收起來），按了你自己走在牠後面（離牠 TRAIL_M 公尺、轉頭看著牠，離遠了、牠跑起來你也跑）；
+  // 自己走、按「不跟了」、牠走到你過不去的地方就停。跟著你的小法（餵了雞肉乾）不用
+  const TRAIL_M = 2.4;
+  const trailBtn = $<HTMLButtonElement>('.p3d-trail');
+  let trailing = false;
+  let trailOffer = 0;
+  /** 離牠還遠卻走不動多久了（秒） */
+  let trailStuck = 0;
+  function offerTrail(): void {
+    if (trailing || world !== 'woof' || pal) return;
+    trailBtn.textContent = '跟著小法';
+    trailBtn.hidden = false;
+    window.clearTimeout(trailOffer);
+    trailOffer = window.setTimeout(() => {
+      if (!trailing) trailBtn.hidden = true;
+    }, 10_000);
+  }
+  function startTrail(): void {
+    window.clearTimeout(trailOffer);
+    [trailing, trailStuck] = [true, 0];
+    trailBtn.textContent = '不跟了';
+    trailBtn.classList.add('on');
+    toNorth = null;
+    stopFollow();
+    dirty = true;
+  }
+  function stopTrail(say = ''): void {
+    if (!trailing) return;
+    trailing = false;
+    trailBtn.hidden = true;
+    trailBtn.classList.remove('on');
+    if (say) msg(say, 3000);
+  }
+  trailBtn.addEventListener('click', () => (trailing ? stopTrail() : startTrail()));
+  /** 跟著小法：這一格往哪走（前後 f、左右 s，跟搖桿一樣）、要不要跑；走的時候頭轉向牠 */
+  function trailStep(dt: number): { f: number; s: number; run: boolean } | null {
+    if (world !== 'woof' || pal || flight || cityCover) {
+      stopTrail();
+      return null;
     }
-    askingFeed = true;
-    setTimeout(() => {
-      askingFeed = false;
-      if (closed || pal || !canFeed() || !jerkyCount()) return;
-      if (!window.confirm(`要餵小法一根雞肉乾，讓牠跟著你嗎？（還有 ${jerkyCount()} 根）`)) return;
-      if (canFeed()) feedDog();
-      else msg('小法走開了，走近一點再餵', 2500);
-    }, 700);
+    const d = dogNow(performance.now());
+    const v: Pt = [d.p[0] - pos[0], d.p[1] - pos[1]];
+    const dist = Math.hypot(v[0], v[1]);
+    // 瞬間移動了、牠回國館了：不跟了
+    if (dist > 30) {
+      stopTrail();
+      return null;
+    }
+    const go = dist > TRAIL_M + 0.4 ? 1 : dist > TRAIL_M ? (dist - TRAIL_M) / 0.4 : 0;
+    // 走的時候轉頭看著牠、稍微低頭（自己拖曳畫面的時候不轉；停下來可以自己轉頭看）
+    if (go > 0.05 && !drag) {
+      const full = Math.PI * 2;
+      const dy = ((((Math.atan2(v[0], v[1]) - yaw + Math.PI) % full) + full) % full) - Math.PI;
+      const k = 1 - Math.exp(-dt * 3);
+      yaw += dy * k;
+      pitch += (Math.max(-0.45, -Math.atan2(1.2, Math.max(dist, 1))) - pitch) * k;
+      dirty = true;
+    }
+    trailStuck = go > 0.5 && dist > TRAIL_M + 1 && Math.hypot(vel[0], vel[1]) < 0.15 ? trailStuck + dt : 0;
+    if (trailStuck > 3) {
+      stopTrail('小法走到你過不去的地方了');
+      return null;
+    }
+    if (!go) return { f: 0, s: 0, run: false };
+    // 往牠那邊走（不管現在面向哪）
+    const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
+    const u: Pt = [v[0] / dist, v[1] / dist];
+    const run = dist > 6 || d.s.do === 'run' || (d.s.do === 'trot' && dist > 3.5);
+    return { f: (fx * u[0] + fy * u[1]) * go, s: (fy * u[0] - fx * u[1]) * go, run };
   }
   let dogZ = 0;
   /** 上次摸小法的時間（performance.now）：摸完 2.8 秒內開心地張嘴笑 */
@@ -3896,6 +3949,10 @@ export function openPark3D(o: Park3DOptions): () => void {
       f += -stick.y;
       s += stick.x;
     }
+    // 跟著小法走：自己走就不跟了
+    if (trailing && Math.hypot(f, s) >= 0.05) stopTrail();
+    const tr = trailing ? trailStep(dt) : null;
+    if (tr) [f, s] = [tr.f, tr.s];
     const l = Math.hypot(f, s);
     // 手機：搖桿推到底超過 STICK_RUN_S 秒，再 0.6 秒慢慢加速到快走（跟電腦按 Shift 一樣快），圓鈕變橘色
     const full = stick.id >= 0 && Math.hypot(stick.x, stick.y) > 0.92;
@@ -3910,7 +3967,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (seat) standUp();
       if (crouching) crawledAt = performance.now();
     }
-    const v = go ? (Math.min(1, l) / l) * (crouching ? CRAWL : WALK * (keys.has('shift') ? FAST : boost)) : 0;
+    const v = go ? (Math.min(1, l) / l) * (crouching ? CRAWL : WALK * (keys.has('shift') || tr?.run ? FAST : boost)) : 0;
     const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
     const want: Pt = [(fx * f + fy * s) * v, (fy * f - fx * s) * v];
     // 在空中照起跳的速度往前飛，只能慢慢改方向
@@ -5272,6 +5329,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         palLog: () => palLog.splice(0),
         palRand: (v: number) => pal && (pal.rand = () => v),
         palObj: () => pal,
+        // 國館的小法在哪、在做什麼；你是不是在跟著牠（測試「跟著小法」）
+        dog: () => ({ ...dogNow(performance.now()), you: [...pos], trailing, vel: [...vel] }),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
         // 小幫手、第一個作品在畫面上的哪裡（像素）
         him: () => onScreen(builder?.spot() ?? null, 0.4),

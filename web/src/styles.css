@@ -2767,17 +2767,24 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 /* 跳、坐下（2026-12-14）：右下角兩顆圓鈕，跟搖桿的圓鈕一樣的顏色；坐著時「站起來」是橘色；標記的面板打開、搭火箭時收起來 */
 .p3d-acts { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 12px; }
 .p3d-act { font: inherit; font-weight: 700; color: #15171c; border-radius: 50%; background: rgba(244, 239, 230, 0.92); border: 2px solid #15171c; box-shadow: 2px 2px 0 #15171c; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-.p3d-feed { position: absolute; left: 50%; bottom: calc(168px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; border-radius: 999px; border: 2px solid #15171c; background: #ffe08a; color: #15171c; box-shadow: 2px 2px 0 #15171c; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+/* 小法的按鈕（跟著小法、餵小法）：畫面下面中間，一個疊一個 */
+.p3d-dogacts { position: absolute; left: 50%; bottom: calc(168px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.p3d-dogacts > button { pointer-events: auto; }
+@media (hover: hover) and (pointer: fine) { .p3d-dogacts { bottom: 40px; } }
+.p3d-trail { padding: 8px 18px; border-radius: 999px; border: 2px solid #15171c; background: rgba(244, 239, 230, 0.95); color: #15171c; box-shadow: 2px 2px 0 #15171c; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.p3d-trail.on { background: #ea611d; color: #fff; }
+.p3d-trail[hidden] { display: none; }
+.p3d-trail:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
+.p3d-feed { display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; border-radius: 999px; border: 2px solid #15171c; background: #ffe08a; color: #15171c; box-shadow: 2px 2px 0 #15171c; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .p3d-feed[hidden] { display: none; }
-@media (hover: hover) and (pointer: fine) { .p3d-feed { bottom: 40px; } }
 .p3d-feed img { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; }
 .p3d-feed small { font-size: 12px; font-weight: 400; opacity: 0.75; }
-.p3d-feed:active { transform: translateX(-50%) translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
+.p3d-feed:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d-jump { width: 68px; height: 68px; font-size: 18px; }
 .p3d-crouch { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
 .p3d-crouch[aria-pressed='true'] { background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
-.p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-feed, .p3d:has(.p3d-builder:not([hidden])) .p3d-feed, .p3d.p3d-flying .p3d-feed { display: none; }
+.p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }
 /* 搖桿推到底在快走：圓鈕變橘色 */
 .p3d-knob.run { background: #ea611d; }
 .p3d-panel { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); width: min(360px, calc(100% - 24px)); padding: 10px; border: 2px solid #15171c; border-radius: 14px; background: rgba(244, 239, 230, 0.95); box-shadow: 3px 3px 0 #15171c; color: #15171c; display: flex; flex-direction: column; gap: 8px; }
