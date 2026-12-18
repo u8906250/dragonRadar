@@ -235,6 +235,47 @@ describe('餵了雞肉乾的小法跟著你', () => {
   });
 });
 
+describe('你跟著小法走（牠帶路）', () => {
+  it('牠照自己的步調往前逛（不會快到你要用跑的），偶爾停下來回頭看你有沒有跟上', () => {
+    let looks = 0;
+    for (const seed of [4, 9, 21]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      pal.lead = true;
+      const start: Pt = [...pal.at];
+      let [far, gap, fast, back] = [0, 0, 0, 0];
+      let last: Pt = [...pal.at];
+      const looked = new Set<number>();
+      for (let t = 0; t < 90; t += DT) {
+        // 你跟在牠後面：離牠超過 2.4 公尺就走過去（最快 2.2 公尺／秒，跟 3D 一樣）
+        const d: Pt = [pal.at[0] - you.at[0], pal.at[1] - you.at[1]];
+        const l = Math.hypot(...d);
+        const v = 2.2 * Math.max(0, Math.min(1, (l - 2.4) / 0.4));
+        you.vel = l > 1e-3 ? [(d[0] / l) * v, (d[1] / l) * v] : [0, 0];
+        you.yaw = Math.atan2(d[0], d[1]);
+        you.at = [you.at[0] + you.vel[0] * DT, you.at[1] + you.vel[1] * DT];
+        pal.step(DT, you, open, THINGS);
+        far = Math.max(far, Math.hypot(pal.at[0] - start[0], pal.at[1] - start[1]));
+        gap = Math.max(gap, dist(pal, you));
+        if (Math.hypot(pal.at[0] - last[0], pal.at[1] - last[1]) / DT > 2.6) fast += DT;
+        last = [...pal.at];
+        // 停下來轉頭看你
+        const toYou = (Math.atan2(you.at[0] - pal.at[0], you.at[1] - pal.at[1]) * 180) / Math.PI;
+        if (pal.seg.do === 'idle' && Math.abs(((pal.heading - toYou + 540) % 360) - 180) < 30) looked.add(pal.seg.start);
+        if (pal.mode === 'stay' || pal.mode === 'go') back += DT;
+      }
+      // 走了不少地方、你走路就跟得上
+      expect(far, `seed ${seed}`).toBeGreaterThan(15);
+      expect(fast, `seed ${seed}`).toBe(0);
+      expect(gap, `seed ${seed}`).toBeLessThan(4);
+      // 不會一直回來坐在你面前、走回你這裡
+      expect(back, `seed ${seed}`).toBeLessThan(5);
+      looks += looked.size;
+    }
+    expect(looks).toBeGreaterThan(0);
+  });
+});
+
 describe('小法看到生物會有興趣、記得逛過的地方', () => {
   /** 作品裡的生物：在 [6, 4] 附近慢慢繞小圈（半徑 1 公尺），身體半徑 0.6、頭 0.9 公尺高；身體擋路 */
   const beast = (t: number, at: Pt = [6, 4], z = 0.9): PalCritter => ({ id: 'w1', kind: 'beast', at: [at[0] + Math.cos(t * 0.25), at[1] + Math.sin(t * 0.25)], z, r: 0.6 });

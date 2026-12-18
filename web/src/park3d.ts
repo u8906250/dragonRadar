@@ -3322,6 +3322,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       loveFrom(performance.now());
       o.onPetDog?.(xiaofa.id);
       dirty = true;
+      offerTrail();
       return;
     }
     // 點小法：轉頭看你，或轉過來面向你坐下（跟雷達上一樣，「你」是你站的地方）
@@ -3335,7 +3336,7 @@ export function openPark3D(o: Park3DOptions): () => void {
 
   // ---- 跟著小法走（2026-12-18 使用者說「在3D裡面也可以點選小法進入跟隨模式」「我是指我跟著他走」，像雷達上點小狗出現「鎖定」）：
   // 點了小法出現「跟著小法」（10 秒沒按就收起來），按了你自己走在牠後面（離牠 TRAIL_M 公尺、轉頭看著牠，離遠了、牠跑起來你也跑）；
-  // 自己走、按「不跟了」、牠走到你過不去的地方就停。跟著你的小法（餵了雞肉乾）不用
+  // 自己走、按「不跟了」、牠走到你過不去的地方就停。跟著你的小法（餵了雞肉乾）也可以（2026-12-18 使用者說的）：你跟著牠的時候牠帶路（DogPal.lead）
   const TRAIL_M = 2.4;
   const trailBtn = $<HTMLButtonElement>('.p3d-trail');
   let trailing = false;
@@ -3343,7 +3344,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 離牠還遠卻走不動多久了（秒） */
   let trailStuck = 0;
   function offerTrail(): void {
-    if (trailing || world !== 'woof' || pal) return;
+    if (trailing || world !== 'woof') return;
     trailBtn.textContent = '跟著小法';
     trailBtn.hidden = false;
     window.clearTimeout(trailOffer);
@@ -3363,6 +3364,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function stopTrail(say = ''): void {
     if (!trailing) return;
     trailing = false;
+    if (pal) pal.lead = false;
     trailBtn.hidden = true;
     trailBtn.classList.remove('on');
     if (say) msg(say, 3000);
@@ -3370,10 +3372,12 @@ export function openPark3D(o: Park3DOptions): () => void {
   trailBtn.addEventListener('click', () => (trailing ? stopTrail() : startTrail()));
   /** 跟著小法：這一格往哪走（前後 f、左右 s，跟搖桿一樣）、要不要跑；走的時候頭轉向牠 */
   function trailStep(dt: number): { f: number; s: number; run: boolean } | null {
-    if (world !== 'woof' || pal || flight || cityCover) {
+    if (world !== 'woof' || flight || cityCover) {
       stopTrail();
       return null;
     }
+    // 跟著你的小法：你跟著牠的時候換牠帶路
+    if (pal) pal.lead = true;
     const d = dogNow(performance.now());
     const v: Pt = [d.p[0] - pos[0], d.p[1] - pos[1]];
     const dist = Math.hypot(v[0], v[1]);
