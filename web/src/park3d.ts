@@ -22,7 +22,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts } from './dog';
-import { DogPal, palPose } from './dog-pal';
+import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
@@ -2995,6 +2995,34 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (city?.group.visible) out.push(...city.sniffs(at, r));
     return out;
   };
+  /** 跟著你的小法看得到的生物（2026-12-18 使用者說看到動物會有興趣，蝴蝶、螢火蟲不用）：作品裡會動的生物、建造小幫手 */
+  const palLife = (at: Pt, r: number): PalCritter[] => {
+    const out: PalCritter[] = builds?.group.visible ? builds.beasts(at, r).map((b) => ({ id: `w${b.id}`, kind: 'beast', at: b.at, z: b.z, r: b.r })) : [];
+    const h = builder?.spot();
+    if (h && Math.hypot(h[0] - at[0], h[1] - at[1]) <= r) out.push({ id: 'helper', kind: 'helper', at: [h[0], h[1]], z: floorAt(h) + 0.45, r: 0.33 });
+    return out;
+  };
+  /** 小法記得逛過的地方（汪星的 3D 座標，8 公尺一格），下次餵了還記得 */
+  const LS_PAL_SEEN = 'dr.palSeen';
+  const palSeen = (): string[] => {
+    try {
+      const v = JSON.parse(localStorage.getItem(LS_PAL_SEEN) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  let palSavedAt = 0;
+  const palLog: string[] = [];
+  let palLogLast = '';
+  const savePalSeen = (): void => {
+    if (!pal) return;
+    try {
+      localStorage.setItem(LS_PAL_SEEN, JSON.stringify(pal.memory()));
+    } catch {
+      /* 沒有 localStorage 就不記 */
+    }
+  };
   const palYou = () => ({ at: pos, z: Math.max(floorAt(pos), floorSpan(spansAt(pos), feet())?.hi ?? -Infinity), yaw, vel: seat ? ([0, 0] as Pt) : vel });
   /** 吃的時候咬在嘴巴前面的雞肉乾（越吃越短）、飄上去的小愛心 */
   const treat = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.012), unlitMat(0xa5542c));
@@ -3072,7 +3100,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       const d = dogNow(now);
       const deg = wrap(d.b1 - d.b0);
       pal = new DogPal(d.p, d.z, d.b0 + deg * dogTurned(d.s, d.e), { seg: d.s, e: d.e, deg });
-      palAt = now;
+      pal.remember(palSeen());
+      palAt = palSavedAt = now;
       xiaofa.glance = null;
       dirty = true;
     });
@@ -3087,7 +3116,16 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 搭火箭、街道還沒載入：先不動
     if (flight || cityCover) return;
     const was = pal.mode;
-    pal.step(dt, palYou(), palStep, palThings);
+    pal.step(dt, palYou(), palStep, palThings, palLife);
+    // 本機開發時記下小法每一步的變化（測試看）
+    if (import.meta.env.DEV) {
+      const k = `${pal.mode} ${pal.playing ?? ''}`;
+      if (k !== palLogLast) palLog.push(`${(now / 1000).toFixed(1)} ${(palLogLast = k)} @${pal.at.map((v) => v.toFixed(1))}`);
+    }
+    if (now - palSavedAt > 10_000) {
+      palSavedAt = now;
+      savePalSeen();
+    }
     if (was === 'eat' && pal.mode !== 'eat') {
       loveFrom(now);
       msg('小法跟著你了，走出國館牠也會跟。你離開，牠才回國館', 6000);
@@ -3098,7 +3136,10 @@ export function openPark3D(o: Park3DOptions): () => void {
   function drawDog(now: number): boolean {
     // 地球的中山公園沒有小法（小法只在汪星）
     if (world !== 'woof') {
-      if (pal) [pal, palHome] = [null, true];
+      if (pal) {
+        savePalSeen();
+        [pal, palHome] = [null, true];
+      }
       dogRoot.visible = false;
       return false;
     }
@@ -5185,7 +5226,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
     if (updateBuilds()) dirty = true;
-    if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow })) dirty = true;
+    if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
     checkCity();
     // 只有水在動的時候一秒 25 格就好
@@ -5219,9 +5260,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         ground: (p: Pt) => floorAt(p),
         can: (p: Pt) => canStand(p),
         step: palStep,
-        pal: () => (pal ? { at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw } : null),
+        pal: () => (pal ? { at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw, playing: pal.playing, excite: pal.excite, life: palLife(pal.at, 20) } : null),
         // 點小法、固定跟著你的小法的亂數（測試翻肚、搭腳、去聞東西）
         pet: () => petTheDog(),
+        palLog: () => palLog.splice(0),
         palRand: (v: number) => pal && (pal.rand = () => v),
         palObj: () => pal,
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
@@ -5243,6 +5285,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     closed = true;
     active3D = null;
     setFeed(null);
+    savePalSeen();
     if (pal) o.onDogHome?.();
     builder?.dispose();
     cancelAnimationFrame(frame);

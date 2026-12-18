@@ -668,9 +668,11 @@ export interface WoofBuilds {
   /** 照你在哪做出來、不畫遠的；有變回傳 true */
   update(you: Pt, night: number): boolean;
   /** 生物照現在的時間動：你在哪、眼睛多高、鏡頭看不看得到；有動回傳 true（要重畫，影子不用）。still 是拍照用的：在家站著、睡著 */
-  animate(v: { ms: number; dt: number; you: Pt; eye: number; camera?: THREE.Camera; night: number; still?: 'stand' | 'sleep' }): boolean;
+  animate(v: { ms: number; dt: number; you: Pt; eye: number; camera?: THREE.Camera; night: number; still?: 'stand' | 'sleep'; pal?: [number, number, number] | null }): boolean;
   /** 點了生物：搖尾巴、看你 */
   pet(id: number): void;
+  /** p 附近 r 公尺內會動的生物：現在在哪、頭多高（汪星的高度）、身體多大（跟著你的小法看牠用） */
+  beasts(p: Pt, r: number): Array<{ id: number; at: Pt; z: number; r: number }>;
   /** 這一點上下實心的地方（汪星的高度；生物現在站的地方也算） */
   spansAt(p: Pt): Span[];
   /** 畫面上點到哪一個作品（坐得下的地方另外給） */
@@ -712,6 +714,15 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       return Math.max(on, o.heightAt([x.c[0] + e, x.c[1] + n]) - x.base) - p.at[2];
     };
     return createLiving(p, x.b.id, { bake: bakePart, mat: (k) => mats.get(k, true), self: mats.self, free: freeFor(p, x.solids), floor });
+  };
+  /** 生物現在走到汪星哪裡（還沒動過是 null） */
+  const whereOf = (x: Placed): Pt | null => {
+    const p = x.beast?.p;
+    const w = p && x.beast?.live?.where();
+    if (!p || !w) return null;
+    const q = toWorld(p.turn, w.p[0], w.p[1]);
+    const [e, n] = toWorld(x.b.heading, q[0] + p.at[0], q[1] + p.at[1]);
+    return [x.c[0] + e, x.c[1] + n];
   };
   /** 汪星的位置 → 從生物的 at 算 */
   const fromBeast = (x: Placed, p: Piece, at: Pt): Pt => {
@@ -798,7 +809,7 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       }
       return changed;
     },
-    animate({ ms, dt, you, eye, camera, night, still }) {
+    animate({ ms, dt, you, eye, camera, night, still, pal }) {
       let moved = false;
       for (const x of list) {
         const l = x.beast?.live;
@@ -817,13 +828,30 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
             if (!frustum.intersectsSphere(new THREE.Sphere(new THREE.Vector3(home[0], x.base + p.at[2] + 1, -home[1]), r))) continue;
           }
         }
-        l.pose({ ms, dt: first ? 0 : x.beast.since, you: [...fromBeast(x, p, you), eye - x.base - p.at[2]], night, still });
+        // 跟著你的小法比你近：看小法
+        const now = whereOf(x);
+        const by = now ?? home;
+        const dog = pal && !still && Math.hypot(pal[0] - by[0], pal[1] - by[1]) + 1 < Math.hypot(you[0] - by[0], you[1] - by[1]);
+        const [vp, ve] = dog ? ([[pal[0], pal[1]], pal[2]] as [Pt, number]) : [you, eye];
+        l.pose({ ms, dt: first ? 0 : x.beast.since, you: [...fromBeast(x, p, vp), ve - x.base - p.at[2]], night, still });
         x.beast.since = still ? Infinity : 0;
         moved = true;
       }
       return moved;
     },
     pet: (id) => list.find((x) => x.b.id === id)?.beast?.live?.pet(),
+    beasts(at, r) {
+      const out: Array<{ id: number; at: Pt; z: number; r: number }> = [];
+      for (const x of list) {
+        const p = x.beast?.p;
+        const w = x.made?.root.visible && p && x.beast?.live?.where();
+        if (!p || !w) continue;
+        const c = whereOf(x)!;
+        if (Math.hypot(c[0] - at[0], c[1] - at[1]) > r + Math.max(p.size[0], p.size[1])) continue;
+        out.push({ id: x.b.id, at: c, z: x.base + p.at[2] + w.head, r: (p.size[0] + p.size[1]) / 4 });
+      }
+      return out;
+    },
     spansAt: (p) =>
       list.flatMap((x) => {
         if (Math.hypot(p[0] - x.c[0], p[1] - x.c[1]) > x.far + 1) return [];

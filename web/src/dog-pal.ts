@@ -7,7 +7,11 @@
  *   你在走的時候往你要去的方向逛（聞前面的東西、先跑到前面張望）；你走到離牠超過 ROAM_M 公尺，牠才跑過來跟上（在你斜前方），跟上了又去逛；
  * - 直直過不去的（牆、河、作品）照你走過的路跟上來；真的跟丟了（你瞬間移動、跳下去）從你旁邊出現；
  * - 好奇、愛探險（同一天使用者說帶出去要多一點對外界好奇、探險的個性）；
- * - 點牠（同一天使用者說加）：趴著的常常翻肚給你摸，其他時候有時候跑過來站起來把前腳搭在你腳上
+ * - 點牠（同一天使用者說加）：趴著的常常翻肚給你摸，其他時候有時候跑過來站起來把前腳搭在你腳上；
+ * - 看到生物會有興趣（同一天使用者說「探索新世界的能力 例如看到動物會有興趣」，蝴蝶、螢火蟲不用）：
+ *   作品裡的生物：先豎耳朵盯著看，慢慢靠近、保持一點距離伸長脖子聞，邀玩（前腳趴低、屁股翹高、尾巴猛搖），在旁邊繞一圈再走開；
+ *   建造小幫手：跑過去聞一聞、坐下來搖尾巴打招呼；同一隻玩過一陣子才會再去，玩越多次越沒那麼好奇；
+ * - 記得最近逛過哪裡（CELL_M 公尺一格，park3d.ts 存起來）：比較想去沒去過的地方；到了沒去過的地方比較興奮，跑得多、逛得快
  */
 import { dogPose, isMoving, PAWS_AT, PAWS_MS, speedOf, type DogDo, type DogSeg } from './dogs';
 import type { DogPose } from './dog';
@@ -18,6 +22,17 @@ type Pt = [number, number];
 export type PalStep = (a: Pt, b: Pt, z: number) => number | null;
 /** at 附近 r 公尺內會想過去聞的東西（公尺，[東, 北]） */
 export type PalThings = (at: Pt, r: number) => Pt[];
+/** 附近的生物：作品裡的生物（beast）、建造小幫手（helper）；id 每一格都一樣（認得是同一隻） */
+export interface PalCritter {
+  id: string;
+  kind: 'beast' | 'helper';
+  at: Pt;
+  /** 頭多高（汪星的高度，公尺） */
+  z: number;
+  /** 身體多大（半徑，公尺） */
+  r: number;
+}
+export type PalLife = (at: Pt, r: number) => PalCritter[];
 export interface PalYou {
   at: Pt;
   /** 腳底多高 */
@@ -55,6 +70,15 @@ const SNIFF_MS: [number, number] = [2500, 5000];
 /** 點了趴著的翻肚多久（毫秒）、你在幾公尺內會跑過來搭腳 */
 const BELLY_MS: [number, number] = [6500, 9000];
 const PAWS_M = 4;
+/** 看得到多遠的生物、走過來幾公尺內會馬上注意到；同一隻玩過多久才會再去（秒）；第一次看到被吸引的機會（玩過 n 次變成 1/(n+1)） */
+const SEE_M = 16;
+const NOTICE_M = 7;
+const MET_S = { beast: 90, helper: 150 };
+const LURE = { beast: 0.85, helper: 0.9 };
+/** 逛過的地方：一格幾公尺、最多記幾格（舊的忘掉） */
+export const CELL_M = 8;
+const SEEN_MAX = 600;
+export const cellOf = (p: Pt): string => `${Math.floor(p[0] / CELL_M)},${Math.floor(p[1] / CELL_M)}`;
 
 const DEG = Math.PI / 180;
 const wrap = (d: number): number => ((((d % 360) + 540) % 360) - 180);
@@ -64,8 +88,23 @@ const headOf = (v: Pt): number => Math.atan2(v[0], v[1]) / DEG;
 const dirOf = (deg: number): Pt => [Math.sin(deg * DEG), Math.cos(deg * DEG)];
 const approach = (a: number, b: number, d: number): number => (a < b ? Math.min(b, a + d) : Math.max(b, a - d));
 
-/** come 跑過來吃、eat 吃、go 跟著你、stay 你停下來牠坐著看你、nose 自己跑去聞東西（或衝到前面張望）、hug 跑過來搭腳 */
-type Mode = 'come' | 'eat' | 'go' | 'stay' | 'nose' | 'hug';
+/** come 跑過來吃、eat 吃、go 跟著你、stay 你停下來牠坐著看你、nose 自己跑去聞東西（或衝到前面張望）、hug 跑過來搭腳、play 去看生物 */
+type Mode = 'come' | 'eat' | 'go' | 'stay' | 'nose' | 'hug' | 'play';
+/** 看生物：盯著看、慢慢靠近、伸長脖子聞、邀玩、繞一圈、跑過去、坐下來打招呼、最後再看一眼 */
+type FunStep = 'watch' | 'creep' | 'nose' | 'bow' | 'circle' | 'run' | 'greet' | 'after';
+interface Fun {
+  c: PalCritter;
+  step: FunStep;
+  /** 這一步多久了、要多久（秒）；靠近了幾次（牠走開了再靠過去） */
+  t: number;
+  dur: number;
+  n: number;
+  /** 繞圈：還要經過哪些角度（度，從生物看出去）、繞圈的半徑 */
+  ring: number[];
+  ringR: number;
+  /** 上次轉身（秒），不要一直轉 */
+  turned: number;
+}
 
 export class DogPal {
   mode: Mode = 'come';
@@ -96,11 +135,27 @@ export class DogPal {
   rand: () => number = Math.random;
   /** 再過幾秒自己去逛；要去哪（站的地方、面向哪裡）、到了做什麼、做多久、走多快 */
   private curious = STAY_S[0];
-  private target: { at: Pt; face: Pt | null; ms: number; how: DogDo; pace: number } | null = null;
+  private target: { at: Pt; face: Pt | null; ms: number; how: DogDo; pace: number; more?: Partial<DogSeg> } | null = null;
   /** 走到逛的地方了（在聞、張望、趴著） */
   private there = false;
   /** 最近聞過的東西（不會一直聞同一個） */
   private sniffed: Pt[] = [];
+  /** 正在看的生物；每一隻上次去看是什麼時候、看過幾次；跑了幾秒（牠自己的時鐘）；再過幾秒看一下附近有沒有生物走過來 */
+  private fun: Fun | null = null;
+  private met = new Map<string, { at: number; n: number }>();
+  private clock = 0;
+  private lookIn = 1;
+  /** 盯著生物看：頭往左轉幾度、抬頭幾度（palPose 用；沒有在看是 null） */
+  gaze: { look: number; up: number } | null = null;
+  /** 頭轉過去看牠多少（0～1，慢慢轉過去、轉回來） */
+  aimK = 0;
+  /** 逛過的地方（新的在後面）、現在在哪一格 */
+  private seen = new Set<string>();
+  private cell = '';
+  /** 到了沒去過的地方有多興奮（0～1）；附近沒去過的有多少（半秒算一次） */
+  excite = 0;
+  private fresh = 0;
+  private freshIn = 0;
 
   constructor(at: Pt, z: number, heading: number, from?: { seg: DogSeg; e: number; deg: number }) {
     [this.at, this.z, this.heading] = [[at[0], at[1]], z, heading];
@@ -112,6 +167,29 @@ export class DogPal {
       this.seg.rise = from.seg.do === 'sleep' || from.seg.do === 'lie' ? 1100 : 450;
     }
   }
+
+  /** 正在看哪一隻生物、看到哪一步（沒有是 null） */
+  get playing(): string | null {
+    return this.fun ? `${this.fun.c.id}:${this.fun.step}` : null;
+  }
+    /** 記得的地方（park3d.ts 存起來、下次餵了放回來） */
+  memory(): string[] {
+    return [...this.seen];
+  }
+  remember(keys: readonly string[]): void {
+    for (const k of keys.slice(-SEEN_MAX)) this.seen.add(k);
+  }
+  /** 走到一格：記下來（最近的放最後、太多忘掉最舊的） */
+  private mark(p: Pt): void {
+    const k = cellOf(p);
+    if (k === this.cell) return;
+    this.cell = k;
+    this.seen.delete(k);
+    this.seen.add(k);
+    if (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.values().next().value!);
+  }
+  /** 沒去過的地方 */
+  novel = (p: Pt): boolean => !this.seen.has(cellOf(p));
 
   /** 吃到哪了（0～1；不是在吃是 null） */
   get eaten(): number | null {
@@ -190,8 +268,22 @@ export class DogPal {
   }
 
   /** 一格（dt 秒） */
-  step(dt: number, you: PalYou, step: PalStep, things?: PalThings): void {
+  step(dt: number, you: PalYou, step: PalStep, things?: PalThings, life?: PalLife): void {
     this.lastStep = step;
+    this.clock += dt;
+    // 記下走過哪裡；附近（3×3 格）沒去過的越多越興奮（慢慢變）
+    if (this.mode !== 'come' && this.mode !== 'eat') this.mark(this.at);
+    this.freshIn -= dt;
+    if (this.freshIn <= 0) {
+      this.freshIn = 0.5;
+      const [i, j] = [Math.floor(this.at[0] / CELL_M), Math.floor(this.at[1] / CELL_M)];
+      let n = 0;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (!this.seen.has(`${i + a},${j + b}`)) n++;
+      this.fresh = n / 9;
+    }
+    this.excite += (this.fresh - this.excite) * (1 - Math.exp(-dt / 3));
+    const aiming = this.mode === 'play' && !!this.gaze && !isMoving(this.seg.do) && !this.turn;
+    this.aimK += ((aiming ? 1 : 0) - this.aimK) * (1 - Math.exp(-dt / 0.25));
     const s = len(you.vel);
     if (!Number.isFinite(this.look)) this.look = you.yaw / DEG;
     // 你轉頭看別的地方一下下，牠不用跟著甩過去
@@ -204,26 +296,34 @@ export class DogPal {
     const last = this.trail[this.trail.length - 1];
     if (!last || len(sub(you.at, last)) > 0.6) this.trail.push([you.at[0], you.at[1]]);
     if (this.trail.length > 90) this.trail.shift();
-    if ((gone > 8 || far > LOST_M || this.stuck > STUCK_S) && this.reappear(you, step) && (this.mode === 'stay' || this.mode === 'nose' || this.mode === 'hug')) this.follow();
+    if ((gone > 8 || far > LOST_M || this.stuck > STUCK_S) && this.reappear(you, step) && (this.mode === 'stay' || this.mode === 'nose' || this.mode === 'hug' || this.mode === 'play')) this.follow();
     this.sinceYou += dt;
     // 自由探索：你離牠超過 ROAM_M 公尺才跟上來（在高台旁邊等你的照舊等）
-    if (far > ROAM_M && (this.mode === 'nose' || (this.mode === 'stay' && !this.waiting))) this.follow();
+    if (far > ROAM_M && (this.mode === 'nose' || this.mode === 'play' || (this.mode === 'stay' && !this.waiting))) this.follow();
 
     if (this.mode === 'eat') {
       this.advance(dt, 1);
       const t = (this.seg.turn ? this.seg.turn[0] + this.seg.turn[1] : 0) + EAT_MS;
       if (this.e >= t) {
         this.mode = 'stay';
-        this.sit(you);
+        this.sit(you, true);
       }
       return;
+    }
+    if (this.mode === 'play') return this.play(dt, you, s, step, things, life);
+    // 在聞、在張望、坐著看你、你站著牠走回來的時候：生物走到附近，馬上注意到
+    this.lookIn -= dt;
+    if (life && this.lookIn <= 0) {
+      this.lookIn = 1;
+      const free = (this.mode === 'nose' && this.there) || (this.mode === 'stay' && !this.waiting && this.seg.do !== 'belly') || (this.mode === 'go' && s < 0.4);
+      if (free && this.lure(you, life, NOTICE_M)) return;
     }
     // 坐在你面前看你一下、你在走的時候跟上來了：過幾秒自己去逛（翻肚的、在高台旁邊等你的不去）
     if ((this.mode === 'go' && s > 0.4 && far < 4.5) || (this.mode === 'stay' && !this.waiting && this.seg.do !== 'belly')) {
       this.curious -= dt;
       if (this.curious <= 0) {
         this.curious = 2 + this.rand() * 2;
-        if (this.roam(you, s, step, things)) return;
+        if (this.roam(you, s, step, things, life)) return;
       }
     }
     if (this.mode === 'hug' && this.seg.do === 'paws') {
@@ -237,18 +337,18 @@ export class DogPal {
     }
     if (this.mode === 'nose' && this.target && this.there) {
       this.advance(dt, 1);
-      // 聞完、看完、休息夠了：挑下一件事（沒得挑就回來看看你）
-      if (this.e >= (this.seg.rise ?? 0) + this.target.ms && !this.roam(you, s, step, things)) this.follow();
+      // 聞完、看完、休息夠了、你走過來了（讓開）：挑下一件事（沒得挑就回來看看你）
+      if ((this.e >= (this.seg.rise ?? 0) + this.target.ms || this.coming(you, far)) && !this.roam(you, s, step, things, life)) this.follow();
       return;
     }
     if (this.mode === 'stay') {
       this.advance(dt, 1);
       const moved = this.anchor ? len(sub(you.at, this.anchor)) : 0;
       // 你往牠走過來：早一點起來讓開
-      const toward = len(you.vel) > 0.5 && far < 3 && (you.vel[0] * (this.at[0] - you.at[0]) + you.vel[1] * (this.at[1] - you.at[1])) / (len(you.vel) * far) > 0.7;
+      const toward = this.coming(you, far, 3);
       if (moved > (toward ? 0.2 : this.waiting ? 0.9 : 1.5) || far < 0.55) {
         // 你走開了：邊逛邊跟（往你要去的方向）；在高台旁邊等你的、太近的直接跟上來
-        if (this.waiting || far < 0.55 || !this.roam(you, s, step, things)) this.follow();
+        if (this.waiting || far < 0.55 || !this.roam(you, s, step, things, life)) this.follow();
       } else if (this.waiting && this.seg.do === 'sit' && this.e > SIT_MS) this.act('lie', { rest: this.seg.start % 2 === 0 });
       else if (this.seg.do === 'belly' && this.e >= this.seg.ms) this.sit(you);
       return;
@@ -256,18 +356,215 @@ export class DogPal {
     this.travel(dt, you, s, step);
   }
 
+  /** 你往牠走過來了（far 公尺內） */
+  private coming(you: PalYou, far: number, within = 1.6): boolean {
+    const v = len(you.vel);
+    return v > 0.5 && far < within && far > 1e-3 && (you.vel[0] * (this.at[0] - you.at[0]) + you.vel[1] * (this.at[1] - you.at[1])) / (v * far) > 0.7;
+  }
+
   /** 跟上來（在你斜前方，你停著的話到你面前坐下） */
   private follow(): void {
     [this.mode, this.target, this.goal, this.planIn] = ['go', null, null, 0];
+    // 看生物看到一半被叫回來（你走遠了、瞬間移動）：還想去，過一下子就可以再去
+    const m = this.fun && this.met.get(this.fun.c.id);
+    if (m && this.fun && this.fun.step !== 'after') m.at = Math.min(m.at, this.clock - MET_S[this.fun.c.kind] + 30);
+    [this.fun, this.gaze] = [null, null];
     this.curious = GO_S[0] + this.rand() * (GO_S[1] - GO_S[0]);
+  }
+
+  /** 附近 r 公尺內有沒有想去看的生物（剛看過的不去，看越多次越沒那麼好奇；這次沒興趣的過一陣子再說）：有就開始盯著看 */
+  private lure(you: PalYou, life: PalLife, r: number): boolean {
+    const list = life(this.at, r)
+      .filter((c) => len(sub(c.at, this.at)) < r && len(sub(c.at, you.at)) < ROAM_PICK_M + c.r + 2)
+      .sort((a, b) => len(sub(a.at, this.at)) - len(sub(b.at, this.at)));
+    for (const c of list) {
+      const m = this.met.get(c.id);
+      if (m && this.clock - m.at < MET_S[c.kind]) continue;
+      const n = m?.n ?? 0;
+      if (this.rand() > LURE[c.kind] / (n + 1)) {
+        this.met.set(c.id, { at: this.clock - MET_S[c.kind] + 25, n });
+        continue;
+      }
+      this.met.set(c.id, { at: this.clock, n: n + 1 });
+      this.fun = { c, step: 'watch', t: 0, dur: c.kind === 'helper' ? 0.7 + this.rand() * 0.5 : 2 + this.rand() * 1.2, n: 0, ring: [], ringR: 0, turned: this.clock };
+      [this.mode, this.target, this.goal, this.planIn, this.there, this.v] = ['play', null, null, 0, false, 0];
+      this.act('gaze', { happy: c.kind === 'helper' }, headOf(sub(c.at, this.at)));
+      this.aim(c);
+      return true;
+    }
+    return false;
+  }
+
+  /** 盯著牠：頭要轉幾度、抬頭幾度（看牠的頭） */
+  private aim(c: PalCritter): void {
+    const d = sub(c.at, this.at);
+    const rel = wrap(headOf(d) - this.heading);
+    const up = Math.atan2(c.z - (this.z + 0.32), Math.max(0.4, len(d) - c.r * 0.5)) / DEG;
+    this.gaze = { look: Math.max(-80, Math.min(80, -rel)), up: Math.max(-15, Math.min(40, up)) };
+  }
+
+  /**
+   * 看生物，一步一步：作品裡的生物 盯著看 → 慢慢靠近 → 保持一點距離伸長脖子聞 → 邀玩 → 繞一圈 → 再看一眼；
+   * 建造小幫手 盯著看一下 → 跑過去 → 聞一聞 → 坐下來搖尾巴；看完回去逛
+   */
+  private play(dt: number, you: PalYou, s: number, step: PalStep, things?: PalThings, life?: PalLife): void {
+    const f = this.fun;
+    const c = f && life?.(this.at, SEE_M + 8).find((q) => q.id === f.c.id);
+    // 不見了（拆掉、太遠了）、一下子跳很遠：不看了
+    if (!f || !c || len(sub(c.at, f.c.at)) > 3) return this.done(you, s, step, things, life);
+    const speed = len(sub(c.at, f.c.at)) / Math.max(dt, 1e-3);
+    f.c = c;
+    f.t += dt;
+    const d = sub(c.at, this.at);
+    const gap = len(d) - c.r;
+    const face = headOf(d);
+    this.aim(c);
+    const next = (to: FunStep, dur: number): void => void ([f.step, f.t, f.dur] = [to, 0, dur]);
+    // 站著（盯著看、聞、邀玩、打招呼）的時候牠走到旁邊去了：轉過去（不要一直轉）
+    const keep = (how: DogDo, more: Partial<DogSeg>): void => {
+      this.advance(dt, 1);
+      // 牠走過來太近了：往後退一點
+      if (gap < 0.55 && gap > -1) {
+        const u: Pt = [-d[0] / (len(d) || 1), -d[1] / (len(d) || 1)];
+        const q: Pt = [this.at[0] + u[0] * 0.7 * dt, this.at[1] + u[1] * 0.7 * dt];
+        const h = step(this.at, q, this.z);
+        if (h !== null) [this.at, this.z] = [q, h];
+      }
+      if (!this.turn && Math.abs(wrap(face - this.heading)) > 60 && this.clock - f.turned > 1.5) {
+        f.turned = this.clock;
+        this.act(how, more, face);
+      }
+    };
+    const helper = c.kind === 'helper';
+    // 站著看、聞、玩的時候你走過來了：讓開，回去逛
+    if (f.step !== 'creep' && f.step !== 'run' && f.step !== 'circle' && this.coming(you, len(sub(you.at, this.at)))) return this.done(you, s, step, things, life);
+    switch (f.step) {
+      case 'watch':
+        keep('gaze', { happy: helper });
+        if (f.t < f.dur) return;
+        if (helper) return this.toward(f, 'run', c, 0.55, 2.6);
+        if (gap < 1.3) {
+          this.act('sniff', { reach: true }, face);
+          return next('nose', 2.2 + this.rand());
+        }
+        return this.toward(f, 'creep', c, 0.9, this.creep(gap, speed));
+      case 'creep':
+      case 'run':
+      case 'circle': {
+        let at: Pt | null = null;
+        if (f.step === 'circle') {
+          // 現在要經過的那一點（跟著牠現在在哪），快到了換下一點
+          while (f.ring.length && !at) {
+            const q: Pt = [c.at[0] + Math.sin(f.ring[0] * DEG) * f.ringR, c.at[1] + Math.cos(f.ring[0] * DEG) * f.ringR];
+            if (len(sub(q, this.at)) < 0.7) f.ring.shift();
+            else at = q;
+          }
+          if (!at) return this.lastLook(f, face);
+        } else {
+          // 夠近了就停下來聞（牠在走的話不用剛好走到那一點）
+          if (gap < (f.step === 'run' ? 0.75 : 1.2) && this.clock - f.turned > 0.3) {
+            f.turned = this.clock;
+            this.act('sniff', { reach: true, happy: helper }, face);
+            this.v = 0;
+            return next('nose', helper ? 1.5 + this.rand() * 0.7 : 2.2 + this.rand());
+          }
+          at = this.near(c, f.step === 'run' ? 0.55 : 0.9);
+        }
+        if (this.target) {
+          [this.target.at, this.target.face, this.goal] = [at, c.at, at];
+          if (f.step === 'creep') this.target.pace = this.creep(gap, speed);
+        }
+        this.travel(dt, you, s, step);
+        // 走不過去（隔著牆、水）：不看了，回來跟著你
+        if (this.mode !== 'play') return void ([this.fun, this.gaze] = [null, null]);
+        if (this.there) {
+          this.there = false;
+          if (f.step === 'circle') return this.lastLook(f, face);
+          return next('nose', helper ? 1.5 + this.rand() * 0.7 : 2.2 + this.rand());
+        }
+        if (f.t > 14) return f.step === 'circle' ? this.lastLook(f, face) : this.done(you, s, step, things, life);
+        return;
+      }
+      case 'nose':
+        keep('sniff', { reach: true, happy: helper });
+        // 牠走開了：再靠過去（最多兩次）
+        if (gap > 2.4 && f.n < 2) {
+          f.n++;
+          return this.toward(f, helper ? 'run' : 'creep', c, helper ? 0.55 : 0.9, helper ? 2.6 : this.creep(gap, speed));
+        }
+        if (f.t < f.dur) return;
+        if (helper) {
+          this.act('sit', { pet: true }, face);
+          return next('greet', 2 + this.rand() * 1.2);
+        }
+        this.act('bow', { tail: 0 }, face);
+        return next('bow', 2.4 + this.rand() * 1.2);
+      case 'bow':
+      case 'greet':
+        keep(f.step === 'bow' ? 'bow' : 'sit', f.step === 'bow' ? { tail: 0 } : { pet: true });
+        if (f.t < f.dur) return;
+        if (f.step === 'greet' || !this.circle(f, c, step)) return this.lastLook(f, face);
+        return;
+      case 'after':
+        keep('gaze', { happy: true });
+        if (f.t >= f.dur) this.done(you, s, step, things, life);
+        return;
+    }
+  }
+  /** 靠近生物多快：遠的小跑步過去，剩 3 公尺慢慢走（牠在走的話跟得上） */
+  private creep = (gap: number, speed: number): number => (gap > 3 ? 1.2 : Math.min(1.6, 0.45 + Math.max(0, speed - 0.2) * 1.2));
+  /** 走到牠旁邊（離身體 gap 公尺、在小法這一邊） */
+  private toward(f: Fun, to: FunStep, c: PalCritter, gap: number, pace: number): void {
+    this.target = { at: this.near(c, gap), face: c.at, ms: 0, how: 'sniff', pace, more: { reach: true, happy: c.kind === 'helper' } };
+    [this.goal, this.planIn, this.there] = [null, 0, false];
+    [f.step, f.t, f.dur] = [to, 0, 10];
+  }
+  private near(c: PalCritter, gap: number): Pt {
+    const d = sub(this.at, c.at);
+    const n = len(d) || 1;
+    return [c.at[0] + (d[0] / n) * (c.r + gap), c.at[1] + (d[1] / n) * (c.r + gap)];
+  }
+  /** 在牠旁邊繞一圈（從牠看出去每 60 度一點、大約 300 度，走得到的才走）：回傳有沒有要繞 */
+  private circle(f: Fun, c: PalCritter, step: PalStep): boolean {
+    const R = c.r + 1.5;
+    const a0 = headOf(sub(this.at, c.at));
+    const way = this.rand() < 0.5 ? 1 : -1;
+    const ring: number[] = [];
+    let from = this.at;
+    for (let k = 1; k <= 5; k++) {
+      const a = a0 + way * 60 * k;
+      const q: Pt = [c.at[0] + Math.sin(a * DEG) * R, c.at[1] + Math.cos(a * DEG) * R];
+      if (this.clear(from, q, this.z, step) === null) break;
+      ring.push(a);
+      from = q;
+    }
+    if (ring.length < 2) return false;
+    [f.ring, f.ringR, f.step, f.t, f.dur] = [ring, R, 'circle', 0, 10];
+    this.target = { at: this.at, face: c.at, ms: 0, how: 'gaze', pace: 2, more: { happy: true } };
+    [this.goal, this.planIn, this.there] = [null, 0, false];
+    return true;
+  }
+  /** 最後再看牠一眼 */
+  private lastLook(f: Fun, face: number): void {
+    this.act('gaze', { happy: true }, face);
+    [f.step, f.t, f.dur] = ['after', 0, 1 + this.rand() * 0.6];
+  }
+  /** 看完了：記下來（過一陣子才會再去看同一隻），回去逛（沒得逛就回來看你） */
+  private done(you: PalYou, s: number, step: PalStep, things?: PalThings, life?: PalLife): void {
+    const m = this.fun && this.met.get(this.fun.c.id);
+    if (m) m.at = this.clock;
+    [this.fun, this.target, this.mode] = [null, null, 'nose'];
+    if (!this.roam(you, s, step, things, life)) this.follow();
   }
 
   /**
    * 自由探索：挑下一件事（你在走的話只挑你前面的）。你站很久了偶爾找地方趴著休息；好一陣子沒回來看你就回來坐在你面前；
    * 不然去聞附近的東西（離牠 SNIFF_R、離你 ROAM_PICK_M 公尺內走得到的），沒有的話走到附近一個地方聞聞地上、或停下來張望
    */
-  private roam(you: PalYou, s: number, step: PalStep, things?: PalThings): boolean {
+  private roam(you: PalYou, s: number, step: PalStep, things?: PalThings, life?: PalLife): boolean {
     const walking = s > 0.4;
+    if (life && this.lure(you, life, SEE_M)) return true;
+    const hot = this.excite;
     const pick = (how: DogDo, at: Pt, face: Pt | null, ms: number, pace: number): boolean => {
       this.target = { at, face, ms, how, pace };
       [this.mode, this.goal, this.planIn, this.there] = ['nose', null, 0, false];
@@ -275,7 +572,7 @@ export class DogPal {
     };
     const f: Pt = walking ? [you.vel[0] / s, you.vel[1] / s] : [0, 0];
     // 你在走：跑得比你快一點；你停著：慢慢走或小跑步
-    const pace = walking ? Math.max(2.4, s * 1.8) : 0.55 + this.rand() * 1.05;
+    const pace = walking ? Math.max(2.4, s * 1.8) : 0.55 + this.rand() * 1.05 + hot * (0.6 + this.rand() * 1.4);
     // 你在走：照牠走到那裡的時候你會走到哪裡算（不然到了你已經走過去了）
     const youAt = (p: Pt): Pt => {
       const t = len(sub(p, this.at)) / pace;
@@ -287,11 +584,11 @@ export class DogPal {
     };
     const inRange = (p: Pt): boolean => len(sub(p, youAt(p))) < ROAM_PICK_M;
     // 你在走的時候聞短一點
-    const sniffMs = (): number => (walking ? 0.4 : 1) * (SNIFF_MS[0] + this.rand() * (SNIFF_MS[1] - SNIFF_MS[0]));
+    const sniffMs = (): number => (walking ? 0.4 : 1) * (1 - 0.3 * hot) * (SNIFF_MS[0] + this.rand() * (SNIFF_MS[1] - SNIFF_MS[0]));
     if (!walking) {
       const r = this.rand();
       // 你站越久越想趴著
-      if (this.still > REST_AFTER_S && r < Math.min(0.45, 0.15 + (this.still - REST_AFTER_S) / 150)) return pick('lie', this.at, null, REST_MS[0] + this.rand() * (REST_MS[1] - REST_MS[0]), 0);
+      if (this.still > REST_AFTER_S && r < Math.min(0.45, 0.15 + (this.still - REST_AFTER_S) / 150) * (1 - hot)) return pick('lie', this.at, null, REST_MS[0] + this.rand() * (REST_MS[1] - REST_MS[0]), 0);
       if (len(sub(you.at, this.at)) > 3.5 && (r > 0.85 || this.sinceYou > CHECK_S)) {
         this.follow();
         return true;
@@ -301,7 +598,8 @@ export class DogPal {
     const wander = !walking && this.rand() < 0.35;
     const list = (wander ? [] : (things?.(this.at, SNIFF_R) ?? []))
       .filter((p) => len(sub(p, this.at)) > 0.9 && inRange(p) && ahead(p) && !this.sniffed.some((q) => len(sub(p, q)) < 1.2))
-      .map((p) => ({ p, k: len(sub(p, this.at)) * (0.6 + this.rand()) }))
+      // 沒去過的地方的東西比較想去
+      .map((p) => ({ p, k: len(sub(p, this.at)) * (0.6 + this.rand()) * (this.novel(p) ? 0.5 : 1) }))
       .sort((a, b) => a.k - b.k)
       .slice(0, 6);
     for (const { p } of list) {
@@ -310,8 +608,9 @@ export class DogPal {
       this.sniffed = [...this.sniffed.slice(-3), p];
       return pick('sniff', at, p, sniffMs(), pace);
     }
-    // 走到附近一個地方（你在走的話到你前面 3～7 公尺）
-    for (let i = 0; i < 8; i++) {
+    // 走到附近一個地方（你在走的話到你前面 4～9 公尺）：先挑沒去過的地方，都去過了才隨便挑
+    let spare: Pt | null = null;
+    for (let i = 0; i < 10; i++) {
       let p: Pt;
       if (walking) {
         const [fw, side] = [4 + this.rand() * 5, (this.rand() - 0.5) * 6];
@@ -323,20 +622,27 @@ export class DogPal {
           p = [q[0] + y[0] - you.at[0], q[1] + y[1] - you.at[1]];
         }
       } else {
-        const [a, d] = [this.rand() * 360, 2 + this.rand() * 5];
+        const [a, d] = [this.rand() * 360, 2 + this.rand() * (5 + 2 * hot)];
         p = [this.at[0] + Math.sin(a * DEG) * d, this.at[1] + Math.cos(a * DEG) * d];
       }
       if (len(sub(p, this.at)) < 1.5 || !inRange(p) || this.clear(this.at, p, this.z, step) === null) continue;
-      // 聞聞地上（朝走過去的方向低頭）、或停下來往隨便一個方向張望
-      const u = sub(p, this.at);
-      const n = len(u);
-      if (this.rand() < 0.5) return pick('sniff', p, [p[0] + (u[0] / n) * 0.5, p[1] + (u[1] / n) * 0.5], sniffMs(), pace);
-      // 你在走的話回頭看你、等你走過來一下
-      if (walking) return pick('idle', p, null, 900 + this.rand() * 1200, pace);
-      const g = dirOf(this.rand() * 360);
-      return pick('idle', p, [p[0] + g[0], p[1] + g[1]], 2000 + this.rand() * 2500, pace);
+      if (!this.novel(p) && i < 9) {
+        spare ??= p;
+        continue;
+      }
+      return this.wander(p, walking, pace, sniffMs, pick);
     }
-    return false;
+    return spare ? this.wander(spare, walking, pace, sniffMs, pick) : false;
+  }
+  /** 走到 p：聞聞地上（朝走過去的方向低頭）、或停下來往隨便一個方向張望 */
+  private wander(p: Pt, walking: boolean, pace: number, sniffMs: () => number, pick: (how: DogDo, at: Pt, face: Pt | null, ms: number, pace: number) => boolean): boolean {
+    const u = sub(p, this.at);
+    const n = len(u);
+    if (this.rand() < 0.5) return pick('sniff', p, [p[0] + (u[0] / n) * 0.5, p[1] + (u[1] / n) * 0.5], sniffMs(), pace);
+    // 你在走的話回頭看你、等你走過來一下
+    if (walking) return pick('idle', p, null, 900 + this.rand() * 1200, pace);
+    const g = dirOf(this.rand() * 360);
+    return pick('idle', p, [p[0] + g[0], p[1] + g[1]], 2000 + this.rand() * 2500, pace);
   }
 
   /** 走到東西旁邊站哪裡：從牠這裡直直往東西走，走到過不去（頭不要伸進去）或離它 0.45 公尺；離它太遠（中間隔著牆、河）是 null */
@@ -356,11 +662,12 @@ export class DogPal {
 
   /** 你在牠上不去的地方：坐著等，你動了才跟 */
   private waiting = false;
-  /** 坐下來看你（被點了的那種坐：轉過來、抬頭、開心地搖尾巴）；坐幾秒再去逛 */
-  private sit(you: PalYou): void {
+  /** 坐下來看你（被點了的那種坐：轉過來、抬頭、開心地搖尾巴）；坐幾秒再去逛（fed：剛吃完） */
+  private sit(you: PalYou, fed = false): void {
     this.anchor = [you.at[0], you.at[1]];
     this.sinceYou = 0;
-    this.curious = STAY_S[0] + this.rand() * (STAY_S[1] - STAY_S[0]);
+    // 興奮的時候坐不住（剛吃完的照樣坐著看你一下）
+    this.curious = (STAY_S[0] + this.rand() * (STAY_S[1] - STAY_S[0])) * (fed ? 1 : 1 - 0.5 * this.excite);
     this.waiting = false;
     this.v = 0;
     this.act('sit', { pet: true }, headOf(sub(you.at, this.at)));
@@ -377,7 +684,7 @@ export class DogPal {
       this.act('belly', { lying: true, ms: BELLY_MS[0] + this.rand() * (BELLY_MS[1] - BELLY_MS[0]), tail: 1 });
       return true;
     }
-    if (this.mode === 'nose') {
+    if (this.mode === 'nose' || this.mode === 'play') {
       this.follow();
       return true;
     }
@@ -413,7 +720,7 @@ export class DogPal {
   private travel(dt: number, you: PalYou, s: number, step: PalStep): void {
     const come = this.mode === 'come';
     // 自己跑去聞東西、跑過來搭腳：直直走到那一點（走不到就算了，回來跟著你）
-    const seek = (this.mode === 'nose' || this.mode === 'hug') && this.target ? this.target : null;
+    const seek = (this.mode === 'nose' || this.mode === 'hug' || this.mode === 'play') && this.target ? this.target : null;
     const walking = !come && !seek && this.still < 0.35;
     this.planIn -= dt;
     if (this.planIn <= 0 || !this.goal) {
@@ -443,7 +750,7 @@ export class DogPal {
       }
       // 逛到了：轉向那裡低頭聞、張望，或趴下來休息（面向你）
       else {
-        this.act(seek.how, seek.how === 'lie' ? { rest: this.rand() < 0.35 } : {}, headOf(sub(seek.face ?? you.at, this.at)));
+        this.act(seek.how, seek.more ?? (seek.how === 'lie' ? { rest: this.rand() < 0.35 } : {}), headOf(sub(seek.face ?? you.at, this.at)));
         this.there = true;
       }
       this.v = 0;
@@ -470,7 +777,7 @@ export class DogPal {
       return;
     }
     // 逛的時候照挑的快慢（不急）
-    const top = this.mode === 'nose' && this.target ? this.target.pace : Math.max(3.4, s * 1.35 + 1);
+    const top = (this.mode === 'nose' || this.mode === 'play') && this.target ? this.target.pace : Math.max(3.4, s * 1.35 + 1);
     let want: Pt = [d[0] * 1.6, d[1] * 1.6];
     if (walking && direct) want = [want[0] + you.vel[0], want[1] + you.vel[1]];
     else if (seek && dist < 0.6) want = [d[0] * 2.2, d[1] * 2.2];
@@ -558,7 +865,14 @@ const step0 = (p: DogPal): PalStep => p.lastStep ?? ((_a, _b, z) => z);
 
 /** 現在的姿勢（吃的時候頭不要整個埋到地上：低著頭、一口一口咬，看得到臉） */
 export const palPose = (p: DogPal): DogPose => {
-  const q = dogPose(p.seg, p.e, p.turn ? wrap(p.turn[1] - p.turn[0]) : 0);
+  let q = dogPose(p.seg, p.e, p.turn ? wrap(p.turn[1] - p.turn[0]) : 0);
+  // 盯著生物：頭轉過去、抬頭看牠（邀玩的時候本來就抬頭，牠很高才再抬；坐著的抬少一點）
+  if (p.gaze && p.aimK > 0.001) {
+    const k = p.aimK;
+    const g = p.gaze;
+    const up = p.seg.do === 'bow' ? Math.max(0, g.up - 8) : p.seg.do === 'sit' ? 0.7 * g.up : g.up;
+    q = { ...q, nod: Math.max(-60, q.nod - up * k), look: q.look + (g.look - q.look) * k };
+  }
   if (p.eaten === null) return q;
   const k = Math.min(1, q.nod / 53);
   return { ...q, lean: q.lean * 0.5, nod: k * (24 + 7 * Math.sin((2 * Math.PI * p.e) / 360)), tongue: false };

@@ -738,6 +738,23 @@ describe('表情照當下的情緒（2026-12-18 使用者說）', () => {
     expect(top((e) => dogPose(seg('stretch', { ms: 3400 }), e).yawn, 0, 3400)).toBeGreaterThan(0.9);
     expect(dogPose(seg('paws', { ms: 3800 }), 2000).wide).toBeGreaterThan(0.9);
   });
+  it('看到生物：盯著看（眼睛睜大、耳朵往前）、邀玩（前面趴低、抬頭、尾巴快快搖、張嘴笑）、伸長脖子聞（不低頭）', () => {
+    const g = dogPose(seg('gaze'), 1200);
+    expect(g.wide).toBeGreaterThan(0.8);
+    expect(g.ear).toBeLessThan(-10);
+    const b = dogPose(seg('bow', { tail: 0 }), 1500);
+    expect(b.lean).toBeGreaterThan(18);
+    expect(b.nod).toBeLessThan(-20);
+    expect(b.smile).toBe(true);
+    expect(top((e) => Math.abs(dogPose(seg('bow'), e).wag), 1000, 2000)).toBeGreaterThan(20);
+    const reach = dogPose(seg('sniff', { reach: true }), 1500);
+    const low = dogPose(seg('sniff'), 1500);
+    expect(reach.nod).toBeLessThan(15);
+    expect(low.nod).toBeGreaterThan(40);
+    expect(reach.lean).toBeLessThan(0);
+    for (const s of [seg('gaze', { happy: true }), seg('bow'), seg('sniff', { reach: true, happy: true })])
+      for (let e = 0; e < 4000; e += 250) for (const v of Object.values(dogPose(s, e))) if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true);
+  });
   it('never squints (only blinking and yawning close the eyes), draws a yawning mouth and a tilted head', () => {
     const eyeH = (p: Partial<typeof STILL>) => Math.hypot(...dogParts(MALTESE, { ...STILL, ...p }).find((x) => x.key === 'eye1')!.a[2]);
     // 不瞇眼（2026-12-18 使用者說不真實）：開心、翻肚、被摸、喘氣、趴著的眼睛都是張開的

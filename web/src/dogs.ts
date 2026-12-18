@@ -17,7 +17,7 @@
 import { dogHeight, dogSvg, STILL, type DogLook, type DogPose } from './dog';
 
 type Pt = [number, number];
-export type DogDo = 'stand' | 'idle' | 'sniff' | 'sit' | 'lie' | 'sleep' | 'stretch' | 'drink' | 'walk' | 'trot' | 'run' | 'belly' | 'paws';
+export type DogDo = 'stand' | 'idle' | 'sniff' | 'sit' | 'lie' | 'sleep' | 'stretch' | 'drink' | 'walk' | 'trot' | 'run' | 'belly' | 'paws' | 'gaze' | 'bow';
 /** 會移動的（走、快走、跑）：從 from 走到 to */
 export const isMoving = (d: DogDo): boolean => d === 'walk' || d === 'trot' || d === 'run';
 export interface DogSeg {
@@ -36,6 +36,10 @@ export interface DogSeg {
   pet?: boolean;
   /** 邊走邊低頭聞 */
   nose?: boolean;
+  /** 聞的時候不低頭：伸長脖子往前聞（2026-12-18 跟著你的小法遇到作品裡的生物，保持一點距離聞） */
+  reach?: boolean;
+  /** 開心地快快搖尾巴（盯著看、聞的時候） */
+  happy?: boolean;
   /** 經過地面到另一塊草皮 */
   cross?: boolean;
   /** 在草皮上暴衝繞圈（照小法的影片：連續衝刺約 5 秒、中間轉彎）的其中一段 */
@@ -198,7 +202,7 @@ const SPIN_PER_DEG = 5.3;
 const SPIN_MIN = 8;
 const PIVOT = 0.08;
 /** 被點了先站好要多久（照原本在做什麼；站著、發呆的不用） */
-const RISE: Partial<Record<DogDo, number>> = { lie: 900, sit: 600, stretch: 700, drink: 500, sniff: 350, walk: 250, trot: 300, run: 400, stand: 0, idle: 0, belly: 1200, paws: 500 };
+const RISE: Partial<Record<DogDo, number>> = { lie: 900, sit: 600, stretch: 700, drink: 500, sniff: 350, walk: 250, trot: 300, run: 400, stand: 0, idle: 0, belly: 1200, paws: 500, gaze: 300, bow: 450 };
 
 /** 角度換到 -180～180（轉最少的那一邊） */
 const wrap = (deg: number): number => ((((deg % 360) + 540) % 360) - 180);
@@ -654,7 +658,7 @@ export function dogPose(s: DogSeg, e: number, deg = 0): DogPose {
   // 張嘴笑：站著、坐著、走路、快走的時候大約六成的段落（大相簿裡在外面常這樣）；被摸、跟著你坐下來一定笑
   const calm = (s.do === 'stand' && !s.pant) || s.do === 'walk' || s.do === 'trot' || s.do === 'sit';
   // 翻肚、搭腳的時候一定笑
-  const happy = (s.do === 'belly' && p.roll > 0.5) || (s.do === 'paws' && p.rear > 0.3);
+  const happy = (s.do === 'belly' && p.roll > 0.5) || (s.do === 'paws' && p.rear > 0.3) || (s.do === 'bow' && e > 300) || (s.do === 'gaze' && !!s.happy && e > 400);
   const smile = happy || (calm && !s.nose && e > 500 && (!!s.pet || Math.floor(s.start / 1000) % 5 >= 2));
   // 翻肚：尾巴從原本的樣子慢慢變成平平地擺在後面（不會壓在背底下）
   const flat = Math.min(1, p.roll);
@@ -790,6 +794,8 @@ function motion(s: DogSeg, e: number): DogPose {
     case 'sniff': {
       // 走到路燈、樹旁邊的：轉向它了才低頭
       const r = ramp(450, settled(s));
+      // 伸長脖子往前聞（不低頭）：重心往後、耳朵往前、眼睛睜大，鼻子一抽一抽
+      if (s.reach) return { ...STILL, nod: (6 + 3 * wave(330)) * r, lean: -4 * r, look: 6 * wave(2100) * r, ear: -12 * r, flap: 10 * r, wide: 0.7 * r, wag: s.happy ? happyWag(e) : 5 * wave(900) };
       return { ...STILL, nod: (50 + 4 * wave(380)) * r, lean: 12 * r, look: 12 * wave(1800) * r, wag: 6 * wave(900), ear: -6 * r };
     }
     case 'sit':
@@ -868,6 +874,27 @@ function motion(s: DogSeg, e: number): DogPose {
         flap: 14 * up,
         wag: happyWag(e),
         wide: up,
+      };
+    }
+    case 'gaze': {
+      // 盯著看（看哪裡 dog-pal.ts 自己轉頭、抬頭）：眼睛睜大、耳朵往前豎，中間歪一下頭；開心的快快搖尾巴
+      const r = ramp(400);
+      return { ...STILL, wide: 0.9 * r, ear: -14 * r, flap: 14 * r, tilt: 15 * side * once(1400, 2700), wag: s.happy ? happyWag(e) : 9 * wave(750) * r };
+    }
+    case 'bow': {
+      // 邀玩：前腳趴低往前伸、屁股翹高（跟伸懶腰一樣的身體），抬頭看著牠、尾巴翹高快快搖，一下一下輕輕彈
+      const r = ramp(420);
+      const hop = Math.max(0, Math.sin((2 * Math.PI * e) / 850)) ** 2 * smooth(clamp01((e - 500) / 300));
+      return {
+        ...STILL,
+        legs: [[74 * r, -0.2 * r], [72 * r, -0.2 * r], [-8 * r, 0], [-8 * r, 0]],
+        lean: (27 - 7 * hop) * r,
+        bob: 0.012 * hop,
+        nod: -26 * r,
+        ear: -6 * r,
+        flap: (14 + 10 * hop) * r,
+        wide: r,
+        wag: happyWag(e),
       };
     }
     case 'stretch': {

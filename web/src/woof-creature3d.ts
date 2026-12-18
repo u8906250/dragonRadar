@@ -36,6 +36,8 @@ export interface Living {
   pet(): void;
   /** 射線（世界座標）打到牠多遠 */
   hit(r: THREE.Ray): number | null;
+  /** 現在走到哪（[右, 前]，從 at 算）、頭多高（從 at 的高度算）；還沒動過是 null（跟著你的小法看牠用） */
+  where(): { p: [number, number]; head: number } | null;
   /** 現在在 [右, 前]（從 at 算）的身體裡嗎：是的話回傳底、頂 */
   body(x: number, y: number): [number, number] | null;
   dispose(): void;
@@ -281,6 +283,7 @@ export function createLiving(p: Piece, seed: number, h: LivingHost): Living {
   return {
     root,
     pet: () => void (joy = 3.2),
+    where: () => (Number.isFinite(z) ? { p: [spot.p[0], spot.p[1]], head: z + head.p[2] } : null),
     pose({ ms, dt, you, night, still }) {
       const now: Now = still ? { s: 0, go: 0, graze: 0, idle: 0, lie: still === 'sleep' ? 1 : 0, sleep: still === 'sleep' ? 1 : 0 } : nowOf(c, tour, ms);
       const t = (ms % 86_400_000) / 1000 + seed * 7.3;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DogPal, EAT_MS, ROAM_M, type PalStep, type PalYou } from '../src/dog-pal';
+import { CELL_M, cellOf, DogPal, EAT_MS, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
 
 type Pt = [number, number];
 const open: PalStep = () => 0;
@@ -8,7 +8,7 @@ const wall: PalStep = (a, b) => (b[0] < 8 && Math.abs(b[1] - 6) < 0.3 ? null : 0
 const DT = 1 / 60;
 
 /** 照著走：path 的每一點走到（speed 公尺／秒），面向走的方向；回傳每一格 */
-function walk(pal: DogPal, you: PalYou, path: Pt[], speed: number, step: PalStep, each?: (d: number) => void): void {
+function walk(pal: DogPal, you: PalYou, path: Pt[], speed: number, step: PalStep, each?: (d: number) => void, life?: PalLife): void {
   for (const to of path) {
     for (;;) {
       const d: Pt = [to[0] - you.at[0], to[1] - you.at[1]];
@@ -18,7 +18,7 @@ function walk(pal: DogPal, you: PalYou, path: Pt[], speed: number, step: PalStep
       you.vel = [(d[0] / l) * speed, (d[1] / l) * speed];
       you.yaw = Math.atan2(d[0], d[1]);
       you.at = [you.at[0] + (d[0] / l) * m, you.at[1] + (d[1] / l) * m];
-      pal.step(DT, you, step);
+      pal.step(DT, you, step, undefined, life);
       each?.(Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]));
     }
   }
@@ -230,5 +230,174 @@ describe('餵了雞肉乾的小法跟著你', () => {
     }
     expect(hug).toBeGreaterThan(1);
     expect(belly).toBeGreaterThan(1);
+  });
+});
+
+describe('小法看到生物會有興趣、記得逛過的地方', () => {
+  /** 作品裡的生物：在 [6, 4] 附近慢慢繞小圈（半徑 1 公尺），身體半徑 0.6、頭 0.9 公尺高；身體擋路 */
+  const beast = (t: number, at: Pt = [6, 4], z = 0.9): PalCritter => ({ id: 'w1', kind: 'beast', at: [at[0] + Math.cos(t * 0.25), at[1] + Math.sin(t * 0.25)], z, r: 0.6 });
+  const near = (c: PalCritter) => (at: Pt, r: number): PalCritter[] => (Math.hypot(c.at[0] - at[0], c.at[1] - at[1]) <= r ? [c] : []);
+  const solid = (c: () => PalCritter): PalStep => (_a, b) => (Math.hypot(b[0] - c().at[0], b[1] - c().at[1]) < c().r ? null : 0);
+  const funOf = (pal: DogPal): string | undefined => (pal as unknown as { fun: { step: string } | null }).fun?.step;
+
+  it('作品裡的生物：盯著看、慢慢靠近、保持一點距離伸長脖子聞、邀玩、繞一圈，再回去逛；不會撞上去、不會跑出範圍', () => {
+    for (const seed of [3, 8, 19]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      let t = 0;
+      let c = beast(0);
+      const steps: string[] = [];
+      const did = new Set<string>();
+      let [closest, sniffGap, far] = [99, [99, 0], 0];
+      const around = new Set<number>();
+      for (; t < 70; t += DT) {
+        c = beast(t);
+        pal.step(DT, you, solid(() => c), THINGS, near(c));
+        const f = funOf(pal);
+        if (f && steps[steps.length - 1] !== f) steps.push(f);
+        did.add(pal.seg.do + (pal.seg.reach ? '-reach' : ''));
+        const gap = Math.hypot(pal.at[0] - c.at[0], pal.at[1] - c.at[1]) - c.r;
+        closest = Math.min(closest, gap);
+        if (f === 'nose' && pal.seg.do === 'sniff') sniffGap = [Math.min(sniffGap[0], gap), Math.max(sniffGap[1], gap)];
+        if (f === 'circle') around.add(Math.round(Math.atan2(pal.at[0] - c.at[0], pal.at[1] - c.at[1]) / (Math.PI / 6)));
+        far = Math.max(far, dist(pal, you));
+      }
+      expect(steps.slice(0, 6), `seed ${seed}`).toEqual(['watch', 'creep', 'nose', 'bow', 'circle', 'after']);
+      expect(did.has('gaze') && did.has('bow') && did.has('sniff-reach')).toBe(true);
+      // 聞的時候離牠身體 0.5～1.6 公尺（伸長脖子聞，不是貼上去）
+      expect(sniffGap[0]).toBeGreaterThan(0.5);
+      expect(sniffGap[1]).toBeLessThan(1.6);
+      expect(closest).toBeGreaterThan(0.3);
+      // 繞了大半圈
+      expect(around.size).toBeGreaterThanOrEqual(6);
+      expect(far).toBeLessThan(ROAM_M);
+      // 看完回去逛，剛看過的這一隻一陣子內不會再去看
+      expect(steps.filter((x) => x === 'watch').length).toBe(1);
+      expect(pal.mode).not.toBe('play');
+    }
+  });
+  it('生物在走來走去：小法跟過去，靠近了就聞（不用剛好走到那一點）', () => {
+    for (const seed of [2, 7, 13]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      let [creepAt, noseAt] = [-1, -1];
+      for (let t = 0; t < 40 && noseAt < 0; t += DT) {
+        // 繞半徑 3 公尺的圈，一秒約 1 公尺
+        const c: PalCritter = { id: 'fox', kind: 'beast', at: [5 + 3 * Math.cos(t / 3), 5 + 3 * Math.sin(t / 3)], z: 0.5, r: 0.4 };
+        pal.step(DT, you, open, undefined, near(c));
+        if (funOf(pal) === 'creep' && creepAt < 0) creepAt = t;
+        if (funOf(pal) === 'nose') noseAt = t;
+      }
+      expect(creepAt, `seed ${seed}`).toBeGreaterThan(0);
+      expect(noseAt - creepAt, `seed ${seed}`).toBeLessThan(9);
+    }
+  });
+  it('盯著看的時候頭轉過去、抬頭看牠的頭', () => {
+    const { pal, you } = fed();
+    seeded(pal, 5);
+    const c: PalCritter = { id: 'w2', kind: 'beast', at: [-5, 5], z: 1.8, r: 0.8 };
+    let best = { up: 0, look: 0 };
+    for (let t = 0; t < 20 && funOf(pal) !== 'creep'; t += DT) {
+      pal.step(DT, you, open, undefined, near(c));
+      if (pal.seg.do === 'gaze' && pal.aimK > 0.9) {
+        const q = palPose(pal);
+        best = { up: Math.max(best.up, -q.nod), look: q.look };
+      }
+    }
+    expect(best.up).toBeGreaterThan(8);
+    // 牠在小法前面：頭不用轉太多
+    expect(Math.abs(best.look)).toBeLessThan(30);
+  });
+  it('建造小幫手：開心地跑過去聞一聞，坐下來搖尾巴打招呼', () => {
+    const { pal, you } = fed();
+    seeded(pal, 4);
+    const c: PalCritter = { id: 'helper', kind: 'helper', at: [7, -3], z: 0.5, r: 0.35 };
+    const steps: string[] = [];
+    let fast = 0;
+    for (let t = 0; t < 30; t += DT) {
+      pal.step(DT, you, open, undefined, near(c));
+      const f = funOf(pal);
+      if (f && steps[steps.length - 1] !== f) steps.push(f);
+      if (f === 'run') fast = Math.max(fast, (pal as unknown as { v: number }).v);
+    }
+    expect(steps.slice(0, 4)).toEqual(['watch', 'run', 'nose', 'greet']);
+    expect(fast).toBeGreaterThan(1.8);
+  });
+  it('看越多次越沒那麼好奇', () => {
+    let [early, late] = [0, 0];
+    for (const seed of [2, 9, 14, 31]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      let was = '';
+      for (let t = 0; t < 900; t += DT) {
+        const c = beast(t, [4, 3]);
+        pal.step(DT, you, solid(() => c), THINGS, near(c));
+        const f = funOf(pal) ?? '';
+        if (f === 'watch' && was !== 'watch') t < 450 ? early++ : late++;
+        was = f;
+      }
+    }
+    expect(early).toBeGreaterThan(late);
+    expect(late).toBeGreaterThan(0);
+  });
+  it('看到一半你走遠了：牠跟上來', () => {
+    const { pal, you } = fed();
+    seeded(pal, 6);
+    const c = beast(0);
+    for (let t = 0; t < 20 && funOf(pal) !== 'bow'; t += DT) pal.step(DT, you, open, undefined, near(c));
+    expect(funOf(pal)).toBe('bow');
+    walk(pal, you, [[-20, -8]], 2.2, open, undefined, near(c));
+    for (let t = 0; t < 8; t += DT) pal.step(DT, you, open, undefined, near(c));
+    expect(dist(pal, you)).toBeLessThan(ROAM_M);
+  });
+  it('記得逛過的地方：到沒去過的地方比較興奮、跑得多，逛的時候比較想去沒去過的地方', () => {
+    // 記得這附近
+    const home: string[] = [];
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) home.push(`${i},${j}`);
+    const calm = fed();
+    calm.pal.remember(home);
+    seeded(calm.pal, 12);
+    const wild = fed();
+    seeded(wild.pal, 12);
+    const moved = [0, 0];
+    [calm, wild].forEach((g, k) => {
+      let last = g.pal.at;
+      for (let t = 0; t < 90; t += DT) {
+        g.pal.step(DT, g.you, open, THINGS);
+        moved[k] += Math.hypot(g.pal.at[0] - last[0], g.pal.at[1] - last[1]);
+        last = g.pal.at;
+      }
+    });
+    expect(calm.pal.excite).toBeLessThan(0.15);
+    expect(wild.pal.excite).toBeGreaterThan(0.25);
+    expect(moved[1]).toBeGreaterThan(moved[0] * 1.2);
+    // 西邊（x < 0）都去過了：前 30 秒多半在東邊逛；東邊去過了：多半在西邊
+    const eastShare = (known: 'west' | 'east'): number => {
+      let [east, n] = [0, 0];
+      for (const seed of [1, 5, 10, 21, 33, 47]) {
+        const g = fed();
+        const mem: string[] = [];
+        for (let i = known === 'west' ? -4 : 0; i < (known === 'west' ? 0 : 4); i++) for (let j = -4; j <= 4; j++) mem.push(`${i},${j}`);
+        g.pal.remember(mem);
+        seeded(g.pal, seed);
+        for (let t = 0; t < 30; t += DT) {
+          g.pal.step(DT, g.you, open);
+          n++;
+          if (g.pal.at[0] > 0) east++;
+        }
+      }
+      return east / n;
+    };
+    expect(eastShare('west')).toBeGreaterThan(0.7);
+    expect(eastShare('east')).toBeLessThan(0.4);
+  });
+  it('記得的地方可以存起來、放回去；太多了忘掉最舊的', () => {
+    const { pal, you } = fed();
+    pal.remember(Array.from({ length: 700 }, (_, i) => `${i},0`));
+    expect(pal.memory().length).toBe(600);
+    expect(pal.memory()[0]).toBe('100,0');
+    pal.step(DT, you, open);
+    expect(pal.memory()[pal.memory().length - 1]).toBe(cellOf(pal.at));
+    expect(cellOf([CELL_M * 2 + 0.1, -0.1])).toBe('2,-1');
   });
 });
