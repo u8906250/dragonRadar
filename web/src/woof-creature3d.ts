@@ -36,8 +36,11 @@ export interface Living {
   pet(): void;
   /** 射線（世界座標）打到牠多遠 */
   hit(r: THREE.Ray): number | null;
-  /** 現在走到哪（[右, 前]，從 at 算）、頭多高（從 at 的高度算）；還沒動過是 null（跟著你的小法看牠用） */
-  where(): { p: [number, number]; head: number } | null;
+  /**
+   * 現在走到哪（[右, 前]，從 at 算）、頭多高（從 at 的高度算）、擋路的身體（尾巴、鼻子在哪，從中間這一條往外多寬）；
+   * 還沒動過是 null（跟著你的小法看牠用）
+   */
+  where(): { p: [number, number]; head: number; tail: [number, number]; nose: [number, number]; w: number } | null;
   /** 現在在 [右, 前]（從 at 算）的身體裡嗎：是的話回傳底、頂 */
   body(x: number, y: number): [number, number] | null;
   dispose(): void;
@@ -283,7 +286,13 @@ export function createLiving(p: Piece, seed: number, h: LivingHost): Living {
   return {
     root,
     pet: () => void (joy = 3.2),
-    where: () => (Number.isFinite(z) ? { p: [spot.p[0], spot.p[1]], head: z + head.p[2] } : null),
+    where: () => {
+      if (!Number.isFinite(z)) return null;
+      // 跟 body() 擋路的範圍一樣：左右 half×0.85、前後 back×0.95 到 nose
+      const [cs, sn] = [Math.cos(spot.yaw), Math.sin(spot.yaw)];
+      const on = (y: number): [number, number] => [spot.p[0] + y * sn, spot.p[1] + y * cs];
+      return { p: [spot.p[0], spot.p[1]], head: z + head.p[2], tail: on(sk.back * 0.95), nose: on(nose), w: sk.half * 0.85 };
+    },
     pose({ ms, dt, you, night, still }) {
       const now: Now = still ? { s: 0, go: 0, graze: 0, idle: 0, lie: still === 'sleep' ? 1 : 0, sleep: still === 'sleep' ? 1 : 0 } : nowOf(c, tour, ms);
       const t = (ms % 86_400_000) / 1000 + seed * 7.3;

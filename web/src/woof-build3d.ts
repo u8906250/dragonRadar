@@ -672,7 +672,7 @@ export interface WoofBuilds {
   /** 點了生物：搖尾巴、看你 */
   pet(id: number): void;
   /** p 附近 r 公尺內會動的生物：現在在哪、頭多高（汪星的高度）、身體多大（跟著你的小法看牠用） */
-  beasts(p: Pt, r: number): Array<{ id: number; at: Pt; z: number; r: number }>;
+  beasts(p: Pt, r: number): Array<{ id: number; at: Pt; z: number; r: number; body: { tail: Pt; nose: Pt; w: number } }>;
   /** 這一點上下實心的地方（汪星的高度；生物現在站的地方也算） */
   spansAt(p: Pt): Span[];
   /** 畫面上點到哪一個作品（坐得下的地方另外給） */
@@ -720,7 +720,11 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
     const p = x.beast?.p;
     const w = p && x.beast?.live?.where();
     if (!p || !w) return null;
-    const q = toWorld(p.turn, w.p[0], w.p[1]);
+    return worldOf(x, p, w.p);
+  };
+  /** 生物的 [右, 前]（從 at 算）→ 汪星的位置 */
+  const worldOf = (x: Placed, p: Piece, at: Pt): Pt => {
+    const q = toWorld(p.turn, at[0], at[1]);
     const [e, n] = toWorld(x.b.heading, q[0] + p.at[0], q[1] + p.at[1]);
     return [x.c[0] + e, x.c[1] + n];
   };
@@ -841,14 +845,14 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
     },
     pet: (id) => list.find((x) => x.b.id === id)?.beast?.live?.pet(),
     beasts(at, r) {
-      const out: Array<{ id: number; at: Pt; z: number; r: number }> = [];
+      const out: ReturnType<WoofBuilds['beasts']> = [];
       for (const x of list) {
         const p = x.beast?.p;
         const w = x.made?.root.visible && p && x.beast?.live?.where();
         if (!p || !w) continue;
         const c = whereOf(x)!;
         if (Math.hypot(c[0] - at[0], c[1] - at[1]) > r + Math.max(p.size[0], p.size[1])) continue;
-        out.push({ id: x.b.id, at: c, z: x.base + p.at[2] + w.head, r: (p.size[0] + p.size[1]) / 4 });
+        out.push({ id: x.b.id, at: c, z: x.base + p.at[2] + w.head, r: (p.size[0] + p.size[1]) / 4, body: { tail: worldOf(x, p, w.tail), nose: worldOf(x, p, w.nose), w: w.w } });
       }
       return out;
     },

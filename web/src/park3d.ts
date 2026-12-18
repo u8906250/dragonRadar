@@ -2997,7 +2997,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   /** 跟著你的小法看得到的生物（2026-12-18 使用者說看到動物會有興趣，蝴蝶、螢火蟲不用）：作品裡會動的生物、建造小幫手 */
   const palLife = (at: Pt, r: number): PalCritter[] => {
-    const out: PalCritter[] = builds?.group.visible ? builds.beasts(at, r).map((b) => ({ id: `w${b.id}`, kind: 'beast', at: b.at, z: b.z, r: b.r })) : [];
+    const out: PalCritter[] = builds?.group.visible ? builds.beasts(at, r).map((b) => ({ id: `w${b.id}`, kind: 'beast', at: b.at, z: b.z, r: b.r, body: b.body })) : [];
     const h = builder?.spot();
     if (h && Math.hypot(h[0] - at[0], h[1] - at[1]) <= r) out.push({ id: 'helper', kind: 'helper', at: [h[0], h[1]], z: floorAt(h) + 0.45, r: 0.33 });
     return out;
@@ -3335,6 +3335,29 @@ export function openPark3D(o: Park3DOptions): () => void {
     petDog(xiaofa.id, [you[0] - at[0], you[1] - at[1]], you);
     o.onPetDog?.(xiaofa.id);
     dirty = true;
+    offerFeed();
+  }
+  /**
+   * 點小法也可以讓牠跟著你（2026-12-18 使用者說的，選了「點了問要不要餵一根」）：有雞肉乾、在旁邊才問，
+   * 摸了牠轉過來看你才問；離太遠的說一次走近一點
+   */
+  let askingFeed = false;
+  let feedFarSaid = false;
+  function offerFeed(): void {
+    if (askingFeed || feeding || world !== 'woof' || pal || !jerkyCount()) return;
+    if (!canFeed()) {
+      if (!feedFarSaid) msg('走近一點再點小法，就可以餵牠雞肉乾', 2500);
+      feedFarSaid = true;
+      return;
+    }
+    askingFeed = true;
+    setTimeout(() => {
+      askingFeed = false;
+      if (closed || pal || !canFeed() || !jerkyCount()) return;
+      if (!window.confirm(`要餵小法一根雞肉乾，讓牠跟著你嗎？（還有 ${jerkyCount()} 根）`)) return;
+      if (canFeed()) feedDog();
+      else msg('小法走開了，走近一點再餵', 2500);
+    }, 700);
   }
   let dogZ = 0;
   /** 上次摸小法的時間（performance.now）：摸完 2.8 秒內開心地張嘴笑 */

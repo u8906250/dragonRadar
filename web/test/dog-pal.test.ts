@@ -276,6 +276,49 @@ describe('小法看到生物會有興趣、記得逛過的地方', () => {
       expect(pal.mode).not.toBe('play');
     }
   });
+  it('很長的大生物（像苔蘚獸，身長 5 公尺）：身體擋路也找得到走得過去的地方，靠近聞、邀玩、繞著牠的身體跑，不會走進牠身體裡', () => {
+    // 牠的頭朝著小法、沿著身體前後慢慢走（一秒不到 0.5 公尺）：當成圓的話要走去的地方在牠的頭裡面（2026-12-18 使用者說小法對苔蘚獸沒什麼興趣）
+    const [BACK, NOSE, W] = [-2.6, 2.5, 0.55];
+    const u: Pt = [-4 / Math.hypot(4, 6), -6 / Math.hypot(4, 6)];
+    const big = (t: number): PalCritter => {
+      const k = Math.sin(t / 3);
+      const at: Pt = [4 + u[0] * k, 8 + u[1] * k];
+      return { id: 'w3', kind: 'beast', at, z: 1.6, r: 1.6, body: { tail: [at[0] + u[0] * BACK, at[1] + u[1] * BACK], nose: [at[0] + u[0] * NOSE, at[1] + u[1] * NOSE], w: W } };
+    };
+    /** 離牠身體（長方形）多遠，在裡面是負的 */
+    const gapTo = (c: PalCritter, p: Pt): number => {
+      const [dx, dy] = [p[0] - c.at[0], p[1] - c.at[1]];
+      const [along, across] = [dx * u[0] + dy * u[1], -dx * u[1] + dy * u[0]];
+      const [ox, oy] = [Math.max(0, Math.abs(across) - W), Math.max(0, BACK - along, along - NOSE)];
+      return ox || oy ? Math.hypot(ox, oy) : -1;
+    };
+    for (const seed of [3, 8, 19, 27]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      let c = big(0);
+      const steps: string[] = [];
+      let [closest, sniffGap] = [99, [99, 0]];
+      const around = new Set<number>();
+      for (let t = 0; t < 70; t += DT) {
+        c = big(t);
+        const now = c;
+        pal.step(DT, you, (_a, q) => (gapTo(now, q) < 0 ? null : 0), THINGS, (at, r) => (Math.hypot(now.at[0] - at[0], now.at[1] - at[1]) <= r + 5 ? [now] : []));
+        const f = funOf(pal);
+        if (f && steps[steps.length - 1] !== f) steps.push(f);
+        const gap = gapTo(c, pal.at);
+        if (f) closest = Math.min(closest, gap);
+        if (f === 'nose' && pal.seg.do === 'sniff') sniffGap = [Math.min(sniffGap[0], gap), Math.max(sniffGap[1], gap)];
+        if (f === 'circle') around.add(Math.round(Math.atan2(pal.at[0] - c.at[0], pal.at[1] - c.at[1]) / (Math.PI / 6)));
+      }
+      expect(steps.slice(0, 4), `seed ${seed} ${steps.join(',')}`).toEqual(['watch', 'creep', 'nose', 'bow']);
+      expect(steps, `seed ${seed}`).toContain('circle');
+      expect(sniffGap[0], `seed ${seed}`).toBeGreaterThan(0.4);
+      // 聞的時候不會離太遠（牠往前後走開一點，超過 2.4 公尺小法會再靠過去）
+      expect(sniffGap[1], `seed ${seed}`).toBeLessThan(2.4);
+      expect(closest, `seed ${seed}`).toBeGreaterThan(0.2);
+      expect(around.size, `seed ${seed}`).toBeGreaterThanOrEqual(4);
+    }
+  });
   it('生物在走來走去：小法跟過去，靠近了就聞（不用剛好走到那一點）', () => {
     for (const seed of [2, 7, 13]) {
       const { pal, you } = fed();
