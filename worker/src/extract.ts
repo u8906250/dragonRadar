@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Env } from './env';
 import { customTypes } from './customTypes';
-import { isAdminOnly } from './geocode';
+import { foreignAddress, isAdminOnly, regionOfPlace } from './geocode';
 import { formatTaipei, parseIsoToUnix } from './util';
 
 /**
@@ -438,7 +438,8 @@ export function activityEvent(e: Record<string, unknown>): ExtractedEvent {
     spot: false,
     until: null,
     weekdays: null,
-    country: normalizeCountry(e.country),
+    // 模型漏了國家、地點寫的是國外的地址（2026-12-19）
+    country: normalizeCountry(e.country) ?? foreignAddress(str(e.place_text), str(e.place_query)),
     timezone: validTimeZone(str(e.timezone)),
     extra: topicExtra(cleanTopic(e.topic)),
   };
@@ -526,7 +527,8 @@ function normalizeEvent(o: Record<string, unknown>): ExtractedEvent {
     spot: o.spot === true || o.spot === 'true',
     until: /^\d{4}-\d{2}-\d{2}/.test(str(o.until) ?? '') ? (str(o.until) as string).slice(0, 10) : null,
     weekdays: normalizeWeekdays(o.weekdays),
-    country: normalizeCountry(o.country),
+    // 模型漏了國家、地點寫的是國外的地址（2026-12-19）
+    country: normalizeCountry(o.country) ?? foreignAddress(str(o.place_text), str(o.place_query)),
     timezone: validTimeZone(str(o.timezone)),
   };
 }
@@ -595,6 +597,17 @@ const REGION_TZ: Record<string, string> = {
 };
 
 export const regionTimeZone = (region: string | null | undefined): string | null => (region ? (REGION_TZ[region] ?? null) : null);
+
+/**
+ * 國外的店家（2026-12-19）：國家（沒畫地圖的會回報管理者）、當地時區（營業中、休息中照當地時間算）；台灣的都是 null。
+ * 位置是回報的人標的、沿用的（沒有國家），照地點寫的看
+ */
+export function storeAbroad(loc: { country?: string | null; region?: string | null }, ...place: Array<string | null | undefined>): { country: string | null; tz: string | null } {
+  const country = loc.country ?? foreignAddress(...place);
+  if (!country) return { country: null, tz: null };
+  const region = place.map((t) => regionOfPlace(t ?? '')).find(Boolean) ?? loc.region;
+  return { country, tz: timeZoneOf({ country, timezone: regionTimeZone(region) }) };
+}
 
 /** 某個時區在某個時間點比 UTC 快幾秒（夏令時間也算進去） */
 export function tzOffsetSec(unix: number, tz: string): number {

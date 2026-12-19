@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { locatePlaceForEvent, planEdited } from '../src/events';
+import { storeAbroad } from '../src/extract';
+import { cleanQuery, searchPlaces, worldHit } from '../src/geo-search';
+import { cleanWorldAddress, countryOfPlace, foreignAddress } from '../src/geocode';
+
+/** 使用者給的（Google 地圖中文版複製的樣子） */
+const PARIS = '8 Rue des Filles du Calvaire, 75003 Paris, 法國';
+/** Nominatim 2026-12-19 真的回的 */
+const HOUSE = {
+  lat: '48.8623386',
+  lon: '2.3654236',
+  category: 'place',
+  type: 'house',
+  addresstype: 'place',
+  display_name: '8, Rue des Filles du Calvaire, Quartier des Enfants-Rouges, 3rd Arrondissement, Paris, Ile-de-France, Metropolitan France, 75003, France',
+  address: { 'ISO3166-2-lvl4': 'FR-IDF' },
+};
+
+/** 假的 D1：什麼都查不到；geo-search 的次數是 1 */
+const fakeEnv = (): never => {
+  const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+  return { DB: { prepare: () => stmt, batch: async () => [{ results: [{ n: 1 }] }, { results: [{ n: 1 }] }] }, NOMINATIM_USER_AGENT: 'test' } as never;
+};
+/** 假的 Nominatim：只有在法國查、查的是那個門牌才有 */
+function mockNominatim(): URL[] {
+  const asked: URL[] = [];
+  vi.stubGlobal('fetch', async (u: string) => {
+    const url = new URL(u);
+    asked.push(url);
+    const ok = url.hostname === 'nominatim.openstreetmap.org' && url.searchParams.get('countrycodes') === 'fr' && url.searchParams.get('q') === '8 Rue des Filles du Calvaire, 75003 Paris';
+    return new Response(JSON.stringify(url.hostname.includes('photon') ? { features: [] } : ok ? [HOUSE] : []));
+  });
+  return asked;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe('國外的地址（2026-12-19 使用者說要判讀得出巴黎的地址）', () => {
+  it('knows the country from the name at the end, or a French postcode before a big city', () => {
+    expect(foreignAddress(PARIS)).toBe('FR');
+    expect(foreignAddress(null, '8 rue des Filles du Calvaire, 75003 Paris')).toBe('FR');
+    expect(countryOfPlace('8 rue des Filles du Calvaire 75003 PARIS')).toBe('FR');
+    expect(foreignAddress('10050 S De Anza Blvd, Cupertino, CA 95014')).toBe('US');
+    expect(cleanWorldAddress(PARIS)).toBe('8 Rue des Filles du Calvaire, 75003 Paris');
+  });
+  it('does not take Taiwanese shops and addresses for foreign ones', () => {
+    for (const t of ['Little Japan', 'Taste of Thailand', '台北市大安區復興南路一段 100 號', '台北市大安區 Paris 咖啡, 法國', 'Paris Café 75 號', '法國麵包, 永康街 8 號', '75003 Parisian', 'Paris', '', null]) expect(foreignAddress(t), String(t)).toBeNull();
+    // 美國德州的巴黎
+    expect(foreignAddress('100 Main St, Paris, TX 75460')).toBe('US');
+  });
+  it('locates a store there without being told the country, only asking for France', async () => {
+    const asked = mockNominatim();
+    const r = await locatePlaceForEvent(fakeEnv(), '8 Rue des Filles du Calvaire Paris', PARIS, Date.now() + 5000);
+    expect(r).toMatchObject({ point: { lat: 48.8623386, lng: 2.3654236 }, approxArea: null, country: 'FR', region: 'FR-IDF' });
+    expect(asked.every((u) => u.searchParams.get('countrycodes') === 'fr')).toBe(true);
+  }, 15_000);
+  it('puts a Paris shop on the radar with its own time zone (hours are local)', async () => {
+    mockNominatim();
+    const post = { id: 'link-x', module: 'taipai', text: 'x', posted_at: 1_797_000_000, source: 'link' } as never;
+    const act = { title: '巴黎小店', startAt: 0, endAt: null, place: PARIS, lat: null, lng: null, storeType: 'cafe', hours: '每天 10:00-18:00' };
+    const [it] = await planEdited(fakeEnv(), post, [act as never], [], 1_797_000_000);
+    expect(it.plan).toMatchObject({ kind: 'store', lat: 48.8623386, lng: 2.3654236, approx_area: null, tz: 'Europe/Paris', country: 'FR', place_text: PARIS });
+    // 自己在雷達上標位置的：時區照地址
+    const [pinned] = await planEdited(fakeEnv(), post, [{ ...act, lat: 48.86, lng: 2.36 } as never], [], 1_797_000_000);
+    expect(pinned.plan).toMatchObject({ lat: 48.86, tz: 'Europe/Paris' });
+    const [tw] = await planEdited(fakeEnv(), post, [{ ...act, place: '永康街', lat: 25.03, lng: 121.53 } as never], [], 1_797_000_000);
+    expect(tw.plan).toMatchObject({ tz: null, country: null });
+    expect(storeAbroad({}, '10050 S De Anza Blvd, Cupertino, CA 95014').tz).toBe('America/Los_Angeles');
+  }, 15_000);
+  it('finds it from the search box, in one query', async () => {
+    const asked = mockNominatim();
+    expect(await searchPlaces(fakeEnv(), PARIS, 25, 121.5, 'ip', 1_797_000_000)).toEqual([{ name: '8 Rue des Filles du Calvaire', area: '75003 Paris, 法國', kind: '門牌', lat: 48.8623386, lng: 2.3654236, km: 0.3 }]);
+    expect(asked).toHaveLength(1);
+    // 國外的完整地址不會被切掉最後的國名
+    const long = `Musée national des arts asiatiques Guimet, ${PARIS}`;
+    expect(cleanQuery(long)).toBe(long);
+  });
+  it('says so when only the street or the city was found', () => {
+    const at = { lat: 48.86, lng: 2.36 };
+    expect(worldHit(PARIS, 'FR', { ...at, displayName: 'Rue des Filles du Calvaire, Paris, France', approxArea: null })).toMatchObject({ name: 'Rue des Filles du Calvaire', kind: '路' });
+    expect(worldHit(PARIS, 'FR', { ...at, displayName: 'Paris, Ile-de-France, France', approxArea: 'Paris, Ile-de-France' })).toMatchObject({ name: 'Paris, Ile-de-France', area: '法國', kind: '地名', km: 10 });
+  });
+});

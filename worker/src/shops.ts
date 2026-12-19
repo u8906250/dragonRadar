@@ -10,7 +10,7 @@
 import { loadCustomTypes } from './customTypes';
 import type { Env } from './env';
 import { findSameStore, insertPlanned, locateOrCity, storePost } from './events';
-import { cleanTags } from './extract';
+import { cleanTags, storeAbroad } from './extract';
 import { foodShopTypes } from './food';
 import { formatHours, HOURS_TEXT_MAX, parseHours } from './hours';
 import { checkSubmitLimits, ReportError } from './reports';
@@ -167,7 +167,7 @@ export async function addFoodShop(env: Env, body: unknown, ip: string, device: s
       end_open: true,
       until_open: false,
       weekdays: null,
-      tz: null,
+      ...storeAbroad(loc, s.place),
       extra: JSON.stringify({ ...storeExtra(s.type, s.hours, foodShopTypes()), ...(s.tags.length ? { tags: s.tags } : {}) }),
     },
     now,

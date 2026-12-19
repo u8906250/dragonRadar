@@ -1,7 +1,7 @@
 import type { Env } from './env';
 import { bioNameInsteadOfPlainName, fetchThreadsProfile, nameInsteadOfHandle, profileCandidates, profileHintText, profileOfPostText, type ThreadsProfile } from './sources/profile';
 import { adoptedTags } from './learnedTags';
-import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, cleanTags, MAX_TAGS, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
+import { ACTIVITY_SPEC, ONLINE_PLACE, applySupplementDate, cleanTags, MAX_TAGS, datedSpotsToSingle, reconcileRouteStops, ROUTE_WORDS, closedWeekdays, slotWeekdays, dropBroughtItem, dropSelfPlace, extractFromPost, localizeTimes, missingActivityParts, openWeekdaysFromText, splitDropTimes, splitDailyActivity, splitMultiDay, splitWeeklyOpenDays, splitWeekdayWeekend, spotHoursFromText, startNowForDeadline, storeAbroad, guessedMidnight, localToUnix, MODULE_TAGS, postTags, regionTimeZone, storeFeatureTags, timeZoneOf, topicExtra, untilInText, weekdaysInText, str, type ActivityPart, type EventKind, type ExtractedEvent, type ExtractSpec, type JobInfo } from './extract';
 import { cityOfHouse, geocodeAddress, parseTwAddress, type TwAddress } from './address';
 import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
@@ -18,7 +18,7 @@ import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSuppor
 import { storeTypesOf } from './stores';
 import { isSubOf } from './subtypes';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
-import { adminArea, cityLevel, cityOfDistrict, cityOfRoad, countryOfPlace, geocode, geocodeFirst, geocodeStreet, geocodeWorld, isAreaOnly, placeCandidates, placeCity, regionOfPlace, type GeoPoint } from './geocode';
+import { adminArea, cityLevel, cityOfDistrict, cityOfRoad, countryOfPlace, foreignAddress, geocode, geocodeFirst, geocodeStreet, geocodeWorld, isAreaOnly, placeCandidates, placeCity, regionOfPlace, type GeoPoint } from './geocode';
 import { noteCountry } from './countries';
 import { listActiveKeywords, type KeywordRow } from './keywords';
 import { parseThreadsTimestamp, type ThreadsClient } from './threads';
@@ -384,12 +384,13 @@ export async function locatePlaceForEvent(
   placeQuery: string,
   placeText: string | null,
   deadline: number,
-  /** 國外的活動：國家代碼（ISO 兩碼），只在那個國家查 */
+  /** 國外的活動：國家代碼（ISO 兩碼），只在那個國家查；沒給的（店家、徵人、刊登沒有判讀國家）看地點是不是寫國外的地址 */
   country?: string | null,
-): Promise<{ point: GeoPoint | null; approxArea: string | null }> {
-  if (country) {
-    const hit = await geocodeWorld(env, placeQuery, placeText, country);
-    return { point: hit?.point ?? null, approxArea: hit?.approxArea ?? null };
+): Promise<Located> {
+  const abroad = country ?? foreignAddress(placeText, placeQuery);
+  if (abroad) {
+    const hit = await geocodeWorld(env, placeQuery, placeText, abroad);
+    return { point: hit?.point ?? null, approxArea: hit?.approxArea ?? null, country: abroad, region: hit?.region ?? null };
   }
   // 沒有門牌但寫了「N巷口」：當成大路的 N 號查
   const lane = addressOf(placeQuery, placeText) ? null : (laneMouth(placeQuery) ?? laneMouth(placeText));
@@ -1267,7 +1268,7 @@ export const PLACE_MAX = 200;
 export const placeKey = (s: string): string => [...s.replace(/[\r\n]/g, '').replace(/\s+/g, ' ').trim()].slice(0, PLACE_MAX).join('');
 
 /** 修改表單、planJobs、planPostings 用的「已經知道的位置」（標的、地點沒改沿用的） */
-type Located = { point: GeoPoint | null; approxArea: string | null };
+type Located = { point: GeoPoint | null; approxArea: string | null; country?: string | null; region?: string | null };
 
 /** 寵物友善（2026-12-03）：表單上新加的那一筆照它自己的種類（ManualActivity.kind）排，沒給是照顧寵物 */
 const DOG_EDIT_EXTRA: Partial<Record<EventKind, Record<string, unknown>>> = { store: { type: 'other' }, notice: { role: 'lost' }, activity: {}, job: { role: 'hire' } };
@@ -1640,7 +1641,7 @@ export async function setRouteStopPlace(
 
 /**
  * 管理者改一個地點的位置（回報地點錯誤）：同一則貼文、同一個地點還沒結束的一起改（固定據點的每天時段、連續幾天的每一場），
- * 約略位置拿掉，原本找不到地點的放上雷達；placeText 有給就連地點名稱一起改。記在 manual_fixes，重新判讀這則貼文照樣用
+ * 約略位置拿掉，原本找不到地點的放上雷達；placeText 有給就連地點名稱一起改（店家的時區也照新的地點）。記在 manual_fixes，重新判讀這則貼文照樣用
  */
 export async function setEventPlace(env: Env, eventId: number, point: { lat: number; lng: number }, placeText: string | null, now: number): Promise<number> {
   const ev = await env.DB.prepare('SELECT post_id, place_text, kind FROM events WHERE id = ?').bind(eventId).first<{ post_id: string; place_text: string; kind: string | null }>();
@@ -1648,10 +1649,11 @@ export async function setEventPlace(env: Env, eventId: number, point: { lat: num
   // 寵物友善的走失協尋、送養（只標到區）跟同一則其他種類的分開改：地點文字一樣也不會被一起移到確切位置
   const r = await env.DB.prepare(
     `UPDATE events SET lat = ?, lng = ?, place_text = COALESCE(?, place_text), place_query = COALESCE(?, place_query), approx_area = NULL,
+       tz = CASE WHEN ? AND kind = 'store' THEN ? ELSE tz END,
        status = CASE WHEN status = 'unlocated' THEN (CASE WHEN start_at <= ? THEN 'active' ELSE 'upcoming' END) ELSE status END, updated_at = ?
      WHERE post_id = ? AND place_text = ? AND status IN ('upcoming', 'active', 'unlocated') AND kind ${ev.kind === 'notice' ? "= 'notice'" : "IS NOT 'notice'"}`,
   )
-    .bind(point.lat, point.lng, placeText, placeText, now, now, ev.post_id, ev.place_text)
+    .bind(point.lat, point.lng, placeText, placeText, placeText ? 1 : 0, placeText ? storeAbroad({}, placeText).tz : null, now, now, ev.post_id, ev.place_text)
     .run();
   if (r.meta.changes) await savePlaceFix(env, ev.post_id, ev.place_text, point, placeText, now);
   return r.meta.changes ?? 0;
@@ -2422,7 +2424,7 @@ async function planJobs(env: Env, post: PostRow, jobs: ExtractedEvent[], now: nu
 }
 
 /** 定位；只寫到縣市（「台中市區」）的刊登常這樣寫：放在縣市中心、標成約略位置 */
-export async function locateOrCity(env: Env, placeQuery: string, placeText: string, rawText: string | null, deadline: number): Promise<{ point: GeoPoint | null; approxArea: string | null }> {
+export async function locateOrCity(env: Env, placeQuery: string, placeText: string, rawText: string | null, deadline: number): Promise<Located> {
   const loc = await locatePlaceForEvent(env, placeQuery, rawText, deadline);
   if (loc.point) return loc;
   const city = cityLevel(placeQuery) ?? cityLevel(placeText);
@@ -2513,7 +2515,8 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
       items.push({ group, plan: null, reason: 'no_place', storeTitle: ex.title, ...draftOf(ex) });
       continue;
     }
-    const { point, approxArea } = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
+    const loc = located[i] ?? (await locateOrCity(env, placeQuery, placeText, ex.place_text, deadline));
+    const { point, approxArea } = loc;
     items.push({
       group,
       reason: 'planned',
@@ -2534,7 +2537,7 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
         end_open: true,
         until_open: false,
         weekdays: null,
-        tz: null,
+        ...storeAbroad(loc, placeText, placeQuery),
         extra: JSON.stringify(ex.extra ?? {}),
       },
     });

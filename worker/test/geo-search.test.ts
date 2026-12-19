@@ -65,7 +65,7 @@ describe('query helpers', () => {
   });
   it('cleanQuery trims and caps the length', () => {
     expect(cleanQuery('  台北　車站 ')).toBe('台北 車站');
-    expect(cleanQuery('路'.repeat(100))).toHaveLength(QUERY_MAX);
+    expect(cleanQuery('路'.repeat(200))).toHaveLength(QUERY_MAX);
   });
   it('nearCell rounds to half a degree', () => {
     expect(nearCell(25.0331, 121.5654)).toEqual({ lat: 25, lng: 121.5 });

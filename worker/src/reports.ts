@@ -502,7 +502,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 62：公民雷達同一件事在好幾個地點合成一筆（other_places，2026-12-13 使用者說遮陽傘是同一個問題、合成一個點）
 // 63：台派雷達沒寫地點的店家記下判讀出來的店名（PlanItem.storeTitle），比對雷達上有沒有同名的（2026-12-16 使用者說店名一樣應該可以直接判斷重複）
 // 64：洋流以外的雷達，貼文缺地點或時間的那一筆把讀到的留下來（PlanItem.draft），直接進補充資料的表單（2026-12-17 使用者說的）
-export const PLAN_VERSION = 64;
+// 65：店家（台派、書店、美食…）的地點寫國外的地址在那個國家查、記當地時區；活動漏了國家的照地址補（2026-12-19 使用者說要判讀得出巴黎的地址）
+export const PLAN_VERSION = 65;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { onDay, slotsOn, storeWindow, type OpenSlot } from '../src/open-days';
+import { onDay, slotsOn, storeWindow, tzOffsetSec, type OpenSlot } from '../src/open-days';
 
 /** 台灣時間那一天（「2026-12-10」）是從 1970-01-01 算的第幾天、那天幾點的 unix */
 const dayOf = (ymd: string): number => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / 86400_000;
@@ -53,5 +53,25 @@ describe('雷達每一格都問的營業時段（v1.918 效能）', () => {
     for (let t = at('2026-12-01', '00:00'); t < at('2026-12-15', '00:00'); t += 37 * 60) times.push(t);
     times.push(at('2026-12-03', '12:00'), at('2026-12-01', '10:59'), at('2026-12-12', '23:59'));
     for (const t of times) expect(storeWindow(slots, t)).toEqual(fresh(t));
+  });
+});
+
+describe('國外的店家照當地時間算（2026-12-19）', () => {
+  const daily: OpenSlot[] = [1, 2, 3, 4, 5, 6, 7].map((d) => [d, 600, 1080]);
+  const paris = (iso: string): number => Date.parse(iso) / 1000;
+  const win = (slots: OpenSlot[], now: number) => storeWindow(slots, now, tzOffsetSec('Europe/Paris', now));
+  it('冬天比 UTC 快 1 小時、夏天 2 小時', () => {
+    expect(tzOffsetSec('Europe/Paris', paris('2026-12-19T12:00:00Z'))).toBe(3600);
+    expect(tzOffsetSec('Europe/Paris', paris('2026-07-01T12:00:00Z'))).toBe(7200);
+    expect(tzOffsetSec('Asia/Taipei', paris('2026-07-01T12:00:00Z'))).toBe(8 * 3600);
+    expect(tzOffsetSec('America/Los_Angeles', paris('2026-12-19T12:00:00Z'))).toBe(-8 * 3600);
+  });
+  it('每天 10:00–18:00 的巴黎店家：台灣晚上 8 點開著、台灣中午還沒開', () => {
+    expect(win(daily.map((x) => [...x] as OpenSlot), paris('2026-12-19T20:00:00+08:00'))).toEqual({ start: paris('2026-12-19T10:00:00+01:00'), end: paris('2026-12-19T18:00:00+01:00') });
+    expect(win(daily.map((x) => [...x] as OpenSlot), paris('2026-12-19T12:00:00+08:00'))?.start).toBe(paris('2026-12-19T10:00:00+01:00'));
+  });
+  it('星期幾照當地的日期（台灣已經是星期一、巴黎還是星期日）', () => {
+    const sunday: OpenSlot[] = [[7, 600, 1380]];
+    expect(win(sunday, paris('2026-12-21T04:00:00+08:00'))).toEqual({ start: paris('2026-12-20T10:00:00+01:00'), end: paris('2026-12-20T23:00:00+01:00') });
   });
 });

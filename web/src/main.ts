@@ -9,7 +9,7 @@ import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, laun
 import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
-import { slotsOn, storeWindow } from './open-days';
+import { slotsOn, storeWindow, tzOffsetSec } from './open-days';
 import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, OTHER_MODULES, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
@@ -484,13 +484,16 @@ function storeSlots(ev: { kind: string; extra?: Record<string, unknown> | null }
   const o = storeOf(ev).open;
   return Array.isArray(o) && o.length > 0 ? o : null;
 }
-/** 台灣時間那一天的 0 點（unix） */
-const tpeDayStart = (t: number): number => Math.floor((t + 8 * 3600) / 86400) * 86400 - 8 * 3600;
+/** 國外的店家（2026-12-19）：營業時間是當地時間 */
+const storeOffset = (ev: { tz?: string | null }, t: number): number => {
+  const tz = localTz(ev);
+  return tz ? tzOffsetSec(tz, t) : 8 * 3600;
+};
 /** 店家照營業時段換成這一段的開始、結束（雷達、清單照這個算營業中、快開門、休息中）；同一段沿用同一個物件，搜尋、日期的快取才用得到 */
 const storeTimed = new WeakMap<EventOut, EventOut>();
 function storeNow(ev: EventOut, now: number): EventOut {
   const slots = storeSlots(ev);
-  const w = slots ? storeWindow(slots, now) : null;
+  const w = slots ? storeWindow(slots, now, storeOffset(ev, now)) : null;
   if (!w) return ev;
   const end = Math.min(w.end, ev.endAt);
   const cached = storeTimed.get(ev);
@@ -499,11 +502,12 @@ function storeNow(ev: EventOut, now: number): EventOut {
   storeTimed.set(ev, timed);
   return timed;
 }
-/** 「今天」「明天」「11/22（六）」加時間；剛好半夜 12 點的寫前一天的 24:00 */
-function storeClock(t: number, now: number): string {
-  const midnight = t === tpeDayStart(t);
-  const day = dayWord(midnight ? t - 60 : t, now);
-  return `${day === '今天' ? '' : `${day} `}${midnight ? '24:00' : fmtTime(t)}`;
+/** 「今天」「明天」「11/22（六）」加時間；剛好半夜 12 點的寫前一天的 24:00；國外的是當地時間 */
+function storeClock(ev: { tz?: string | null }, t: number, now: number): string {
+  const tz = localTz(ev);
+  const midnight = (t + storeOffset(ev, t)) % 86400 === 0;
+  const day = dayWord(midnight ? t - 60 : t, now, tz);
+  return `${day === '今天' ? '' : `${day} `}${midnight ? '24:00' : fmtTimeTz(t, tz)}`;
 }
 /** 店家那套的說法：景點雷達（2026-12-02）是「開放中」「開放時間」「個」，其他是「營業中」「營業時間」「家」 */
 const storeWords = (): { open: string; hours: string; opens: string; soon: string; unit: string; noHours: string } =>
@@ -525,8 +529,11 @@ function storeLine(it: Item, now: number): string {
   const x = storeOf(ev);
   const w = storeWords();
   if (!storeSlots(ev)) return x.hours ? `${w.hours} ${x.hours}` : w.noHours;
-  if (it.phase === 'active') return ev.endAt - now > 3 * 86400 ? `${w.open}・24 小時` : `${w.open}・開到 ${storeClock(ev.endAt, now)}`;
-  const at = `${dayWord(ev.startAt, now) === '今天' ? '' : `${dayWord(ev.startAt, now)} `}${fmtTime(ev.startAt)}`;
+  const tz = localTz(ev);
+  const local = tz ? '當地 ' : '';
+  if (it.phase === 'active') return ev.endAt - now > 3 * 86400 ? `${w.open}・24 小時` : `${w.open}・開到${tz ? '當地' : ''} ${storeClock(ev, ev.endAt, now)}`;
+  const day = dayWord(ev.startAt, now, tz);
+  const at = `${local}${day === '今天' ? '' : `${day} `}${fmtTimeTz(ev.startAt, tz)}`;
   return it.phase === 'soon' ? `${w.soon}・${at} ${w.opens}` : `休息中・${at} ${w.opens}`;
 }
 /**
@@ -1048,7 +1055,12 @@ const dateFmt = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', mont
 
 const taipeiDay = (unix: number): number => Math.floor((unix + 8 * 3600) / 86400);
 
-function dayWord(unix: number, now: number): string {
+/** tz：國外的店家照當地的日期算今天、明天 */
+function dayWord(unix: number, now: number, tz: string | null = null): string {
+  if (tz) {
+    const day = fmtDateTz(unix, tz);
+    return day === fmtDateTz(now, tz) ? '今天' : day === fmtDateTz(now + 86400, tz) ? '明天' : day;
+  }
   const d = taipeiDay(unix) - taipeiDay(now);
   return d === 0 ? '今天' : d === 1 ? '明天' : dateFmt.format(new Date(unix * 1000));
 }
@@ -1389,6 +1401,12 @@ const REGION_SLOTS: RegionSlot[] = [
   { area: { s: -29.0, w: 141.0, n: -9.0, e: 154.0 }, ownCoast: true, load: () => import('./australia-north'), map: null, loading: false },
   { area: { s: -39.2, w: 141.0, n: -29.0, e: 154.0 }, ownCoast: true, load: () => import('./australia-southeast'), map: null, loading: false },
   { area: { s: -43.8, w: 143.5, n: -39.2, e: 149.0 }, ownCoast: true, load: () => import('./australia-tas'), map: null, loading: false },
+  // 法國（france*.ts，2026-12-19 使用者說把法國畫出來）：本土、科西嘉（海外的省不畫）。荷蘭那一塊包到里耳附近，有自己海岸線的範圍不能重疊，
+  // 所以北邊另外分兩塊（加萊那塊到東經 2.9 度接荷蘭）；1:10m 的海岸線、湖岸取代世界海岸線，大區界、國界、大區名、城市名
+  { area: { s: 42.2, w: -5.3, n: 49.9, e: 8.26 }, ownCoast: true, load: () => import('./france'), map: null, loading: false },
+  { area: { s: 49.9, w: 0.3, n: 50.6, e: 5.0 }, ownCoast: true, load: () => import('./france-north').then((m) => ({ REGION_MAP: m.PICARDY_MAP })), map: null, loading: false },
+  { area: { s: 50.6, w: 1.45, n: 51.3, e: 2.9 }, ownCoast: true, load: () => import('./france-north').then((m) => ({ REGION_MAP: m.CALAIS_MAP })), map: null, loading: false },
+  { area: { s: 41.32, w: 8.4, n: 43.1, e: 9.7 }, ownCoast: true, load: () => import('./france-corsica'), map: null, loading: false },
 ];
 function loadRegion(r: RegionSlot): void {
   if (r.map || r.loading) return;
@@ -1597,7 +1615,7 @@ function updateStreets(): void {
   p3d.hidden = !woof3d || (youOn !== 'woof' && !trees);
   p3d.textContent = '3D';
   p3d.title = '走進 3D 的汪星（國館和附近的街道）走走看';
-  if (!show) {
+  if (!show || flight?.far) {
     if (streetsFor) radar.setStreets(null);
     streetsFor = '';
     streetLines = shownStreets = null;
@@ -9553,7 +9571,9 @@ let zoomFrame = 0;
  * 飛的時候新的 GPS 位置來了就改飛到那裡（flight.to）
  */
 const ZOOM_TO_MS: [number, number] = [500, 1600];
-let flight: { frame: number; from: Origin; to: Origin | null } | null = null;
+/** 飛這麼遠（台灣島內最多約 400 km）途中不抓街道圖磚：從台北飛到巴黎會沿路抓三百多張，一閃就過（2026-12-19） */
+const FAR_FLIGHT_KM = 500;
+let flight: { frame: number; from: Origin; to: Origin | null; far: boolean } | null = null;
 function zoomToKm(km: number, to: Origin | null = null): void {
   landFlight();
   const total = Math.log(km / scaleKm);
@@ -9570,7 +9590,7 @@ function zoomToKm(km: number, to: Origin | null = null): void {
   const ms = Math.min(ZOOM_TO_MS[1], Math.max(ZOOM_TO_MS[0], 500 + 120 * Math.abs(total) + 250 * Math.min(radii, 4)));
   const t0 = performance.now();
   let went = 0;
-  const f: NonNullable<typeof flight> = { frame: 0, from, to };
+  const f: NonNullable<typeof flight> = { frame: 0, from, to, far: dist > FAR_FLIGHT_KM };
   flight = f;
   const step = (now: number): void => {
     const k = Math.min(1, (now - t0) / ms);

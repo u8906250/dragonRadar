@@ -1,5 +1,6 @@
 /**
- * 全螢幕雷達的「搜尋地址」（v1.785 使用者說想在全螢幕雷達直接搜尋地址）：只查台灣，最多 MAX_HITS 筆。
+ * 全螢幕雷達的「搜尋地址」（v1.785 使用者說想在全螢幕雷達直接搜尋地址）：查台灣，最多 MAX_HITS 筆。
+ * 寫的是國外地址的（最後有國名、州加郵遞區號，geocode.ts 的 foreignAddress；2026-12-19 使用者說要讀得出巴黎的地址）只在那個國家查，跟回報的定位一樣。
  * 1. 門牌（parseTwAddress 認得的）：用回報系統的門牌定位（只問 Photon、Nominatim，不等很慢的 Overpass）
  * 2. Photon（komoot 架的 OpenStreetMap 地址搜尋）查地名、路名、地標；照畫面的大概位置排，近的先
  * 3. 都沒有再問 Nominatim（使用規範不能邊打邊查，所以網頁按 Enter 才查）
@@ -7,7 +8,7 @@
  */
 import { geocodeAddress, parseTwAddress } from './address';
 import type { Env } from './env';
-import { PHOTON_SKIP, politeDelay } from './geocode';
+import { cleanWorldAddress, countryZh, foreignAddress, geocodeWorld, PHOTON_SKIP, politeDelay } from './geocode';
 import { ReportError } from './reports';
 
 export interface PlaceHit {
@@ -27,9 +28,10 @@ const PHOTON_URL = 'https://photon.komoot.io/api/';
 /** 台灣（含金門、馬祖、澎湖、蘭嶼）：minLon,minLat,maxLon,maxLat */
 const TW_BBOX = '118.1,21.8,122.1,26.4';
 export const MAX_HITS = 6;
-export const QUERY_MAX = 60;
-/** 快取鍵的版本：門牌查得到的變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的；v3：Photon 查不到改問 Nominatim 的門牌） */
-const CACHE_VERSION = 'v3';
+/** 國外的完整地址比較長，切掉最後的國名就認不出來 */
+export const QUERY_MAX = 120;
+/** 快取鍵的版本：門牌查得到的變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的；v3：Photon 查不到改問 Nominatim 的門牌；v4：國外的地址） */
+const CACHE_VERSION = 'v4';
 /** 查到的快取 7 天，查不到的 1 天 */
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
@@ -270,7 +272,23 @@ async function countSearch(env: Env, ip: string, now: number): Promise<void> {
   if ((all.results[0]?.n ?? 0) > SEARCH_PER_MIN) throw new ReportError(429, '現在查的人太多了，過一分鐘再查');
 }
 
-/** 搜尋地址、地名、路名（只查台灣）；ip 是 IP 的加鹽雜湊，只用來算次數 */
+/**
+ * 國外地址查到的那一個：名稱照使用者寫的第一段（「8 Rue des Filles du Calvaire」），後面的城市和國名寫在旁邊；
+ * 門牌查不到、只對到路或城市的，寫查到的那個名字，範圍拉大一點
+ */
+export function worldHit(q: string, country: string, found: { lat: number; lng: number; displayName: string; approxArea: string | null }): PlaceHit {
+  const [first, ...rest] = cleanWorldAddress(q).split(', ');
+  const at = { lat: found.lat, lng: found.lng };
+  if (found.approxArea) return { name: found.approxArea, area: countryZh(country), kind: '地名', ...at, km: 10 };
+  const area = [...rest, countryZh(country)].join(', ');
+  const house = /\d/.test(first);
+  // Nominatim 的門牌寫成「8, Rue …」「…, 8」，對到路的沒有數字
+  const name = found.displayName.split(', ');
+  if (house && !/\d/.test(name.slice(0, 2).join(' '))) return { name: name[0], area, kind: '路', ...at, km: STREET_MIN_KM };
+  return { name: first, area, kind: house ? '門牌' : '', ...at, km: SPOT_KM };
+}
+
+/** 搜尋地址、地名、路名（台灣；國外的要寫完整的地址）；ip 是 IP 的加鹽雜湊，只用來算次數 */
 export async function searchPlaces(env: Env, rawQuery: string, lat: number | undefined, lng: number | undefined, ip: string, now: number): Promise<PlaceHit[]> {
   const q = cleanQuery(rawQuery);
   if (!q) throw new ReportError(400, '請輸入地址或地名');
@@ -282,6 +300,13 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
     if (now - cached.resolved_at < (hits.length > 0 ? HIT_TTL_SEC : MISS_TTL_SEC)) return hits;
   }
   await countSearch(env, ip, now);
+  const country = foreignAddress(q);
+  if (country) {
+    const r = await geocodeWorld(env, q, null, country);
+    const out = r ? [worldHit(q, country, { ...r.point, approxArea: r.approxArea })] : [];
+    await saveSearch(env, key, out, now);
+    return out;
+  }
   const hits: PlaceHit[] = [];
   let failed = false;
   // 門牌：照回報系統的定位（同一個門牌也會快取在 geocode_cache）；也查那條路，門牌找不到時至少到得了路
@@ -309,10 +334,14 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
   const out = dedupe(hits).slice(0, MAX_HITS);
   // 兩個都連不上：不快取（之後還會再查），告訴使用者暫時查不到
   if (out.length === 0 && failed) throw new ReportError(503, '地址搜尋暫時連不上，請稍後再試');
+  await saveSearch(env, key, out, now);
+  return out;
+}
+
+async function saveSearch(env: Env, key: string, out: PlaceHit[], now: number): Promise<void> {
   await env.DB.prepare('INSERT INTO geo_search (query, results, resolved_at) VALUES (?, ?, ?) ON CONFLICT(query) DO UPDATE SET results = excluded.results, resolved_at = excluded.resolved_at')
     .bind(key, JSON.stringify(out), now)
     .run();
-  return out;
 }
 
 /** 排程：過期的快取、過了的次數紀錄刪掉 */

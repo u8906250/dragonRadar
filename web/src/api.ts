@@ -131,7 +131,7 @@ export interface PlaceHit {
   km: number;
 }
 
-/** 查地址、地名、路名（只查台灣）；near 是畫面中心，只送 0.5 度的格子（約 50 公里）讓近的排前面 */
+/** 查地址、地名、路名（台灣；國外的要寫完整的地址）；near 是畫面中心，只送 0.5 度的格子（約 50 公里）讓近的排前面 */
 export async function searchPlaces(q: string, near: LatLng | null): Promise<Result<PlaceHit[]>> {
   try {
     const u = new URL(`${API_BASE}/api/geo-search`);

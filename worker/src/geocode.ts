@@ -430,13 +430,33 @@ export function regionOfPlace(text: string): string | null {
   return au ? `AU-${au[1]}` : null;
 }
 
-/** 回報的人填的地點是不是國外：最後寫了國名，或有美國、加拿大、澳洲的州加郵遞區號。台灣、看不出來是 null */
+/** 法國的寫法：郵遞區號（5 碼）在城市前面（「75003 Paris」，常常不寫國名；美國的「Paris, TX 75460」在後面不算）。城市是本土的大城市 */
+const FR_CITY_RE =
+  /(?<!\d)\d{5}\s+(?:Paris|Marseille|Lyon|Toulouse|Nice|Nantes|Montpellier|Strasbourg|Bordeaux|Lille|Rennes|Reims|Toulon|Grenoble|Dijon|Angers|Nîmes|Nimes|Aix-en-Provence|Brest|Tours|Amiens|Annecy|Metz|Besançon|Orléans|Orleans|Rouen|Mulhouse|Caen|Nancy|Avignon|Cannes|Versailles|Colmar|Le Havre|Saint-[ÉE]tienne)(?![A-Za-zÀ-ÿ])/i;
+
+/** 回報的人填的地點是不是國外：最後寫了國名，或有美國、加拿大、澳洲的州加郵遞區號、法國的郵遞區號加大城市。台灣、看不出來是 null */
 export function countryOfPlace(text: string): string | null {
   const t = text.trim();
   const name = COUNTRY_END_RE.exec(t)?.[1];
   if (name) return COUNTRY_NAMES.find(([, n]) => n.includes(name))?.[0] ?? null;
   if (/^日本\s*〒/.test(t)) return 'JP';
-  return regionOfPlace(t)?.slice(0, 2) ?? null;
+  return regionOfPlace(t)?.slice(0, 2) ?? (FR_CITY_RE.test(t) ? 'FR' : null);
+}
+
+/** 國名（台灣的寫法）；沒列的用代碼 */
+export const countryZh = (code: string): string => COUNTRY_NAMES.find(([c]) => c === code)?.[1][0] ?? code;
+
+/**
+ * 判讀出來的地點是不是國外的地址（2026-12-19 使用者說要判讀得出「8 Rue des Filles du Calvaire, 75003 Paris, 法國」；
+ * 店家、徵人這些的判讀沒有國家這一欄）：countryOfPlace 認得、有英文字母、有門牌或逗號（只有店名的「Little Japan」不算）、沒寫台灣的縣市
+ */
+export function foreignAddress(...texts: Array<string | null | undefined>): string | null {
+  for (const t of texts) {
+    if (!t || !/[A-Za-zÀ-ÿ]{2}/.test(t) || !/[\d,，]/.test(t) || CITY_STRICT_RE.test(t)) continue;
+    const country = countryOfPlace(t);
+    if (country) return country;
+  }
+  return null;
 }
 
 const STREET_TYPE = 'St|Street|Ave|Avenue|Blvd|Boulevard|Rd|Road|Dr|Drive|Way|Ln|Lane|Ct|Court|Pl|Place|Pkwy|Parkway|Hwy|Highway|Ter|Terrace|Cir|Circle|Sq|Square|Plz|Plaza';
