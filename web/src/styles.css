@@ -2379,11 +2379,7 @@ path.map-seam-walkers { --p: 15px; }
 /* 太多瓶子、只畫小點時不動（效能） */
 
 
-/* 漂流瓶按鈕與面板 */
-.chip-badge { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 999px; background: #43b8d4; color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
-#bottle-btn.glow { box-shadow: 0 0 0 3px rgba(67, 184, 212, 0.45), var(--chip-shadow, none); animation: bottle-glow 1.6s ease-in-out infinite; }
-@keyframes bottle-glow { 50% { box-shadow: 0 0 0 6px rgba(67, 184, 212, 0.15); } }
-@media (prefers-reduced-motion: reduce) { #bottle-btn.glow { animation: none; } }
+/* 漂流瓶的面板 */
 /*
  * 牛皮紙（v1.600 使用者給了參考圖：標準規格的牛皮紙信紙）：均勻的牛皮紙色、很淡的顆粒、直直的紙邊、A5 比例，
  * 一行一行淡淡的橫線，最上面一條深一點；寫漂流瓶的紙、撿到的信、收藏的信都是這一張。
@@ -2514,9 +2510,7 @@ body.bottle-open { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) { .scene-bottle .real-bottle, .scene-bottle .real-cork { animation: none !important; } }
 
-/* 自己丟的瓶子被撿走了：按鈕右上角小紅點 */
-#bottle-btn { position: relative; }
-#bottle-btn.icon-chip, #locate-btn.icon-chip, #compass-btn.icon-chip { display: inline-flex; align-items: center; justify-content: center; width: 40px; padding: 0; }
+#locate-btn.icon-chip, #compass-btn.icon-chip { display: inline-flex; align-items: center; justify-content: center; width: 40px; padding: 0; }
 /* 定位（v1.792）：中間的點塗滿；定位中一閃一閃 */
 #locate-btn svg .dot { fill: currentColor; stroke: none; }
 #locate-btn.busy svg { animation: locate-blink 0.9s ease-in-out infinite; }
@@ -2526,11 +2520,6 @@ body.bottle-open { overflow: hidden; }
 #compass-btn svg .needle-n { fill: #e5484d; stroke: none; }
 #compass-btn svg .needle-s { fill: currentColor; stroke: none; opacity: 0.45; }
 @media (prefers-reduced-motion: reduce) { #locate-btn.busy svg { animation: none; } }
-#bottle-btn svg { width: 23px; height: 23px; }
-#bottle-btn svg .cork { fill: currentColor; stroke: none; }
-#bottle-btn svg .scroll { stroke-width: 1.8; }
-#bottle-btn .chip-badge { position: absolute; right: -7px; bottom: -6px; min-width: 18px; margin: 0; padding: 0 4px; font-size: 10.5px; line-height: 15px; border: 2px solid var(--chip-bg); }
-#bottle-btn.news::after { content: ''; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: #e5484d; border: 2px solid var(--chip-bg); }
 .new-tag { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 6px; background: #e5484d; color: #fff; font-size: 11px; line-height: 16px; }
 .btn.letters-open { width: 100%; justify-content: space-between; gap: 8px; margin-top: 12px; }
 .btn.letters-open small { color: var(--muted); font-weight: 500; font-size: 12px; }
@@ -2931,6 +2920,11 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 @keyframes teleport-star { 0% { transform: rotate(var(--a)) translateY(0) scale(0.4); opacity: 0; } 25% { opacity: 1; } 100% { transform: rotate(var(--a)) translateY(calc(-34vmin * var(--d))) scale(1); opacity: 0; } }
 .tc-item-icon { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: #2a3038; border: 2px solid rgba(243, 238, 228, 0.35); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35); }
 .tc-item-icon img { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* 漂流瓶（2026-12-20 從雷達收進道具）：跟其他道具一樣一格，畫一個瓶子 */
+.tc-item-bottle { display: grid; place-items: center; background: linear-gradient(#24485a, #1d3440); color: #cfeaf2; }
+.tc-item-bottle svg { width: 62%; height: 62%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.tc-item-bottle svg .cork { fill: #c79a63; stroke: none; }
+.tc-item-bottle svg .scroll { stroke: #e9d5ac; }
 .tc-item-count { position: absolute; right: 5px; bottom: 5px; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: rgba(18, 22, 28, 0.86); color: #fff; font-size: 13px; font-weight: 800; line-height: 1.5; }
 .tc-item-name { font-size: 13px; font-weight: 700; line-height: 1.3; }
 .tc-items-empty { margin: 24px 0; color: #f3eee4; font-size: 14px; text-align: center; opacity: 0.85; }

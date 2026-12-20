@@ -520,6 +520,29 @@ function syncMine(el: HTMLElement, redraw: () => void): void {
 }
 
 /**
+ * 道具欄裡的漂流瓶（main.ts 設定；2026-12-20 使用者說「幫我把漂流瓶放到道具裡面」，雷達上的瓶子按鈕拿掉）：
+ * 還不能用（Kepler-22b、管理者關掉）不列；left 是今天還能丟幾個（還沒讀到、丟完了、在汪星不寫數字）；open 打開牛皮紙
+ */
+export interface BottleHook {
+  on: () => boolean;
+  left: () => number | null;
+  title: () => string;
+  open: () => void;
+}
+let bottleHook: BottleHook | null = null;
+export function setBottle(h: BottleHook): void {
+  bottleHook = h;
+}
+const BOTTLE_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-25 12 12)"><rect class="cork" x="10" y="2" width="4" height="3" rx="0.8"/><path d="M10 5h4v2.6l2.8 3.4v9a2 2 0 0 1-2 2H9.2a2 2 0 0 1-2-2v-9L10 7.6z"/><path class="scroll" d="M10.4 13.2h3.2M10.4 16.4h3.2"/></g></svg>';
+/** 漂流瓶那一格；在 3D 裡（feedHook 有設定）不列：牛皮紙是雷達的畫面，會被 3D 蓋住 */
+function bottleCell(): string {
+  if (!bottleHook?.on() || feedHook) return '';
+  const left = bottleHook.left();
+  return `<li class="tc-item"><button type="button" class="tc-item-tap" data-bottle title="${esc(bottleHook.title())}"><span class="tc-item-icon tc-item-bottle">${BOTTLE_SVG}${left ? `<span class="tc-item-count" aria-label="今天還能丟 ${left} 個">×${left}</span>` : ''}</span><span class="tc-item-name">漂流瓶</span></button></li>`;
+}
+
+/**
  * 道具欄（選單裡的「道具」）：像遊戲的背包一格一格排（跟卡片長得不一樣），圖、右下角有幾個、下面名字（用法之後再設計）；沒有寫「還沒有道具」。
  * 還有沒選的獎勵寫在最上面，按「選獎勵」打開 openPick
  */
@@ -534,6 +557,8 @@ export function openItems(): void {
       // 順幣點了選許願、瞬間移動（v1.816）或買雞肉乾（2026-12-17）
       return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願、瞬間移動、買雞肉乾">${inner}</button></li>` : `<li class="tc-item"><button type="button" class="tc-item-tap" data-jerky title="餵小法">${inner}</button></li>`;
     });
+    const bottle = bottleCell();
+    if (bottle) cells.unshift(bottle);
     return `<div class="tc-head"><h2>道具</h2><button type="button" class="chip" data-close>關閉</button></div>
       ${pickRow}
       ${cells.length ? `<ul class="tc-items">${cells.join('')}</ul>` : picks > 0 ? '' : '<p class="tc-items-empty">還沒有道具</p>'}`;
@@ -548,6 +573,10 @@ export function openItems(): void {
     if (t.closest('[data-open-pick]')) openPick(false, redraw);
     if (t.closest('[data-coin]')) openCoin(redraw);
     if (t.closest('[data-jerky]')) openJerky();
+    if (t.closest('[data-bottle]')) {
+      el.querySelector<HTMLElement>('[data-close]')?.click();
+      bottleHook?.open();
+    }
   });
   syncMine(el, redraw);
 }

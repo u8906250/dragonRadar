@@ -15,7 +15,7 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
@@ -779,8 +779,6 @@ const reportTips = $('#report-tips');
 const myReportsEl = $('#my-reports');
 const myReportList = $<HTMLUListElement>('#my-report-list');
 const myReportsMore = $<HTMLButtonElement>('#my-reports-more');
-const bottleBtn = $<HTMLButtonElement>('#bottle-btn');
-const bottleBadge = $('#bottle-badge');
 const bottleSheet = $('#bottle-sheet');
 const feedbackSheet = $('#feedback-sheet');
 const feedbackForm = $<HTMLFormElement>('#feedback-form');
@@ -4800,7 +4798,6 @@ function render(): void {
       hint: v === hint ? formatKm(v.distanceKm) : undefined,
     })),
   );
-  updateBottleBadge(nearViews);
   syncWoofBottles();
   // 全螢幕鋪滿時你的 GPS 位置（像 Google 地圖的藍點）：拖曳移開了也畫在 GPS 的地方
   const fix = origin.source === 'gps' ? { at: origin, acc: gpsAccuracy } : lastGps ? { at: lastGps, acc: lastGpsAccuracy } : null;
@@ -5451,34 +5448,18 @@ function nearestHint<V extends { b: BottleOut; distanceKm: number }>(views: V[])
   return best && best.distanceKm <= BOTTLE_HINT_MAX_KM ? best : null;
 }
 
-/** 按鈕：附近有還沒人收藏、不是自己丟的瓶子走到 1 km 內了就發光（你在汪星就看汪星海上的）；數字是今天還能丟幾個 */
-function updateBottleBadge(views: Array<{ b: BottleOut; distanceKm: number }>): void {
-  bottleBtn.hidden = !bottlesOn();
-  const others = youOn === 'woof' ? woofBottles.filter((b) => !b.mine && !b.picked && !b.taken && bottleNear(b)) : views.filter((v) => !v.b.mine && !v.b.picked && !v.b.taken).map((v) => v.b);
-  bottleBtn.classList.toggle('glow', others.some((b) => bottleState(b) === 'pick'));
-  paintQuotaBadge();
-}
-
 /**
- * 按鈕上的數字＝今天還能丟幾個（v1.605 使用者說的；以前是雷達範圍內的瓶子數）：
+ * 道具裡的漂流瓶右下角的數字＝今天還能丟幾個（v1.605 使用者說的；2026-12-20 從雷達上的按鈕收進道具）：
  * 這個瀏覽器丟過瓶子就等讀到伺服器的額度才顯示（v1.608：以前重整後先顯示 3 才跳成正確的數字），沒丟過就是每天的上限；
- * 用完了（0）不顯示數字
+ * 汪星上不能丟（v1.631）：不寫
  */
-function paintQuotaBadge(): void {
-  // 汪星上不能丟（v1.631）：不顯示還能丟幾個
-  if (youOn === 'woof') {
-    bottleBadge.hidden = true;
-    bottleBtn.title = '漂流瓶：汪星上不能丟，搭火箭回地球才能丟';
-    bottleBtn.setAttribute('aria-label', '漂流瓶，汪星上不能丟');
-    return;
-  }
-  const left = myBottlesData ? myBottlesData.quota.left : lsGet(LS_BOTTLE_DROPPED) ? null : (bottleRules()?.perDay ?? 3);
-  bottleBadge.hidden = !left;
-  if (left) bottleBadge.textContent = String(left);
-  const say = left === null ? '漂流瓶' : left === 0 ? '漂流瓶：今天的瓶子丟完了' : `漂流瓶：今天還能丟 ${left} 個`;
-  bottleBtn.title = say;
-  bottleBtn.setAttribute('aria-label', say.replace('：', '，'));
-}
+const bottleLeft = (): number | null => (youOn === 'woof' ? null : myBottlesData ? myBottlesData.quota.left : lsGet(LS_BOTTLE_DROPPED) ? null : (bottleRules()?.perDay ?? 3));
+setBottle({
+  on: () => bottlesOn(),
+  left: bottleLeft,
+  title: () => (youOn === 'woof' ? '漂流瓶：汪星上不能丟，搭火箭回地球才能丟' : bottleLeft() === 0 ? '漂流瓶：今天的瓶子丟完了' : '漂流瓶：在牛皮紙上寫一段話丟在附近'),
+  open: () => openBottleSheet(true),
+});
 
 /** 汪星海上的瓶子（space.ts 畫在汪星上）：每次畫汪星都重算，拖曳走路時走到附近了沒跟著變 */
 function woofBottleMarks(km = scaleKm): WoofBottleMark[] {
@@ -5504,10 +5485,9 @@ async function loadWoofBottles(): Promise<void> {
   woofBottles = withMine(await fetchWoofBottles());
   render();
 }
-/** 在汪星上拖曳（走路）：按鈕的光、選著的瓶子還差多遠跟著變 */
+/** 在汪星上拖曳（走路）：選著的瓶子還差多遠跟著變 */
 function onWoofWalk(): void {
   if (!woofBottles.length) return;
-  updateBottleBadge([]);
   const b = selectedBottle !== null ? findBottle(selectedBottle) : undefined;
   if (b?.world === 'woof' && !detailEl.hidden) renderBottleDetail(b.id);
 }
@@ -5950,7 +5930,6 @@ async function reloadMyBottles(): Promise<void> {
   myBottlesData = r.data;
   if (r.data.dropped.length > 0) lsSet(LS_BOTTLE_DROPPED, '1');
   if (!lettersPage.hidden) renderLettersPage();
-  paintQuotaBadge();
   if (!bottleSheet.hidden) sceneQuota();
   updateBottleNews();
 }
@@ -5964,10 +5943,9 @@ function newlyPicked(): number {
   return recentDropped().filter((b) => b.pickedAt !== null && b.pickedAt > seen).length;
 }
 
-/** 按鈕上的小紅點；這次打開網頁第一次發現時跳一次提示 */
+/** 選單「收藏」的小紅點；這次打開網頁第一次發現時跳一次提示 */
 function updateBottleNews(): void {
   const n = newlyPicked();
-  bottleBtn.classList.toggle('news', n > 0);
   menuNews.letters = n > 0;
   paintMenuNews();
   if (n > 0 && !bottleNewsShown && bottleSheet.hidden) {
@@ -6071,9 +6049,8 @@ function sceneQuota(): void {
   bottleResult.dataset.quota = '1';
 }
 
-/** 換到地球、汪星：按鈕上的數字、開著的漂流瓶畫面跟著換（汪星不能丟） */
+/** 換到地球、汪星：開著的漂流瓶畫面跟著換（汪星不能丟） */
 function bottleWorldChanged(): void {
-  paintQuotaBadge();
   if (!bottleSheet.hidden) renderBottleSheet();
 }
 
@@ -6121,7 +6098,6 @@ function paintMyBottles(): void {
   // 看過了：之後不再提示這些
   const latest = Math.max(0, ...dropped.map((b) => b.pickedAt ?? 0));
   if (latest > seen) lsSet(LS_BOTTLE_SEEN, String(latest));
-  bottleBtn.classList.remove('news');
   menuNews.letters = false;
   paintMenuNews();
 }
@@ -9934,7 +9910,6 @@ function applyModule(): void {
   const posts = mod.sights || mod.issues ? 'Threads 貼文的連結' : mod.storeTypes ? 'Threads 貼文或店家個人頁的連結' : mod.manualShops || mod.id === 'dog' ? 'Threads、YouTube 社群貼文或店家個人頁的連結' : 'Threads 或 YouTube 社群貼文的連結';
   reportInput.placeholder = mod.current ? 'Threads、YouTube、活動通、OPENTIX、Peatix、Luma 或 KKTIX 的連結' : posts;
   reportInput.setAttribute('aria-label', mod.current ? 'Threads 貼文、YouTube 社群貼文、活動通、OPENTIX、Peatix、Luma 或 KKTIX 活動頁的連結' : posts);
-  bottleBtn.hidden = !bottlesOn();
   shopAdd.hidden = !mod.manualShops;
   shopAdd.open = false;
   applyReportsOpen();
@@ -12826,20 +12801,19 @@ function wirePanelDrag(): void {
  * 電腦全螢幕時「清單」收起右邊的清單（也記住）。不是瀏覽器的全螢幕（網址列不會不見，重新整理也不能自己再開）
  */
 /**
- * 手機的漂流瓶、指北針、定位放在雷達右下角、直的排，定位在最下面（v1.850 使用者說的，v1.852 漂流瓶也放下來）；
- * 電腦照舊在右上那排（放大鏡、定位、指北針、漂流瓶）。畫面寬度跨過 900px（電腦版面）時搬回去
+ * 手機的指北針、定位放在雷達右下角、直的排，定位在最下面（v1.850 使用者說的；漂流瓶 2026-12-20 收進「道具」）；
+ * 電腦照舊在右上那排（放大鏡、定位、指北針）。畫面寬度跨過 900px（電腦版面）時搬回去
  */
 function placeLocateButtons(): void {
   const wide = window.matchMedia('(min-width: 900px)');
   const br = $('#overlay-br');
   const tr = locateBtn.parentElement === br ? $('.overlay-tr') : (locateBtn.parentElement as HTMLElement);
-  const bottle = $('#bottle-btn');
   const place = (): void => {
     if (wide.matches) {
-      tr.append(locateBtn, compassBtn, bottle);
+      tr.append(locateBtn, compassBtn);
       br.hidden = true;
     } else {
-      br.append(bottle, compassBtn, locateBtn);
+      br.append(compassBtn, locateBtn);
       br.hidden = false;
     }
   };
@@ -13147,7 +13121,6 @@ function wireControls(): void {
   });
   wireEditTags(shopTagBox, []);
   wireEditTags(feedbackTagBox, []);
-  bottleBtn.addEventListener('click', () => openBottleSheet(bottleSheet.hidden));
   wireTapOutside();
   wireSheetDrag();
   wireBottleScene();
