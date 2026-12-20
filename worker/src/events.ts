@@ -2507,8 +2507,10 @@ async function planStores(env: Env, list: ExtractedEvent[], now: number, groupFr
     const placeQuery = ex.place_query ?? ex.place_text;
     const placeText = ex.place_text ?? ex.place_query;
     if (ex.confidence < MIN_CONFIDENCE) {
-      // 不確定是哪一家，常是因為沒寫地點
-      items.push({ group, plan: null, reason: 'low_confidence', ...(placeText ? {} : draftOf(ex)) });
+      // 不確定是哪一家，常是因為沒寫地點：讀到的留給補充資料的表單。只有店名時地點是拿店名去查的（taipai.ts），表單的地點空著
+      // （2026-12-20 貼個人頁沒寫地址的，以前整筆丟掉、結果是空白的）
+      const { draft } = draftOf(ex);
+      items.push({ group, plan: null, reason: 'low_confidence', draft: draft.place === ex.title ? { ...draft, place: '' } : draft });
       continue;
     }
     if (!placeQuery || !placeText) {

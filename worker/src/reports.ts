@@ -503,7 +503,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 63：台派雷達沒寫地點的店家記下判讀出來的店名（PlanItem.storeTitle），比對雷達上有沒有同名的（2026-12-16 使用者說店名一樣應該可以直接判斷重複）
 // 64：洋流以外的雷達，貼文缺地點或時間的那一筆把讀到的留下來（PlanItem.draft），直接進補充資料的表單（2026-12-17 使用者說的）
 // 65：店家（台派、書店、美食…）的地點寫國外的地址在那個國家查、記當地時區；活動漏了國家的照地址補（2026-12-19 使用者說要判讀得出巴黎的地址）
-export const PLAN_VERSION = 65;
+// 66：店家判讀很不確定的也把讀到的留下來（PlanItem.draft），補充資料的表單先填好（2026-12-20 貼個人頁結果是空白的）
+export const PLAN_VERSION = 66;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -631,7 +632,7 @@ export async function markKnownStores(env: Env, post: Pick<PostRow, 'id' | 'modu
  * 有預覽就請回報的人確認；什麼都放不上去（找不到地點、不是發放、已結束）就直接回傳原因。
  * 兩種都附確認代碼：貼文沒寫地點或時間時，回報的人可以補充資料再判讀一次。
  */
-async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed: boolean, now: number): Promise<SubmitResult> {
+export async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed: boolean, now: number): Promise<SubmitResult> {
   // 補充資料是一場一場的欄位（標題、時間、地點、地圖位置），先填好判讀出來的（v1.715 起每個雷達都有）
   const edit = { edit: editItemsOf(plan.items, moduleOf(post.module)) };
   const judge = judgeOf(post);
@@ -650,7 +651,9 @@ async function previewResult(env: Env, post: PostRow, plan: StoredPlan, existed:
   const known = items.filter((it) => !it.plan && it.reason.startsWith('duplicate_of_'));
   // 台派雷達看不出是台派：讀出來的店家照預覽列出來，回報的人可以改、送給管理者判斷；
   // 讀出來的店家都已經在台派雷達上了（別人回報過、名單匯入的）：直接說已經有，不用送管理者
-  if (plan.early === NOT_TAIPAI) {
+  // 一家都排不出來、也沒有已經在雷達上的（沒寫地點、不確定是哪一家）：沒有東西可以確認或送審，照下面一般的說缺什麼、補充資料
+  // （2026-12-20 以前回一個空白的預覽）；補完還是 NOT_TAIPAI，照樣送管理者判斷
+  if (plan.early === NOT_TAIPAI && (known.length > 0 || previewOf(items, now).length > 0)) {
     if (known.length > 0 && items.every((it) => !it.plan)) {
       const reasons = known.map((it) => it.reason);
       const events = await eventsForResult(env, post.id, reasons, now);

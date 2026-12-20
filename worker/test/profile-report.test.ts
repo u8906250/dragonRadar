@@ -4,7 +4,7 @@ import { normalizeFoodShop } from '../src/food';
 import { normalizePetProfile } from '../src/pets';
 import { storeTypesOf } from '../src/stores';
 import { storeExtra } from '../src/taipai';
-import { parseEditItems, PROFILE_MODULES, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
+import { parseEditItems, previewResult, PROFILE_MODULES, profilePostId, profilePostText, profileUsernameOf, REPORT_POST_ID_RE } from '../src/reports';
 import { fetchProfilePage, parseThreadsProfileUrl } from '../src/sources/profile';
 
 describe('Threads 個人頁的連結（2026-11-30）', () => {
@@ -133,5 +133,23 @@ describe('寵物友善的個人頁只判斷店家（2026-12-09）', () => {
     const system = (run.mock.calls[0] as unknown as [string, { messages: Array<{ role: string; content: string }> }])[1].messages.find((m) => m.role === 'system')?.content ?? '';
     expect(system).toContain('寵物友善雷達');
     expect(system).toContain('【Threads 個人頁】');
+  }, 60_000);
+});
+
+describe('台派雷達的個人頁沒寫地址、不確定是哪一家（2026-12-20，以前回空白的預覽）', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('讀到的店名、類型、標籤留給補充資料的表單，地點空著；結果說缺什麼，不是空白的請確認', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
+    const response = { is_event: true, taipai: false, reason: '沒寫這家店是台派', taipai_by: null, taipai_hints: [], tags: ['麵包', '烘焙'], events: [{ name: 'Amy.Wang', type: 'cafe', sub: null, hours: null, from_profile: ['name'], place_text: null, place_query: null, confidence: 0.4 }] };
+    const stmt = { bind: () => stmt, first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 0 } }) };
+    const env = { DB: { prepare: () => stmt, batch: async () => [] }, AI: { run: vi.fn(async () => ({ response })) }, AI_MODEL: 'm' } as never;
+    const post = { id: 'prof-amy.taipai', module: 'taipai', text: profilePostText({ username: 'amy', name: 'Amy.Wang', bio: 'Petite Boulangerie\n某間麵包店主' }), posted_at: 1_800_000_000, source: 'profile', username: 'amy', supplement: null, permalink: 'https://www.threads.com/@amy' } as never;
+    const plan = await planPost(env, post, 1_800_000_100);
+    expect(plan.early).toBe('not_taipai');
+    expect(plan.items[0]).toMatchObject({ plan: null, reason: 'low_confidence', draft: { title: 'Amy.Wang', place: '' } });
+    const r = await previewResult(env, post, plan as never, false, 1_800_000_100);
+    expect(r).toMatchObject({ outcome: 'not_listed', why: { reason: 'low_confidence' }, events: [] });
+    expect(r.preview).toBeUndefined();
+    expect(r.edit).toEqual([expect.objectContaining({ title: 'Amy.Wang', place: '', storeType: 'cafe', tags: ['麵包', '烘焙'] })]);
   }, 60_000);
 });
