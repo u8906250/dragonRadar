@@ -1117,6 +1117,50 @@ export interface ModelAttempt {
   fidelity: number;
   ok: boolean;
   error?: string;
+  /** Claude 這次不能用的原因（額度用完、連不上） */
+  down?: ClaudeDown;
+}
+
+/** Claude 不能用的原因：credit 額度用完（儲值才會好）、error 連不上或太忙（等一下就好） */
+export type ClaudeDown = 'credit' | 'error';
+
+/** Claude 回的錯是不是「現在不能用」；只有這一則的問題（拒答、請求格式不對）回 null */
+export function claudeDownReason(e: unknown): ClaudeDown | null {
+  const text = String(e);
+  const status = (e as { status?: unknown } | null)?.status;
+  if (status === 402 || /credit balance is too low|billing_error|API usage limits/i.test(text)) return 'credit';
+  if (/\brefusal\b/.test(text) || status === 400 || status === 413 || status === 422) return null;
+  return 'error';
+}
+
+const CLAUDE_DOWN_KEY = 'claude_down';
+/** 連不上、太忙：多久以後當成好了（額度用完的不會自己好，要等下一次問成功才拿掉） */
+const CLAUDE_ERROR_SEC = 600;
+
+/**
+ * 記下 Claude 現在能不能用（2026-12-20 使用者說額度用完要在判讀的時候提示，原本一直寫用 Claude 判讀）：每次問完都記，
+ * 問成功就拿掉，所以儲值以後不用按什麼。記不下來不影響判讀
+ */
+export async function noteClaude(env: Env, down: ClaudeDown | null): Promise<void> {
+  try {
+    if (!down) await env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(CLAUDE_DOWN_KEY).run();
+    else
+      await env.DB.prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+         WHERE excluded.value = 'credit' OR settings.value <> 'credit'`,
+      )
+        .bind(CLAUDE_DOWN_KEY, down, Math.floor(Date.now() / 1000))
+        .run();
+  } catch (e) {
+    console.warn(`claude state not saved: ${String(e)}`);
+  }
+}
+
+/** Claude 現在不能用的原因；能用（或不知道）回 null */
+export async function claudeDown(env: Env, now: number): Promise<ClaudeDown | null> {
+  const r = await env.DB.prepare('SELECT value, updated_at FROM settings WHERE key = ?').bind(CLAUDE_DOWN_KEY).first<{ value: string; updated_at: number }>();
+  if (r?.value === 'credit') return 'credit';
+  return r?.value === 'error' && now - r.updated_at < CLAUDE_ERROR_SEC ? 'error' : null;
 }
 
 /**
@@ -1142,6 +1186,18 @@ export function modelLabel(model: string): string {
  * Claude 不收溫度（Haiku 4.5 送了回 400）；Haiku 4.5 也不收努力程度，Sonnet、Opus 這些新模型預設會先想一想，努力程度設低（只是抽資料）
  */
 async function runClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens = 4000): Promise<string> {
+  try {
+    const text = await askClaude(env, model, messages, maxTokens);
+    await noteClaude(env, null);
+    return text;
+  } catch (e) {
+    const down = claudeDownReason(e);
+    if (down) await noteClaude(env, down);
+    throw e;
+  }
+}
+
+async function askClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens: number): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 60_000 });
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -1164,14 +1220,16 @@ export async function runModel(env: Env, model: string, text: string, postedAt: 
     const t0 = Date.now();
     let raw = '';
     let error: string | undefined;
+    let down: ClaudeDown | undefined;
     try {
       raw = await runClaude(env, model, messages);
     } catch (e) {
       error = String(e);
+      down = claudeDownReason(e) ?? undefined;
     }
     const extraction = error ? null : spec.normalize(raw);
     const fidelity = extraction ? placeFidelity(extraction, text) : 0;
-    return { model, ms: Date.now() - t0, extraction, raw, fidelity, ok: !!extraction && fidelity >= MIN_FIDELITY, error };
+    return { model, ms: Date.now() - t0, extraction, raw, fidelity, ok: !!extraction && fidelity >= MIN_FIDELITY, error, ...(down ? { down } : {}) };
   }
   // Qwen3 預設會先長篇推理，可能把 token 用完沒有輸出；這種抽取工作不需要推理
   if (/qwen3/i.test(model)) messages[messages.length - 1].content += '\n/no_think';
@@ -1255,8 +1313,11 @@ export async function extractFromPost(
   // 主要模型是 Claude：同一則判斷穩定，不再請備用模型看第二次（備用只在 Claude 出錯、亂碼時用，不會讓比較弱的模型改掉 Claude 的判斷）
   const secondOpinion = !!opts.secondOpinion && !isClaude(models[0] ?? '');
   let last: ModelAttempt | null = null;
+  /** Claude 不能用、換成備用模型的原因：跟判讀結果一起存，判讀結果寫得出來 */
+  let backup: ClaudeDown | undefined;
   for (const m of models) {
     const attempt = await runModel(env, m, text, postedAt, now, opts.spec);
+    backup ??= attempt.down;
     if (last?.ok && !attempt.ok) {
       console.warn(`second opinion with ${m} not usable, keeping ${last.model}: error=${attempt.error ?? ''}`);
       break;
@@ -1269,7 +1330,7 @@ export async function extractFromPost(
   const garbled = !!last.extraction && last.fidelity < MIN_FIDELITY;
   return {
     extraction: garbled ? null : last.extraction,
-    raw: JSON.stringify({ model: last.model, fidelity: Number(last.fidelity.toFixed(2)), response: last.raw }),
+    raw: JSON.stringify({ model: last.model, ...(backup && !isClaude(last.model) ? { backup } : {}), fidelity: Number(last.fidelity.toFixed(2)), response: last.raw }),
     model: last.model,
     garbled,
   };

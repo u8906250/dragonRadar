@@ -9,7 +9,7 @@ import type { Env } from './env';
 import { ADMIN_ONLY_MODULES, DEFAULT_MODULE, isModule, isStoreModule, MODULE_IDS, moduleOf, REVIEW_MODULES, STORE_MODULES, type ModuleId } from './modules';
 import { captureSightPhoto } from './sightPhotos';
 import { ADDRESS_BUDGET_MS, atLocalTimes, attachToPlan, commitPlan, detectEnded, farApart, findSameStore, findSameStoreByName, isPlanStop, mergeStoreTags, newStoreTags, placeKeyOf, PET_ENDED_RE, getEvent, getPost, isStorePost, locateTypedPlace, MAX_FUTURE_SEC, parseExtra, PLACE_MAX, placeKey, planEdited, planInfo, planManual, planPost, processPost, savedTagsOf, storePost, tagsOf, taipeiDayOf, topicOf, type EventOut, type FailedItem, type ManualActivity, type PlanInfo, type PlanItem, type PostRow } from './events';
-import { ACTIVITY_SPEC, cleanTags, cleanTopic, extractFromPost, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type EventKind } from './extract';
+import { ACTIVITY_SPEC, claudeDown, cleanTags, cleanTopic, extractFromPost, isClaude, modelLabel, MODULE_TAGS, ONLINE_PLACE, postTags, type ActivityPart, type ClaudeDown, type EventKind } from './extract';
 import { adoptedTags } from './learnedTags';
 import { accupassPermalink, fetchAccupass, parseAccupassUrl, type AccupassLink } from './sources/accupass';
 import { eventPageText, pageTime, type EventPage, type PageFetch, type PageSession } from './sources/eventpage';
@@ -234,22 +234,29 @@ export interface JudgeInfo {
   model: string;
   /** 花了幾秒（沒記的是 null） */
   seconds: number | null;
+  /** Claude 不能用、改用備用模型判讀的原因（額度用完、連不上） */
+  backup?: ClaudeDown;
 }
 
 /** 這則用哪個模型判讀、花了幾秒：模型從存的判讀結果（posts.extraction 的 model）讀 */
 export function judgeOf(post: Pick<PostRow, 'extraction' | 'judge_ms'>): JudgeInfo | null {
   let model: unknown = null;
+  let backup: unknown = null;
   try {
-    model = post.extraction ? (JSON.parse(post.extraction) as { model?: unknown }).model : null;
+    const x = post.extraction ? (JSON.parse(post.extraction) as { model?: unknown; backup?: unknown } | null) : null;
+    model = x?.model;
+    backup = x?.backup;
   } catch {
     return null;
   }
   if (typeof model !== 'string' || !model) return null;
-  return { model: modelLabel(model), seconds: typeof post.judge_ms === 'number' ? Math.max(1, Math.round(post.judge_ms / 1000)) : null };
+  return { model: modelLabel(model), seconds: typeof post.judge_ms === 'number' ? Math.max(1, Math.round(post.judge_ms / 1000)) : null, ...(backup === 'credit' || backup === 'error' ? { backup } : {}) };
 }
 
 /** 判讀中的提示預估幾秒：沒有紀錄時用這個；看最近幾次 */
 export const JUDGE_DEFAULT_SEC = 10;
+/** 備用模型比較慢（2026-12-17～20 多半 20～50 秒） */
+const JUDGE_BACKUP_SEC = 35;
 const JUDGE_SAMPLE = 30;
 const JUDGE_MIN_SAMPLE = 5;
 
@@ -262,18 +269,23 @@ export function estimateSeconds(ms: number[]): number | null {
 }
 
 /**
- * 判讀中的提示（v1.831 使用者說寫上用哪個 AI 模型、預估秒數）：現在的主要模型，秒數照這個雷達最近 JUDGE_SAMPLE 次判讀的中位數
- * （這個雷達還沒幾次就看全部的，再沒有就 JUDGE_DEFAULT_SEC）
+ * 判讀中的提示（v1.831 使用者說寫上用哪個 AI 模型、預估秒數）：現在用的模型，秒數照這個雷達最近 JUDGE_SAMPLE 次、同一個模型判讀的中位數
+ * （這個雷達還沒幾次就看全部的，再沒有就 JUDGE_DEFAULT_SEC）。Claude 不能用（額度用完、連不上）就寫備用模型，backup 是原因
+ * （2026-12-20 使用者說的；備用模型慢很多，秒數不分開算的話兩種都不準）
  */
-export async function judgeEstimate(env: Env, module: ModuleId): Promise<{ model: string; seconds: number }> {
+export async function judgeEstimate(env: Env, module: ModuleId, now: number): Promise<{ model: string; seconds: number; backup?: ClaudeDown }> {
+  const down = isClaude(env.AI_MODEL ?? '') && env.AI_MODEL_FALLBACK ? await claudeDown(env, now) : null;
+  const model = (down ? env.AI_MODEL_FALLBACK : env.AI_MODEL) ?? '';
+  // 判讀結果存的時候 model 一定寫在最前面（extractFromPost）
+  const head = `{"model":${JSON.stringify(model)}`;
   const recent = async (mod: ModuleId | null): Promise<number[]> =>
     (
-      await env.DB.prepare(`SELECT judge_ms FROM posts WHERE judge_ms IS NOT NULL${mod ? ' AND module = ?' : ''} ORDER BY checked_at DESC LIMIT ${JUDGE_SAMPLE}`)
-        .bind(...(mod ? [mod] : []))
+      await env.DB.prepare(`SELECT judge_ms FROM posts WHERE judge_ms IS NOT NULL AND substr(extraction, 1, ?) = ?${mod ? ' AND module = ?' : ''} ORDER BY checked_at DESC LIMIT ${JUDGE_SAMPLE}`)
+        .bind(head.length, head, ...(mod ? [mod] : []))
         .all<{ judge_ms: number }>()
     ).results.map((r) => r.judge_ms);
-  const seconds = estimateSeconds(await recent(module)) ?? estimateSeconds(await recent(null)) ?? JUDGE_DEFAULT_SEC;
-  return { model: modelLabel(env.AI_MODEL ?? ''), seconds };
+  const seconds = estimateSeconds(await recent(module)) ?? estimateSeconds(await recent(null)) ?? (down ? JUDGE_BACKUP_SEC : JUDGE_DEFAULT_SEC);
+  return { model: modelLabel(model), seconds, ...(down ? { backup: down } : {}) };
 }
 
 /** 預覽上的一條車掃路線 */

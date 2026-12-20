@@ -12,6 +12,7 @@ import { toEN, toLL, type Pt } from '../../web/src/woof-land';
 import { classify, MODERATION_LABEL } from './bottles';
 import { withResilientDb } from './db';
 import type { Env } from './env';
+import { claudeDownReason, noteClaude } from './extract';
 import { pushAdmins } from './push';
 import { ReportError } from './reports';
 import { addBuild, getBuild, landReport, ownsBuild, PARK_GAP_M, removeBuild, updateBuild, type FetchJson, type Who } from './woofbuilds';
@@ -620,9 +621,12 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
     msg = await ask(env, await toSend(env, id, messages));
   } catch (e) {
     console.warn('woof builder: ask failed', e);
+    // 額度用完跟連線斷了分開說（2026-12-20）；判讀回報用同一個額度，一起記下來
+    const credit = claudeDownReason(e) === 'credit';
+    if (credit) await noteClaude(env, 'credit');
     // Claude 說不行的（額度、太忙）沒有收錢；連線中斷的不知道，照最多的算
     if (e instanceof Anthropic.APIError && typeof e.status === 'number') await settle(env, id, month, worst, 0);
-    await finish(env, id, built ? 'done' : 'failed', built ? '連線斷了，先蓋到這裡' : '現在連不上 Claude，等一下再跟他說', clock());
+    await finish(env, id, built ? 'done' : 'failed', credit ? `${built ? '先蓋到這裡，' : ''}Claude 的額度用完了，要等管理者儲值` : built ? '連線斷了，先蓋到這裡' : '現在連不上 Claude，等一下再跟他說', clock());
     return null;
   }
   await settle(env, id, month, worst, costOf(msg.usage));

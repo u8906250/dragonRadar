@@ -346,7 +346,7 @@ export interface SubmitResult {
     capped?: boolean;
   };
   /** 用哪個模型判讀、花了幾秒（v1.831；活動頁、舊的回報沒有） */
-  judge?: { model: string; seconds: number | null };
+  judge?: { model: string; seconds: number | null; backup?: 'credit' | 'error' };
   /** 台派雷達：判成台派、雷達上已經有這家店（不同貼文），可以補充到那家店、台派分數 +1（2026-12-13） */
   supports?: SupportOffer[];
   /** 台派雷達 outcome = 'duplicate'：店名一樣、地點離得遠，可能是另一家分店（2026-12-16） */

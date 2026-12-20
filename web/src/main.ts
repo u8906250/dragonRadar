@@ -11796,26 +11796,34 @@ function sessionPreviewHtml(p: { kind: string; extra?: Record<string, unknown> |
   return parts.length ? `<small>${parts.join('・')}</small>` : '';
 }
 
-/** 判讀結果最後寫用哪個模型判讀、花了幾秒（v1.831 使用者說的） */
+/** Claude 不能用的原因（2026-12-20 使用者說額度用完要在判讀的時候提示） */
+const CLAUDE_DOWN_TEXT: Record<'credit' | 'error', string> = { credit: 'Claude 額度用完了', error: 'Claude 暫時連不上' };
+
+/** 判讀結果最後寫用哪個模型判讀、花了幾秒（v1.831 使用者說的）；改用備用模型的寫原因 */
 function judgeNoteHtml(r: SubmitResult): string {
   const j = r.judge;
-  return j ? `<p class="muted sheet-note small">由 ${esc(j.model)} 判讀${j.seconds ? `，花了 ${j.seconds} 秒` : ''}</p>` : '';
+  if (!j) return '';
+  const took = j.seconds ? `，花了 ${j.seconds} 秒` : '';
+  return `<p class="muted sheet-note small">${j.backup ? `${CLAUDE_DOWN_TEXT[j.backup]}，由備用模型 ${esc(j.model)} 判讀${took}` : `由 ${esc(j.model)} 判讀${took}`}</p>`;
 }
 
 /** 判讀中的提示寫的模型、預估秒數（v1.831）：打開回報畫面時先問，五分鐘內不再問 */
 let judgeInfo: { module: string; at: number; info: JudgeInfo } | null = null;
 const JUDGE_INFO_TTL_MS = 5 * 60_000;
 const freshJudgeInfo = (): JudgeInfo | null => (judgeInfo && judgeInfo.module === mod.id && Date.now() - judgeInfo.at < JUDGE_INFO_TTL_MS ? judgeInfo.info : null);
-async function loadJudgeInfo(): Promise<JudgeInfo | null> {
-  const have = freshJudgeInfo();
+async function loadJudgeInfo(again = false): Promise<JudgeInfo | null> {
+  const have = again ? null : freshJudgeInfo();
   if (have) return have;
   const module = mod.id;
   const info = await fetchJudgeInfo(module);
   if (info) judgeInfo = { module, at: Date.now(), info };
   return info;
 }
-/** 「AI（Claude Haiku 4.5）背景判讀中，預估約 8 秒」；還沒問到就先寫 10 秒 */
-const judgingHtml = (j: JudgeInfo | null): string => `<p class="msg busy">AI${j ? `（${esc(j.model)}）` : ''}背景判讀中，預估約 ${j?.seconds ?? 10} 秒</p>`;
+/** 「AI（Claude Haiku 4.5）背景判讀中，預估約 8 秒」；還沒問到就先寫 10 秒。Claude 不能用的時候寫原因、改用哪個備用模型 */
+const judgingHtml = (j: JudgeInfo | null): string =>
+  `<p class="msg busy judging">${j?.backup ? `${CLAUDE_DOWN_TEXT[j.backup]}，改用備用模型（${esc(j.model)}）` : `AI${j ? `（${esc(j.model)}）` : ''}`}背景判讀中，預估約 ${j?.seconds ?? 10} 秒</p>`;
+/** 判讀中過了幾毫秒還沒好，再問一次：額度剛好在這一則用完的，伺服器這時候才知道 */
+const JUDGE_RECHECK_MS = [5000, 12_000];
 
 /** 地點文字比對用：空白、換行不算 */
 const flatPlace = (t: string | null | undefined): string => (t ?? '').replace(/\s+/g, '');
@@ -12054,11 +12062,23 @@ async function submitReport(): Promise<void> {
   const j = freshJudgeInfo();
   setReportMsg(judgingHtml(j));
   // 還沒問到模型、秒數：問到了換上去（還在判讀中才換）
-  if (!j)
-    void loadJudgeInfo().then((info) => {
-      if (info && reportBusy && reportResult.querySelector('.msg.busy')) reportResult.querySelector('.msg.busy')!.outerHTML = judgingHtml(info);
-    });
-  const r = await submitResumable(url).finally(() => setReportBusy(false));
+  const showJudge = async (again: boolean): Promise<void> => {
+    const info = await loadJudgeInfo(again);
+    const line = reportResult.querySelector('.msg.judging');
+    if (info && reportBusy && line) line.outerHTML = judgingHtml(info);
+  };
+  if (!j) void showJudge(false);
+  const recheck = JUDGE_RECHECK_MS.map((ms) =>
+    setTimeout(() => {
+      if (!freshJudgeInfo()?.backup) void showJudge(true);
+    }, ms),
+  );
+  const r = await submitResumable(url).finally(() => {
+    setReportBusy(false);
+    recheck.forEach(clearTimeout);
+  });
+  // 這一則用的跟記得的不一樣（額度剛用完、剛儲值）：下一則重新問
+  if (r.ok && r.data.judge && r.data.judge.backup !== judgeInfo?.info.backup) judgeInfo = null;
   if (!r.ok) {
     setReportMsg(`<p class="msg error">${esc(r.message)}</p>`);
     return;

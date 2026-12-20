@@ -336,9 +336,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'GET' && path === '/api/night-venues') {
     return jsonResponse(await nightVenues(env, now));
   }
-  // 判讀中的提示：現在用哪個模型、預估幾秒（v1.831）
+  // 判讀中的提示：現在用哪個模型、預估幾秒（v1.831）；Claude 額度用完、連不上的寫備用模型和原因
   if (req.method === 'GET' && path === '/api/reports/judge-info') {
-    return jsonResponse(await judgeEstimate(env, moduleOf(url.searchParams.get('module'))));
+    return jsonResponse(await judgeEstimate(env, moduleOf(url.searchParams.get('module')), now));
   }
   // 我的回報（裝置代碼放在 x-device 標頭）：列出、刪除自己回報的
   if (req.method === 'GET' && path === '/api/reports/mine') {

@@ -45,10 +45,11 @@ export async function fetchHealth(): Promise<Health> {
   return (await r.json()) as Health;
 }
 
-/** 判讀中的提示：現在用哪個模型（「Claude Haiku 4.5」）、預估幾秒（v1.831） */
+/** 判讀中的提示：現在用哪個模型（「Claude Haiku 4.5」）、預估幾秒（v1.831）；backup 是 Claude 不能用、改用備用模型的原因 */
 export interface JudgeInfo {
   model: string;
   seconds: number;
+  backup?: 'credit' | 'error';
 }
 export async function fetchJudgeInfo(module: string): Promise<JudgeInfo | null> {
   try {

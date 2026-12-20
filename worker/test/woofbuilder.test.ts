@@ -174,6 +174,9 @@ describe('建造小幫手', () => {
     expect((await builderState(env, T0)).job).toMatchObject({ status: 'failed', usd: 0 });
     expect(await spentMicro()).toBe(0);
     await request();
+    await step(fake(new Anthropic.APIError(400, undefined, 'Your credit balance is too low to access the Anthropic API.', undefined)).ask);
+    expect((await builderState(env, T0)).job).toMatchObject({ status: 'failed', usd: 0, reply: 'Claude 的額度用完了，要等管理者儲值' });
+    await request();
     await step(fake(new Error('network lost')).ask);
     expect(await spentMicro()).toBeGreaterThan(640_000);
   });
