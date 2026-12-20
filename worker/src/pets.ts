@@ -7,7 +7,7 @@
  * - 走失協尋、撿到、送養（kind notice，extra.role 是 lost、found、adopt）：位置只標到區（保護隱私），
  *   走失、撿到留 14 天、送養留 30 天；原貼文改成已找到、已送養就下架，已經找到、送出去的不收，賣動物的不收
  */
-import { activityEvent, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, activityEvent, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { DOG_TITLES, JOB_ITEM_SCHEMA, jobEvent, jobList } from './jobs';
 import { MAX_STORES, storeEvents } from './taipai';
@@ -111,6 +111,7 @@ notices 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 餐廳、咖啡、住宿、商店、戶外場地要寫出歡迎寵物（例如「寵物友善」「可以帶狗」「毛孩可入內」「有寵物餐」「不落地也可以」），只是一般的店、沒提到寵物的不收；寵物醫院、寵物美容、寵物旅館、寵物用品店本身就收。
 - 賣寵物、繁殖、販售幼犬幼貓、收費的「送養」、想領養（徵求寵物）的不收。
 - 已經找到、已經回家、已經送養、已經被領養的（例如「已尋獲」「已找到家」「送養成功」）不收。

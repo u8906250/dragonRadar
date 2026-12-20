@@ -8,7 +8,7 @@
  * 選了 AI 自動認、每一站都收（咖啡、餐廳也算一站）、大家都能分享、雷達上編號＋虛線連起來。
  * 貼文照順序去好幾個地方（第一站、行程、一日遊、散步路線）時，AI 給規劃的名稱（plan_title），每一站的 extra.plan 記 { title, n }（第幾站）
  */
-import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { MAX_STORES, storeEvents } from './taipai';
 
@@ -56,6 +56,7 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 景點規劃（plan_title 不是 null）：規劃裡的每一站都要列、照走的順序，餐廳、小吃、咖啡、商店也算一站（類型 eat、cafe、other），is_event 為 true；遊記、散步紀錄也算。住宿不列。
 - 不是景點規劃時：餐廳、小吃、咖啡廳、酒吧、商店（請到美食雷達、台派雷達）、民宿飯店等住宿、只在講活動的貼文（市集、展演、節慶活動請到活動雷達）不收；介紹景點時順便提到附近吃的、活動的照樣收景點。
 - 不是照順序走的推薦清單提到好幾個景點：每個景點各列一筆（最多 ${MAX_STORES} 筆），餐廳、住宿不要列，plan_title 是 null。

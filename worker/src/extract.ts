@@ -1119,6 +1119,13 @@ export interface ModelAttempt {
   error?: string;
 }
 
+/**
+ * 店家、景點這些雷達的判讀說明都加這一條（2026-12-20 測出來的）：說明開頭寫「台灣 Threads 貼文」，Claude 就把巴黎的麵包店、書店判成不收
+ * （「不收國外店家推薦」）；使用者說國外的地址也要判讀得出來（2026-12-19）
+ */
+export const ABROAD_RULE =
+  '- 地點在國外的也收：雷達看得到全世界，在台灣以外（例如巴黎、東京、紐約）的店家、景點、活動照一樣的標準判斷，不要因為不在台灣就判成不收。place_text 照抄貼文寫的地址；place_query 用完整的外文地址，貼文寫了城市、國家的一起加上，例如「8 Rue des Filles du Calvaire, 75003 Paris, 法國」。';
+
 /** Claude（Anthropic API）的模型：名字是 claude- 開頭（v1.810 使用者說可以用比較好的 AI、付少量費用） */
 export const isClaude = (model: string): boolean => model.startsWith('claude-');
 

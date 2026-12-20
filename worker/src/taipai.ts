@@ -5,7 +5,7 @@
  * 是店家但看不出是台派的（v1.771 使用者說「如果無法判斷為台派店家，可回報給管理員判斷」）：照樣讀出店家資料，
  * 回報的人可以送給管理者判斷（NOT_TAIPAI），通過才放上雷達。
  */
-import { aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { joinDayLines, parseHours } from './hours';
 import type { ModuleId } from './modules';
@@ -91,6 +91,7 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 單純的美食心得、店家廣告、新開幕，沒寫跟台派有關的：is_event 為 true、taipai 為 false，照樣列出每一家店。
 - 抵制、黑名單、批評某家店（「不要去 xx」「xx 是紅色店家」）不收，is_event 為 false。
 - 沒有實體店面的（網拍、外送、線上課程）不收；市集擺攤、別人辦的活動、在別的地方辦的活動不收。店家自己的帳號說在自己店裡辦的活動收的是這家店（照上面）。

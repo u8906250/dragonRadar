@@ -504,7 +504,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 64：洋流以外的雷達，貼文缺地點或時間的那一筆把讀到的留下來（PlanItem.draft），直接進補充資料的表單（2026-12-17 使用者說的）
 // 65：店家（台派、書店、美食…）的地點寫國外的地址在那個國家查、記當地時區；活動漏了國家的照地址補（2026-12-19 使用者說要判讀得出巴黎的地址）
 // 66：店家判讀很不確定的也把讀到的留下來（PlanItem.draft），補充資料的表單先填好（2026-12-20 貼個人頁結果是空白的）
-export const PLAN_VERSION = 66;
+// 67：台派、書店、美食、景點、寵物友善的判讀說明寫清楚國外的也收（Claude 把巴黎的店判成不收，2026-12-20）
+export const PLAN_VERSION = 67;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

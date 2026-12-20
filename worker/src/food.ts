@@ -6,7 +6,7 @@
  * 店名、吃什麼、價位、營業時間、缺幾人、怎麼報名放在 extra。店家自己的優惠、限量、新開幕廣告不收。
  */
 import { customTypeOptions, withCustomTypes } from './customTypes';
-import { aiTags, conf, normalizeWeekdays, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, aiTags, conf, normalizeWeekdays, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { storeEvents } from './taipai';
 import { subPromptList, subSchema, subTypesOf } from './subtypes';
 
@@ -43,6 +43,7 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 店家自己的優惠、限量、新開幕、新菜單廣告不收（餐車、市集攤位公告出攤時間地點的除外）；食譜、在家煮、外送平台廣告、徵人、沒寫店名也沒寫地點的心得，is_event 為 false，events 為空陣列。
 - vendor 每週固定時段的只輸出一筆（不要每週拆一筆），start_at、end_at 填最近一次的時段。
 - vendor 只有時間沒有地點、或只有地點沒有時間，confidence 必須低於 0.5；recommend 有店名或地點就可以；meetup 有地點或地區就可以。
@@ -175,6 +176,7 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 網拍、宅配、外送、團購、只接預約沒有店面的私廚、食譜、美食部落客、網紅、個人帳號不收：is_event 為 false，events 為空陣列。
 - 簡介沒寫地址、只有店名的也可以列，confidence 低一點。
 - 不要編造簡介裡沒有的店名、地點、營業時間。`;

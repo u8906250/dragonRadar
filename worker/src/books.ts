@@ -3,7 +3,7 @@
  * 跟台派雷達一樣是店家：每家店只記名稱、地點、營業時間和書店類型，放上雷達後一年內都顯示（STORE_DAYS），
  * 營業時間讀成每週的時段（hours.ts），雷達照這個標營業中、休息中。連鎖書店、出版社、網路書店不收。
  */
-import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { MAX_STORES, storeEvents } from './taipai';
 
@@ -44,6 +44,7 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
+${ABROAD_RULE}
 - 連鎖書店（誠品、金石堂、墊腳石、何嘉仁、諾貝爾、紀伊國屋這類有很多分店的）、出版社、網路書店、只在網路賣的二手書、圖書館不收。
 - 書店自己的帳號發的貼文，內容不一定要介紹自己：公告、在自己店裡辦的活動（講座、讀書會、簽書會、展覽）都算這家書店（is_event 為 true，照書店的資料列，店名、地址、營業時間可以用【帳號簡介】的）。別人（網友、主辦單位）宣傳在書店辦的活動、市集擺攤不收，is_event 為 false（活動請到活動雷達回報）；介紹書店時順便提到活動的照樣收。
 - 書展、書店歇業或停業的公告不收。

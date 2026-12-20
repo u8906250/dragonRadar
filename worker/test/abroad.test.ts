@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { locatePlaceForEvent, planEdited } from '../src/events';
-import { storeAbroad } from '../src/extract';
+import { locatePlaceForEvent, moduleSpec, planEdited } from '../src/events';
+import { ABROAD_RULE, storeAbroad } from '../src/extract';
 import { cleanQuery, searchPlaces, worldHit } from '../src/geo-search';
 import { cleanWorldAddress, countryOfPlace, foreignAddress } from '../src/geocode';
 
@@ -79,5 +79,11 @@ describe('國外的地址（2026-12-19 使用者說要判讀得出巴黎的地�
     const at = { lat: 48.86, lng: 2.36 };
     expect(worldHit(PARIS, 'FR', { ...at, displayName: 'Rue des Filles du Calvaire, Paris, France', approxArea: null })).toMatchObject({ name: 'Rue des Filles du Calvaire', kind: '路' });
     expect(worldHit(PARIS, 'FR', { ...at, displayName: 'Paris, Ile-de-France, France', approxArea: 'Paris, Ile-de-France' })).toMatchObject({ name: 'Paris, Ile-de-France', area: '法國', kind: '地名', km: 10 });
+  });
+});
+
+describe('判讀說明寫清楚國外的也收（2026-12-20 Claude 把巴黎的店判成不收）', () => {
+  it('每個店家、景點雷達的說明都有這一條', () => {
+    for (const m of ['taipai', 'books', 'food', 'sights', 'dog'] as const) expect(moduleSpec(m).system, m).toContain(ABROAD_RULE);
   });
 });
