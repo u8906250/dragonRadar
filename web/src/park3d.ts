@@ -2356,8 +2356,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   const nearestStand = (p: Pt): Pt | null => {
     // 汪星的作品：水裡、牆和柱子的位置（上面太高的）不算，地板、台階可以
     const ok = (q: Pt): boolean => {
-      if (!canStand(q)) return false;
       const spans = builds && world === 'woof' && !inside(q, outline) ? builds.spansAt(q) : [];
+      // 河、海、房子上的作品地板也可以（restLevel 從地面往上找）
+      if (!canStand(q) && !(spans.length && onBuildFloor(q, restLevel(spans, floorAt(q))))) return false;
       if (!spans.length) return true;
       const g = floorAt(q);
       const z = restLevel(spans, g);
@@ -2965,7 +2966,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let palHome = false;
   /** 一小步走不走得過去（跟人一樣：房子、水、樹、作品的牆；一步最多高低 0.36 公尺） */
   const palStep = (a: Pt, b: Pt, z: number): number | null => {
-    if (!canStand(b) || markBlocks(a, b)) return null;
+    if (!(canStand(b) || (!Number.isNaN(z) && onBuildFloor(b, z + 0.36))) || markBlocks(a, b)) return null;
     const [g, spans] = [floorAt(b), spansAt(b)];
     if (Number.isNaN(z)) return restLevel(spans, g);
     const f = floorSpan(spans, z);
@@ -3670,6 +3671,11 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   // 作品（國館外面的）：地板、台階、橋走得上去，牆、柱子擋路，水走不上去。要知道腳現在多高才分得出在橋上還是橋下
   const spansAt = (p: Pt): Span[] => (builds && world === 'woof' && !inside(p, outline) ? builds.spansAt(p) : []);
+  /** 腳下（z）是作品的地板（橋、平台）：底下是河、海、房子也站得住（2026-12-21 起作品可以蓋在馬路、河湖、海、房子上） */
+  const onBuildFloor = (p: Pt, z: number): boolean => {
+    const f = floorSpan(spansAt(p), z);
+    return !!f && !f.water && f.hi > floorAt(p) - 0.3;
+  };
   /** 腳底現在多高（不算跳起來的；NaN：剛到這裡，照站得住的地方重算） */
   let feetY = NaN;
   const feet = (): number => {
@@ -4047,7 +4053,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 一下子高低差太多（平台的邊、不是石階的地方）上不去、下不來；碑林左右兩邊可以直接跳下去
       const [f0, f1] = [standFloor(pos), standFloor(next, jumper.h)];
       const dh = f1 - f0;
-      if (!standOk(next) || markBlocks(pos, next) || buildBlocks(pos, next)) continue;
+      if (!(standOk(next) || onBuildFloor(next, feet() + jumper.h)) || markBlocks(pos, next) || buildBlocks(pos, next)) continue;
       // 作品的台階剛好一步高（STEP_UP）的也走得上去；國館的旗台 0.3 公尺照舊要跳
       const step1 = world === 'woof' && !inside(next, outline) ? STEP_UP + 1e-6 : 0.3;
       if (Math.abs(dh) < step1 || (dh < 0 && plazaSideDrop(pos, next))) {
@@ -4239,28 +4245,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     g.fill();
     g.restore();
   };
-  /** 地圖上標作品：橘色小點，大地圖旁邊寫名字（還沒公開的點是空心的） */
-  function drawBuildSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, names: boolean): void {
-    for (const b of builds?.spots() ?? []) {
-      const [x, y] = [S / 2 + (b.c[0] - c[0]) / mpp, S / 2 - (b.c[1] - c[1]) / mpp];
-      if (x < 0 || y < 0 || x > S || y > S) continue;
-      g.beginPath();
-      g.arc(x, y, 4.5 * dpr, 0, Math.PI * 2);
-      g.fillStyle = b.public ? '#ea611d' : '#fff';
-      g.strokeStyle = b.public ? '#fff' : '#ea611d';
-      g.lineWidth = 2 * dpr;
-      g.fill();
-      g.stroke();
-      if (!names) continue;
-      g.font = `600 ${12 * dpr}px system-ui, sans-serif`;
-      g.textBaseline = 'middle';
-      g.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      g.lineWidth = 3.5 * dpr;
-      g.strokeText(b.name, x + 9 * dpr, y);
-      g.fillStyle = '#4a3a2c';
-      g.fillText(b.name, x + 9 * dpr, y);
-    }
-  }
+  // 地圖上不標作品（2026-12-21 使用者說「3D地圖 不需要標記產生的東西」；原本是橘色小點、大地圖寫名字）
   /** 地圖上標建造小幫手：黃色小點（帽子的顏色）；round：圓的小地圖，太遠的貼在邊上指方向 */
   function drawBuilderSpot(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, round: boolean): void {
     const at = builder?.spot();
@@ -4295,7 +4280,6 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (miniMap.width !== S) [miniMap.width, miniMap.height] = [S, S];
       const g = miniMap.getContext('2d')!;
       city.drawMap(g, pos, (2 * MINI_M) / S, S, S);
-      drawBuildSpots(g, pos, (2 * MINI_M) / S, S, dpr, false);
       drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
@@ -4320,7 +4304,6 @@ export function openPark3D(o: Park3DOptions): () => void {
     const mpp = bigView.mpp / dpr;
     const g = bigCv.getContext('2d')!;
     city.drawMap(g, bigView.c, mpp, S, S);
-    drawBuildSpots(g, bigView.c, mpp, S, dpr, bigView.mpp < 8);
     drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }

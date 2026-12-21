@@ -22,7 +22,7 @@ describe('汪星的作品蓋在哪', () => {
     expect(placeProblems(land, ring([0, 0]), [])[0]).toContain('只能蓋在國館外面');
     const south = Math.min(...ZHONGSHAN_PARK.outline.map(([lat, lng]) => toEN(lat, lng)[1]));
     const at: Pt = [0, 0];
-    // 從國館裡往北走，走到第一個不在國館裡的地方：離外框不到 5 公尺
+    // 從國館裡往北走，走到第一個不在國館裡的地方：離外框不到 1 公尺
     while (land.inPark(at)) at[1] += 0.5;
     expect(south).toBeLessThan(0);
     expect(placeProblems(land, ring(at, 2), []).join()).toContain('只能蓋在國館外面');
@@ -31,8 +31,8 @@ describe('汪星的作品蓋在哪', () => {
     expect(placeProblems(land, ring(site), [{ id: 7, name: '小屋', ring: ring([site[0] + 8, site[1]]) }])[0]).toContain('#7 小屋');
     expect(placeProblems(land, ring(site), [{ id: 7, name: '小屋', ring: ring([site[0] + 20, site[1]]) }])).toEqual([]);
   });
-  it('太大碰到馬路、房子的說得出來', () => {
-    const r = placeProblems(land, ring(site, 78), []).join();
-    expect(r).toMatch(/馬路|房子/);
+  it('馬路、房子、河湖、斜坡上都可以蓋（2026-12-21 使用者說除了國館、別人的作品、不能做人，其他不需要限制）', () => {
+    expect(placeProblems(land, ring(site, 78), [])).toEqual([]);
+    expect(placeProblems(land, ring([site[0] - 200, site[1] + 150], 160), [])).toEqual([]);
   });
 });

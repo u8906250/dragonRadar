@@ -125,12 +125,12 @@ describe('建造小幫手', () => {
     expect((c.got[1][2].content as Anthropic.ToolResultBlockParam[])[0].content).toContain('roof[0]: size is required');
   });
 
-  it('會動的生物：存得起來；走不動、東西沒貼著身體的跟他說；一個作品只能一隻', async () => {
+  it('會動的生物：存得起來；走不動、東西沒貼著身體的跟他說；一個作品最多 10 隻', async () => {
     const fox = { ...CREATURE_EXAMPLE, life: { ...CREATURE_EXAMPLE.life, roam: 1 } };
     const fence = { s: 'box', at: [0, 0, -0.2], size: [6, 6, 1.4] };
     const far = { ...fox, life: { ...fox.life, on: [{ to: 'head', s: 'box', at: [0, 0.5, 1.8], size: [0.1, 0.1, 0.1] }] } };
     const c = fake(
-      { content: [use('put_build', { ...hut, sections: { fox: [CREATURE_EXAMPLE, CREATURE_EXAMPLE] } })] },
+      { content: [use('put_build', { ...hut, sections: { fox: Array.from({ length: 11 }, () => CREATURE_EXAMPLE) } })] },
       { content: [use('put_build', { ...hut, sections: { fox: [far], fence: [fence] } }, 'tu2')] },
       { content: [says('好')] },
     );
@@ -139,7 +139,7 @@ describe('建造小幫手', () => {
     await step(c.ask);
     await step(c.ask, T0 + PHOTO_WAIT);
     const result = (i: number): string => String((c.got[i][2 * i].content as Anthropic.ToolResultBlockParam[])[0].content);
-    expect(result(1)).toContain('only 1 creature');
+    expect(result(1)).toContain('at most 10 creatures');
     expect(result(2)).toContain('creature: life.on[0] (box)');
     expect(result(2)).toContain('creature: it found no way to walk');
     expect((await listBuilds(env, true))[0].parts[0]).toMatchObject({ s: 'creature', life: { roam: 1 } });

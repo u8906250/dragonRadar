@@ -1,5 +1,7 @@
 /**
  * 汪星的作品（2026-12-16 使用者說要讓 Claude 理解汪星 3D 的世界、有能力自己建構；只能蓋在國館外面）：一個作品是一份資料，不是程式。
+ * 2026-12-21 使用者說「除了不能在國館裡面、不能蓋掉別人作品、不能做人之外，其他不需要什麼限制」：BUILD_LIMITS 放到只剩不讓網頁、資料庫撐不住的上限，
+ * 加了自由形狀（mesh），一個作品可以有很多隻生物。
  * 這裡是純函式（不用 three.js）：格式、檢查、展開重複的零件、走得上去／擋路的地方；worker（src/woofbuilds.ts）和
  * 3D（woof-build3d.ts 畫出來）用同一份。
  *
@@ -29,7 +31,8 @@ export const BUILD_SHAPES = {
   bush: '矮灌木',
   flowers: '一片小花（size 寬深是範圍），color 是花的顏色；不擋路',
   reeds: '一片細長的草葉（水邊的蘆葦、芒草）；不擋路',
-  creature: '活的生物：軟軟的身體是一整張皮，會呼吸、眨眼、搖尾巴、在地盤裡走、睡覺、抬頭看人；寫在 life，一個作品最多一隻',
+  creature: '活的生物：軟軟的身體是一整張皮，會呼吸、眨眼、搖尾巴、在地盤裡走、睡覺、抬頭看人；寫在 life',
+  mesh: '自由形狀：pts 是頂點 [右, 前, 上]（從 at 算），faces 是一個個面，每一面是頂點的編號（從 0 開始，3 個以上、照順序繞一圈）；兩面都看得到；size 不用；不擋路也站不上去（要擋、要站在上面就在裡面放實心的零件）',
 } as const;
 export type BuildShape = keyof typeof BUILD_SHAPES;
 
@@ -88,6 +91,8 @@ export interface BuildPart {
   pool?: boolean;
   /** creature：骨架、眼睛、走多遠（woof-creature.ts） */
   life?: Creature;
+  /** mesh：一個個面（pts 的編號） */
+  faces?: number[][];
 }
 export interface BuildInput {
   /** 叫什麼、為什麼蓋（點作品看得到） */
@@ -109,22 +114,32 @@ export interface WoofBuild extends BuildInput {
   asked?: boolean;
 }
 
+/**
+ * 上限（2026-12-21 使用者說除了國館、別人的作品、不能做人，其他不需要限制）：只留不讓網頁、資料庫撐不住的
+ * （D1 一列最多約 2 MB；三角形太多手機畫不動；生物的皮每一格跟著骨頭動）
+ */
 export const BUILD_LIMITS = {
   name: 20,
   note: 200,
   /** 幾個零件、展開重複以後幾個 */
-  parts: 1500,
-  pieces: 2500,
+  parts: 6000,
+  pieces: 20_000,
   /** 離中心最遠、最高、最深（公尺） */
-  radius: 40,
-  up: 60,
-  down: 3,
+  radius: 200,
+  up: 600,
+  down: 50,
   /** 畫出來的三角形（估的） */
-  tris: 90_000,
+  tris: 400_000,
   /** 存的資料多大 */
-  bytes: 240_000,
-  /** 幾隻生物（每一格都要重畫，手機才不會慢） */
-  creatures: 1,
+  bytes: 1_500_000,
+  /** 幾隻生物 */
+  creatures: 10,
+  /** 一個零件的大小、一圈幾個點（prism、lathe、tube）、自由形狀幾個頂點幾個面、ring 和 rep 最多幾個 */
+  size: 600,
+  pts: 500,
+  meshPts: 5000,
+  meshFaces: 8000,
+  repeat: 1000,
 } as const;
 
 /** 展開以後的一個零件：位置、方向、大小都算好了 */
@@ -144,6 +159,7 @@ export interface Piece {
   open: [number, number];
   thick: number;
   pts: number[][];
+  faces: number[][];
   smooth: boolean;
   solid: boolean;
   sit: boolean;
@@ -207,8 +223,9 @@ function base(p: BuildPart, i: number): Piece {
     open: p.open ?? [0, 0],
     thick: p.thick ?? 0.25,
     pts: p.pts ?? [],
+    faces: p.faces ?? [],
     smooth: p.smooth !== false,
-    solid: p.solid !== false && p.s !== 'tube' && p.s !== 'flowers' && p.s !== 'reeds' && p.s !== 'creature',
+    solid: p.solid !== false && p.s !== 'tube' && p.s !== 'flowers' && p.s !== 'reeds' && p.s !== 'creature' && p.s !== 'mesh',
     sit: p.sit === true,
     pool: p.pool !== false,
     ...(p.life ? { life: p.life } : {}),
@@ -241,7 +258,7 @@ export function expandParts(parts: BuildPart[]): Piece[] {
 function localBox(p: Piece): [V3, V3] {
   const [w, d, h] = p.size;
   if (p.life) return creatureBox(p.life);
-  if (p.s === 'prism' || p.s === 'lathe' || p.s === 'tube') {
+  if (p.s === 'prism' || p.s === 'lathe' || p.s === 'tube' || p.s === 'mesh') {
     const lo: V3 = [Infinity, Infinity, p.s === 'prism' ? 0 : Infinity];
     const hi: V3 = [-Infinity, -Infinity, p.s === 'prism' ? h : -Infinity];
     const put = (x: number, y: number, z: number, r = 0): void => {
@@ -251,7 +268,7 @@ function localBox(p: Piece): [V3, V3] {
     for (const q of p.pts) {
       if (p.s === 'prism') put(q[0], q[1], 0);
       else if (p.s === 'lathe') put(0, 0, q[1], q[0]);
-      else put(q[0], q[1], q[2], w / 2);
+      else put(q[0], q[1], q[2], p.s === 'tube' ? w / 2 : 0);
     }
     return [lo, hi];
   }
@@ -349,6 +366,9 @@ export function trisOf(p: Piece): number {
       return flowerCount(p) * 26;
     case 'reeds':
       return reedCount(p) * 2;
+    case 'mesh':
+      // 兩面都畫
+      return p.faces.reduce((a, f) => a + (f.length - 2) * 2, 0);
     case 'creature': {
       const on = p.life?.on ?? [];
       return SKIN_TRIS * 1.2 + (p.life?.fuzz ? FUZZ_MAX : 0) + 400 + expandParts(on).reduce((a, q) => a + trisOf(q) * (on[q.part].mirror ? 2 : 1), 0);
@@ -386,9 +406,9 @@ function parsePart(x: unknown): BuildPart | string {
   } else if (b.life !== undefined) return 'life is only for s: "creature"';
   if (b.size !== undefined) {
     const size = vec(b.size, 3);
-    if (!size || size.some((v) => v < 0.01 || v > 80)) return 'size must be [width, depth, height], each 0.01–80';
+    if (!size || size.some((v) => v < 0.01 || v > BUILD_LIMITS.size)) return `size must be [width, depth, height], each 0.01–${BUILD_LIMITS.size}`;
     p.size = size as V3;
-  } else if (!SIZE_DEFAULT[s] && s !== 'lathe' && s !== 'creature') return 'size is required';
+  } else if (!SIZE_DEFAULT[s] && s !== 'lathe' && s !== 'creature' && s !== 'mesh') return 'size is required';
   if (b.mat !== undefined) {
     if (typeof b.mat !== 'string' || !Object.prototype.hasOwnProperty.call(BUILD_MATS, b.mat)) return `mat must be one of ${Object.keys(BUILD_MATS).join(', ')}`;
     p.mat = b.mat as BuildMat;
@@ -397,7 +417,7 @@ function parsePart(x: unknown): BuildPart | string {
     if (typeof b.color !== 'string' || !COLOR.test(b.color)) return 'color must be #rrggbb';
     p.color = b.color.toLowerCase();
   }
-  const ranges = { turn: [-3600, 3600], pitch: [-90, 90], roll: [-180, 180], sides: [3, 32], top: [0, 4], curve: [0, 1], lift: [0, 3], thick: [0.02, 5] } as const;
+  const ranges = { turn: [-3600, 3600], pitch: [-90, 90], roll: [-180, 180], sides: [3, 64], top: [0, 10], curve: [0, 1], lift: [0, 30], thick: [0.02, 50] } as const;
   for (const [k, [lo, hi]] of Object.entries(ranges)) {
     const v = b[k];
     if (v === undefined) continue;
@@ -413,17 +433,27 @@ function parsePart(x: unknown): BuildPart | string {
   if (s === 'prism' || s === 'lathe' || s === 'tube') {
     const n = s === 'tube' ? 3 : 2;
     const pts = Array.isArray(b.pts) ? b.pts.map((q) => vec(q, n)) : [];
-    if (pts.length < (s === 'prism' ? 3 : 2) || pts.length > 60 || pts.some((q) => !q)) return `pts must be ${s === 'prism' ? '3' : '2'}–60 points of ${n} numbers`;
+    if (pts.length < (s === 'prism' ? 3 : 2) || pts.length > BUILD_LIMITS.pts || pts.some((q) => !q)) return `pts must be ${s === 'prism' ? '3' : '2'}–${BUILD_LIMITS.pts} points of ${n} numbers`;
     if (s === 'lathe' && pts.some((q, k) => q![0] < 0 || (k > 0 && q![1] < pts[k - 1]![1]))) return 'lathe pts must be [radius ≥ 0, height] from bottom to top';
     p.pts = pts as number[][];
   }
+  if (s === 'mesh') {
+    const pts = Array.isArray(b.pts) ? b.pts.map((q) => vec(q, 3)) : [];
+    if (pts.length < 3 || pts.length > BUILD_LIMITS.meshPts || pts.some((q) => !q)) return `mesh pts must be 3–${BUILD_LIMITS.meshPts} points [right, forward, up]`;
+    const faces = Array.isArray(b.faces) ? b.faces : [];
+    if (!faces.length || faces.length > BUILD_LIMITS.meshFaces) return `mesh faces must be 1–${BUILD_LIMITS.meshFaces} faces`;
+    const bad = faces.findIndex((f) => !Array.isArray(f) || f.length < 3 || f.length > 64 || f.some((k) => !Number.isInteger(k) || k < 0 || k >= pts.length));
+    if (bad >= 0) return `mesh faces[${bad}] must be 3–64 point numbers (0–${pts.length - 1})`;
+    p.pts = pts as number[][];
+    p.faces = (faces as number[][]).map((f) => [...f]);
+  } else if (b.faces !== undefined) return 'faces is only for s: "mesh"';
   if (b.smooth === false) p.smooth = false;
   if (b.solid === false) p.solid = false;
   if (b.sit === true) p.sit = true;
   if (b.pool === false) p.pool = false;
   if (b.ring !== undefined) {
     const g = (b.ring ?? {}) as Record<string, unknown>;
-    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) return `ring needs n 1–200 and r 0–${BUILD_LIMITS.radius}`;
+    if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) return `ring needs n 1–${BUILD_LIMITS.repeat} and r 0–${BUILD_LIMITS.radius}`;
     p.ring = { n: Math.round(g.n), r: r2(g.r) };
     if (isNum(g.from)) p.ring.from = r2(g.from);
     if (isNum(g.arc)) p.ring.arc = r2(g.arc);
@@ -432,7 +462,7 @@ function parsePart(x: unknown): BuildPart | string {
   if (b.rep !== undefined) {
     const g = (b.rep ?? {}) as Record<string, unknown>;
     const d = vec(g.d, 3);
-    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !d) return 'rep needs n 1–200 and d [right, forward, up]';
+    if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !d) return `rep needs n 1–${BUILD_LIMITS.repeat} and d [right, forward, up]`;
     p.rep = { n: Math.round(g.n), d: d as V3 };
     if (isNum(g.turn)) p.rep.turn = r2(g.turn);
   }
@@ -453,7 +483,7 @@ export function parseParts(raw: unknown): { parts: BuildPart[] } | { errors: str
   let n = 0;
   for (const p of parts) n += (p.ring?.n ?? 1) * (p.rep?.n ?? 1);
   const alive = parts.filter((p) => p.s === 'creature').length;
-  if (alive > BUILD_LIMITS.creatures) return { errors: [`only ${BUILD_LIMITS.creatures} creature in a build, this has ${alive}`] };
+  if (alive > BUILD_LIMITS.creatures) return { errors: [`at most ${BUILD_LIMITS.creatures} creatures in a build, this has ${alive}`] };
   if (n > BUILD_LIMITS.pieces) return { errors: [`too many pieces after ring/rep: ${n} > ${BUILD_LIMITS.pieces}`] };
   const pieces = expandParts(parts);
   for (const p of pieces) {
@@ -695,7 +725,7 @@ export function freeFor(p: Piece, solids: BuildSolids): (x: number, y: number) =
   const tall = p.size[2];
   return (x, y) => {
     const [i, j] = [Math.round(x / 0.2), Math.round(y / 0.2)];
-    const key = (i + 500) * 1000 + j + 500;
+    const key = (i + 5000) * 10000 + j + 5000;
     let ok = seen.get(key);
     if (ok === undefined) {
       const q = place(p, [i * 0.2, j * 0.2, 0]);

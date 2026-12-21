@@ -43,7 +43,7 @@ export function mergeRecipe(old: Recipe | null, raw: { templates?: unknown; sect
   return size > RECIPE_MAX ? { errors: [`the recipe is too long: ${size} characters, max ${RECIPE_MAX}`] } : out;
 }
 
-const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'life', 'scatter']);
+const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'faces', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'life', 'scatter']);
 const USE_KEYS = new Set(['use', 'at', 'turn', 'scale', 'mat', 'color', 'ring', 'rep', 'scatter']);
 
 /** 樣板放在哪裡：移到 at、轉 turn 度、放大 scale 倍；樣板裡沒寫材質、顏色的零件用這裡的 */
@@ -66,8 +66,9 @@ class Bad extends Error {}
 /** 隨機散布：w×d 的橢圓裡放 n 個，彼此盡量離 gap 公尺，方向亂轉、大小差 vary；同一段每次都一樣 */
 function scatter(raw: unknown, key: string): Array<{ d: [number, number]; turn: number; scale: number }> {
   const g = isObj(raw) ? raw : {};
-  const area = Array.isArray(g.area) && g.area.length === 2 && g.area.every((v) => isNum(v) && v > 0 && v <= 80) ? (g.area as number[]) : null;
-  if (!isNum(g.n) || g.n < 1 || g.n > 300 || !area) throw new Bad('scatter needs n 1–300 and area [width, depth] (an ellipse, up to 80 m)');
+  const wide = BUILD_LIMITS.radius * 2;
+  const area = Array.isArray(g.area) && g.area.length === 2 && g.area.every((v) => isNum(v) && v > 0 && v <= wide) ? (g.area as number[]) : null;
+  if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !area) throw new Bad(`scatter needs n 1–${BUILD_LIMITS.repeat} and area [width, depth] (an ellipse, up to ${wide} m)`);
   const vary = isNum(g.vary) ? Math.max(0, Math.min(0.6, g.vary)) : 0.2;
   const gap = isNum(g.gap) ? Math.max(0, g.gap) : 0;
   let seed = isNum(g.seed) ? g.seed : 1;
@@ -106,7 +107,7 @@ function framesOf(it: Item, key: string): Frame[] {
   }
   if (it.ring !== undefined) {
     const g = isObj(it.ring) ? it.ring : {};
-    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) throw new Bad(`ring needs n 1–200 and r 0–${BUILD_LIMITS.radius}`);
+    if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) throw new Bad(`ring needs n 1–${BUILD_LIMITS.repeat} and r 0–${BUILD_LIMITS.radius}`);
     const [n, r, from, arc] = [Math.round(g.n), g.r, isNum(g.from) ? g.from : 0, isNum(g.arc) ? g.arc : 360];
     list = Array.from({ length: n }, (_, k) => {
       const a = from + (Math.abs(arc) >= 360 ? (arc * k) / n : n > 1 ? (arc * k) / (n - 1) : 0);
@@ -116,7 +117,7 @@ function framesOf(it: Item, key: string): Frame[] {
   if (it.rep !== undefined) {
     const g = isObj(it.rep) ? it.rep : {};
     const d = vec3(g.d);
-    if (!isNum(g.n) || g.n < 1 || g.n > 200 || !d) throw new Bad('rep needs n 1–200 and d [right, forward, up]');
+    if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !d) throw new Bad(`rep needs n 1–${BUILD_LIMITS.repeat} and d [right, forward, up]`);
     const more = isNum(g.turn) ? g.turn : 0;
     list = Array.from({ length: Math.round(g.n) }, (_, k) => k).flatMap((k) => list.map((f) => ({ ...f, at: [f.at[0] + d[0] * k, f.at[1] + d[1] * k, f.at[2] + d[2] * k] as V3, turn: f.turn + more * k })));
   }

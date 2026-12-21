@@ -48,7 +48,8 @@ export interface Creature {
   speed?: number;
   sleep?: 'night' | 'day' | 'never';
 }
-export const CREATURE_LIMITS = { bones: 40, nodes: 60, on: 40, roam: 12, size: 12, fuzz: 0.3 } as const;
+/** 2026-12-21 使用者說作品除了國館、別人的作品、不能做人，其他不需要限制：放寬（原本骨頭 40、60，身上 40 個，地盤 12、大小 12 公尺） */
+export const CREATURE_LIMITS = { bones: 80, nodes: 120, on: 120, roam: 60, size: 40, fuzz: 0.3 } as const;
 /** 皮大概幾個三角形（格子的大小照這個算）、毛最多幾根 */
 export const SKIN_TRIS = 9000;
 export const FUZZ_MAX = 6000;

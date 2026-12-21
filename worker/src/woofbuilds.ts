@@ -12,11 +12,9 @@ import type { Env } from './env';
 
 /** 汪星的 3D 資料（網站上的靜態檔） */
 const WORLD_BASE = 'https://current-radar.pages.dev/woof3d';
-/** 離國館的外框至少幾公尺；兩個作品之間至少幾公尺 */
-export const PARK_GAP_M = 5;
+/** 離國館的外框至少幾公尺（原本 5，2026-12-21 使用者說只要不在國館裡面）；兩個作品之間至少幾公尺 */
+export const PARK_GAP_M = 1;
 const BUILD_GAP_M = 1;
-/** 佔的地高低差超過幾公尺就不收（作品是平的，斜坡上會一邊埋進去、一邊浮起來） */
-const SLOPE_MAX_M = 3;
 /** 最多幾個作品（防呆） */
 export const BUILD_MAX = 300;
 /** 查一塊地最多看多遠 */
@@ -82,12 +80,19 @@ const ringOf = (b: BuildInput): Pt[] => worldFootprint(b, toEN(b.lat, b.lng), ex
 /** 位置怎麼寫（預設經緯度；建造小幫手用離他站的地方幾公尺） */
 const sayLL = (p: Pt): string => toLL(p[0], p[1]).map((v) => v.toFixed(6)).join(', ');
 
-/** 這裡蓋得下嗎：佔的地每一公尺看一次，碰到國館、海、水、房子、馬路、別的作品，或太斜都不行；回傳哪裡不行（空的是可以） */
+/**
+ * 這裡蓋得下嗎：佔的地每一公尺看一次，碰到國館、別的作品、汪星外面（沒有地）都不行；回傳哪裡不行（空的是可以）。
+ * 2026-12-21 使用者說除了不能在國館裡面、不能蓋掉別人作品、不能做人，其他不需要限制：馬路、河湖、海、房子上、斜坡都可以蓋了
+ */
 export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: number; name: string; ring: Pt[] }>, say: (p: Pt) => string = sayLL): string[] {
   if (ring.length < 3) return ['footprint is empty'];
   const box = boxOf(ring);
   const bad = new Map<string, { n: number; at: Pt }>();
-  let [lo, hi] = [Infinity, -Infinity];
+  // 只看附近的作品（佔的地很大的時候每一公尺都比全部太慢）
+  const near = others.filter((o) => {
+    const b = boxOf(o.ring);
+    return b[0] - BUILD_GAP_M <= box[2] && b[2] + BUILD_GAP_M >= box[0] && b[1] - BUILD_GAP_M <= box[3] && b[3] + BUILD_GAP_M >= box[1];
+  });
   const look = (p: Pt): void => {
     const note = (k: string): void => {
       const b = bad.get(k);
@@ -96,10 +101,8 @@ export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: nu
     };
     const k = land.kindAt(p);
     if (k === 'park' || land.parkDist(p) < PARK_GAP_M) note('park');
-    else if (k !== 'open' && k !== 'green') note(k);
-    for (const o of others) if (ringDist(p, o.ring) < BUILD_GAP_M) note(`build #${o.id} ${o.name}`);
-    const h = land.heightAt(p);
-    [lo, hi] = [Math.min(lo, h), Math.max(hi, h)];
+    else if (k === 'unknown') note(k);
+    for (const o of near) if (ringDist(p, o.ring) < BUILD_GAP_M) note(`build #${o.id} ${o.name}`);
   };
   for (let x = Math.floor(box[0]); x <= box[2]; x++) for (let y = Math.floor(box[1]); y <= box[3]; y++) if (inRing([x, y], ring)) look([x, y]);
   ring.forEach((a, i) => {
@@ -109,17 +112,9 @@ export function placeProblems(land: WoofLand, ring: Pt[], others: Array<{ id: nu
   });
   const WHY: Record<string, string> = {
     park: `國館裡面（和外框 ${PARK_GAP_M} 公尺內）不能蓋，只能蓋在國館外面`,
-    sea: '蓋到海裡了',
-    water: '蓋到水裡了',
-    building: '跟房子重疊',
-    road: '蓋到馬路上了',
-    unknown: '這裡不是汪星的陸地',
+    unknown: '這裡在汪星外面（沒有地）',
   };
-  const out = [...bad].map(([k, v]) => {
-    return `${WHY[k] ?? `跟作品重疊：${k}`}（約 ${v.n} 平方公尺，例如 ${say(v.at)}）`;
-  });
-  if (hi - lo > SLOPE_MAX_M) out.push(`地太斜：佔的地高低差 ${(hi - lo).toFixed(1)} 公尺，最多 ${SLOPE_MAX_M} 公尺`);
-  return out;
+  return [...bad].map(([k, v]) => `${WHY[k] ?? `跟作品重疊：${k}`}（約 ${v.n} 平方公尺，例如 ${say(v.at)}）`);
 }
 
 export interface SaveResult {
@@ -292,5 +287,5 @@ export async function landReport(env: Env, c: Pt, radius: number, get: FetchJson
 /** 查一塊地（Claude Code 當建造者時用的）：加上能用的形狀、材質、限制 */
 export async function inspectLand(env: Env, lat: number, lng: number, radius: number, get: FetchJson = fetchWorld): Promise<unknown> {
   const r = await landReport(env, toEN(lat, lng), radius, get);
-  return { ...r, at: { lat, lng, ...r.at }, rules: { limits: BUILD_LIMITS, parkGap: PARK_GAP_M, slopeMax: SLOPE_MAX_M, shapes: BUILD_SHAPES, mats: BUILD_MATS } };
+  return { ...r, at: { lat, lng, ...r.at }, rules: { limits: BUILD_LIMITS, parkGap: PARK_GAP_M, shapes: BUILD_SHAPES, mats: BUILD_MATS } };
 }

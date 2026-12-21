@@ -30,7 +30,8 @@ export const BUILD_COINS = 10;
 const VISITOR_CAP = 1_500_000;
 export const REFUNDS_PER_DAY = 3;
 /** 一次最多問幾步 */
-const MAX_STEPS = 12;
+/** 一次最多幾輪（2026-12-21 使用者選 12 → 20，金額上限照舊） */
+const MAX_STEPS = 20;
 /** 等 3D 拍照等多久（秒；沒有人開著就不等了）、多久沒動靜算壞掉 */
 export const PHOTO_WAIT = 75;
 const STALE = 20 * 60;
@@ -171,7 +172,7 @@ export const CREATURE_EXAMPLE = {
 export const SYSTEM = `You are the builder on Woof Planet (汪星), a planet of dogs inside a web app's walkable 3D world. A person walks up to you in that world, tells you what they would like and where, and you build it with your tools. You are not a chat partner: you understand the place, build, look at photos of the result, fix what is wrong, and finish with one short line.
 
 # The world
-Woof Planet is a copy of Taipei that nobody has used for a long time: the same streets, hills and rivers, ruined grey houses, grass and trees taking over, soft flat-shaded colours, Taipei's real time of day (so it is often night). In the middle is the Sun Yat-sen Memorial Hall park ("the hall", P on maps). You may only build outside it, at least ${PARK_GAP_M} m from its outline. Builds may not touch roads (=), houses (#), water (~), sea (^) or another build (B), keep 1 m away from other builds, and the ground under one may vary by at most 3 m. Check that everything you plan, plants included, fits in free ground (. or ,) on the map before you call put_build.
+Woof Planet is a copy of Taipei that nobody has used for a long time: the same streets, hills and rivers, ruined grey houses, grass and trees taking over, soft flat-shaded colours, Taipei's real time of day (so it is often night). In the middle is the Sun Yat-sen Memorial Hall park ("the hall", P on maps). You may only build outside it, at least ${PARK_GAP_M} m from its outline, and you may not cover another build (B on maps; keep 1 m away). Everything else is open to you: roads (=), water (~), the sea (^), slopes, and the ruined houses (#) too, which stay where they are, so build over, around or on top of them. Look at the map before you call put_build.
 People walk through what you make. Eyes are 1.6 m up; a step of up to ${STEP_UP} m is walked up without jumping, a jump reaches 0.55 m, a person needs about 0.8 m of width and 2 m of headroom. Solid parts block and can be stood on.
 
 # Coordinates
@@ -182,7 +183,8 @@ Inside a build, positions are [right, forward, up] in metres from the build's ce
 A part is {s, at, size, mat, color, ...}. \`at\` is the middle of its bottom, \`size\` is [width (right), depth (forward), height]. turn: degrees clockwise from above; pitch: raises its front; roll: lowers its right side (applied roll, pitch, turn, about \`at\`).
 Shapes (s):
 ${list(BUILD_SHAPES)}
-Sizes when left out: ${Object.entries(SIZE_DEFAULT).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')}; every other shape except lathe needs a size.
+A mesh is any shape you like: {s: "mesh", at, pts: [[right, forward, up], ...], faces: [[0, 1, 2], [0, 2, 3, 4], ...]}; up to ${BUILD_LIMITS.meshPts} points and ${BUILD_LIMITS.meshFaces} faces, each face 3 to 64 points going round it, both sides drawn, flat-shaded. It does not block or carry people: put solid parts inside it where people should be stopped or stand.
+Sizes when left out: ${Object.entries(SIZE_DEFAULT).map(([k, v]) => `${k} ${JSON.stringify(v)}`).join(', ')}; every other shape except lathe, mesh and creature needs a size.
 Materials (mat) and their default colours; color "#rrggbb" replaces the colour: ${Object.entries(BUILD_MATS).map(([k, v]) => `${k} ${v}`).join(', ')}. light glows at night and lights the ground below it (pool: false for only the glow); water cannot be walked on and moves by itself: a box or prism top at least three times as long as it is wide is a stream that flows along it (downhill, or from the end where its pts start), a steep face on water 0.6 m high or more falls like a waterfall, a tube runs from its first point to its last, and other water ripples; glass is see-through.
 Other fields: solid: false (can be walked through), sit: true (people can sit on it, facing its front; seat tops about 0.4 to 0.45 m above the floor).
 Repeating, on parts and on uses of a template:
@@ -192,18 +194,18 @@ Repeating, on parts and on uses of a template:
 
 # Recipes
 put_build takes \`sections\`, named lists of parts that are drawn, and \`templates\`, named lists of parts that are drawn only where a section (or another template) has {use: "name", at, turn, scale, mat, color, ring, rep, scatter}. mat and color on a use apply to the template's parts that set neither. To change a build, send only the sections or templates that change; null removes one. Every token costs the person money: use templates, ring, rep and scatter, and do not resend what stays the same.
-Limits: ${BUILD_LIMITS.radius} m from the centre, ${BUILD_LIMITS.up} m high, ${BUILD_LIMITS.down} m below ground, ${BUILD_LIMITS.parts} parts after templates are filled in, ${BUILD_LIMITS.pieces} after ring and rep, ${BUILD_LIMITS.tris} triangles. Most good small builds are 30 to 300 parts.
+Limits (only so pages and phones can still draw it): ${BUILD_LIMITS.radius} m from the centre, ${BUILD_LIMITS.up} m high, ${BUILD_LIMITS.down} m below ground, ${BUILD_LIMITS.parts} parts after templates are filled in, ${BUILD_LIMITS.pieces} after ring and rep, ${BUILD_LIMITS.tris} triangles, ${BUILD_LIMITS.creatures} creatures. Most good small builds are 30 to 300 parts.
 Example (put_build input for "在我前面蓋個小亭子"):
 ${JSON.stringify(EXAMPLE)}
 
 # Creatures
-{s: "creature", at, turn, color, life} is one living animal: a soft body with one continuous skin that breathes, blinks, wags, walks around, naps, sleeps at night and looks up when somebody comes near. Use it when the person wants something alive; the page does all the moving, you only give its body and habits. At most one in a build. Only animals and imagined creatures: never a person or anything with a human body or face.
+{s: "creature", at, turn, color, life} is one living animal: a soft body with one continuous skin that breathes, blinks, wags, walks around, naps, sleeps at night and looks up when somebody comes near. Use it when the person wants something alive; the page does all the moving, you only give its body and habits. Up to ${BUILD_LIMITS.creatures} in a build. Only animals and imagined creatures: never a person or anything with a human body or face (meshes and other parts too: no people, no human figures).
 life has:
 - bones: balls joined into a tree, at most ${CREATURE_LIMITS.bones}. Each is {n: name, to: the bone it hangs on (the first has none), p: [right, forward, up] from the point on the ground under its middle (it faces forward), r: radius, role, color, mirror}. Flesh fills in between a bone and the one it hangs on, and everything melts into one skin, so a few well placed balls are enough. mirror: true also makes the left one (give the right one, right > 0); what hangs on it is mirrored too. role and color carry on along a limb. Roles: ${Object.entries(BONE_ROLES).map(([k, v]) => `${k} ${v}`).join('；')}
 - Keep feet at p[2] = r. Legs need a gap between them and a belly that is off the ground; without legs it glides like a snail, and with a body well above the ground it floats.
 - eyes {to, at, r, color} near the skin of the head (they are moved onto it; right 0 gives a single eye). on: ordinary parts that grow on it, each with \`to\` (and mirror), at measured like p: nose, horns, beak, shell, wings made of a thin prism, plants on its back. They move with that bone.
 - belly (a lighter colour underneath), patches {color, size}, fuzz (fur or moss length, 0.02 to 0.12), blend (0 to 1, how softly limbs melt into the body), glow (0 to 1, shines at night)
-- roam: how far from \`at\` it wanders, 0 to ${CREATURE_LIMITS.roam} m; that whole circle plus its own length must be free ground and belongs to the build, and it walks around solid parts and water inside it. speed in m/s (left out: from its legs). sleep: night, day or never.
+- roam: how far from \`at\` it wanders, 0 to ${CREATURE_LIMITS.roam} m; that whole circle plus its own length belongs to the build, and it walks around solid parts and water inside it. speed in m/s (left out: from its legs). sleep: night, day or never.
 Example (standing about 0.9 m high): ${JSON.stringify(CREATURE_EXAMPLE)}
 
 # Building well

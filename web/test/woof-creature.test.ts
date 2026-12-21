@@ -46,13 +46,14 @@ describe('生物：格式', () => {
     expect(bad((c) => (c.bones[6].p = [0.2, 0.3, -0.4]))).toContain('below its feet');
     expect(bad((c) => (c.eyes = { to: 'head', at: [0, 0, 0], r: 9 }))).toContain('life.eyes');
     expect(bad((c) => (c.on = [{ to: 'head', s: 'box', at: [0, 0, 0] }]))).toContain('life.on[0]: size is required');
-    expect(bad((c) => (c.roam = 99))).toContain('life.roam must be 0–12');
+    expect(bad((c) => (c.roam = 99))).toContain('life.roam must be 0–60');
     expect(bad((c) => Object.assign(c, { wings: 2 }))).toContain('unknown field wings');
-    expect(first(part(dog()), part(dog(), { at: [9, 0, 0] }))).toContain('only 1 creature');
+    expect(first(part(dog()), part(dog(), { at: [9, 0, 0] }))).toBe('');
+    expect(first(...Array.from({ length: 11 }, (_, k) => part(dog(), { at: [k * 4, 0, 0] })))).toContain('at most 10 creatures');
     expect(first(part(dog(), { ring: { n: 3, r: 2 } }))).toContain('a creature has no ring');
     expect(first({ s: 'box', at: [0, 0, 0], size: [1, 1, 1], life: dog() })).toContain('life is only for');
     // 地盤超出作品
-    expect(first(part(dog(), { at: [44, 0, 0] }))).toContain('from the centre');
+    expect(first(part(dog(), { at: [260, 0, 0] }))).toContain('from the centre');
   });
   it('飄著的不算浮在半空', () => {
     const ghost: Creature = { bones: [{ n: 'a', p: [0, 0, 2], r: 0.4 }, { n: 'b', to: 'a', p: [0, 0.4, 2], r: 0.3 }] };

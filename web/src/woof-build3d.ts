@@ -292,6 +292,14 @@ function shapeOf(p: Piece, seed: number): Made {
     case 'creature':
       // 會動的另外做（woof-creature3d.ts）
       break;
+    case 'mesh':
+      // 自由形狀：每一面兩面都畫（不管點是順時針還是逆時針繞）
+      for (const f of p.faces) {
+        const ps = f.map((k) => p.pts[k] as V3);
+        flat(g, ps, grain);
+        flat(g, [...ps].reverse(), grain);
+      }
+      break;
     case 'reeds': {
       const n = reedCount(p);
       for (let k = 0; k < n; k++) {

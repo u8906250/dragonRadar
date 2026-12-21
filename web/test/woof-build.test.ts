@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockers, BuildSolids, expandParts, floating, floorSpan, footprint, parseBuild, parseParts, place, restLevel, toLocal, toWorld, type BuildPart } from '../src/woof-build';
+import { blockers, BuildSolids, expandParts, floating, floorSpan, footprint, parseBuild, parseParts, place, restLevel, toLocal, toWorld, trisOf, type BuildPart } from '../src/woof-build';
 
 const solids = (...parts: BuildPart[]): BuildSolids => new BuildSolids(expandParts(parts));
 
@@ -35,9 +35,11 @@ describe('檢查', () => {
     expect('build' in r && [r.build.name, r.build.heading, r.build.parts]).toEqual(['小 橋', 270, [{ s: 'box', at: [0, 0, 0], size: [1, 1, 1] }]]);
   });
   it('不對的說是第幾個零件、哪裡不對', () => {
-    const r = parseParts([{ s: 'box', at: [0, 0, 0] }, { s: 'castle', at: [0, 0, 0] }, { s: 'cyl', at: [0, 0, 0], size: [1, 1, 1], color: 'red' }, { s: 'arch', at: [0, 0, 0], size: [2, 1, 2], open: [3, 1] }, { s: 'box', at: [60, 0, 0], size: [1, 1, 1] }]);
+    const r = parseParts([{ s: 'box', at: [0, 0, 0] }, { s: 'castle', at: [0, 0, 0] }, { s: 'cyl', at: [0, 0, 0], size: [1, 1, 1], color: 'red' }, { s: 'arch', at: [0, 0, 0], size: [2, 1, 2], open: [3, 1] }, { s: 'box', at: [240, 0, 0], size: [1, 1, 1] }]);
     expect('errors' in r && r.errors.map((e) => e.slice(0, 19))).toEqual(['parts[0]: size is r', 'parts[1]: s must be', 'parts[2]: color mus', 'parts[3]: open must']);
-    const far = parseParts([{ s: 'box', at: [60, 0, 0], size: [1, 1, 1] }]);
+    const far = parseParts([{ s: 'box', at: [240, 0, 0], size: [1, 1, 1] }]);
+    // 2026-12-21 起 200 公尺內都可以（原本 40）
+    expect(parseParts([{ s: 'box', at: [150, 0, 0], size: [1, 1, 1] }])).not.toHaveProperty('errors');
     expect('errors' in far && far.errors[0]).toContain('from the centre');
   });
   it('展開太多、畫起來太重的不收', () => {
@@ -51,6 +53,32 @@ describe('檢查', () => {
       { s: 'box', at: [0, 5, 2], size: [1, 1, 1] },
     ]);
     expect(floating(r)).toEqual([2]);
+  });
+  it('自由形狀（mesh）：頂點、面；面的編號要對；兩面都畫；不擋路；佔的地照頂點', () => {
+    const tetra = { s: 'mesh', at: [0, 0, 0], pts: [[0, 0, 0], [4, 0, 0], [0, 3, 0], [0, 0, 5]], faces: [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] };
+    const r = parseParts([tetra]);
+    expect(r).toEqual({ parts: [tetra] });
+    const [p] = expandParts([tetra as BuildPart]);
+    expect(p.solid).toBe(false);
+    expect(trisOf(p)).toBe(8);
+    const f = footprint([p]);
+    expect(Math.max(...f.map((q) => q[0]))).toBeCloseTo(4, 5);
+    expect(Math.max(...f.map((q) => q[1]))).toBeCloseTo(3, 5);
+    const err = (x: object): string => {
+      const v = parseParts([{ ...tetra, ...x }]);
+      return 'errors' in v ? v.errors[0] : '';
+    };
+    expect(err({ faces: [[0, 1, 9]] })).toContain('mesh faces[0]');
+    expect(err({ faces: [[0, 1]] })).toContain('mesh faces[0]');
+    expect(err({ pts: [[0, 0, 0], [1, 1]] })).toContain('mesh pts');
+    expect(err({ faces: [] })).toContain('mesh faces must be');
+    const box = parseParts([{ s: 'box', at: [0, 0, 0], size: [1, 1, 1], faces: [[0, 1, 2]] }]);
+    expect('errors' in box && box.errors[0]).toContain('faces is only for');
+  });
+  it('一個作品可以有很多零件、很高（2026-12-21 起只留畫得動的上限）', () => {
+    expect(parseParts([{ s: 'box', at: [0, 0, 0], size: [2, 2, 400] }])).not.toHaveProperty('errors');
+    expect(parseParts([{ s: 'box', at: [0, 0, 0], size: [1, 1, 1], rep: { n: 900, d: [0.5, 0, 0] } }])).toHaveProperty('errors');
+    expect(parseParts([{ s: 'box', at: [-100, 0, 0], size: [1, 1, 1], rep: { n: 400, d: [0.5, 0, 0] } }])).not.toHaveProperty('errors');
   });
   it('佔的地：樹冠不算', () => {
     const r = footprint(expandParts([{ s: 'tree', at: [0, 0, 0], size: [8, 8, 9] }]));
