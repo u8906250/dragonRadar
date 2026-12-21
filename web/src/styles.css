@@ -283,6 +283,12 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 #app.full .overlay-br { right: 10px; bottom: calc(46px + env(safe-area-inset-bottom)); }
 /* 雷達拖曳過（手動位置）才出現的「回到我的位置」，放在左上，不跟右上的按鈕擠；汪星的狗的「鎖定」排在它下面（手機上排在旁邊會被右上的「定位」蓋住） */
 .overlay-tl { left: 16px; top: 12px; flex-direction: column; align-items: flex-start; }
+/* 3D（2026-12-21 使用者說地球在台北市範圍就在右上角顯示 3D 按鈕；汪星的也一起搬過來）：右上角那排按鈕的下面、靠右；
+   搜尋的下拉開著時讓開，全螢幕指北針轉的時候小指北針在那裡，往下讓 */
+.overlay-tr #park3d-btn { position: absolute; right: 0; top: calc(100% + 8px); }
+.overlay-tr #park3d-btn[hidden] { display: none; }
+.overlay-tr:has(.find-box.drop) #park3d-btn { visibility: hidden; }
+.mini-compass:not([hidden]) ~ .overlay-tr #park3d-btn { top: calc(100% + 56px); }
 .radar.panning { cursor: grabbing; }
 
 /* ========== 雷達 ========== */
@@ -1580,7 +1586,7 @@ path.map-seam-walkers { --p: 15px; }
 .find-box[hidden] { display: none; }
 /* 下拉：點了框、打字、查地點時才出來 */
 .find-box:not(.drop) .find-drop { display: none; }
-/* 手機：框拉到左邊（放大鏡左邊整排），左上角的「3D」「鎖定」往下讓開 */
+/* 手機：框拉到左邊（放大鏡左邊整排），左上角的「鎖定」往下讓開 */
 @media (max-width: 899px) {
   .find-box { width: calc(100vw - 78px); }
   #app.full .find-box { width: calc(100vw - 66px); }
@@ -3282,7 +3288,3 @@ path.map-canal-flow { --p: 14px; }
 .copy-row b { min-width: 5em; font-size: 13px; }
 .copy-row select { flex: 1; min-width: 8em; padding: 4px 6px; font: inherit; font-size: 13px; }
 /* 地圖上中山公園的「3D 國館」（2026-12-03 使用者說放到地圖的中山公園上、拉近才出現、不用太大）：跟按鈕一樣的白底黑框小膠囊 */
-.radar .park3d-badge { cursor: pointer; }
-.radar .park3d-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(1.5px 1.5px 0 var(--line)); }
-.radar .park3d-badge text { fill: var(--text); font-weight: 700; pointer-events: none; }
-.radar .park3d-badge:hover rect, .radar .park3d-badge:focus-visible rect { fill: var(--chip-primary-bg, #ffe08a); }

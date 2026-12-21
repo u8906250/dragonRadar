@@ -44,8 +44,8 @@ const lngOf = (x, z = Z) => (x / 2 ** z) * 360 - 180;
 const latOf = (y, z = Z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---- 市界（web/src/taipei.ts 的 TAIPEI_OUTLINE）
-const taipeiSrc = fs.readFileSync(path.join(here, '../src/taipei.ts'), 'utf8');
+// ---- 市界（web/src/taipei-outline.ts 的 TAIPEI_OUTLINE，2026-12-21 從 taipei.ts 搬過去）
+const taipeiSrc = fs.readFileSync(path.join(here, '../src/taipei-outline.ts'), 'utf8');
 const OUTLINE_LL = JSON.parse(/export const TAIPEI_OUTLINE: Array<\[number, number\]> = (\[\[.*?\]\]);/.exec(taipeiSrc)[1]);
 const OUTLINE = OUTLINE_LL.map(([la, ln]) => en(la, ln));
 const OB = OUTLINE.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
