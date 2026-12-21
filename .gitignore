@@ -14,3 +14,4 @@ web/scripts/.tiles/
 web/scripts/.election/
 # 捷運路線的 OSM 快取（web/scripts/gen-metro.py）
 web/scripts/.metro/
+web/scripts/.earth3d/

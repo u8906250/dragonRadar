@@ -35,6 +35,7 @@ import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } fr
 import type { WoofBuilds } from './woof-build3d';
 import type { Builder, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
+import type { EarthCity, EarthCityData } from './earth-city3d';
 import { drifting, setWaterTime } from './water3d';
 import { inLake, Wildlife } from './park-wildlife';
 import { wildlife3d } from './park-wildlife3d';
@@ -983,6 +984,14 @@ export function openPark3D(o: Park3DOptions): () => void {
   let builds: WoofBuilds | null = null;
   /** 建造小幫手（woof-builder3d.ts） */
   let builder: Builder | null = null;
+  /**
+   * 地球的國館外面（2026-12-21 使用者說把市議會、市政府、101 和附近的路畫出來、可以從國館走過去；其他大樓照 OSM 畫、
+   * 走得到國館到 101 這一塊）：earth-city3d.ts，在地球才載入（applyWorld）
+   */
+  let earthCity: EarthCity | null = null;
+  let earthLoading = false;
+  /** 上次停在地球的國館外面：畫面先暗著，街道載入了再站過去 */
+  let earthCover = false;
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
    * 遠的房子慢慢沉下去。改的是畫到畫面上的位置（頂點著色器），影子、點擊照原本的位置算（80 公尺內差不到半公尺）；
@@ -2356,7 +2365,14 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   // 汪星的國館外面照 woof-city3d.ts（房子、水、樹幹、路燈、2 公里），國館裡照舊
   const canStand = (p: Pt): boolean =>
-    (city && world === 'woof' && !inside(p, outline) ? city.canStand(p) : personOk(ll(p[0], p[1]))) && !hitTrunk(p) && !hitWall(p) && !hitPlaza(p);
+    (city && world === 'woof' && !inside(p, outline)
+      ? city.canStand(p)
+      : earthCity && world === 'earth' && !inside(p, outline)
+        ? earthCity.canStand(p) || personOk(ll(p[0], p[1]))
+        : personOk(ll(p[0], p[1]))) &&
+    !hitTrunk(p) &&
+    !hitWall(p) &&
+    !hitPlaza(p);
   // ---- 國館裡的動物（2026-12-21 使用者說「國館裡面隨機草地放10隻黑冠麻鷺 然後翠湖幫我畫一些魚跟烏龜 烏龜可以走到岸邊 不要太遠」）：
   // 麻鷺在草地上（花台、發射口那塊不算），魚和烏龜在翠湖；地球、汪星都有（park-wildlife.ts、park-wildlife3d.ts）
   const hatchAt = en(HATCH_CENTER);
@@ -3524,6 +3540,10 @@ export function openPark3D(o: Park3DOptions): () => void {
   else if (lastSpot && world === 'woof' && !inside(en(lastSpot.at), outline)) {
     // 汪星的國館外面（v1.822 使用者說點進去會先看到國館才跳過去）：直接站在那裡，畫面先暗著，街道載入了再確認站不站得住、淡入
     [pos, yaw, pitch] = [en(lastSpot.at), lastSpot.yaw, lastSpot.pitch];
+  } else if (lastSpot && world === 'earth' && !inside(en(lastSpot.at), outline)) {
+    // 地球的國館外面（信義區的街道）：直接站在那裡，畫面先暗著，街道載入了再確認站不站得住、淡入（applyWorld 的 loadEarth）
+    [pos, yaw, pitch] = [en(lastSpot.at), lastSpot.yaw, lastSpot.pitch];
+    earthCover = true;
   } else if (!lastSpot && world === 'woof') {
     // 汪星上沒有上次的位置（沒進過、剛搭火箭降落）：你在發射口，從碑林石階前面開始（跟在 3D 裡搭火箭到了一樣），面向石階
     const front = stairsFront();
@@ -4119,6 +4139,12 @@ export function openPark3D(o: Park3DOptions): () => void {
       edgeMsgAt = performance.now();
       msg('前面是海，走不過去');
     }
+    // 地球的國館外面走到範圍的邊（國館到 101 這一塊）
+    const ahead: Pt = [pos[0] + d[0] * 20, pos[1] + d[1] * 20];
+    if (earthCity && world === 'earth' && !inside(pos, outline) && !earthCity.inReach(ahead) && performance.now() - edgeMsgAt > 8000) {
+      edgeMsgAt = performance.now();
+      msg('國館外面先做到這裡');
+    }
     return true;
   }
   let edgeMsgAt = -Infinity;
@@ -4508,6 +4534,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
     if (builds) builds.group.visible = woof;
+    if (earthCity) earthCity.group.visible = !woof;
     t101.group.visible = !woof;
     fogBase = woof && city ? [300, 1600] : [140, 700];
     [fog.near, fog.far] = fogBase;
@@ -4516,7 +4543,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     outsideMat.map = outside[world];
     // 汪星的街道載入了：地面換成街道那邊跟著你的草地（這一大片太大，彎了會整片斜下去）
     outsideMesh.visible = !(woof && city);
-    attrib.hidden = !woof;
+    attrib.hidden = !woof && !earthCity;
     // 小地圖：汪星的街道載入了才有
     mapBtn.hidden = !(woof && city);
     if (!woof) bigMap.hidden = true;
@@ -4526,7 +4553,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 天上換成這一邊的月亮（汪星是骨頭月）
     skyCheckedAt = -Infinity;
     dirty = true;
-    if (!woof || city || cityLoading) return;
+    if (!woof) {
+      loadEarth();
+      return;
+    }
+    if (city || cityLoading) return;
     // 汪星的街道載入、身邊的房子蓋好之前畫面先暗著（不會先看到國館、空地再跳過去）
     cityCover = true;
     cover('black', 1);
@@ -4574,6 +4605,45 @@ export function openPark3D(o: Park3DOptions): () => void {
         msg('汪星的街道載入失敗，重新進來再試一次', 5000);
       })
       .finally(() => (cityLoading = false));
+  }
+  /** 地球的國館外面（信義區的街道，earth-city3d.ts）：第一次在地球才讀 */
+  function loadEarth(): void {
+    if (earthCity || earthLoading) return;
+    earthLoading = true;
+    if (earthCover) {
+      cover('black', 1);
+      msg('國館外面的街道載入中…', 0);
+    }
+    const base = import.meta.env.BASE_URL;
+    void Promise.all([import('./earth-city3d'), fetch(`${base}earth3d/xinyi.json`).then((r) => (r.ok ? (r.json() as Promise<EarthCityData>) : Promise.reject(new Error(String(r.status)))))])
+      .then(([m, data]) => {
+        if (closed) return;
+        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+        earthCity.group.visible = world === 'earth';
+        scene.add(earthCity.group);
+        earthCity.prebuild(pos, 450, earthCover ? 400 : 40);
+        attrib.hidden = world !== 'woof' && !earthCity;
+        if (earthCover) {
+          // 上次停的地方站不住（房子、範圍外）：站旁邊，找不到就回國館的起點
+          if (!canStand(pos)) pos = nearestStand(pos) ?? en(START);
+          eyeFloor = NaN;
+          earthCover = false;
+          msg('');
+          fadeIn = performance.now();
+        }
+        renderer.shadowMap.needsUpdate = true;
+        dirty = true;
+      })
+      .catch((e: unknown) => {
+        console.warn('earth city', e);
+        // 在國館裡就不打擾（走不出去而已）；上次停在外面的回國館的起點
+        if (!earthCover) return;
+        earthCover = false;
+        pos = en(START);
+        fadeIn = performance.now();
+        msg('國館外面的街道載入失敗，先回到國館', 5000);
+      })
+      .finally(() => (earthLoading = false));
   }
   /** 別人請小幫手蓋的、還沒公開的（管理者才有） */
   let asked: WoofBuild[] = [];
@@ -5376,6 +5446,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
+    // 地球的國館外面：還沒蓋的格子近的先蓋、晚上窗戶亮
+    if (earthCity?.group.visible && earthCity.update(pos, nightNow)) {
+      dirty = true;
+      renderer.shadowMap.needsUpdate = true;
+    }
     if (updateBuilds()) dirty = true;
     if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
@@ -5389,6 +5464,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (import.meta.env.DEV && devCam) {
       camera.position.set(devCam[0], devCam[2], -devCam[1]);
       camera.rotation.set(devCam[4], -devCam[3], 0);
+      skyGroup.position.copy(camera.position);
     }
     placeGrass();
     if (bendU.value) bendScene();
@@ -5409,6 +5485,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
         ground: (p: Pt) => floorAt(p),
+        earth: () => (earthCity ? { pending: earthCity.pending(), walk: earthCity.walk, pos: [...pos] } : null),
         can: (p: Pt) => canStand(p),
         step: palStep,
         wild: () => wild,

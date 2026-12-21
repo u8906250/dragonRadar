@@ -34,6 +34,9 @@ const HALF_SEG_BOTTOM = HALF_SEG_TOP - SEG_H * Math.tan((7 * Math.PI) / 180);
 const DECK: [number, number, number] = [SEG_TOP, 391, 24.5];
 const CROWN: [number, number, number] = [391, 439, 10.75];
 const CAP: [number, number, number] = [439, 448, 7];
+/** 霧從離鏡頭多遠開始蒙、多遠蒙滿（公尺，水平距離；國館中間離 101 約 830 公尺） */
+const HAZE_NEAR = 120;
+const HAZE_FAR = 650;
 /** 尖塔：底、頂、底下和上面的半徑 */
 const SPIRE: [number, number, number, number] = [448, 508, 1.6, 0.45];
 /** 轉角兩階缺角（半寬的比例）：第一階往內到 CORNER_IN、第二階到 CORNER_MID（OSM 外框：21.2、23.6 公尺／27 公尺） */
@@ -265,13 +268,14 @@ export function buildTaipei101(): Taipei101 {
       sh.uniforms.uHaze = haze.color;
       sh.uniforms.uHazeAmt = haze.amt;
       sh.uniforms.uHazeLow = haze.low;
-      sh.vertexShader = `varying float vHazeY;\n${sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vHazeY = (modelMatrix * vec4(transformed, 1.0)).y;')}`;
-      sh.fragmentShader = `uniform vec3 uHaze;\nuniform float uHazeAmt;\nuniform float uHazeLow;\nvarying float vHazeY;\n${sh.fragmentShader.replace(
+      // 2026-12-21 走得到 101 腳下了（earth-city3d.ts）：霧照離鏡頭多遠（水平）蒙，從國館看（八百多公尺）跟原本一樣，走近就清楚
+      sh.vertexShader = `varying float vHazeY;\nvarying float vHazeD;\n${sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vec4 hazeW = modelMatrix * vec4(transformed, 1.0);\n  vHazeY = hazeW.y;\n  vHazeD = length(hazeW.xz - cameraPosition.xz);')}`;
+      sh.fragmentShader = `uniform vec3 uHaze;\nuniform float uHazeAmt;\nuniform float uHazeLow;\nvarying float vHazeY;\nvarying float vHazeD;\n${sh.fragmentShader.replace(
         '#include <fog_fragment>',
-        '#include <fog_fragment>\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, clamp(uHazeAmt + uHazeLow * (1.0 - smoothstep(0.0, 110.0, vHazeY)), 0.0, 1.0));',
+        `#include <fog_fragment>\n  gl_FragColor.rgb = mix(gl_FragColor.rgb, uHaze, clamp(uHazeAmt + uHazeLow * (1.0 - smoothstep(0.0, 110.0, vHazeY)), 0.0, 1.0) * smoothstep(${HAZE_NEAR.toFixed(1)}, ${HAZE_FAR.toFixed(1)}, vHazeD));`,
       )}`;
     };
-    m.customProgramCacheKey = () => 'taipei101-haze';
+    m.customProgramCacheKey = () => 'taipei101-haze-d';
     return m;
   };
   const lit: THREE.MeshLambertMaterial[] = [];
