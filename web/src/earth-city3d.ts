@@ -38,8 +38,10 @@ export interface EarthCityData {
   t: string;
   g: string;
   w: string;
-  /** 路燈：「東,北」 */
+  /** 路燈（OSM 有的）：「東,北」 */
   l: string;
+  /** 路邊的路燈（gen-earth3d.py 沿著馬路估的）：「東,北,燈臂朝向東,北,高,燈臂長」 */
+  s?: string;
   /** 人行空橋：「寬:線:柱子:屋頂的撐桿」 */
   k?: string;
 }
@@ -600,6 +602,24 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   M.ribbon.userData.glow = 0.5;
   glowMats.push(M.ribbon);
 
+  // 路燈晚上的光：燈頭旁邊一圈（Points）、地上一圈（貼在地上的方塊），疊加上去；白天不畫
+  const glowTex = (inner: string, outer: string): THREE.CanvasTexture => {
+    const [cv, g] = canvas(64, 64);
+    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, inner);
+    rg.addColorStop(0.35, outer);
+    rg.addColorStop(1, 'rgba(255,200,120,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const lampGlow = {
+    pool: new THREE.MeshBasicMaterial({ map: glowTex('rgba(255,222,165,0.95)', 'rgba(255,205,140,0.5)'), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, visible: false, fog: false, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 }),
+    halo: new THREE.PointsMaterial({ map: glowTex('rgba(255,240,205,0.95)', 'rgba(255,214,150,0.35)'), size: 2.6, sizeAttenuation: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, visible: false, fog: false }),
+  };
+
   // ---- 讀資料
   type Bld = { rings: Pt[][]; box: Box; c: Pt; h: number; mh: number; style: string; col: THREE.Color; k: number; area: number };
   const PALETTE: Record<string, string[]> = {
@@ -681,6 +701,12 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     return { at: [x, y], r, h };
   });
   const lamps: Pt[] = list(D.l).map((s) => nums(s) as Pt);
+  /** 路邊的路燈（2026-12-21 使用者說「路上晚上可以開路燈嗎」）：燈桿、伸到路上的燈臂、燈頭 */
+  type StreetLamp = { at: Pt; face: Pt; h: number; arm: number };
+  const streetLamps: StreetLamp[] = list(D.s ?? '').map((s) => {
+    const [x, y, fx, fy, h, arm] = nums(s);
+    return { at: [x, y], face: [fx, fy], h, arm };
+  });
   type Sky = { w: number; pts: Pt[]; pillars: Pt[]; posts: Pt[] };
   const skies: Sky[] = list(D.k ?? '').map((s) => {
     const [w, pts, pil, posts] = s.split(':');
@@ -691,6 +717,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   const addPole = (p: Pt, r: number): void => poleGrid.add([p[0] - r, p[1] - r, p[0] + r, p[1] + r], [p[0], p[1], r]);
   for (const t of trees) addPole(t.at, Math.max(0.12, Math.min(0.35, t.r * 0.08)));
   for (const l of lamps) addPole(l, 0.15);
+  for (const l of streetLamps) addPole(l.at, 0.15);
   for (const k of skies) for (const p of k.pillars) addPole(p, 0.5);
   /** 行人號誌：在斑馬線兩頭的人行道上（斑馬線旁邊），燈朝對面 */
   const signals: Array<{ at: Pt; face: Pt; red: boolean }> = [];
@@ -738,6 +765,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     trees: Tree[];
     signals: typeof signals;
     lamps: Pt[];
+    slamps: StreetLamp[];
     skies: Array<{ w: number; a: Pt; b: Pt }>;
     pillars: Pt[];
     posts: Pt[];
@@ -749,7 +777,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     const [i, j] = [Math.floor(p[0] / CHUNK), Math.floor(p[1] / CHUNK)];
     const key = `${i},${j}`;
     let ch = chunks.get(key);
-    if (!ch) chunks.set(key, (ch = { key, c: [(i + 0.5) * CHUNK, (j + 0.5) * CHUNK], blds: [], roads: [], crosses: [], greens: [], waters: [], paths: [], trees: [], signals: [], lamps: [], skies: [], pillars: [], posts: [], built: false }));
+    if (!ch) chunks.set(key, (ch = { key, c: [(i + 0.5) * CHUNK, (j + 0.5) * CHUNK], blds: [], roads: [], crosses: [], greens: [], waters: [], paths: [], trees: [], signals: [], lamps: [], slamps: [], skies: [], pillars: [], posts: [], built: false }));
     return ch;
   };
   for (const b of blds) chunkOf(b.c).blds.push(b);
@@ -761,6 +789,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   for (const t of trees) chunkOf(t.at).trees.push(t);
   for (const s of signals) chunkOf(s.at).signals.push(s);
   for (const l of lamps) chunkOf(l).lamps.push(l);
+  for (const l of streetLamps) chunkOf(l.at).slamps.push(l);
   for (const k of skies) {
     for (let i = 0; i + 1 < k.pts.length; i++) chunkOf([(k.pts[i][0] + k.pts[i + 1][0]) / 2, (k.pts[i][1] + k.pts[i + 1][1]) / 2]).skies.push({ w: k.w, a: k.pts[i], b: k.pts[i + 1] });
     for (const p of k.pillars) chunkOf(p).pillars.push(p);
@@ -1131,9 +1160,42 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       boxGeo([s.at[0] + s.face[0] * 0.12, s.at[1] + s.face[1] * 0.12], s.face, 2.75, 0.32, 0.58, 0.2, box, s.red ? lensR : lensG);
     }
     // 路燈（OSM 有的）
+    const lights: Array<{ at: Pt; y: number; r: number }> = [];
     for (const l of ch.lamps) {
       boxGeo(l, [0, 1], 4, 0.16, 8, 0.16, sig);
       boxGeo(l, [0, 1], 8.1, 0.5, 0.25, 0.5, A2('lamp'));
+      lights.push({ at: l, y: 7.9, r: 7 });
+    }
+    // 路邊的路燈：灰色的燈桿，上面一支燈臂伸到路上，前端扁扁的燈頭
+    for (const l of ch.slamps) {
+      const head: Pt = [l.at[0] + l.face[0] * l.arm, l.at[1] + l.face[1] * l.arm];
+      boxGeo(l.at, l.face, l.h / 2, 0.18, l.h, 0.18, sig);
+      boxGeo([l.at[0] + (l.face[0] * l.arm) / 2, l.at[1] + (l.face[1] * l.arm) / 2], l.face, l.h - 0.08, 0.1, 0.1, l.arm, sig);
+      boxGeo(head, l.face, l.h - 0.2, 0.3, 0.14, 0.7, A2('lamp'));
+      lights.push({ at: head, y: l.h - 0.32, r: l.h * 0.95 });
+    }
+    // 晚上：燈頭旁邊一圈光、地上一圈暖黃色的光（加上去的，不是真的燈光，再多也不會變慢；跟國館的路燈一樣）
+    if (lights.length) {
+      const pos: number[] = [];
+      const uv: number[] = [];
+      for (const { at, r } of lights) {
+        const [x0, x1, z0, z1] = [at[0] - r, at[0] + r, -at[1] - r, -at[1] + r];
+        pos.push(x0, 0.06, z0, x0, 0.06, z1, x1, 0.06, z1, x0, 0.06, z0, x1, 0.06, z1, x1, 0.06, z0);
+        uv.push(0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1);
+      }
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      pg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const pools = new THREE.Mesh(pg, lampGlow.pool);
+      pools.renderOrder = 1;
+      pools.matrixAutoUpdate = false;
+      root.add(pools);
+      const hg = new THREE.BufferGeometry();
+      hg.setAttribute('position', new THREE.Float32BufferAttribute(lights.flatMap(({ at, y }) => [at[0], y, -at[1]]), 3));
+      const halos = new THREE.Points(hg, lampGlow.halo);
+      halos.renderOrder = 2;
+      halos.matrixAutoUpdate = false;
+      root.add(halos);
     }
     // 人行空橋：橋面（底 SKY_Y0、頂 SKY_Y1）、兩邊玻璃欄杆和扶手、底下的柱子、屋頂的撐桿
     for (const k of ch.skies) {
@@ -1319,6 +1381,9 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
         glow = night;
         for (const m of glowMats) m.emissiveIntensity = night * (m.userData.glow as number);
         M.lamp.emissiveIntensity = night * 0.9;
+        lampGlow.pool.opacity = night;
+        lampGlow.halo.opacity = night;
+        lampGlow.pool.visible = lampGlow.halo.visible = night > 0.02;
         changed = true;
       }
       return changed;

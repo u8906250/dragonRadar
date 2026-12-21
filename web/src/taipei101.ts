@@ -203,13 +203,22 @@ const cornerNight = (color: string): THREE.CanvasTexture =>
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, 64, 6);
   });
-/** 晚上的底座：淡淡的藍（照片上被樹擋住，看得到的地方不要比八節亮） */
+/**
+ * 晚上的底座：跟八節一樣冰藍白、往下暗一點（不要比八節亮；照片上從國館看被樹擋住）。
+ * 2026-12-21 走得到 101 腳下了，使用者說「101可以亮起來嗎」：原本淡淡的深藍（#2f6f82），靠近看下半截像沒開燈，改亮
+ */
 const baseNight = (): THREE.CanvasTexture =>
   canvasTex(64, 256, (g) => {
-    g.fillStyle = '#2f6f82';
+    const grd = g.createLinearGradient(0, 0, 0, 256);
+    grd.addColorStop(0, '#a8eef6');
+    grd.addColorStop(0.5, '#78c9d8');
+    grd.addColorStop(1, '#4f9fb3');
+    g.fillStyle = grd;
     g.fillRect(0, 0, 64, 256);
-    g.fillStyle = 'rgba(10,30,40,0.5)';
+    g.fillStyle = 'rgba(20,60,80,0.4)';
     for (let i = 0; i < 26; i++) g.fillRect(0, Math.round((i * 256) / 26), 64, 2);
+    g.fillStyle = '#ffffff';
+    for (let i = 0; i < 40; i++) if (rand(i + 400) < 0.5) g.fillRect(Math.floor(rand(i + 500) * 58), Math.floor(rand(i + 600) * 26) * (256 / 26) + 3, 5, 2);
   });
 /** 晚上的平台：白色，兩頭（轉角那邊）當天的顏色 */
 const deckNight = (color: string): THREE.CanvasTexture =>

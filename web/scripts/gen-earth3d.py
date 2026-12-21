@@ -435,6 +435,55 @@ def main():
     lamps = [f"{p[0]:.1f},{p[1]:.1f}" for p in (en(n['id']) for n in nodes.values() if n.get('tags', {}).get('highway') == 'street_lamp') if in_area(p) and not in_park(p)]
     print('green', len(green), 'water', len(water), 'lamps', len(lamps))
 
+    # ---- 路邊的路燈（2026-12-21 使用者說「路上晚上可以開路燈嗎」：OSM 在這一塊只標了 17 支，其他照台北的馬路估的）
+    # 大馬路（主要、次要、三級道路）兩邊錯開每 30 公尺一支、10 公尺高、燈臂 2 公尺伸到路上；巷子、一般道路一邊每 25 公尺一支、7 公尺高；
+    # 單行道（雙向分開畫的大路）只放右手邊（外側）。路口（別條路上）、房子裡、斑馬線 4 公尺內、樹幹旁、OSM 路燈 10 公尺內、別支 12 公尺內的不放
+    cross_segs = []
+    for c in crossings:
+        x1, y1, x2, y2 = (float(v) for v in c.split(',')[:4])
+        cross_segs.append(((x1, y1), (x2, y2)))
+    tree_pts = [tuple(float(v) for v in t.split(',')[:2]) for t in trees]
+    osm_lamps = [tuple(float(v) for v in l.split(',')) for l in lamps]
+    placed = []
+
+    def near(p, pts, r):
+        return any(abs(p[0] - q[0]) < r and abs(p[1] - q[1]) < r and math.dist(p, q) < r for q in pts)
+
+    street_lamps = []
+    for cls, wd, lanes, two, ids in roads:
+        if cls not in ('p', 's', 't', 'm'):
+            continue
+        pts = [en(i) for i in ids]
+        if not any(in_area(p) for p in pts):
+            continue
+        big = cls in ('p', 's', 't')
+        step, h, arm = (30, 10, 2.0) if big else (25, 7, 1.2)
+        sides = ([1, -1] if big else [1]) if two else [-1]
+        total = 0
+        for a, b in zip(pts, pts[1:]):
+            L = math.dist(a, b)
+            if L < 0.5:
+                continue
+            dx, dy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            nx, ny = -dy, dx
+            for side in sides:
+                # 兩邊錯開半個間隔
+                off = (step / 2 if side == -1 and two and big else 0) + step / 2
+                k0 = math.ceil((total - off) / step)
+                s0 = k0 * step + off - total
+                while s0 < L:
+                    if s0 >= 0:
+                        c = (a[0] + dx * s0, a[1] + dy * s0)
+                        q = (c[0] + nx * side * (wd / 2 + 0.7), c[1] + ny * side * (wd / 2 + 0.7))
+                        if (in_area(q) and not in_park(q) and not on_road(q, 0.3) and not in_bld(q)
+                                and not any(seg_dist(q, u, v) < 4 for u, v in cross_segs if abs(q[0] - u[0]) < 60 and abs(q[1] - u[1]) < 60)
+                                and not near(q, tree_pts, 1.4) and not near(q, osm_lamps, 10) and not near(q, placed, 12)):
+                            placed.append(q)
+                            street_lamps.append(f"{q[0]:.1f},{q[1]:.1f},{-nx * side:.2f},{-ny * side:.2f},{h},{arm}")
+                    s0 += step
+            total += L
+    print('street lamps', len(street_lamps))
+
     out = {
         'v': 1,
         'q': Q,
@@ -449,6 +498,7 @@ def main():
         'g': ';'.join(green),
         'w': ';'.join(water),
         'l': ';'.join(lamps),
+        's': ';'.join(street_lamps),
     }
     # 空橋：「寬:線:柱子:屋頂的撐桿」。柱子 16 公尺一根（轉角也一根），馬路上、房子裡不放；撐桿在橋面兩邊、有屋頂的地方 6 公尺一根
     sky_out = []
