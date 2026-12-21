@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { drifting } from './water3d';
+import type { SpotKind } from './dogs';
 import { BIKE_PILE, b64Int16, boxOf, decodeQ, ESTIMATE_H, FLOOR_H, Grid, hash, hashAt, inBox, inRing, parkBlend, ringArea, ROAD_W, RUIN_H, ringDist, sampleTerrain, SEA_FLOOR_M, segDist, type Box, type Pt } from './woof-land';
 
 /** 一塊（1 公里）多近開始載入、多遠卸載（公尺，塊的邊算起）；一格（200 公尺）多遠拆掉 */
@@ -40,6 +41,12 @@ const LINED = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'])
 const LAMP_ROADS = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
 const LAMP_EVERY = 32;
 const LAMP_H = 7.5;
+/**
+ * 電線杆（2026-12-21 使用者說小法抬腳尿尿的目標有電線杆）：巷子（minor）路邊每 POLE_EVERY 公尺一支、同一條路在同一邊，
+ * 灰色水泥杆、上面一支橫擔，有的掛一顆變壓器；廢棄的，電線斷光了不畫，有點歪（高度、間距都是估的）
+ */
+const POLE_EVERY = 34;
+const POLE_H = 9;
 /** 馬路的圖一張多大（公尺） */
 const ROAD_TILE = 16;
 /** 人多胖：離牆、水邊多近就擋（公尺） */
@@ -94,8 +101,8 @@ interface Chunk {
   root: THREE.Group | null;
   trees: THREE.Object3D[];
   flowers: THREE.Object3D | null;
-  /** 狗會想過去聞的東西（汽車、機車、公車、路燈、地上的樹）：蓋好才有 */
-  sniffs: Pt[];
+  /** 狗會想過去聞的東西（汽車、機車、公車、路燈、電線杆、地上的樹）：蓋好才有 */
+  sniffs: Array<{ at: Pt; kind: SpotKind }>;
 }
 
 /** 整顆汪星的總覽（woof3d/index.json，gen-woof-world.mjs 產生） */
@@ -158,8 +165,11 @@ export interface WoofCity {
   drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void;
   /** 作品佔的地（woof-build3d.ts）：樹、車子、路燈、小花讓開，已經蓋好的格子重蓋 */
   setClear(rings: Pt[][]): void;
-  /** p 附近 r 公尺內狗會想過去聞的東西（2026-12-18 使用者說帶小法出去要多一點好奇、探險）：汽車、機車、公車、路燈、樹、紅綠燈、公車亭（蓋好的格子才有） */
-  sniffs(p: Pt, r: number): Pt[];
+  /**
+   * p 附近 r 公尺內狗會想過去聞的東西（2026-12-18 使用者說帶小法出去要多一點好奇、探險）：汽車、機車、公車、路燈、電線杆、樹、紅綠燈、公車亭
+   * （蓋好的格子才有）；kind 是路燈、電線杆、樹的話，小法聞完有時候抬腳尿尿
+   */
+  sniffs(p: Pt, r: number): Array<{ at: Pt; kind: SpotKind }>;
 }
 
 /** 畫一張重複鋪的圖（S 像素見方，左右上下接得起來：畫在邊上的東西另一邊也畫一份） */
@@ -663,6 +673,8 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7c6248 });
   const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const lampMat = new THREE.MeshLambertMaterial({ color: 0x8e6d57 });
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0xb9b4a9 });
+  const boxMat = new THREE.MeshLambertMaterial({ color: 0x77806f });
   const flowerMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 
   // ---- 樹、路燈、小花的形狀（一份，每一格用 InstancedMesh 擺）
@@ -684,6 +696,12 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     new THREE.BoxGeometry(1.5, 0.08, 0.08).translate(0.75, LAMP_H - 0.15, 0),
     new THREE.BoxGeometry(0.5, 0.14, 0.24).translate(1.4, LAMP_H - 0.25, 0),
   ])!;
+  const poleGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.09, 0.14, POLE_H, 7).translate(0, POLE_H / 2, 0),
+    new THREE.BoxGeometry(1.7, 0.1, 0.1).translate(0, POLE_H - 0.6, 0),
+    new THREE.BoxGeometry(0.9, 0.08, 0.08).translate(0, POLE_H - 1.3, 0),
+  ])!;
+  const transformerGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.9, 8).translate(0.42, POLE_H - 2.6, 0);
   const flowerGeo = mergeGeometries([
     new THREE.OctahedronGeometry(0.06).translate(0, 0.2, 0),
     new THREE.OctahedronGeometry(0.05).translate(0.11, 0.14, 0.05),
@@ -969,6 +987,48 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
    * 一格裡廢棄的東西（v1.821）：路邊的汽車、巷子邊一排排機車、面對馬路的一樓鐵捲門、高樓旁的碎石、路口的紅綠燈、公車亭。
    * 都用固定的亂數（同一個地方每次一樣），擋路的加進 trunks
    */
+  /** 巷子邊的電線杆（照 POLE_EVERY 擺；離車子、樹、路燈太近的不擺） */
+  function buildPoles(ch: Chunk, root: THREE.Group): void {
+    const poles: THREE.Matrix4[] = [];
+    const boxes: THREE.Matrix4[] = [];
+    for (const r of ch.roads) {
+      if (r.cls !== 'minor' || r.pts.length < 2) continue;
+      // 同一條路的電線杆都在同一邊
+      const side = hashAt(r.pts[0][0], r.pts[0][1], 71) < 0.5 ? 1 : -1;
+      let walked = 0;
+      for (let i = 1; i < r.pts.length; i++) {
+        const [a, b] = [r.pts[i - 1], r.pts[i]];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len < 1e-3) continue;
+        const [ux, uy] = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        for (let t = Math.ceil(walked / POLE_EVERY) * POLE_EVERY - walked; t <= len; t += POLE_EVERY) {
+          const off = r.w / 2 + 0.45;
+          const p: Pt = [a[0] + ux * t - uy * off * side, a[1] + uy * t + ux * off * side];
+          if (nearPark(p, 3) || inBuilding(p, 0.4) || inWater(p) || !inReach(p) || cleared(p, 0.6)) continue;
+          if (trunks.at(p).some(([x, y, rr]) => Math.hypot(p[0] - x, p[1] - y) < rr + 0.9)) continue;
+          const k = hashAt(p[0], p[1], 73);
+          // 橫擔跟馬路垂直（橫過馬路那個方向），歪一點點
+          tmpE.set((hash(k * 31) - 0.5) * 0.12, Math.atan2(-ux, uy) + Math.PI / 2, (hash(k * 37) - 0.5) * 0.12, 'YXZ');
+          const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], heightAt(p), -p[1]), tmpQ.setFromEuler(tmpE), new THREE.Vector3(1, 1, 1));
+          poles.push(m);
+          if (hash(k * 41) < 0.3) boxes.push(m);
+          trunks.add([p[0] - 0.25, p[1] - 0.25, p[0] + 0.25, p[1] + 0.25], [p[0], p[1], 0.14]);
+          ch.sniffs.push({ at: p, kind: 'pole' });
+        }
+        walked += len;
+      }
+    }
+    for (const [geo, mat, list] of [[poleGeo, poleMat, poles], [transformerGeo, boxMat, boxes]] as const) {
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((m, i) => im.setMatrixAt(i, m));
+      im.castShadow = im.receiveShadow = true;
+      im.computeBoundingSphere();
+      root.add(im);
+      ch.trees.push(im);
+    }
+  }
+
   function buildProps(ch: Chunk, root: THREE.Group): void {
     const inst = (geo: THREE.BufferGeometry, mat: THREE.Material, list: Array<{ m: THREE.Matrix4; c?: THREE.Color }>): void => {
       if (!list.length) return;
@@ -1021,7 +1081,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 31) < 0.5 ? Math.PI : 0) + (hash(k * 37) - 0.5) * 0.12;
             const m = mtx(p, 0, yaw, (hash(k * 41) - 0.5) * 0.05, (hash(k * 43) - 0.5) * 0.04);
             buses.push({ m, c: pick(CAR_PAINT, hash(k * 47)) });
-            ch.sniffs.push(p);
+            ch.sniffs.push({ at: p, kind: 'other' });
             if (hash(k * 53) < 0.7) busMoss.push({ m, c: pick(MOSS_TONES, hash(k * 59)) });
             for (const q of along) block(q, 1.3);
           } else if (k < carP) {
@@ -1031,7 +1091,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 31) < 0.5 ? Math.PI : 0) + (hash(k * 37) - 0.5) * 0.25;
             const m = mtx(p, 0, yaw, (hash(k * 41) - 0.5) * 0.06, (hash(k * 43) - 0.5) * 0.08);
             cars.push({ m, c: pick(CAR_PAINT, hash(k * 47)) });
-            ch.sniffs.push(p);
+            ch.sniffs.push({ at: p, kind: 'other' });
             if (hash(k * 53) < 0.6) carMoss.push({ m, c: pick(MOSS_TONES, hash(k * 59)) });
             if (hash(k * 61) < 0.35) carFlowers.push({ m: mtx(p, 1.62, yaw, 0, 0, 1.3), c: pick(FLOWERS, hash(k * 67)) });
             for (const d of [-1.4, 0, 1.4]) block([p[0] + ux * d, p[1] + uy * d], 0.95);
@@ -1044,7 +1104,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
             const yaw = Math.atan2(uy, ux) + (hash(k * 79) < 0.5 ? Math.PI : 0) + (hash(k * 81) - 0.5) * 1.2;
             const m = mtx(p, fallen ? 0.12 : 0, yaw, fallen ? (hash(k * 85) < 0.5 ? 1.42 : -1.42) : 0, (hash(k * 89) - 0.5) * 0.08);
             scooters.push({ m, c: pick(CAR_PAINT, hash(k * 97)) });
-            ch.sniffs.push(p);
+            ch.sniffs.push({ at: p, kind: 'other' });
             if (hash(k * 91) < 0.45) scooterMoss.push({ m, c: pick(MOSS_TONES, hash(k * 93)) });
             block(p, 0.5);
           }
@@ -1221,7 +1281,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
           tmpE.set((hash(k * 31) - 0.5) * 0.5, toRoad, (hash(k * 37) - 0.5) * 0.5, 'YXZ');
           lamps.push(new THREE.Matrix4().compose(new THREE.Vector3(p[0], heightAt(p), -p[1]), tmpQ.setFromEuler(tmpE), new THREE.Vector3(1, 1, 1)));
           trunks.add([p[0] - 0.2, p[1] - 0.2, p[0] + 0.2, p[1] + 0.2], [p[0], p[1], 0.12]);
-          ch.sniffs.push(p);
+          ch.sniffs.push({ at: p, kind: 'lamp' });
         }
         walked += len;
       }
@@ -1240,7 +1300,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
         const s = hash(k * 501);
         const [h, r] = green ? [8 + s * 6, 3 + s * 2] : road ? [3 + s * 2, 1.2 + s * 0.8] : [5 + s * 4, 2 + s * 1.5];
         trees.push({ p, y: heightAt(p), h, r, k });
-        ch.sniffs.push(p);
+        ch.sniffs.push({ at: p, kind: 'tree' });
         trunks.add([p[0] - 1, p[1] - 1, p[0] + 1, p[1] + 1], [p[0], p[1], 0.12 + r * 0.05]);
       }
     // 屋頂上長出來的小樹（大一點、不太高的房子）
@@ -1278,6 +1338,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       ch.trees.push(lm);
     }
     buildProps(ch, root);
+    buildPoles(ch, root);
     // 小花：每 4 公尺看一次，草地上一叢叢的（馬路上少）
     const flowers: THREE.Matrix4[] = [];
     const fCol: THREE.Color[] = [];
@@ -1604,13 +1665,13 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
     group,
     bounds,
     sniffs(p, r) {
-      const out: Pt[] = [];
+      const out: Array<{ at: Pt; kind: SpotKind }> = [];
       const [i0, i1, j0, j1] = [Math.floor((p[0] - r) / CHUNK), Math.floor((p[0] + r) / CHUNK), Math.floor((p[1] - r) / CHUNK), Math.floor((p[1] + r) / CHUNK)];
       for (let i = i0; i <= i1; i++)
         for (let j = j0; j <= j1; j++) {
           const ch = chunks.get(`${i},${j}`);
           if (!ch?.root) continue;
-          for (const q of [...ch.sniffs, ...ch.lights.map((x) => x.p), ...ch.shelters.map((x) => x.p)]) if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= r) out.push(q);
+          for (const q of [...ch.sniffs, ...[...ch.lights, ...ch.shelters].map((x) => ({ at: x.p, kind: 'other' as const }))]) if (Math.hypot(q.at[0] - p[0], q.at[1] - p[1]) <= r) out.push(q);
         }
       return out;
     },

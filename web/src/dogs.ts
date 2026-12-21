@@ -11,13 +11,17 @@
  * belly 翻肚（2026-12-18 使用者說加：大相簿裡常這樣）：趴下來、翻過去肚子朝天，腳朝天扭來扭去、搖尾巴、張嘴笑，再翻回來站起來；
  * 趴久了偶爾翻、點了趴著的小法常常翻肚給你摸。paws 搭腳（同一天）：3D 裡點小法、你站得夠近，有時候牠跑到你面前，
  * 用後腳站起來、前腳搭在你腳上抬頭看你，再放下來坐著看你。
+ * pee 抬腳尿尿（2026-12-21 使用者說加，目標是路燈、電線杆、樹，前兩個比例高、樹少一點）：走過去聞完，有時候轉身讓它在身體旁邊，
+ * 靠近它那一邊的後腳往旁邊抬起來尿一下，再放下來走開；尿完一陣子（PEE_GAP_MS）不會再尿。
  * 每一段開始時慢慢轉到要走的方向（dir0 → dir，緯經度的方向；原地轉身的照 turn 踏步轉）。拉近畫出整隻時每一格畫面重畫（animateDogs：照這一段在畫面上從哪到哪、
  * 面向哪邊，用 dog.ts 畫 3D 的狗），這一段結束時重畫整層（onDogMove 給的 redraw，算下一段在畫面上的位置）
  */
 import { dogHeight, dogSvg, STILL, type DogLook, type DogPose } from './dog';
 
 type Pt = [number, number];
-export type DogDo = 'stand' | 'idle' | 'sniff' | 'sit' | 'lie' | 'sleep' | 'stretch' | 'drink' | 'walk' | 'trot' | 'run' | 'belly' | 'paws' | 'gaze' | 'bow';
+export type DogDo = 'stand' | 'idle' | 'sniff' | 'sit' | 'lie' | 'sleep' | 'stretch' | 'drink' | 'walk' | 'trot' | 'run' | 'belly' | 'paws' | 'gaze' | 'bow' | 'pee';
+/** 狗會走過去聞的東西是什麼（抬腳尿尿看這個：路燈、電線杆、樹） */
+export type SpotKind = 'lamp' | 'pole' | 'tree' | 'other';
 /** 會移動的（走、快走、跑）：從 from 走到 to */
 export const isMoving = (d: DogDo): boolean => d === 'walk' || d === 'trot' || d === 'run';
 export interface DogSeg {
@@ -64,6 +68,12 @@ export interface DogSeg {
   back?: Pt[];
   /** 上次走過去聞的那一點（路燈、樹…）：下一次不去同一個 */
   seen?: Pt;
+  /** 走過去聞的是什麼、多粗（公尺，半徑）：聞完抬腳尿尿要站哪裡 */
+  spot?: { kind: SpotKind; r: number };
+  /** 抬腳尿尿：抬哪一隻後腳（1 左、-1 右） */
+  pee?: number;
+  /** 上次尿尿是什麼時候（這一段開始的時間，performance.now()） */
+  peed?: number;
   /**
    * 原地轉身（被點了轉過來、走到湖邊轉向水）：這一段開始後幾毫秒開始轉、轉多久（轉越多越久），
    * 頭先轉過去、身體跟著一步一步踏著轉，以後腳附近為支點（from 繞到 to）
@@ -88,7 +98,7 @@ export interface DogYard {
   /** 附近的湖邊：照步道走到岸上的轉折點（最後一點站在岸上）、面向水裡哪一點；沒有水是 undefined */
   water?(at: Pt, rand: () => number): { path: Pt[]; face: Pt } | null;
   /** 附近可以聞的東西（路燈、長椅、樹…，不是 skip 那一個）：照步道走到它旁邊的轉折點（最後一點站在旁邊）、面向它哪一點、到了在哪一塊；沒有是 undefined */
-  sniff?(at: Pt, rand: () => number, skip?: Pt): { path: Pt[]; face: Pt; ring: number } | null;
+  sniff?(at: Pt, rand: () => number, skip?: Pt): { path: Pt[]; face: Pt; ring: number; spot?: { kind: SpotKind; r: number } } | null;
   metres(a: Pt, b: Pt): number;
 }
 
@@ -104,7 +114,8 @@ export interface DogYard {
  * glance 點了只轉頭看你（繼續做原本的事）的機率（其他時候轉過來坐下），
  * sleep 停下來捲成一圈睡覺的權重（白天、晚上不一樣，晚上是 night 那幾點：晚上一睡就睡到早上，白天打個盹 nap 毫秒），
  * tail 每種動作尾巴垂下來的機率，
- * belly 自己趴完翻肚的機率、bellyPet 點了趴著的翻肚給你摸的機率，paws 3D 裡點了跑過來搭腳的機率（你要在 PAWS_M 公尺內）
+ * belly 自己趴完翻肚的機率、bellyPet 點了趴著的翻肚給你摸的機率，paws 3D 裡點了跑過來搭腳的機率（你要在 PAWS_M 公尺內），
+ * pee 聞完那種東西抬腳尿尿的機率（沒寫的不尿）
  */
 export interface DogNature {
   speed: { walk: number; sniff: number; trot: number; run: number };
@@ -134,6 +145,7 @@ export interface DogNature {
   belly: number;
   bellyPet: number;
   paws: number;
+  pee: Partial<Record<SpotKind, number>>;
 }
 /** 一般的狗：大多走一走、停下來聞一聞，偶爾站著、發呆、坐、趴（趴比較久）、伸懶腰，偶爾才跑一下，跑完趴下來、發呆或改成走路 */
 export const NATURE: DogNature = {
@@ -165,7 +177,10 @@ export const NATURE: DogNature = {
   belly: 0.2,
   bellyPet: 0.6,
   paws: 0.5,
+  pee: {},
 };
+/** 小法聞完抬腳尿尿的機率（2026-12-21 使用者說：路燈、電線杆比例高，樹少一點） */
+export const XIAOFA_PEE: Partial<Record<SpotKind, number>> = { lamp: 0.5, pole: 0.5, tree: 0.25 };
 /** 這一段走多快 */
 export const speedOf = (s: DogSeg, nature: DogNature = NATURE): number => nature.speed[s.do === 'run' ? 'run' : s.do === 'trot' ? 'trot' : s.nose ? 'sniff' : 'walk'];
 /** 走去聞完（路燈、樹下）走開：最多走多遠（樹冠最大半徑約 8 公尺，走得出去） */
@@ -185,6 +200,11 @@ const STRETCH_MS = 3400;
 /** 睡覺：被點了多久站起來（捲起來的身體慢慢打開） */
 const WAKE_MS = 1600;
 const DRINK_MS = 5500;
+/** 抬腳尿尿：腳抬著多久（毫秒，轉身另外算）、尿完多久不會再尿、站在離它多遠的地方（身體中間到它的表面，公尺）、它在後腳旁邊（身體中間往後幾公尺） */
+export const PEE_MS = 3200;
+export const PEE_GAP_MS = 45_000;
+export const PEE_SIDE_M = 0.2;
+export const PEE_BACK_M = 0.1;
 /** 搭腳：站起來多久、在你前面多遠（公尺，狗的中間到你站的地方）、你在幾公尺內才會跑過來 */
 export const PAWS_MS = 3800;
 export const PAWS_AT = 0.35;
@@ -202,7 +222,7 @@ const SPIN_PER_DEG = 5.3;
 const SPIN_MIN = 8;
 const PIVOT = 0.08;
 /** 被點了先站好要多久（照原本在做什麼；站著、發呆的不用） */
-const RISE: Partial<Record<DogDo, number>> = { lie: 900, sit: 600, stretch: 700, drink: 500, sniff: 350, walk: 250, trot: 300, run: 400, stand: 0, idle: 0, belly: 1200, paws: 500, gaze: 300, bow: 450 };
+const RISE: Partial<Record<DogDo, number>> = { lie: 900, sit: 600, stretch: 700, drink: 500, sniff: 350, walk: 250, trot: 300, run: 400, stand: 0, idle: 0, belly: 1200, paws: 500, gaze: 300, bow: 450, pee: 500 };
 
 /** 角度換到 -180～180（轉最少的那一邊） */
 const wrap = (deg: number): number => ((((deg % 360) + 540) % 360) - 180);
@@ -411,6 +431,27 @@ export class Dog {
     return [p[0] - at[0], p[1] - at[1]];
   }
 
+  /**
+   * 抬腳尿尿：從面向它（聞完）往左或往右轉約 90 度，讓它在身體旁邊、後腳附近（離身體中間 PEE_SIDE_M、往後 PEE_BACK_M），
+   * 靠近它那一邊的後腳抬起來；那裡站不了（步道邊、草皮外）就原地照轉身的支點轉
+   */
+  private peeAt(at: Pt, obj: Pt, r: number, start: number, dir0: Pt, ring: number, rand: () => number): DogSeg {
+    const side = rand() < 0.5 ? 1 : -1;
+    const deg = side * (80 + rand() * 15);
+    const h1 = this.bearing(at, dir0) + deg;
+    const spun = this.spin(at, dir0, this.offsetDir(at, h1), 0);
+    // 它在左邊（side 1）：身體中間在它的右邊；它在身體中間後面一點
+    const c = this.offset(this.offset(obj, h1, PEE_BACK_M), h1 + 90 * side, r + PEE_SIDE_M);
+    const to = !this.yard.canWalk || this.yard.canWalk(c, c) ? c : spun.to;
+    const turn: [number, number] = spun.turn ?? [0, SPIN_MS + Math.abs(deg) * SPIN_PER_DEG];
+    return { do: 'pee', from: at, to, start, ms: turn[0] + turn[1] + PEE_MS, dir0, dir: this.offsetDir(at, h1), ring, turn, pee: side };
+  }
+  /** 從 at 往 deg 度（0 是北、順時針）的方向（緯經度的方向） */
+  private offsetDir(at: Pt, deg: number): Pt {
+    const p = this.offset(at, deg, 1);
+    return [p[0] - at[0], p[1] - at[1]];
+  }
+
   /** 原地從面向 dir0 轉到 dir（begin 毫秒開始，轉越多越久）：以後腳附近為支點，轉完站在哪；轉一點點的不用踏步 */
   private spin(at: Pt, dir0: Pt, dir: Pt, begin: number): { to: Pt; turn?: [number, number] } {
     const b0 = this.bearing(at, dir0);
@@ -434,7 +475,8 @@ export class Dog {
     // 照步道走的下一段：尾巴照舊
     const on = !!s.via?.length && seg.do === s.do;
     const seen = seg.do === 'sniff' && seg.goal === 'sniff' ? seg.face : s.seen;
-    return { ...seg, tail0: s.tail ?? 0, tail: on ? (s.tail ?? 0) : seg.pet ? 0 : this.tailFor(seg.do, rand), ...(seen ? { seen } : {}) };
+    const peed = seg.do === 'pee' ? seg.start : s.peed;
+    return { ...seg, tail0: s.tail ?? 0, tail: on ? (s.tail ?? 0) : seg.pet ? 0 : this.tailFor(seg.do, rand), ...(seen ? { seen } : {}), ...(peed !== undefined ? { peed } : {}) };
   }
 
   /** 照轉折點走（走路、快走或跑步）：第一段走到 path[0]，接著的放在 via；extra 是要一起帶著的（換草皮、去喝水） */
@@ -479,8 +521,8 @@ export class Dog {
     const speedOf_ = (x: DogSeg): number => speedOf(x, N);
     // 照步道走：接著走到下一個轉折點
     if (s.via?.length && (s.do === 'walk' || s.do === 'trot' || s.do === 'run')) {
-      const { cross, goal, face, back, nose, zoom } = s;
-      return this.legs(s.do, at, s.via, start, dir0, s.ring, { cross, goal, face, back, nose, zoom });
+      const { cross, goal, face, back, nose, zoom, spot } = s;
+      return this.legs(s.do, at, s.via, start, dir0, s.ring, { cross, goal, face, back, nose, zoom, spot });
     }
     // 走到湖邊了：一步一步轉向水，低頭喝；喝完照原路走回去
     if (s.goal === 'drink' && s.face) {
@@ -502,7 +544,12 @@ export class Dog {
       const dir: Pt = [s.face[0] - at[0], s.face[1] - at[1]];
       const { to, turn } = this.spin(at, dir0, dir, 0);
       const [lo, hi] = N.last.sniff ?? [2000, 5000];
-      return { do: 'sniff', from: at, to, start, ms: lo + rand() * (hi - lo) + (turn?.[1] ?? 0), dir0, dir, ring: s.ring, goal: 'sniff', face: s.face, turn };
+      return { do: 'sniff', from: at, to, start, ms: lo + rand() * (hi - lo) + (turn?.[1] ?? 0), dir0, dir, ring: s.ring, goal: 'sniff', face: s.face, turn, ...(s.spot ? { spot: s.spot } : {}) };
+    }
+    // 聞完路燈、電線杆、樹：有時候轉身讓它在旁邊，抬腳尿尿（剛尿過的不尿）
+    const peeP = (s.spot && N.pee[s.spot.kind]) || 0;
+    if (s.do === 'sniff' && s.goal === 'sniff' && s.face && peeP > 0 && !(s.peed !== undefined && Math.abs(start - s.peed) < PEE_GAP_MS) && rand() < peeP) {
+      return this.peeAt(at, s.face, s.spot?.r ?? 0.2, start, dir0, s.ring, rand);
     }
     const moving = isMoving(s.do);
     const h = this.hour(start);
@@ -521,7 +568,7 @@ export class Dog {
     if ((s.do === 'sit' || s.do === 'lie' || s.do === 'belly') && !s.pet && rand() < N.stretchAfter[s.do === 'belly' ? 'lie' : s.do]) return stay('stretch');
     // 跑完照個性：趴下來休息、停下來發呆，或改成走路（不再跑、不換草皮）
     // 聞完就走（不在路燈、樹下坐、趴）：走去哪照樣大多是空地，可以走遠一點（LEAVE_M 內），走出樹冠才停
-    const leaving = s.do === 'sniff' && s.goal === 'sniff';
+    const leaving = (s.do === 'sniff' && s.goal === 'sniff') || s.do === 'pee';
     let walkOn = leaving;
     // 暴衝完：站著喘一下（吐舌頭），喘完照跑完的做
     if (s.do === 'run' && s.zoom) {
@@ -562,7 +609,7 @@ export class Dog {
     // 走去附近的路燈、長椅、樹…（照個性）：走到旁邊停下來聞，上次聞過的那一個不去
     if (!walkOn && this.yard.sniff && rand() < N.spot) {
       const o = this.yard.sniff(at, rand, s.seen);
-      if (o) return this.legs(brisk('walk'), at, o.path, start, dir0, o.ring, { goal: 'sniff', face: o.face });
+      if (o) return this.legs(brisk('walk'), at, o.path, start, dir0, o.ring, { goal: 'sniff', face: o.face, ...(o.spot ? { spot: o.spot } : {}) });
     }
     // 白天偶爾在草皮上暴衝繞圈
     if (!walkOn && !night && N.zoomies > 0 && rand() < N.zoomies) {
@@ -688,6 +735,7 @@ function blend(a: DogPose, b: DogPose, t: number): DogPose {
     wide: m(a.wide, b.wide),
     tilt: m(a.tilt, b.tilt),
     yawn: m(a.yawn, b.yawn),
+    pee: m(a.pee, b.pee),
     tongue: t < 0.5 ? !!a.tongue : b.tongue,
   };
 }
@@ -875,6 +923,12 @@ function motion(s: DogSeg, e: number): DogPose {
         wag: happyWag(e),
         wide: up,
       };
+    }
+    case 'pee': {
+      // 轉好了才抬腳：慢慢抬起來、抬著尿一下，最後放下來；頭往另一邊看一點，尾巴翹著不搖，耳朵放鬆
+      const k = s.pee ?? 1;
+      const up = smooth(clamp01(Math.min((e - settled(s) - 150) / 550, (s.ms - e) / 450)));
+      return { ...STILL, pee: k * up, legs: [[4 * up, 0], [4 * up, 0], [0, 0], [0, 0]], lean: -3 * up, nod: 6 * up, look: -14 * k * up, ear: 4 * up, wag: 2 * wave(1300) * up };
     }
     case 'gaze': {
       // 盯著看（看哪裡 dog-pal.ts 自己轉頭、抬頭）：眼睛睜大、耳朵往前豎，中間歪一下頭；開心的快快搖尾巴

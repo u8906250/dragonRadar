@@ -9,7 +9,7 @@ import { RADAR_GEOM, RADAR_VIEW, viewReach, viewRect, type TripAt } from './rada
 import { ZHONGSHAN_PARK } from './zhongshan';
 import { MIN_HALF, widthRing, withWidths } from './zhongshan-widths';
 import { MALTESE, dogHeight } from './dog';
-import { animateDogs, Dog, dogById, dogHeading, dogMarkup, isMoving, NATURE, wakeDogs, type DogNature, type DogYard } from './dogs';
+import { animateDogs, Dog, dogById, dogHeading, dogMarkup, isMoving, NATURE, wakeDogs, type DogNature, type DogYard, XIAOFA_PEE, type SpotKind } from './dogs';
 import { fetchPublicParkMarks, type ParkMark, type ParkMarkKind } from './api';
 import { ARRIVE_MS, DEPART_MS, ROCKET_H, rocketSvg } from './rocket-art';
 export { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, tripSvg } from './rocket-art';
@@ -734,7 +734,7 @@ export function parkYard(o: { avoid?: Pt[][]; rare?: Pt[][]; fav?: { rings: Pt[]
           const q: Pt = [p.at[0] + sx * (p.r + SNIFF_GAP_M), p.at[1] + sy * (p.r + SNIFF_GAP_M)];
           if (!okM(q)) continue;
           const path = routeM(a, q, SNIFF_MAX_M);
-          if (path) return { path: path.map(fromM), face: fromM(p.at), ring: areaAt(q) };
+          if (path) return { path: path.map(fromM), face: fromM(p.at), ring: areaAt(q), spot: { kind: p.kind, r: p.r } };
         }
       }
       return null;
@@ -772,6 +772,8 @@ interface SniffSpot {
   at: Pt;
   r: number;
   sides?: Pt[];
+  /** 是什麼（路燈、樹會抬腳尿尿） */
+  kind: SpotKind;
 }
 const SNIFF_TREE_OVERLAP_M = 0.5;
 const SNIFF_GAP_M = 0.32;
@@ -790,7 +792,7 @@ function sniffSpots(): SniffSpot[] {
     const t = ZHONGSHAN_PARK.trees.map(([lat, lng, r]) => ({ at: toM([lat, lng]), r }));
     sniffTrees = t
       .filter((a, i) => t.every((b, j) => i === j || Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) - a.r - b.r >= -SNIFF_TREE_OVERLAP_M))
-      .map((a) => ({ at: a.at, r: Math.max(0.1, Math.min(0.4, a.r * 0.06)) }));
+      .map((a): SniffSpot => ({ at: a.at, r: Math.max(0.1, Math.min(0.4, a.r * 0.06)), kind: 'tree' }));
   }
   return (sniffAll = [...sniffMarks, ...sniffTrees.filter((t) => !movedTrees.some((m) => Math.hypot(t.at[0] - m[0], t.at[1] - m[1]) < 0.5))]);
 }
@@ -801,13 +803,13 @@ export function setSniffMarks(marks: ParkMark[]): void {
   sniffMarks = marks.flatMap((m): SniffSpot[] => {
     const at = toM([m.lat, m.lng]);
     if (m.kind === 'grass' || m.kind === 'floor' || m.kind === 'ground') return [];
-    if (m.kind === 'tree') return [{ at, r: Math.max(0.1, Math.min(0.4, ((m.w ?? 6) / 2) * 0.06)) }];
-    if (m.kind !== 'bench' && m.kind !== 'slab' && m.kind !== 'slablong' && m.kind !== 'vending') return [{ at, r: MARK_R[m.kind] ?? 0.3 }];
+    if (m.kind === 'tree') return [{ at, r: Math.max(0.1, Math.min(0.4, ((m.w ?? 6) / 2) * 0.06)), kind: 'tree' }];
+    if (m.kind !== 'bench' && m.kind !== 'slab' && m.kind !== 'slablong' && m.kind !== 'vending') return [{ at, r: MARK_R[m.kind] ?? 0.3, kind: m.kind === 'lamp' ? 'lamp' : 'other' }];
     // 長椅、石板凳（長的也是）：坐的人面向 heading（0 是北、順時針），站在前面或後面；販賣機正面朝 heading，站在前面或左右兩邊（後面常靠著東西）
     const h = ((m.heading ?? 0) * Math.PI) / 180;
     const front: Pt = [Math.sin(h), Math.cos(h)];
     const sides: Pt[] = m.kind === 'vending' ? [front, [front[1], -front[0]], [-front[1], front[0]]] : [front, [-front[0], -front[1]]];
-    return [{ at, r: MARK_R[m.kind], sides }];
+    return [{ at, r: MARK_R[m.kind], sides, kind: 'other' }];
   });
   sniffAll = null;
 }
@@ -842,7 +844,7 @@ export const XIAOFA_FAV_WEIGHT = 40;
  * 走的時候約六成走去附近的（SNIFF_NEAR_M 內，照步道走），每次聞久一點（6～12 秒）；
  * 不在空地上停下來聞（不要一直聞一下、抬頭、又聞一下）：一般的狗走完一半停下來是聞，小法改成接著走（stop 減半），
  * 所以停下來站著、發呆、坐、趴、睡覺、伸懶腰的機會跟一般的狗一樣，多走的多半走去下一個路燈、樹下；
- * 喝水、跑步、換草皮跟一般的狗一樣
+ * 喝水、跑步、換草皮跟一般的狗一樣；聞完路燈、樹有時候抬腳尿尿（XIAOFA_PEE，2026-12-21 使用者說的）
  */
 const ZOOMIES = 0.22;
 export const XIAOFA_NATURE: DogNature = {
@@ -854,6 +856,7 @@ export const XIAOFA_NATURE: DogNature = {
   last: { ...NATURE.last, sniff: [6000, 12000] },
   // 白天偶爾在草皮上暴衝繞圈（使用者的影片前五秒），約每 10～15 分鐘一次
   zoomies: ZOOMIES,
+  pee: XIAOFA_PEE,
 };
 
 /** 公園裡的狗：小法（使用者的馬爾濟斯；不去公園最右上那一區、不太會去國父紀念館後面；喜歡走到路燈、樹下停下來聞） */

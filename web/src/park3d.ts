@@ -21,9 +21,9 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
 import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
-import { dogHairRoots, dogPartArea, dogParts } from './dog';
+import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
 import { DogPal, palPose, type PalCritter } from './dog-pal';
-import { dogPose, dogTurned, happyWag, type DogSeg } from './dogs';
+import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
 import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
@@ -2977,15 +2977,15 @@ export function openPark3D(o: Park3DOptions): () => void {
    * 跟著你的小法會想過去聞的東西（2026-12-18 使用者說帶出去要多一點好奇、探險）：國館裡的樹、標的路燈長椅販賣機石碑垃圾桶，
    * 國館外面的汽車、機車、公車、路燈、樹、紅綠燈、公車亭
    */
-  const palThings = (at: Pt, r: number): Pt[] => {
+  const palThings = (at: Pt, r: number): Array<{ at: Pt; kind: SpotKind }> => {
     const near = (p: Pt): boolean => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r;
-    const out: Pt[] = [];
-    trees.forEach((t, i) => !hiddenTrees.has(i) && near(t.at) && out.push(t.at));
-    for (const t of markTrees) if (near(t.at)) out.push(t.at);
+    const out: Array<{ at: Pt; kind: SpotKind }> = [];
+    trees.forEach((t, i) => !hiddenTrees.has(i) && near(t.at) && out.push({ at: t.at, kind: 'tree' }));
+    for (const t of markTrees) if (near(t.at)) out.push({ at: t.at, kind: 'tree' });
     for (const m of marks) {
       if (isArea(m.kind)) continue;
       const p = en([m.lat, m.lng]);
-      if (near(p)) out.push(p);
+      if (near(p)) out.push({ at: p, kind: m.kind === 'lamp' ? 'lamp' : m.kind === 'tree' ? 'tree' : 'other' });
     }
     if (city?.group.visible) out.push(...city.sniffs(at, r));
     return out;
@@ -3021,6 +3021,66 @@ export function openPark3D(o: Park3DOptions): () => void {
   const palYou = () => ({ at: pos, z: Math.max(floorAt(pos), floorSpan(spansAt(pos), feet())?.hi ?? -Infinity), yaw, vel: seat ? ([0, 0] as Pt) : vel });
   /** 吃的時候咬在嘴巴前面的雞肉乾（越吃越短）、飄上去的小愛心 */
   const treat = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.02, 0.012), unlitMat(0xa5542c));
+  // ---- 抬腳尿尿（2026-12-21 使用者說加）：腳抬好了，一道細細、淡黃、半透明的小水珠從肚子下面落到抬腳那一邊的地上（流動的弧線）；
+  // 地上留一小塊淡淡的濕印子，慢慢變大，PEE_WET_MS 內乾掉（最多留 PEE_WETS 塊）；雷達上只畫抬腳
+  const PEE_DROPS = 16;
+  const PEE_WET_MS = 30_000;
+  const PEE_WETS = 4;
+  const peeDrops = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshBasicMaterial({ color: 0xf1e4a2, transparent: true, opacity: 0.5, depthWrite: false }), PEE_DROPS);
+  peeDrops.frustumCulled = false;
+  peeDrops.visible = false;
+  dogRoot.add(peeDrops);
+  const wetGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+  const wets: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; t: number; id: string }> = [];
+  /** 濕印子：照時間長大（尿的時候）、變淡（乾掉）；離開汪星就全部拿掉 */
+  const dryWets = (now: number): void => {
+    for (let i = wets.length - 1; i >= 0; i--) {
+      const w = wets[i];
+      const age = now - w.t;
+      if (world !== 'woof' || age > PEE_WET_MS) {
+        scene.remove(w.mesh);
+        w.mat.dispose();
+        wets.splice(i, 1);
+        continue;
+      }
+      const r = 0.05 + 0.08 * Math.min(1, age / 2600);
+      w.mesh.scale.set(r, 1, r * 0.8);
+      w.mat.opacity = 0.22 * Math.min(1, age / 400) * (1 - Math.max(0, (age - PEE_WET_MS * 0.4) / (PEE_WET_MS * 0.6)));
+    }
+  };
+  const tmpPee = new THREE.Matrix4();
+  /** 抬著腳的時候畫水珠，第一次抬好在落點留一塊濕印子 */
+  const drawPee = (pose: DogPose, all: ReturnType<typeof dogParts>, id: string, now: number): void => {
+    const k = Math.abs(pose.pee);
+    peeDrops.visible = k > 0.85;
+    if (!peeDrops.visible) return;
+    const side = Math.sign(pose.pee);
+    const body = all.find((x) => x.key === 'body');
+    if (!body) return void (peeDrops.visible = false);
+    // 狗自己的座標（往前、往左、往上，地面是 0）：從肚子下面（後半段）往旁邊、往下落
+    const from = [body.c[0] - 0.02, side * 0.03, Math.max(0.08, body.c[2] - Math.abs(body.a[2][2]) * 0.75)];
+    const to = [from[0] - 0.06, side * 0.28, 0.004];
+    for (let i = 0; i < PEE_DROPS; i++) {
+      const t = (i / PEE_DROPS + now / 420) % 1;
+      const r = 0.0055 + 0.002 * Math.sin(i * 2.1);
+      tmpPee.makeScale(r, r, r * 1.6).setPosition(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t * t);
+      peeDrops.setMatrixAt(i, tmpPee);
+    }
+    peeDrops.instanceMatrix.needsUpdate = true;
+    if (wets.some((w) => w.id === id)) return;
+    const at = new THREE.Vector3(to[0], to[1], 0).applyMatrix4(dogRoot.matrix);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x5c5142, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mesh = new THREE.Mesh(wetGeo, mat);
+    mesh.position.set(at.x, at.y + 0.012, at.z);
+    mesh.rotation.y = Math.random() * Math.PI;
+    scene.add(mesh);
+    wets.push({ mesh, mat, t: now, id });
+    if (wets.length > PEE_WETS) {
+      const old = wets.shift()!;
+      scene.remove(old.mesh);
+      old.mat.dispose();
+    }
+  };
   treat.visible = false;
   dogRoot.add(treat);
   const heartMat = new THREE.SpriteMaterial({ map: heartTex(), transparent: true, depthWrite: false });
@@ -3129,6 +3189,7 @@ export function openPark3D(o: Park3DOptions): () => void {
 
   /** 擺好小法（離你太遠就藏起來）；回傳要不要一直重畫 */
   function drawDog(now: number): boolean {
+    dryWets(now);
     // 地球的中山公園沒有小法（小法只在汪星）
     if (world !== 'woof') {
       if (pal) {
@@ -3297,6 +3358,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       mesh.visible = true;
     }
     for (const [k, m] of dogMeshes) if (!used.has(k)) m.visible = false;
+    drawPee(pose, all, `${pal ? 'pal' : 'park'}${s.start}`, now);
     // 正在吃的雞肉乾
     const eaten = pal?.eaten ?? 1;
     treat.visible = eaten < 0.96;
@@ -5333,6 +5395,13 @@ export function openPark3D(o: Park3DOptions): () => void {
         palLog: () => palLog.splice(0),
         palRand: (v: number) => pal && (pal.rand = () => v),
         palObj: () => pal,
+        // 國館的小法現在這一段改成抬腳尿尿（看姿勢、水珠、濕印子；side 1 抬左腳）
+        pee: (side = 1, ms = 6000) => {
+          const now = performance.now();
+          const d = xiaofa.now(now);
+          xiaofa.seg = { ...d.seg, do: 'pee', from: d.at, to: d.at, start: now, ms, dir0: d.seg.dir, turn: undefined, pee: side, rise: 300, goal: undefined, via: undefined, face: undefined };
+          return (dirty = true);
+        },
         // 國館的小法在哪、在做什麼；你是不是在跟著牠（測試「跟著小法」）
         dog: () => ({ ...dogNow(performance.now()), you: [...pos], trailing, vel: [...vel] }),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),

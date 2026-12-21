@@ -13,15 +13,15 @@
  *   建造小幫手：跑過去聞一聞、坐下來搖尾巴打招呼；同一隻玩過一陣子才會再去，玩越多次越沒那麼好奇；
  * - 記得最近逛過哪裡（CELL_M 公尺一格，park3d.ts 存起來）：比較想去沒去過的地方；到了沒去過的地方比較興奮，跑得多、逛得快
  */
-import { dogPose, isMoving, PAWS_AT, PAWS_MS, speedOf, type DogDo, type DogSeg } from './dogs';
+import { dogPose, isMoving, PAWS_AT, PAWS_MS, PEE_BACK_M, PEE_GAP_MS, PEE_MS, PEE_SIDE_M, speedOf, XIAOFA_PEE, type DogDo, type DogSeg, type SpotKind } from './dogs';
 import type { DogPose } from './dog';
 
 type Pt = [number, number];
 
 /** 一小步從 a 走到 b（腳現在在 z 高；NaN：直接放在 b，不管高低）：走得過去回傳 b 的地面多高，過不去（牆、水、太高）是 null */
 export type PalStep = (a: Pt, b: Pt, z: number) => number | null;
-/** at 附近 r 公尺內會想過去聞的東西（公尺，[東, 北]） */
-export type PalThings = (at: Pt, r: number) => Pt[];
+/** at 附近 r 公尺內會想過去聞的東西（公尺，[東, 北]）、是什麼（路燈、電線杆、樹聞完有時候抬腳尿尿） */
+export type PalThings = (at: Pt, r: number) => Array<{ at: Pt; kind: SpotKind }>;
 /** 附近的生物：作品裡的生物（beast）、建造小幫手（helper）；id 每一格都一樣（認得是同一隻） */
 export interface PalCritter {
   id: string;
@@ -91,6 +91,8 @@ const len = (v: Pt): number => Math.hypot(v[0], v[1]);
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
 const headOf = (v: Pt): number => Math.atan2(v[0], v[1]) / DEG;
 const dirOf = (deg: number): Pt => [Math.sin(deg * DEG), Math.cos(deg * DEG)];
+/** 抬腳尿尿的路燈、電線杆、樹幹大概多粗（半徑，公尺；估的） */
+const PEE_THICK = 0.15;
 /** 生物身體中間那一段上離 p 最近的一點、身體從那裡往外多寬（圓的：中心、半徑） */
 function coreOf(c: PalCritter, p: Pt): [Pt, number] {
   if (!c.body) return [c.at, c.r];
@@ -169,7 +171,11 @@ export class DogPal {
   rand: () => number = Math.random;
   /** 再過幾秒自己去逛；要去哪（站的地方、面向哪裡）、到了做什麼、做多久、走多快 */
   private curious = STAY_S[0];
-  private target: { at: Pt; face: Pt | null; ms: number; how: DogDo; pace: number; more?: Partial<DogSeg> } | null = null;
+  private target: { at: Pt; face: Pt | null; ms: number; how: DogDo; pace: number; more?: Partial<DogSeg>; kind?: SpotKind } | null = null;
+  /** 上次抬腳尿尿是什麼時候（牠自己的時鐘，秒） */
+  private peedAt = -Infinity;
+  /** 抬腳尿尿轉身時從哪裡挪到哪裡（start 是那一段的開始，換別的動作就不挪了） */
+  private shuffle: { start: number; a: Pt; b: Pt } | null = null;
   /** 走到逛的地方了（在聞、張望、趴著） */
   private there = false;
   /** 最近聞過的東西（不會一直聞同一個） */
@@ -378,8 +384,20 @@ export class DogPal {
     }
     if (this.mode === 'nose' && this.target && this.there) {
       this.advance(dt, 1);
-      // 聞完、看完、休息夠了、你走過來了（讓開）：挑下一件事（沒得挑就回來看看你）
-      if ((this.e >= (this.seg.rise ?? 0) + this.target.ms || (!this.lead && this.coming(you, far))) && !this.roam(you, s, step, things, life)) this.follow();
+      // 抬腳尿尿：轉身的時候順便挪一點，轉好了它剛好在後腳旁邊
+      if (this.shuffle && this.shuffle.start === this.seg.start) {
+        const t = this.seg.turn;
+        const k = t ? Math.min(1, Math.max(0, (this.e - t[0]) / t[1])) : 1;
+        const { a, b } = this.shuffle;
+        this.at = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+        if (k >= 1) this.shuffle = null;
+      }
+      // 聞完、看完、休息夠了、你走過來了（讓開）：挑下一件事（沒得挑就回來看看你）；聞完路燈、電線杆、樹有時候先抬腳尿尿
+      const coming = !this.lead && this.coming(you, far);
+      if (this.e >= (this.seg.rise ?? 0) + this.target.ms || coming) {
+        if (!coming && this.pee(step)) return;
+        if (!this.roam(you, s, step, things, life)) this.follow();
+      }
       return;
     }
     if (this.mode === 'stay') {
@@ -395,6 +413,31 @@ export class DogPal {
       return;
     }
     this.travel(dt, you, s, step);
+  }
+
+  /**
+   * 聞完路燈、電線杆、樹：照 XIAOFA_PEE 的機率（剛尿過 PEE_GAP_MS 內不尿）往左或往右轉約 90 度，讓它在身體旁邊，抬起那一邊的後腳尿一下
+   * （2026-12-21 使用者說的）；尿完照樣挑下一件事
+   */
+  private pee(step: PalStep): boolean {
+    const t = this.target;
+    // 不會尿的東西不抽亂數（其他動作照舊）
+    const chance = (t?.kind && XIAOFA_PEE[t.kind]) || 0;
+    if (!t || t.how !== 'sniff' || !t.face || chance <= 0 || this.clock - this.peedAt < PEE_GAP_MS / 1000 || this.rand() >= chance) return false;
+    const side = this.rand() < 0.5 ? 1 : -1;
+    const h1 = headOf(sub(t.face, this.at)) + side * (80 + this.rand() * 15);
+    // 它在左邊（side 1）就站到它右邊，身體中間在它前面一點（它在後腳旁邊）；挪過去走不到就原地轉
+    // （路燈、電線杆、樹幹多粗不知道，估 PEE_THICK）
+    const [f, r] = [dirOf(h1), dirOf(h1 + 90 * side)];
+    const gap = PEE_SIDE_M + PEE_THICK;
+    const c: Pt = [t.face[0] + f[0] * PEE_BACK_M + r[0] * gap, t.face[1] + f[1] * PEE_BACK_M + r[1] * gap];
+    const from = this.at;
+    this.act('pee', { pee: side }, h1);
+    this.shuffle = len(sub(c, from)) < 1.5 && this.clear(from, c, this.z, step) !== null ? { start: this.seg.start, a: from, b: c } : null;
+    this.seg.ms = (this.seg.turn ? this.seg.turn[0] + this.seg.turn[1] : (this.seg.rise ?? 0)) + PEE_MS;
+    this.target = { ...t, how: 'pee', ms: this.seg.ms - (this.seg.rise ?? 0), kind: undefined };
+    this.peedAt = this.clock;
+    return true;
   }
 
   /** 你往牠走過來了（far 公尺內） */
@@ -673,16 +716,18 @@ export class DogPal {
     // 有時候不找東西，隨便走走（聞聞地上、張望）
     const wander = !walking && this.rand() < 0.35;
     const list = (wander ? [] : (things?.(this.at, SNIFF_R) ?? []))
-      .filter((p) => len(sub(p, this.at)) > 0.9 && inRange(p) && ahead(p) && !this.sniffed.some((q) => len(sub(p, q)) < 1.2))
+      .filter(({ at: p }) => len(sub(p, this.at)) > 0.9 && inRange(p) && ahead(p) && !this.sniffed.some((q) => len(sub(p, q)) < 1.2))
       // 沒去過的地方的東西比較想去
-      .map((p) => ({ p, k: len(sub(p, this.at)) * (0.6 + this.rand()) * (this.novel(p) ? 0.5 : 1) }))
+      .map(({ at: p, kind }) => ({ p, kind, k: len(sub(p, this.at)) * (0.6 + this.rand()) * (this.novel(p) ? 0.5 : 1) }))
       .sort((a, b) => a.k - b.k)
       .slice(0, 6);
-    for (const { p } of list) {
+    for (const { p, kind } of list) {
       const at = this.approach(p, step);
       if (!at) continue;
       this.sniffed = [...this.sniffed.slice(-3), p];
-      return pick('sniff', at, p, sniffMs(), pace);
+      pick('sniff', at, p, sniffMs(), pace);
+      this.target!.kind = kind;
+      return true;
     }
     // 走到附近一個地方（你在走的話到你前面 4～9 公尺）：先挑沒去過的地方，都去過了才隨便挑
     let spare: Pt | null = null;

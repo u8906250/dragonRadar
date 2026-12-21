@@ -652,6 +652,45 @@ describe('3D 公園的小法', () => {
   });
 });
 
+describe('抬腳尿尿（2026-12-21 使用者說加）', () => {
+  const seg = (side: number): DogSeg => ({ do: 'pee', from: [0, 0], to: [0, 0], start: 0, ms: 4000, dir0: [1, 0], dir: [1, 0], ring: 0, pee: side });
+  it('lifts the hind leg on the side of the lamp or tree, holds it, then puts it down', () => {
+    for (const side of [1, -1]) {
+      const at = (e: number) => dogPose(seg(side), e);
+      expect(at(50).pee).toBeCloseTo(0, 5);
+      expect(at(2000).pee).toBeCloseTo(side, 5);
+      expect(at(3995).pee).toBeCloseTo(0, 1);
+      const parts = dogParts(MALTESE, at(2000));
+      const c = (k: string) => parts.find((p) => p.key === k)!.c;
+      // 抬起來的那隻後腳腳掌離地、往旁邊伸出去；另一隻後腳和前腳都踩在地上
+      const [up, down] = side > 0 ? ['leghl', 'leghr'] : ['leghr', 'leghl'];
+      expect(c(`${up}paw`)[2]).toBeGreaterThan(0.07);
+      expect(Math.sign(c(`${up}paw`)[1])).toBe(side);
+      expect(Math.abs(c(`${up}paw`)[1])).toBeGreaterThan(Math.abs(c(`${down}paw`)[1]) + 0.04);
+      for (const k of [down, 'legfl', 'legfr']) expect(c(`${k}paw`)[2]).toBeLessThan(0.04);
+      expect(parts.some((p) => p.key === `${up}lift`)).toBe(true);
+      // 名字不重複（3D 照名字重用網格）
+      expect(new Set(parts.map((p) => p.key)).size).toBe(parts.length);
+    }
+  });
+  it('a standing, sitting or lying dog has no lifted leg', () => {
+    for (const pose of [STILL, { ...STILL, sit: 1 }, { ...STILL, lie: 1 }]) {
+      const parts = dogParts(MALTESE, pose);
+      expect(parts.some((p) => /lift$/.test(p.key))).toBe(false);
+      expect(new Set(parts.map((p) => p.key)).size).toBe(parts.length);
+    }
+  });
+  it('a dog without pee in its nature never pees', () => {
+    const rand = (() => {
+      let x = 9;
+      return () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
+    })();
+    const dog = new Dog({ id: 'no-pee', name: '測試', look: MALTESE, yard: YARD, nature: NATURE, hour: () => 12 });
+    dog.place(rand, 0);
+    for (let t = 0; t <= 3_600_000; t += 1000) expect(dog.now(t, rand).seg.do).not.toBe('pee');
+  });
+});
+
 describe('翻肚、搭腳（2026-12-18 使用者說加）', () => {
   it('rolls belly-up: legs in the air, back on the ground, then rolls back and stands up', () => {
     const seg: DogSeg = { do: 'belly', from: [0, 0], to: [0, 0], start: 0, ms: 8000, dir0: [1, 0], dir: [1, 0], ring: 0 };

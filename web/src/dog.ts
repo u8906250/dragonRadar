@@ -83,6 +83,7 @@ export const dogHeight = (look: DogLook): number => 0.38 * look.size;
  * rear 搭腳（0 沒有～1 用後腳站起來、身體往上仰，前腳往前伸出去搭在人的腳上）；
  * 表情（2026-12-18 使用者說表情多一點、照當下的情緒）：wide 眼睛睜大（好奇、期待、興奮，0～1）、
  * tilt 歪頭（度，正的往左歪：好奇、聽你說話）、yawn 打哈欠（0～1：嘴巴張很大、眼睛閉起來）；
+ * pee 抬腳尿尿（2026-12-21 使用者說加：正的抬左後腳、負的抬右後腳，0～1 抬多高：往旁邊、往上抬，膝蓋彎著）；
  * 不畫瞇眼、眼皮半垂（同一天使用者說「不要有瞇眼 感覺不真實」）
  */
 export interface DogPose {
@@ -108,8 +109,9 @@ export interface DogPose {
   wide: number;
   tilt: number;
   yawn: number;
+  pee: number;
 }
-export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0, roll: 0, rear: 0, wide: 0, tilt: 0, yawn: 0 };
+export const STILL: DogPose = { legs: [[0, 0], [0, 0], [0, 0], [0, 0]], bob: 0, sit: 0, lean: 0, nod: 0, look: 0, ear: 0, flap: 0, wag: 0, tail: 0, tongue: false, smile: false, lie: 0, blink: 0, lips: false, curl: 0, roll: 0, rear: 0, wide: 0, tilt: 0, yawn: 0, pee: 0 };
 
 const RAD = Math.PI / 180;
 /** 從水平往下看幾度（跟銅像、火箭差不多，看得到背） */
@@ -174,6 +176,17 @@ function shade(hex: string, t: number): string {
 }
 
 /** 照姿勢擺好的部位（狗自己的座標） */
+/**
+ * 跟 d 垂直的兩個方向（單位長）：腳照 d 擺，粗細的兩個方向。腳在前後、上下擺的時候一個是左右（v），
+ * 往旁邊抬（抬腳尿尿）的時候 v 跟 d 差不多平行，要另外找，不然腳會壓扁
+ */
+function across(d: V): [V, V] {
+  const n = norm(d);
+  const ref: V = Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const b3 = norm(cross(n, ref));
+  return [norm(cross(b3, n)), b3];
+}
+
 function parts(look: DogLook, pose: DogPose): Part[] {
   const s = look.size;
   const S = (v: V): V => mul(v, s);
@@ -330,17 +343,23 @@ function parts(look: DogLook, pose: DogPose): Part[] {
     const sat: V = [hip[0] + (front ? 0.015 : 0.1) * s, hip[1], 0];
     // 趴著：後腳收在身體兩側（腳掌往前），前腳照姿勢往前伸平
     const lay: V = [hip[0] + 0.09 * s, hip[1] * 1.5, 0];
-    const foot = front ? mix(mix(step, sat, sit), reach, rear) : mix(mix(step, sat, sit), lay, pose.lie);
+    // 抬腳尿尿：那一邊的後腳往旁邊、往上抬（膝蓋彎著，腳掌比屁股低一點、往後一點）
+    const peeK = !front && pose.pee * v > 0 ? Math.min(1, Math.abs(pose.pee)) : 0;
+    const raised: V = [hip[0] - 0.04 * s, hip[1] + Math.sign(v) * 0.105 * s, 0.1 * s];
+    const foot = front ? mix(mix(step, sat, sit), reach, rear) : mix(mix(mix(step, sat, sit), lay, pose.lie), raised, peeK);
     const end: V = [foot[0], foot[1], foot[2] + 0.02 * s];
     const dir = sub(end, hip);
     const len = Math.hypot(...dir);
     const a1 = mul(dir, 0.5 + legR / (len || 1));
-    const a3 = mul(norm(cross(dir, [0, 1, 0])), legR);
+    const [b2, b3] = across(dir);
     const key = `leg${front ? 'f' : 'h'}${v > 0 ? 'l' : 'r'}`;
-    furry(key, { c: mix(hip, end, 0.5), a: [a1, [0, legR, 0], a3] }, H * 0.95);
+    furry(key, { c: mix(hip, end, 0.5), a: [a1, mul(b2, legR), mul(b3, legR)] }, H * 0.95);
     // 小腿蓬蓬的、越下面越寬，腳掌圓圓一團
     const up = norm(sub(hip, end));
-    furry(`${key}cuff`, { c: add(mix(end, hip, 0.2), mul(up, 0.006 * s)), a: [mul(up, 0.047 * s), [0, 0.039 * s, 0], mul(norm(cross(up, [0, 1, 0])), 0.041 * s)] }, H * 0.95);
+    const [c2, c3] = across(up);
+    furry(`${key}cuff`, { c: add(mix(end, hip, 0.2), mul(up, 0.006 * s)), a: [mul(up, 0.047 * s), mul(c2, 0.039 * s), mul(c3, 0.041 * s)] }, H * 0.95);
+    // 抬起來的那隻腳：大腿蓬蓬的一團跟著往外
+    if (peeK > 0.05) furry(`${key}lift`, ell(add(hip, S([-0.01, 0.03 * Math.sign(v) * peeK, -0.015])), 0.06 * s * peeK, 0.045 * s * peeK, 0.055 * s * peeK), H * 0.8);
     furry(`${key}paw`, ell(add(foot, S([0.01, 0, 0.022])), 0.043 * s, 0.037 * s, 0.023 * s), H * 0.6);
     const fold = Math.max(sit, pose.lie);
     if (!front && fold > 0.05) furry(`${key}thigh`, ell(add(hip, S([0.015, v > 0 ? 0.03 : -0.03, -0.012])), 0.075 * s * fold, 0.045 * s * fold, 0.062 * s * fold), H * 0.8);

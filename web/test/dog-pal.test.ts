@@ -1,3 +1,4 @@
+import type { SpotKind } from '../src/dogs';
 import { describe, expect, it } from 'vitest';
 import { CELL_M, cellOf, DogPal, EAT_MS, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
 
@@ -38,7 +39,8 @@ const seeded = (pal: DogPal, x: number): void => {
   pal.rand = () => ((x = (x * 16807) % 2147483647) - 1) / 2147483646;
 };
 const dist = (pal: DogPal, you: PalYou): number => Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]);
-const THINGS = (at: Pt, r: number): Pt[] => ([[4, 3], [-3, 6], [2, 12], [-6, 14], [6, -5], [-7, -2]] as Pt[]).filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r);
+const THINGS = (at: Pt, r: number): Array<{ at: Pt; kind: SpotKind }> =>
+  ([[4, 3], [-3, 6], [2, 12], [-6, 14], [6, -5], [-7, -2]] as Pt[]).filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r).map((p) => ({ at: p, kind: 'other' as const }));
 
 describe('餵了雞肉乾的小法跟著你', () => {
   it('跑到你面前吃完，再坐下來看你', () => {
@@ -485,5 +487,87 @@ describe('小法看到生物會有興趣、記得逛過的地方', () => {
     pal.step(DT, you, open);
     expect(pal.memory()[pal.memory().length - 1]).toBe(cellOf(pal.at));
     expect(cellOf([CELL_M * 2 + 0.1, -0.1])).toBe('2,-1');
+  });
+});
+
+describe('跟著你的小法抬腳尿尿（2026-12-21 使用者說加）', () => {
+  /** 附近只有一種東西（散在四周），每個都是 kind */
+  const only = (kind: SpotKind) => (at: Pt, r: number): Array<{ at: Pt; kind: SpotKind }> =>
+    ([[4, 3], [-3, 6], [2, 9], [-6, 4], [6, -5], [-7, -2], [0, 8], [5, 7]] as Pt[]).filter((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) <= r).map((p) => ({ at: p, kind }));
+  /** 離 p 最近的那個東西（聞的那個） */
+  const nearest = (p: Pt, kind: SpotKind): Pt => only(kind)(p, 99).map((x) => x.at).sort((a, b) => Math.hypot(a[0] - p[0], a[1] - p[1]) - Math.hypot(b[0] - p[0], b[1] - p[1]))[0];
+  /** 你站著 dur 秒：聞了幾次、尿了幾次 */
+  const watch = (kind: SpotKind, seed: number, dur = 600) => {
+    const { pal, you } = fed();
+    seeded(pal, seed);
+    let [sniffs, pees] = [0, 0];
+    let last = '';
+    const peeTimes: number[] = [];
+    for (let t = 0; t < dur; t += DT) {
+      pal.step(DT, you, open, only(kind));
+      const d = pal.seg.do;
+      if (d !== last) {
+        if (d === 'sniff' && pal.mode === 'nose') sniffs++;
+        if (d === 'pee') {
+          pees++;
+          peeTimes.push(t);
+        }
+        last = d;
+      }
+    }
+    return { sniffs, pees, peeTimes };
+  };
+  it('聞完路燈、電線杆常常尿，樹少一點，其他的東西不尿；剛尿過的不尿', () => {
+    const rate = (kind: SpotKind): number => {
+      let [s, p] = [0, 0];
+      for (const seed of [3, 5, 7, 11, 13, 17]) {
+        const w = watch(kind, seed);
+        [s, p] = [s + w.sniffs, p + w.pees];
+        for (let k = 1; k < w.peeTimes.length; k++) expect(w.peeTimes[k] - w.peeTimes[k - 1]).toBeGreaterThanOrEqual(45);
+      }
+      expect(s).toBeGreaterThan(20);
+      return p / s;
+    };
+    const [lamp, pole, tree, other] = (['lamp', 'pole', 'tree', 'other'] as const).map(rate);
+    expect(other).toBe(0);
+    expect(lamp).toBeGreaterThan(0.05);
+    expect(pole).toBeGreaterThan(0.05);
+    expect(tree).toBeGreaterThan(0);
+    expect(tree).toBeLessThan(Math.min(lamp, pole));
+  });
+  it('轉身讓它在身體旁邊，抬靠近它那一邊的後腳；尿完照樣去逛', () => {
+    let checked = 0;
+    for (const seed of [3, 5, 7]) {
+      const { pal, you } = fed();
+      seeded(pal, seed);
+      let sniffAt: Pt | null = null;
+      let after = '';
+      let peeing = false;
+      for (let t = 0; t < 400; t += DT) {
+        pal.step(DT, you, open, only('lamp'));
+        if (pal.seg.do === 'sniff' && pal.mode === 'nose') sniffAt = nearest(pal.at, 'lamp');
+        if (pal.seg.do === 'pee' && !peeing && after === '' && sniffAt) peeing = true;
+        // 抬腳的時候（轉完了）：東西在旁邊、靠近抬起來那隻腳
+        if (peeing && pal.seg.do === 'pee' && pal.e > (pal.seg.turn ? pal.seg.turn[0] + pal.seg.turn[1] : (pal.seg.rise ?? 0)) + 1000 && sniffAt) {
+          const h = (pal.heading * Math.PI) / 180;
+          const v: Pt = [sniffAt[0] - pal.at[0], sniffAt[1] - pal.at[1]];
+          const fwd = v[0] * Math.sin(h) + v[1] * Math.cos(h);
+          const left = -(v[0] * Math.cos(h) - v[1] * Math.sin(h));
+          // 在身體中間後面一點、旁邊 0.2～0.6 公尺（後腳旁邊）
+          expect(fwd).toBeLessThan(0.05);
+          expect(fwd).toBeGreaterThan(-0.3);
+          expect(Math.sign(left)).toBe(pal.seg.pee);
+          expect(Math.abs(left)).toBeGreaterThan(0.2);
+          expect(Math.abs(left)).toBeLessThan(0.6);
+          expect(palPose(pal).pee * (pal.seg.pee ?? 0)).toBeGreaterThan(0.8);
+          checked++;
+          peeing = false;
+          after = 'wait';
+        }
+        if (after === 'wait' && pal.seg.do !== 'pee') after = pal.seg.do;
+      }
+      if (after) expect(['walk', 'trot', 'run', 'sniff', 'stand', 'idle', 'gaze', 'sit', 'lie', 'bow']).toContain(after);
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 });

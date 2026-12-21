@@ -4,7 +4,7 @@ import { parkPlaceName, personOk, ARRIVE_MS, arriveRocket, DEPART_MS, departRock
 import { ZHONGSHAN_PARK } from '../src/zhongshan';
 import { bodyBearing, spaceMarkup, toWoof } from '../src/space';
 import { dogHeight, MALTESE } from '../src/dog';
-import { Dog, NATURE, type DogNature, type DogSeg } from '../src/dogs';
+import { Dog, NATURE, type DogNature, type DogSeg, PEE_GAP_MS } from '../src/dogs';
 
 const { c: C, inner: INNER } = RADAR_GEOM;
 /** 白天（中午 12 點）：不受跑測試是幾點影響 */
@@ -359,9 +359,33 @@ describe('地球的雷達上的中山公園（跟汪星共用一份）', () => {
       expect(segs[i - 1]).toMatchObject({ goal: 'sniff', face: x.face });
       expect(['walk', 'trot', 'run']).toContain(segs[i - 1].do);
     }
-    // 聞完就走（不在樹下坐、趴、睡），同一棵不會連著去兩次
-    const after = spots.map(([, i]) => segs[i + 1]).filter(Boolean);
+    // 聞完就走（不在樹下坐、趴、睡；有時候先抬腳尿尿再走），同一棵不會連著去兩次
+    const after = spots.map(([, i]) => (segs[i + 1]?.do === 'pee' ? segs[i + 2] : segs[i + 1])).filter(Boolean);
     expect(after.filter((x) => x.do === 'walk').length / after.length).toBeGreaterThan(0.9);
+    // 抬腳尿尿（2026-12-21 使用者說的）：只在聞完樹之後（這裡只有樹），約兩成多（剛尿過的不尿），轉身讓樹在身體旁邊、靠近樹的那隻後腳抬起來
+    const pees = segs.map((x, i) => [x, i] as const).filter(([x]) => x.do === 'pee');
+    expect(pees.length).toBeGreaterThan(2);
+    expect(pees.length / spots.length).toBeGreaterThan(0.08);
+    expect(pees.length / spots.length).toBeLessThan(0.3);
+    for (const [x, i] of pees) {
+      const before = segs[i - 1];
+      expect(before).toMatchObject({ do: 'sniff', goal: 'sniff', spot: { kind: 'tree' } });
+      const tree = before.face!;
+      // 樹在身體中間的旁邊（往前 u、往左 v，公尺），抬的是靠近樹那一邊的腳
+      const [my, mx] = [m(x.to, [x.to[0] + 1e-4, x.to[1]]) / 1e-4, m(x.to, [x.to[0], x.to[1] + 1e-4]) / 1e-4];
+      const d: [number, number] = [(tree[0] - x.to[0]) * my, (tree[1] - x.to[1]) * mx];
+      const f0 = [x.dir[0] * my, x.dir[1] * mx];
+      const fn = Math.hypot(f0[0], f0[1]);
+      const fwd = [f0[0] / fn, f0[1] / fn];
+      const u = d[0] * fwd[0] + d[1] * fwd[1];
+      // [北, 東] 座標：面向北的話左邊是西
+      const v = d[0] * fwd[1] - d[1] * fwd[0];
+      expect(Math.abs(u)).toBeLessThan(0.3);
+      expect(Math.sign(v)).toBe(x.pee);
+      expect(Math.abs(v)).toBeGreaterThan(0.25);
+      expect(Math.abs(v)).toBeLessThan(0.75);
+    }
+    for (let k = 1; k < pees.length; k++) expect(pees[k][0].start - pees[k - 1][0].start).toBeGreaterThanOrEqual(PEE_GAP_MS);
     for (let k = 1; k < spots.length; k++) expect(m(spots[k][0].face!, spots[k - 1][0].face!)).toBeGreaterThan(0.5);
     // 只在路燈、樹…旁邊聞：不在空地上聞，不會聞一下、抬頭、又聞一下（兩段聞的中間一定走開過）
     for (const [x, i] of segs.map((x, i) => [x, i] as const)) {
