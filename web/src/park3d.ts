@@ -676,7 +676,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   root.innerHTML = `
     <div class="p3d-top">
       <button type="button" class="chip p3d-exit">離開</button>
-      <span class="p3d-title">3D 國館</span>
+      <span class="p3d-title">3D</span>
       <button type="button" class="chip p3d-items" title="道具：點順幣可以許願、瞬間移動、買雞肉乾">道具</button>
       <button type="button" class="chip p3d-map-toggle" aria-pressed="false" hidden title="打開、收起小地圖">地圖</button>
       <button type="button" class="chip p3d-mark-toggle" aria-pressed="false">標記</button>
@@ -4548,8 +4548,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     mapBtn.hidden = !(woof && city);
     if (!woof) bigMap.hidden = true;
     drawMaps(true);
-    // 汪星的叫「3D」（v1.815 使用者說的），地球的照舊叫「3D 國館」
-    $<HTMLElement>('.p3d-title').textContent = woof ? '3D' : '3D 國館';
+    // 標題都叫「3D」（汪星 v1.815、地球 2026-12-21 使用者說的）
+    $<HTMLElement>('.p3d-title').textContent = '3D';
     // 天上換成這一邊的月亮（汪星是骨頭月）
     skyCheckedAt = -Infinity;
     dirty = true;

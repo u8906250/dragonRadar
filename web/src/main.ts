@@ -1640,7 +1640,7 @@ function open3D(to?: 'woof' | 'earth', stay = false): void {
     })
     .catch(() => {
       done();
-      showBanner(bannerEl, '3D 國館載入失敗，請再試一次');
+      showBanner(bannerEl, '3D 載入失敗，請再試一次');
     });
 }
 
