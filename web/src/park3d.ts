@@ -928,32 +928,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     orion.add(p);
     return { s, p, mat };
   };
-  /** 星座的名字（字高約 2.6 度） */
-  const labelH = 2 * STAR_D * Math.tan((1.3 * Math.PI) / 180);
-  const nameSprite = (name: string): THREE.Sprite => {
-    const cv = document.createElement('canvas');
-    [cv.width, cv.height] = [192, 64];
-    const g = cv.getContext('2d')!;
-    g.font = '600 40px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = '#c9d4ff';
-    g.fillText(name, 96, 34);
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
-    sp.scale.set(labelH * 3, labelH, 1);
-    sp.renderOrder = -8;
-    orion.add(sp);
-    return sp;
-  };
-  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）、名字
-  // （連接線 2026-12-18 使用者說拿掉）
+  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）
+  // （連接線 2026-12-18、名字 2026-12-22 使用者說拿掉）
   const constellations = CONSTELLATIONS.map((c) => ({
     c,
     stars: c.stars.map((s) => ({ ...starDot(s, false), alpha: null as number | null, px: null as number | null })),
     soft: c.soft.map((x) => ({ ...starDot(x.s, true), alpha: x.alpha as number | null, px: x.px as number | null })),
-    label: nameSprite(c.name),
   }));
   /** 星等 → 畫多大（CSS 像素，中間亮的那一點約三成）、多亮（暗的星在城市裡淡一點） */
   // 2026-11-30 使用者說獵戶座太亮：小一點、淡一點（原本 17.5 − 3 × 星等、1.15 − 0.17 × 星等）
@@ -4052,13 +4032,9 @@ export function openPark3D(o: Park3DOptions): () => void {
         st.mat.size = (st.px ?? starPx(st.s.mag)) * px;
         st.p.visible = a > 0.01;
       }
-      // 名字照一顆星的高度淡出（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
+      // 測試用：星座在天上的高度、方位（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
       const anchor = k.c.stars[k.c.anchor];
       const ad = starEnu(at, anchor.ra, anchor.dec, O[0], O[1]);
-      const up = dark * rise(altOf(ad) - 4);
-      k.label.position.copy(toWorld(starEnu(at, k.c.label.ra, k.c.label.dec, O[0], O[1]))).multiplyScalar(STAR_D);
-      k.label.material.opacity = 0.45 * up;
-      k.label.visible = up > 0.01;
       root.dataset[k.c === CONSTELLATIONS[0] ? 'orion' : 'taurus'] = `${altOf(ad).toFixed(1)},${azOf(ad).toFixed(1)}`;
     }
     root.dataset.sky = `${sAlt.toFixed(1)},${azOf(sd).toFixed(1)};${mAlt.toFixed(1)},${azOf(md).toFixed(1)},${lit.toFixed(2)};${look.night.toFixed(2)}`;
@@ -4172,7 +4148,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const him = world === 'woof' ? (builder?.pick(ray) ?? null) : null;
     // 地球：點到市政問題（頭上的圖示、遮陽傘、施工圍籬）打開卡片
     const issue = world === 'earth' && civic?.group.visible ? civic.pick(ray) : null;
-    if (issue && issue.distance < Math.min(250, hit?.distance ?? Infinity)) return issue.open();
+    if (issue && (issue.top || issue.distance < Math.min(250, hit?.distance ?? Infinity))) return issue.open();
     if (builder && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return builder.open();
     if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
@@ -4339,18 +4315,59 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 這一邊的地圖：汪星的街道、地球的國館外面（2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）；還沒載入是 null */
   const mapOf = (): { drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void } | null => (world === 'woof' ? city : earthCity);
   /** 地圖上標市政問題（地球）：類型顏色的小圓點、白邊 */
-  function drawIssueSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number): void {
+  /**
+   * 地圖上的市政問題：類型顏色的圓圈＋圖示。小地圖（ring）上範圍外的貼在圓的邊上、往外一個小箭頭、寫多遠
+   * （2026-12-22 使用者說小地圖要標市政問題：從國館進來遮陽傘在 500 公尺外，原本小地圖看不到）
+   */
+  function drawIssueSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, ring = false): void {
     if (world !== 'earth' || !civic) return;
     for (const sp of civic.spots()) {
-      const [x, y] = [S / 2 + (sp.at[0] - c[0]) / mpp, S / 2 - (sp.at[1] - c[1]) / mpp];
-      if (x < -10 || y < -10 || x > S + 10 || y > S + 10) continue;
-      g.beginPath();
-      g.arc(x, y, 4.5 * dpr, 0, Math.PI * 2);
-      g.fillStyle = sp.color;
-      g.strokeStyle = '#ffffff';
-      g.lineWidth = 2 * dpr;
-      g.fill();
-      g.stroke();
+      const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
+      const r = Math.hypot(dx, dy);
+      const R = S / 2 - 22 * dpr;
+      const out = ring && r > R;
+      if (!ring && (Math.abs(dx) > S / 2 + 12 * dpr || Math.abs(dy) > S / 2 + 12 * dpr)) continue;
+      const [x, y] = out ? [S / 2 + (dx * R) / r, S / 2 + (dy * R) / r] : [S / 2 + dx, S / 2 + dy];
+      const size = (ring ? 18 : 22) * dpr;
+      if (out) {
+        // 往外的小箭頭
+        const [ux, uy] = [dx / r, dy / r];
+        const tip: Pt = [x + ux * (size / 2 + 6 * dpr), y + uy * (size / 2 + 6 * dpr)];
+        const base: Pt = [x + ux * (size / 2 + 1 * dpr), y + uy * (size / 2 + 1 * dpr)];
+        g.beginPath();
+        g.moveTo(tip[0], tip[1]);
+        g.lineTo(base[0] - uy * 4 * dpr, base[1] + ux * 4 * dpr);
+        g.lineTo(base[0] + uy * 4 * dpr, base[1] - ux * 4 * dpr);
+        g.closePath();
+        g.fillStyle = sp.color;
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 1.5 * dpr;
+        g.fill();
+        g.stroke();
+      }
+      if (sp.icon) g.drawImage(sp.icon, x - size / 2, y - size / 2, size, size);
+      else {
+        g.beginPath();
+        g.arc(x, y, size / 2 - dpr, 0, Math.PI * 2);
+        g.fillStyle = sp.color;
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 2 * dpr;
+        g.fill();
+        g.stroke();
+      }
+      if (out) {
+        const m = r * mpp;
+        const label = m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`;
+        const [lx, ly] = [x - (dx / r) * (size / 2 + 9 * dpr), y - (dy / r) * (size / 2 + 9 * dpr)];
+        g.font = `700 ${10 * dpr}px system-ui, sans-serif`;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineWidth = 3 * dpr;
+        g.strokeStyle = 'rgba(255,255,255,0.9)';
+        g.strokeText(label, lx, ly);
+        g.fillStyle = '#3a3530';
+        g.fillText(label, lx, ly);
+      }
     }
   }
   function drawMaps(force = false): void {
@@ -4372,7 +4389,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       const g = miniMap.getContext('2d')!;
       mp.drawMap(g, pos, (2 * MINI_M) / S, S, S);
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
-      drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr);
+      drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
     if (!bigMap.hidden) drawBig();
@@ -5549,7 +5566,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       dirty = true;
       renderer.shadowMap.needsUpdate = true;
     }
-    civic?.update(nightNow);
+    civic?.update(nightNow, camera.position);
     if (updateBuilds()) dirty = true;
     if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;

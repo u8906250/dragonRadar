@@ -441,6 +441,8 @@ interface Pin {
   at: Pt;
   sprite: THREE.Sprite;
   model: THREE.Object3D | null;
+  /** 圖示近看的高度 */
+  y: number;
 }
 
 export interface Civic3D {
@@ -449,12 +451,12 @@ export interface Civic3D {
   set(list: EventOut[], box: Box): void;
   /** 施工圍籬擋路 */
   blocks(p: Pt): boolean;
-  /** 點到哪一個（圖示、傘、圍籬）：多遠 */
-  pick(ray: THREE.Raycaster): { distance: number; open: () => void } | null;
-  /** 地圖上標的位置（類型顏色） */
-  spots(): Array<{ at: Pt; color: string }>;
-  /** 晚上警示燈亮 */
-  update(night: number): void;
+  /** 點到哪一個（圖示、傘、圍籬）：多遠；top＝遠處浮在最上面的圖示（隔著房子也點得到） */
+  pick(ray: THREE.Raycaster): { distance: number; open: () => void; top: boolean } | null;
+  /** 地圖上標的位置（類型顏色、圖示） */
+  spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null }>;
+  /** 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高、隔著房子也看得到 */
+  update(night: number, eye?: THREE.Vector3): void;
   dispose(): void;
 }
 
@@ -488,7 +490,8 @@ function pinSprite(ev: EventOut): THREE.Sprite {
   const img = new Image();
   img.onload = () => draw(img);
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20" width="128" height="128">${glyphSvg(key, '#ffffff')}</svg>`)}`;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
+  // 不受霧影響（遠的時候才看得出顏色、圖示）
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
   s.scale.set(1.6, 1.6, 1);
   s.renderOrder = 3;
   return s;
@@ -566,7 +569,8 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
         if (!inBox(at, box)) continue;
         const sprite = pinSprite(ev);
         // 圖示在傘的上面（有模型的），其他的在頭上一點
-        sprite.position.set(at[0], model ? 8.2 : 3.4, -at[1]);
+        const y = model ? 8.2 : 3.4;
+        sprite.position.set(at[0], y, -at[1]);
         group.add(sprite);
         let root: THREE.Object3D | null = null;
         if (model) {
@@ -575,20 +579,33 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
           fences = [...fences, ...b.blocks];
           group.add(root);
         }
-        pins.set(ev.id, { ev, at, sprite, model: root });
+        pins.set(ev.id, { ev, at, sprite, model: root, y });
       }
     },
     blocks: (p) => fences.some((f) => Math.abs(p[0] - f.c[0]) < f.w / 2 + 0.25 && Math.abs(p[1] - f.c[1]) < f.d / 2 + 0.25),
     pick(ray) {
-      let best: { distance: number; open: () => void } | null = null;
+      let best: { distance: number; open: () => void; top: boolean } | null = null;
       for (const pin of pins.values()) {
         const hit = ray.intersectObjects(pin.model ? [pin.sprite, pin.model] : [pin.sprite], true)[0];
-        if (hit && (!best || hit.distance < best.distance)) best = { distance: hit.distance, open: () => openCard(pin) };
+        if (hit && (!best || hit.distance < best.distance)) best = { distance: hit.distance, open: () => openCard(pin), top: hit.object === pin.sprite && !pin.sprite.material.depthTest };
       }
       return best;
     },
-    spots: () => [...pins.values()].map((p) => ({ at: p.at, color: typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a' })),
-    update(night) {
+    spots: () =>
+      [...pins.values()].map((p) => ({ at: p.at, color: typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a', icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null })),
+    update(night, eye) {
+      // 遠的圖示（2026-12-22 使用者說小地圖、3D 都要找得到市政問題）：越遠越大、浮高一點，90 公尺外隔著房子也看得到
+      if (eye) {
+        for (const pin of pins.values()) {
+          const d = Math.hypot(eye.x - pin.at[0], -eye.z - pin.at[1]);
+          const k = Math.min(30, Math.max(1.6, d * 0.045));
+          pin.sprite.scale.set(k, k, 1);
+          pin.sprite.position.y = pin.y + (k - 1.6) * 0.9;
+          const far = d > 90;
+          pin.sprite.material.depthTest = !far;
+          pin.sprite.renderOrder = far ? 12 : 3;
+        }
+      }
       if (Math.abs(night - lastNight) < 0.01) return;
       lastNight = night;
       m.red.emissiveIntensity = 0.2 + night * 0.9;
