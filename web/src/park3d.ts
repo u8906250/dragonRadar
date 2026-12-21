@@ -4125,8 +4125,9 @@ export function openPark3D(o: Park3DOptions): () => void {
         if (Number.isFinite(eyeFloor)) eyeFloor += dh;
         return true;
       }
-      // 從椅子、映池邊走出去：掉下來（眼睛的高度先不變，再照重力落地）
-      if (dh <= -0.3 && f0 > floorAt(pos) + 0.01) {
+      // 從椅子、映池邊走出去：掉下來（眼睛的高度先不變，再照重力落地）；升旗台這種 0.3 公尺的矮台也走得下來
+      // （2026-12-21 使用者說跳上升旗台就卡住了：上去要跳，下來原本也不行）
+      if (dh <= -0.3 && (f0 > floorAt(pos) + 0.01 || -dh <= FLAG_BASE_H + 0.01)) {
         pos = next;
         feetY = f1;
         jumper.h -= dh;
