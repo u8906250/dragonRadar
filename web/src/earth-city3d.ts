@@ -189,6 +189,10 @@ type Painter = (g: CanvasRenderingContext2D, x: number, y: number, w: number, h:
 interface Facade {
   day: THREE.CanvasTexture;
   night: THREE.CanvasTexture;
+  /** 一張圖有幾格（橫、直）：晚上一格一格關燈用 */
+  cells?: [number, number];
+  /** 晚上最多亮幾成（傍晚） */
+  litP?: number;
 }
 function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const cv = document.createElement('canvas');
@@ -229,9 +233,68 @@ function facade(
       const r = hash(seed * 997 + i * 31 + j * 131);
       const [x, y, w, h] = [i * bayW * PX, H - (j + 1) * floorH * PX, bayW * PX, floorH * PX];
       cell(gd, x, y, w, h, false, false, r);
-      cell(gn, x, y, w, h, true, hash(seed * 577 + i * 17 + j * 71) < litP, r);
+      // 晚上每一格都畫成亮的，哪幾格真的亮由 shader 照時間決定（litWindows）
+      cell(gn, x, y, w, h, true, true, r);
     }
-  return { day: tex(cd, bays * bayW, floors * floorH, aniso), night: tex(cn, bays * bayW, floors * floorH, aniso) };
+  return { day: tex(cd, bays * bayW, floors * floorH, aniso), night: tex(cn, bays * bayW, floors * floorH, aniso), cells: [bays, floors], litP };
+}
+/**
+ * 晚上窗戶的燈越晚越少（2026-12-21 使用者說「房子開的燈 越晚要越少」）：照台北時間，傍晚亮最多（litP），
+ * 辦公大樓下班後慢慢關、住家半夜才關、百貨店面打烊就暗（便利商店這種留一點）。
+ * 表是「幾點（12～36，過了半夜加 24）, 傍晚的幾成」，中間照直線算
+ */
+type LitCurve = Array<[number, number]>;
+const LIT_OFFICE: LitCurve = [[12, 1], [19, 1], [20, 0.8], [22, 0.45], [24, 0.2], [27, 0.1], [29, 0.1], [31, 0.4], [36, 1]];
+const LIT_HOME: LitCurve = [[12, 0.6], [17, 0.7], [19, 1], [22.5, 1], [24, 0.55], [25, 0.3], [27, 0.1], [29, 0.07], [30, 0.2], [31, 0.4], [36, 0.6]];
+const LIT_HALL: LitCurve = [[12, 1], [18, 1], [19, 0.6], [21, 0.3], [23, 0.15], [29, 0.12], [32, 0.8], [36, 1]];
+const LIT_MALL: LitCurve = [[12, 1], [21.5, 1], [22.5, 0.3], [23.5, 0.08], [34, 0.08], [35, 1], [36, 1]];
+const LIT_SHOP: LitCurve = [[12, 1], [21, 1], [22, 0.6], [23, 0.3], [24, 0.15], [30, 0.12], [31, 0.3], [33, 0.7], [34, 1], [36, 1]];
+/** 台北現在幾點（12～36） */
+const taipeiHour = (): number => {
+  const h = (Date.now() / 3_600_000 + 8) % 24;
+  return h < 12 ? h + 24 : h;
+};
+/** 每種牆的窗戶圖有多寬（公尺）：glassF 6×1.5、officeF 4×3、homeF 4×3.2、hallF 6×1.8、mallF 4×2.4 */
+const TILE_W: Record<string, number> = { g: 9, o: 12, r: 12.8, H: 10.8, M: 9.6 };
+const litAt = (c: LitCurve, h: number): number => {
+  for (let i = 1; i < c.length; i++) if (h <= c[i][0]) return c[i - 1][1] + ((c[i][1] - c[i - 1][1]) * (h - c[i - 1][0])) / (c[i][0] - c[i - 1][0]);
+  return c[c.length - 1][1];
+};
+/**
+ * 晚上的窗戶圖每一格都是亮的，這裡照格子（牆上的 u、v 換成第幾格）算一個亂數，小於 uLit 的才亮。
+ * 每一棟的 u 從不同的地方開始（整張圖寬的倍數，白天看起來一樣），所以每一棟亮的窗不一樣。
+ * 很遠的地方一格比一個像素還小：改成整面照比例變暗，才不會一閃一閃
+ */
+function litWindows(m: THREE.MeshLambertMaterial, uLit: { value: number }, cells: [number, number]): void {
+  const uCells = { value: new THREE.Vector2(cells[0], cells[1]) };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uLit = uLit;
+    sh.uniforms.uCells = uCells;
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uLit;
+uniform vec2 uCells;
+float litHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+#ifdef USE_EMISSIVEMAP
+  {
+    vec2 cc = vEmissiveMapUv * uCells;
+    vec2 fw = fwidth(cc);
+    float keep = step(litHash(floor(cc)), uLit);
+    totalEmissiveRadiance *= mix(keep, uLit, smoothstep(0.3, 0.8, max(fw.x, fw.y)));
+  }
+#endif`,
+      );
+  };
 }
 const shade = (hex: string, k: number): string => {
   const c = new THREE.Color(hex);
@@ -558,25 +621,31 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
         gn.globalAlpha = 1;
       }
     }
-    return { day: tex(cd, 12, SHOP_H, A), night: tex(cn, 12, SHOP_H, A) };
+    return { day: tex(cd, 12, SHOP_H, A), night: tex(cn, 12, SHOP_H, A), cells: [4, 1] as [number, number], litP: 1 };
   })();
 
   const glowMats: THREE.MeshLambertMaterial[] = [];
-  const wallMat = (f: Facade, glow = 1): THREE.MeshLambertMaterial => {
+  const litMats: Array<{ u: { value: number }; litP: number; curve: LitCurve }> = [];
+  const wallMat = (f: Facade, glow = 1, curve?: LitCurve): THREE.MeshLambertMaterial => {
     const m = lambert({ map: f.day, vertexColors: true, emissive: 0xffffff, emissiveMap: f.night, emissiveIntensity: 0 });
     m.userData.glow = glow;
     glowMats.push(m);
+    if (curve && f.cells) {
+      const u = { value: f.litP ?? 1 };
+      litMats.push({ u, litP: f.litP ?? 1, curve });
+      litWindows(m, u, f.cells);
+    }
     return m;
   };
   const M = {
-    g: wallMat(glassF),
-    o: wallMat(officeF),
-    r: wallMat(homeF),
-    H: wallMat(hallF, 0.8),
+    g: wallMat(glassF, 1, LIT_OFFICE),
+    o: wallMat(officeF, 1, LIT_OFFICE),
+    r: wallMat(homeF, 1, LIT_HOME),
+    H: wallMat(hallF, 0.8, LIT_HALL),
     K: wallMat(graniteF, 0),
     C: wallMat(councilF, 0),
-    M: wallMat(mallF),
-    shop: wallMat(shopF),
+    M: wallMat(mallF, 1, LIT_MALL),
+    shop: wallMat(shopF, 1, LIT_SHOP),
     roof: lambert({ map: roofTex, vertexColors: true }),
     ground: lambert({ map: paveTex }, LAYER.ground),
     grass: o.grass.clone(),
@@ -1064,14 +1133,17 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       }
       // 每一棟的窗從不同的地方開始（晚上亮的窗才不會每一棟都一樣），樓層照離地算
       const uOff = Math.floor(b.k * 7) * 3.6;
+      // 再往後挪整張圖寬的倍數：白天一樣，晚上亮哪幾格每一棟都不同
+      const far = Math.floor(hashAt(b.c[0], b.c[1], 9) * 997);
+      const tileW = TILE_W[b.style] ?? 0;
       // 屋頂棚子、空橋的屋頂：側邊跟空橋一樣淺灰色
       const style = b.style === 'R' ? 'deck' : b.style;
       const wallCol = b.style === 'R' ? color.set(0xb8b6b1).clone() : b.col;
       const shop = (style === 'o' || style === 'r' || style === 'g') && b.mh < 0.5 && b.h > 7 && Math.abs(b.box[2] - b.box[0]) * Math.abs(b.box[3] - b.box[1]) > 60;
       const y0 = shop ? SHOP_H : b.mh;
       for (const r of b.rings) {
-        if (shop) walls(A2('shop'), r, 0, SHOP_H, white, uOff * 2, 0);
-        walls(A2(style), r, y0, b.h, wallCol, uOff, 0);
+        if (shop) walls(A2('shop'), r, 0, SHOP_H, white, uOff * 2 + far * 12, 0);
+        walls(A2(style), r, y0, b.h, wallCol, uOff + far * tileW, 0);
       }
       const roofCol = color.copy(b.style === 'H' || b.style === 'K' ? new THREE.Color(0xd9d2c4) : b.col).lerp(new THREE.Color(0xb9b7b2), 0.6).clone();
       fillRing(acc.roof, b.rings, b.h, roofCol);
@@ -1304,6 +1376,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     return any;
   };
   let glow = -1;
+  let litAt0 = -Infinity;
   const walk = D.walk;
   // ---- 地圖（小地圖、大地圖；2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）：照 OSM 畫綠地、水、馬路、房子、國館，
   // 走得到的那一塊外面淡淡蓋一層灰（瞬間移動只能點走得到的地方）
@@ -1385,6 +1458,19 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
         lampGlow.halo.opacity = night;
         lampGlow.pool.visible = lampGlow.halo.visible = night > 0.02;
         changed = true;
+      }
+      // 窗戶的燈照現在幾點（一分鐘看一次）
+      const now = Date.now();
+      if (now - litAt0 > 60_000) {
+        litAt0 = now;
+        const h = taipeiHour();
+        for (const l of litMats) {
+          const v = l.litP * litAt(l.curve, h);
+          if (Math.abs(v - l.u.value) > 0.002) {
+            l.u.value = v;
+            changed = true;
+          }
+        }
       }
       return changed;
     },
