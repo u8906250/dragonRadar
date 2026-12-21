@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import movesSql from '../migrations/0078_site_moves.sql?raw';
 import { rpFor } from '../src/account';
 import type { Env } from '../src/env';
-import { MOVE_MAX_CHARS, MOVES_PER_HOUR, MOVE_TTL_SEC, parseMoveData, parseMoveId, putMove, takeMove } from '../src/siteMove';
+import { MOVE_MAX_CHARS, MOVES_PER_HOUR, MOVE_TTL_SEC, parseMoveData, parseMoveId, purgeMoves, putMove, takeMove } from '../src/siteMove';
 
 describe('搬家：檢查送來的東西', () => {
   it('只收加密後的字（base64url）、不能太大；編號是 32 個十六進位字', () => {
@@ -53,6 +53,13 @@ describe('搬家：放進去、拿一次', () => {
     await expect(putMove(env, 'ip3', { data: 'x' }, NOW + 100)).rejects.toThrow('太多次');
     await expect(putMove(env, 'ip4', { data: 'x' }, NOW + 100)).resolves.toBeTruthy();
     await expect(putMove(env, 'ip3', { data: 'x' }, NOW + 3700)).resolves.toBeTruthy();
+  });
+  it('排程清掉過期沒拿的內容、一小時前的整筆', async () => {
+    const { id } = await putMove(env, 'ip6', { data: 'left' }, NOW + 5000);
+    await purgeMoves(env, NOW + 5000 + MOVE_TTL_SEC + 1);
+    expect((await env.DB.prepare('SELECT data FROM site_moves WHERE id = ?').bind(id).first<{ data: string }>())?.data).toBe('');
+    await purgeMoves(env, NOW + 5000 + 3601);
+    expect(await env.DB.prepare('SELECT id FROM site_moves WHERE id = ?').bind(id).first()).toBeNull();
   });
   it('格式不對的不收', async () => {
     await expect(putMove(env, 'ip5', { data: 'no spaces' }, NOW)).rejects.toThrow('格式不對');

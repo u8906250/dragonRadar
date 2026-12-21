@@ -60,3 +60,12 @@ export async function takeMove(env: Env, body: unknown, now: number): Promise<{ 
   await env.DB.prepare("INSERT INTO site_moves (id, data, ip_hash, created_at, taken_at) VALUES (?, '', ?, ?, ?)").bind(id, row.ip_hash, row.created_at, now).run();
   return { data: row.data };
 }
+
+/** 排程每 10 分鐘：沒被拿走、過期的內容清掉，一小時前的整筆刪掉（隱私權政策寫的） */
+export async function purgeMoves(env: Env, now: number): Promise<number> {
+  const r = await env.DB.batch([
+    env.DB.prepare("UPDATE site_moves SET data = '' WHERE created_at < ? AND data != ''").bind(now - MOVE_TTL_SEC),
+    env.DB.prepare('DELETE FROM site_moves WHERE created_at < ?').bind(now - 3600),
+  ]);
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0);
+}

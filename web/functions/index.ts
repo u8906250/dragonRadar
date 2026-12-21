@@ -4,8 +4,8 @@
  * 換成搬家頁 move.html：把這台的設定帶到新網址再轉過去（src/move-page.ts、src/site-move.ts）。
  * 只攔「/」：其他檔案（圖片、程式）不經過 Functions，_headers 照樣套得到。新網址、預覽網址照原本的首頁
  */
-/** 搬家開關：新網址在 Cloudflare 設好、確認通了才打開（打開前舊網址照常用） */
-const MOVE_ON = false;
+/** 搬家開關：新網址在 Cloudflare 設好、確認通了才打開（打開前舊網址照常用）；2026-12-21 current.taipeiopen.com 設好、確認過，打開 */
+const MOVE_ON = true;
 const OLD_HOST = 'current-radar.pages.dev';
 const NEW_ORIGIN = 'https://current.taipeiopen.com';
 

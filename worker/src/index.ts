@@ -1,6 +1,6 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
-import { putMove, takeMove } from './siteMove';
+import { purgeMoves, putMove, takeMove } from './siteMove';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
 import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, unmergeIssues, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
@@ -1369,6 +1369,8 @@ async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<voi
           (e) => ({ error: String(e) }),
         )
       : null;
+  // 搬家暫存的（2026-12-21）：沒被拿走的 10 分鐘後清掉內容（每 10 分鐘）
+  await step('site-moves', () => purgeMoves(env, now)).catch((e) => console.warn('site-moves purge failed', e));
   const purged = hourly ? await step('purge', () => purgeOldData(env, now)) : null;
   meter.label = '';
   console.log(JSON.stringify({ cron, mode: client.mode, ingest, backlog, copies, voyage, news, lifecycle, pushed, extended, relocated, routeStops, links, merge, night, drift, storeSubs, purged, rowsRead: meter.rowsRead }));

@@ -138,8 +138,9 @@ describe('首頁：舊網址換成搬家頁', () => {
       },
     },
   });
-  it('開關關著：照原本的首頁', async () => {
-    expect(await (await onRequestGet(ctx('https://current-radar.pages.dev/?e=1', 'document'))).text()).toBe('INDEX');
+  it('開關關著：照原本的首頁；現在開著', async () => {
+    expect(await (await onRequestGet(ctx('https://current-radar.pages.dev/?e=1', 'document'), false)).text()).toBe('INDEX');
+    expect(await (await onRequestGet(ctx('https://current-radar.pages.dev/?e=1', 'document'))).text()).toBe(MOVE_HTML);
   });
   it('打開後：舊網址的瀏覽器拿到搬家頁、機器人直接轉過去；新網址、預覽網址照原本的首頁', async () => {
     const page = await onRequestGet(ctx('https://current-radar.pages.dev/?e=1', 'document'), true);
