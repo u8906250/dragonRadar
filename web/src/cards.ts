@@ -628,6 +628,14 @@ let teleportHook: TeleportHook | null = null;
 export function setTeleport(h: TeleportHook): void {
   teleportHook = h;
 }
+/**
+ * 從合作網站連進汪星 3D、整個分頁待在 3D 的（main.ts stayIn3D，2026-12-21 使用者說從 taipeiopen.com 連進去的不能瞬間移動到別的星球）：
+ * 順幣不給瞬間移動（3D 大地圖上點一點、在汪星裡面移動照舊）
+ */
+let travelLocked = false;
+export function lockTravel(on: boolean): void {
+  travelLocked = on;
+}
 /** 瞬間移動要幾枚順幣（跟伺服器的 TELEPORT_COST 一樣）、可以去哪裡（之後可以再加；不能去自己在的那一顆） */
 export const TELEPORT_COST = 1;
 
@@ -674,13 +682,17 @@ function openCoin(onDone?: () => void): void {
         <div class="tc-coin-what"><b>許願</b><small>花 ${WISH_COST} 枚：寫下你希望留下什麼在活動雷達${short(WISH_COST)}</small></div>
         <button type="button" class="chip primary" data-coin-wish ${n < WISH_COST ? 'disabled' : ''}>許願</button>
       </div>
-      <div class="tc-coin-opt">
+      ${
+        travelLocked
+          ? ''
+          : `<div class="tc-coin-opt">
         <div class="tc-coin-what"><b>瞬間移動</b><small>花 ${TELEPORT_COST} 枚：一閃就到${short(TELEPORT_COST)}</small></div>
         <div class="tc-coin-places">${places.map((p) => `<button type="button" class="chip primary" data-teleport="${p.to}" ${n < TELEPORT_COST ? 'disabled' : ''}>${esc(p.name)}</button>`).join('')}${
           // 在汪星：也可以在雷達上的汪星選一點（國館附近 2 公里內，v1.819）
           where === 'woof' ? `<button type="button" class="chip primary" data-teleport-pick ${n < TELEPORT_COST ? 'disabled' : ''}>地圖上選一點</button>` : ''
         }</div>
-      </div>
+      </div>`
+      }
       <div class="tc-coin-opt">
         <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
         <div class="tc-coin-what"><b>雞肉乾</b><small>花 ${JERKY_COST} 枚：一包五根${short(JERKY_COST)}</small></div>
@@ -699,7 +711,7 @@ function openCoin(onDone?: () => void): void {
       });
       return;
     }
-    if (t.closest('[data-teleport-pick]') && teleportHook) {
+    if (t.closest('[data-teleport-pick]') && teleportHook && !travelLocked) {
       for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
       teleportHook.pick();
       return;
@@ -716,7 +728,7 @@ function openCoin(onDone?: () => void): void {
       return;
     }
     const btn = t.closest<HTMLButtonElement>('[data-teleport]');
-    if (!btn || busy || !teleportHook) return;
+    if (!btn || busy || !teleportHook || travelLocked) return;
     const to = btn.dataset.teleport as 'woof' | 'earth' | 'kepler22b';
     const name = TELEPORT_PLACES.find((p) => p.to === to)?.name ?? '';
     if (!window.confirm(`花 ${TELEPORT_COST} 枚順幣瞬間移動到${name}？`)) return;

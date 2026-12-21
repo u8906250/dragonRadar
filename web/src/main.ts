@@ -15,7 +15,7 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
@@ -1562,9 +1562,42 @@ const woofStreets: import('./space').WoofStreets = (lat, lng, km, rangeKm) => {
   return streetsMod.streetTiles(lat, lng, km, rangeKm, () => radar.redrawSpace());
 };
 
-/** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開 */
+/**
+ * 直接進汪星 3D 的連結（/w → /?open=woof3d，functions/w.ts；2026-12-21 使用者問能不能從別的網站直接連到汪星的 3D）。
+ * 從這些網站連進來的（連結帶 from=代號、或從那個網站點過來）整個分頁待在 3D：不顯示「離開」、不能瞬間移動到別的星球、不能搭火箭
+ * （使用者說從 taipeiopen.com 連進去不要顯示離開，選了這幾樣也拿掉）；記在這個分頁，重新整理照樣，關掉分頁就沒了
+ */
+const STAY_SITES: Record<string, RegExp> = { taipeiopen: /(^|\.)taipeiopen\.com$/i };
+const SS_STAY3D = 'dr.stay3d';
+function stayIn3D(): boolean {
+  const p = new URLSearchParams(location.search);
+  if (p.get('open') === 'woof3d') {
+    const from = p.get('from') ?? '';
+    let ref = '';
+    try {
+      ref = document.referrer ? new URL(document.referrer).hostname : '';
+    } catch {
+      ref = '';
+    }
+    const site = (Object.keys(STAY_SITES).includes(from) ? from : '') || Object.keys(STAY_SITES).find((k) => STAY_SITES[k].test(ref)) || '';
+    if (site)
+      try {
+        sessionStorage.setItem(SS_STAY3D, site);
+      } catch {
+        // 不能記：這次照樣待在 3D
+        return true;
+      }
+  }
+  try {
+    return !!sessionStorage.getItem(SS_STAY3D);
+  } catch {
+    return false;
+  }
+}
+
+/** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定汪星（stay：待在 3D，見 stayIn3D） */
 let opening3D = false;
-function open3D(): void {
+function open3D(to?: 'woof', stay = false): void {
   if (opening3D) return;
   opening3D = true;
   const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
@@ -1580,7 +1613,8 @@ function open3D(): void {
       return m.openPark3D({
         token,
         // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
-        world: youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth',
+        world: to ?? (youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth'),
+        stay,
         onExit: (at, w) => {
           done();
           // 汪星：雷達上的汪星轉到你在 3D 裡走到的地方（v1.812 可以走出國館）
@@ -13036,7 +13070,7 @@ function wireControls(): void {
   // 說明：使用說明（照目前的雷達）、換裝置（引繼碼）
   $('#help-btn').addEventListener('click', () => openHelp(mod.helpPage));
   // 3D 的中山公園（大家都進得來；存了管理 token 的才能標記路燈、長椅）：汪星是角落的「3D」，地球是地圖上中山公園的「3D 國館」（2026-12-03）
-  $('#park3d-btn').addEventListener('click', open3D);
+  $('#park3d-btn').addEventListener('click', () => open3D());
   radar.onPark3d = open3D;
   kwForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -13240,7 +13274,14 @@ async function boot(): Promise<void> {
       if (v && !savedHome && radar.spaceFocusKey !== youOn) radar.setSpaceView(v);
     });
   setOrigin(origin);
-  startGeolocation();
+  // 連結直接進汪星 3D（/w）：網址用過就清掉（離開 3D 再重新整理不會又進去）；待在 3D 的分頁看不到雷達，不問定位
+  const stay3d = stayIn3D();
+  if (stay3d || new URLSearchParams(location.search).get('open') === 'woof3d') {
+    history.replaceState(null, '', location.pathname);
+    lockTravel(stay3d);
+    open3D('woof', stay3d);
+  }
+  if (!stay3d) startGeolocation();
   showVersion(null);
   try {
     const h = await fetchHealth();

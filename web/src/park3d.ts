@@ -498,6 +498,11 @@ export interface Park3DOptions {
   onDogHome?: () => void;
   /** 離開（at：最後站的台北經緯度、在哪一邊；main.ts 把雷達上的汪星轉到那裡） */
   onExit: (at?: [number, number], world?: 'earth' | 'woof') => void;
+  /**
+   * 從合作網站（taipeiopen.com）連進來、整個分頁待在 3D（2026-12-21 使用者說的）：不顯示「離開」、點銅像不叫火箭、不能搭火箭；
+   * 道具裡的瞬間移動 main.ts 那邊拿掉（cards.ts lockTravel），大地圖上點一點在汪星裡移動照舊
+   */
+  stay?: boolean;
 }
 
 /**
@@ -4151,12 +4156,13 @@ export function openPark3D(o: Park3DOptions): () => void {
     while (g && g !== statue && g !== rk.group && g !== dogRoot) g = g.parent;
     if (g === dogRoot) return petTheDog();
     if (g === statue) {
+      if (o.stay) return;
       const now = rocketNow();
       if (now.world !== world) return msg(`火箭現在在${now.world === 'woof' ? '汪星' : '地球'}`);
       if (summonRocket(world)) msg('發射口打開了，火箭升上來');
       else if (stowRocket(world)) msg('火箭收回發射口');
       dirty = true;
-    } else if (g === rk.group && rocketNow().phase === 'parked' && window.confirm(world === 'earth' ? '是否要到汪星球？' : '是否要回地球？')) startFlight();
+    } else if (g === rk.group && !o.stay && rocketNow().phase === 'parked' && window.confirm(world === 'earth' ? '是否要到汪星球？' : '是否要回地球？')) startFlight();
   }
 
   // ---- 搭火箭：鏡頭在火箭裡、從圓窗看出去——點火、往上飛（公園越來越小、穿過雲）、太空（回頭看著出發的那一顆變小、轉向另一顆越來越大）、
@@ -5152,6 +5158,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   window.addEventListener('pagehide', onHide);
 
   $('.p3d-exit').addEventListener('click', () => close());
+  if (o.stay) $<HTMLElement>('.p3d-exit').style.display = 'none';
   // 跳、蹲下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
   for (const [cls, act] of [
     ['.p3d-jump', jump],
