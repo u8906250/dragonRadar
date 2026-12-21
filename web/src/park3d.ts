@@ -20,7 +20,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
-import { deleteParkMark, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
+import { deleteParkMark, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
 import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
 import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
@@ -35,6 +35,8 @@ import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } fr
 import type { WoofBuilds } from './woof-build3d';
 import type { Builder, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
+import type { Box, ParkMap } from './woof-land';
+import type { Civic3D } from './civic3d';
 import type { EarthCity, EarthCityData } from './earth-city3d';
 import { drifting, setWaterTime } from './water3d';
 import { inLake, Wildlife } from './park-wildlife';
@@ -664,6 +666,8 @@ function tessellate(geo: THREE.BufferGeometry, max: number): THREE.BufferGeometr
 export interface Park3DControl {
   setWorld: (to: 'earth' | 'woof') => void;
   openBigMap: () => boolean;
+  /** 這一邊的大地圖打得開（街道載入了；道具的「地圖上選一點」用） */
+  canMap: () => boolean;
   close: () => void;
 }
 let active3D: Park3DControl | null = null;
@@ -992,6 +996,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let earthLoading = false;
   /** 上次停在地球的國館外面：畫面先暗著，街道載入了再站過去 */
   let earthCover = false;
+  /** 公民雷達的市政問題（2026-12-21 使用者說整合進 3D，先做信義區行人遮陽傘；civic3d.ts）：跟地球的街道一起載入 */
+  let civic: Civic3D | null = null;
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
    * 遠的房子慢慢沉下去。改的是畫到畫面上的位置（頂點著色器），影子、點擊照原本的位置算（80 公尺內差不到半公尺）；
@@ -2368,7 +2374,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     (city && world === 'woof' && !inside(p, outline)
       ? city.canStand(p)
       : earthCity && world === 'earth' && !inside(p, outline)
-        ? earthCity.canStand(p) || personOk(ll(p[0], p[1]))
+        ? (earthCity.canStand(p) || personOk(ll(p[0], p[1]))) && !civic?.blocks(p)
         : personOk(ll(p[0], p[1]))) &&
     !hitTrunk(p) &&
     !hitWall(p) &&
@@ -4164,6 +4170,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 椅子、映池邊（比銅像、火箭、小法近的才算）：問要不要坐
     const work = builds?.group.visible ? builds.pick(ray, pos) : null;
     const him = world === 'woof' ? (builder?.pick(ray) ?? null) : null;
+    // 地球：點到市政問題（頭上的圖示、遮陽傘、施工圍籬）打開卡片
+    const issue = world === 'earth' && civic?.group.visible ? civic.pick(ray) : null;
+    if (issue && issue.distance < Math.min(250, hit?.distance ?? Infinity)) return issue.open();
     if (builder && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return builder.open();
     if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
@@ -4327,11 +4336,29 @@ export function openPark3D(o: Park3DOptions): () => void {
     g.stroke();
   }
   /** 小地圖、大地圖照你現在站的地方、面向重畫（走路時一秒最多十次；force：馬上畫） */
+  /** 這一邊的地圖：汪星的街道、地球的國館外面（2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）；還沒載入是 null */
+  const mapOf = (): { drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void } | null => (world === 'woof' ? city : earthCity);
+  /** 地圖上標市政問題（地球）：類型顏色的小圓點、白邊 */
+  function drawIssueSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number): void {
+    if (world !== 'earth' || !civic) return;
+    for (const sp of civic.spots()) {
+      const [x, y] = [S / 2 + (sp.at[0] - c[0]) / mpp, S / 2 - (sp.at[1] - c[1]) / mpp];
+      if (x < -10 || y < -10 || x > S + 10 || y > S + 10) continue;
+      g.beginPath();
+      g.arc(x, y, 4.5 * dpr, 0, Math.PI * 2);
+      g.fillStyle = sp.color;
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 2 * dpr;
+      g.fill();
+      g.stroke();
+    }
+  }
   function drawMaps(force = false): void {
-    const show = !!city && world === 'woof' && mapOn;
+    const mp = mapOf();
+    const show = !!mp && mapOn;
     mapBtn.setAttribute('aria-pressed', String(mapOn));
     miniMap.hidden = !show;
-    if (!city || world !== 'woof') return;
+    if (!mp) return;
     const key = `${pos[0].toFixed(1)},${pos[1].toFixed(1)},${yaw.toFixed(2)}`;
     const now = performance.now();
     if (!force && (key === miniAt || now - miniDrawnAt < 100)) return;
@@ -4343,8 +4370,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       const S = Math.round(css * dpr);
       if (miniMap.width !== S) [miniMap.width, miniMap.height] = [S, S];
       const g = miniMap.getContext('2d')!;
-      city.drawMap(g, pos, (2 * MINI_M) / S, S, S);
-      drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
+      mp.drawMap(g, pos, (2 * MINI_M) / S, S, S);
+      if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
+      drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
     if (!bigMap.hidden) drawBig();
@@ -4356,7 +4384,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   const bigView = { c: [0, 0] as Pt, mpp: 6 };
   let bigCss = 0;
   function drawBig(): void {
-    if (!city) return;
+    const mp = mapOf();
+    if (!mp) return;
     const dpr = Math.min(2, devicePixelRatio || 1);
     const css = Math.round(Math.min(640, root.clientWidth * 0.92, root.clientHeight * 0.78));
     const S = Math.round(css * dpr);
@@ -4367,8 +4396,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigCss = css;
     const mpp = bigView.mpp / dpr;
     const g = bigCv.getContext('2d')!;
-    city.drawMap(g, bigView.c, mpp, S, S);
-    drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
+    mp.drawMap(g, bigView.c, mpp, S, S);
+    if (world === 'woof') drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
+    drawIssueSpots(g, bigView.c, mpp, S, dpr);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }
   /** 大地圖上一點（CSS 像素，相對畫布左上）→ 汪星上的公尺座標 */
@@ -4434,11 +4464,15 @@ export function openPark3D(o: Park3DOptions): () => void {
     remember();
     msg(to === 'woof' ? '瞬間移動到汪星了' : '瞬間移動回地球了');
   }
-  /** 汪星的大地圖（在 3D 裡選「地圖上選一點」）：汪星的街道載入了才打得開 */
+  /** 這一邊的大地圖打得開：汪星的街道、地球的國館外面載入了，沒在搭火箭 */
+  function canMap(): boolean {
+    return !!mapOf() && !flight;
+  }
+  /** 大地圖（在 3D 裡選「地圖上選一點」、點小地圖）：汪星的街道、地球的國館外面載入了才打得開 */
   function openBigMap(): boolean {
-    if (!city || world !== 'woof' || flight) return false;
+    if (!canMap()) return false;
     bigView.c = [pos[0], pos[1]];
-    bigView.mpp = 4;
+    bigView.mpp = world === 'woof' ? 4 : 2;
     bigMap.hidden = false;
     drawMaps(true);
     return true;
@@ -4517,8 +4551,10 @@ export function openPark3D(o: Park3DOptions): () => void {
   );
   /** 點大地圖上一點：瞬間移動過去（v1.819，花一枚順幣；v1.825 起整顆汪星的陸地都可以） */
   function tapBig(x: number, y: number): void {
-    if (!city || teleporting || flight) return;
+    if (teleporting || flight) return;
     const p = bigAt(x, y);
+    if (world === 'earth') return tapEarth(p);
+    if (!city) return;
     if (city.isSea(p)) return msg('那裡是海，換一個地方');
     if (!window.confirm('花 1 枚順幣瞬間移動到這裡？')) return;
     teleporting = true;
@@ -4527,6 +4563,36 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (!res.ok) return msg(res.message, 5000);
       teleportFlash();
       window.setTimeout(() => arriveAt(p), 380);
+    });
+  }
+  /**
+   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、國館到 101 那一塊裡面，花一枚順幣；
+   * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
+   */
+  function tapEarth(p: Pt): void {
+    if (!earthCity) return;
+    if (o.stay) return msg('這裡不能瞬間移動');
+    if (!inside(p, outline) && !earthCity.inReach(p)) return msg('那裡還沒做好，換近一點的地方');
+    const to = canStand(p) ? p : nearestStand(p);
+    if (!to) return msg('那裡站不住，換一個地方');
+    if (!window.confirm('花 1 枚順幣瞬間移動到這裡？')) return;
+    teleporting = true;
+    void spendTeleportCoin('earth').then((res) => {
+      teleporting = false;
+      if (!res.ok) return msg(res.message, 5000);
+      teleportFlash();
+      window.setTimeout(() => {
+        if (closed || world !== 'earth') return;
+        pos = to;
+        pendingFrom = pos;
+        eyeFloor = NaN;
+        grassAt = '';
+        bigMap.hidden = true;
+        earthCity?.prebuild(pos, 450, 300);
+        renderer.shadowMap.needsUpdate = true;
+        dirty = true;
+        remember();
+      }, 380);
     });
   }
   /** 換到哪一邊（一開始、搭火箭到了）：汪星有荒廢的街道（第一次才載入）、整個畫面彎、霧比較遠、草地；地球照舊 */
@@ -4545,9 +4611,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道載入了：地面換成街道那邊跟著你的草地（這一大片太大，彎了會整片斜下去）
     outsideMesh.visible = !(woof && city);
     attrib.hidden = !woof && !earthCity;
-    // 小地圖：汪星的街道載入了才有
-    mapBtn.hidden = !(woof && city);
-    if (!woof) bigMap.hidden = true;
+    // 小地圖：汪星的街道、地球的國館外面載入了才有
+    mapBtn.hidden = !mapOf();
+    bigMap.hidden = true;
+    if (civic) civic.group.visible = !woof;
     drawMaps(true);
     // 標題都叫「3D」（汪星 v1.815、地球 2026-12-21 使用者說的）
     $<HTMLElement>('.p3d-title').textContent = '3D';
@@ -4579,7 +4646,7 @@ export function openPark3D(o: Park3DOptions): () => void {
           grass,
           radiusM: WOOF_KM * 1000,
           anisotropy: renderer.capabilities.getMaxAnisotropy(),
-          parkMap: { lawns: Z.green.map(ringEN), water: waters, paths: Z.paths.map((l) => l.map(en)), buildings: Z.buildings.map(ringEN), trees: Z.trees.map(([la, ln, r]): [number, number, number] => [...en([la, ln]), r]) },
+          parkMap: parkMapData(),
         });
         city.group.userData.noCut = true;
         scene.add(city.group);
@@ -4607,6 +4674,10 @@ export function openPark3D(o: Park3DOptions): () => void {
       })
       .finally(() => (cityLoading = false));
   }
+  /** 地圖上畫的國館（汪星、地球的小地圖、大地圖） */
+  function parkMapData(): ParkMap {
+    return { lawns: Z.green.map(ringEN), water: waters, paths: Z.paths.map((l) => l.map(en)), buildings: Z.buildings.map(ringEN), trees: Z.trees.map(([la, ln, r]): [number, number, number] => [...en([la, ln]), r]) };
+  }
   /** 地球的國館外面（信義區的街道，earth-city3d.ts）：第一次在地球才讀 */
   function loadEarth(): void {
     if (earthCity || earthLoading) return;
@@ -4616,14 +4687,17 @@ export function openPark3D(o: Park3DOptions): () => void {
       msg('國館外面的街道載入中…', 0);
     }
     const base = import.meta.env.BASE_URL;
-    void Promise.all([import('./earth-city3d'), fetch(`${base}earth3d/xinyi.json`).then((r) => (r.ok ? (r.json() as Promise<EarthCityData>) : Promise.reject(new Error(String(r.status)))))])
-      .then(([m, data]) => {
+    void Promise.all([import('./earth-city3d'), fetch(`${base}earth3d/xinyi.json`).then((r) => (r.ok ? (r.json() as Promise<EarthCityData>) : Promise.reject(new Error(String(r.status))))), import('./civic3d')])
+      .then(([m, data, cm]) => {
         if (closed) return;
-        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: renderer.capabilities.getMaxAnisotropy(), parkMap: parkMapData() });
         earthCity.group.visible = world === 'earth';
         scene.add(earthCity.group);
+        loadCivic(cm, earthCity.walk);
         earthCity.prebuild(pos, 450, earthCover ? 400 : 40);
         attrib.hidden = world !== 'woof' && !earthCity;
+        mapBtn.hidden = !mapOf();
+        drawMaps(true);
         if (earthCover) {
           // 上次停的地方站不住（房子、範圍外）：站旁邊，找不到就回國館的起點
           if (!canStand(pos)) pos = nearestStand(pos) ?? en(START);
@@ -4645,6 +4719,27 @@ export function openPark3D(o: Park3DOptions): () => void {
         msg('國館外面的街道載入失敗，先回到國館', 5000);
       })
       .finally(() => (earthLoading = false));
+  }
+  /**
+   * 公民雷達的市政問題（civic3d.ts）：讀國館外面那一塊附近的（跟雷達同一份），走得到的範圍裡的放上去；讀不到就算了（街道照樣走）。
+   * 圍籬擋路：剛好站在圍籬裡的（上次停在那裡）往外站
+   */
+  function loadCivic(cm: typeof import('./civic3d'), walk: Box): void {
+    const c = cm.createCivic3d({ root, anisotropy: renderer.capabilities.getMaxAnisotropy(), onOpen: () => keys.clear() });
+    c.group.visible = world === 'earth';
+    scene.add(c.group);
+    civic = c;
+    const mid = ll((walk[0] + walk[2]) / 2, (walk[1] + walk[3]) / 2);
+    void fetchEvents({ lat: mid[0], lng: mid[1] }, 1.2, [], 'party')
+      .then((list) => {
+        if (closed) return;
+        c.set(list, walk);
+        if (world === 'earth' && !inside(pos, outline) && !canStand(pos)) pos = nearestStand(pos) ?? pos;
+        renderer.shadowMap.needsUpdate = true;
+        drawMaps(true);
+        dirty = true;
+      })
+      .catch((e: unknown) => console.warn('civic issues', e));
   }
   /** 別人請小幫手蓋的、還沒公開的（管理者才有） */
   let asked: WoofBuild[] = [];
@@ -5230,6 +5325,8 @@ export function openPark3D(o: Park3DOptions): () => void {
 
   $('.p3d-exit').addEventListener('click', () => close());
   if (o.stay) $<HTMLElement>('.p3d-exit').style.display = 'none';
+  // 待在 3D 的（從 taipeiopen.com 連進來）不能瞬間移動：大地圖只看
+  if (o.stay) bigMap.querySelector('small')!.textContent = '拖曳移動、滾輪或兩指縮放，點旁邊收起來';
   // 跳、蹲下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
   for (const [cls, act] of [
     ['.p3d-jump', jump],
@@ -5452,6 +5549,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       dirty = true;
       renderer.shadowMap.needsUpdate = true;
     }
+    civic?.update(nightNow);
     if (updateBuilds()) dirty = true;
     if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
@@ -5518,7 +5616,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   void loadMarks();
 
   let closed = false;
-  active3D = { setWorld, openBigMap, close };
+  active3D = { setWorld, openBigMap, canMap, close };
   function close(): void {
     if (closed) return;
     closed = true;

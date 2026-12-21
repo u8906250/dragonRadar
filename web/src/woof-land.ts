@@ -114,6 +114,84 @@ export const parkBlend = (p: Pt, parkBox: Box): number => {
   return Math.max(0, Math.min(1, (Math.hypot(dx, dy) - 10) / 50));
 };
 
+/** 地圖上畫的國館（公尺，東、北）：草地、水面（外圈、小島）、步道中線、建築、樹（中心、樹冠半徑） */
+export interface ParkMap {
+  lawns: Pt[][];
+  water: Array<{ outer: Pt[]; islands: Pt[][] }>;
+  paths: Pt[][];
+  buildings: Pt[][];
+  trees: Array<[number, number, number]>;
+}
+/** 畫地圖用到的畫布方法（worker 也讀這個檔，沒有 DOM 的型別：CanvasRenderingContext2D 照樣傳得進來） */
+export interface MapCtx {
+  fillStyle: unknown;
+  strokeStyle: unknown;
+  lineWidth: number;
+  beginPath(): void;
+  closePath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  arc(x: number, y: number, r: number, a0: number, a1: number): void;
+  fill(): void;
+  stroke(): void;
+}
+/**
+ * 3D 的小地圖、大地圖上畫國館（汪星 woof-city3d.ts、地球 earth-city3d.ts 共用）：地面、草地、水（小島挖回草地）、步道、樹（拉近才畫）、建築，外框一圈。
+ * X、Y：公尺 → 畫布像素；mpp：每個像素幾公尺；view：畫面的範圍（公尺）
+ */
+export function parkMapDrawer(pm: ParkMap, outline: Pt[]): (g: MapCtx, X: (x: number) => number, Y: (y: number) => number, mpp: number, view: Box) => void {
+  const lawns = pm.lawns.map((r) => ({ r, box: boxOf(r) }));
+  return (g, X, Y, mpp, view) => {
+    const seen = (b: Box): boolean => b[0] <= view[2] && b[2] >= view[0] && b[1] <= view[3] && b[3] >= view[1];
+    const ring = (r: Pt[]): void => {
+      r.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
+      g.closePath();
+    };
+    const line = (l: Pt[]): void => l.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
+    g.fillStyle = '#ece4d2';
+    g.beginPath();
+    ring(outline);
+    g.fill();
+    g.fillStyle = '#a8cf7e';
+    g.beginPath();
+    for (const l of lawns) if (seen(l.box)) ring(l.r);
+    g.fill();
+    for (const wt of pm.water) {
+      g.fillStyle = '#9fcde0';
+      g.beginPath();
+      ring(wt.outer);
+      g.fill();
+      g.fillStyle = '#a8cf7e';
+      g.beginPath();
+      wt.islands.forEach(ring);
+      g.fill();
+    }
+    g.strokeStyle = '#f6f0e2';
+    g.lineWidth = Math.max(1, 2.5 / mpp);
+    g.beginPath();
+    pm.paths.forEach(line);
+    g.stroke();
+    if (mpp < 3) {
+      g.fillStyle = 'rgba(86, 140, 62, 0.45)';
+      g.beginPath();
+      for (const [x, y, r] of pm.trees) {
+        g.moveTo(X(x) + Math.max(1, r / mpp), Y(y));
+        g.arc(X(x), Y(y), Math.max(1, r / mpp), 0, Math.PI * 2);
+      }
+      g.fill();
+    }
+    g.fillStyle = '#c9a77c';
+    g.beginPath();
+    pm.buildings.forEach(ring);
+    g.fill();
+    g.strokeStyle = 'rgba(90, 86, 78, 0.6)';
+    g.lineWidth = 1;
+    g.beginPath();
+    ring(outline);
+    g.stroke();
+  };
+}
+
 /** 一格一格的索引（cell 公尺見方） */
 export class Grid<T> {
   private cells = new Map<number, T[]>();

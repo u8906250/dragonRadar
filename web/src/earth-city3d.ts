@@ -16,7 +16,7 @@
  */
 import * as THREE from 'three';
 
-import { boxOf, decodeQ, Grid, hash, hashAt, inBox, inRing, segDist, type Box, type Pt } from './woof-land';
+import { boxOf, decodeQ, Grid, hash, hashAt, inBox, inRing, parkMapDrawer, segDist, type Box, type ParkMap, type Pt } from './woof-land';
 
 /** web/public/earth3d/xinyi.json（gen-earth3d.py） */
 export interface EarthCityData {
@@ -51,6 +51,8 @@ export interface EarthCityOptions {
   /** 國館草地的材質（uv 是公尺） */
   grass: THREE.Material;
   anisotropy: number;
+  /** 地圖上畫的國館（跟汪星的地圖一樣） */
+  parkMap: ParkMap;
 }
 
 export interface EarthCity {
@@ -67,6 +69,8 @@ export interface EarthCity {
   prebuild(p: Pt, radiusM: number, budgetMs: number): void;
   /** 還有幾格沒蓋（測試用） */
   pending(): number;
+  /** 小地圖、大地圖（北朝上）：c 是畫布中間的公尺座標、mpp 每個像素幾公尺、w×h 畫布像素 */
+  drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void;
 }
 
 /** 一格多大（公尺）：每一格的房子、馬路合成幾個大的形狀（畫的次數少），看不到的整格不畫 */
@@ -1239,6 +1243,64 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   };
   let glow = -1;
   const walk = D.walk;
+  // ---- 地圖（小地圖、大地圖；2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）：照 OSM 畫綠地、水、馬路、房子、國館，
+  // 走得到的那一塊外面淡淡蓋一層灰（瞬間移動只能點走得到的地方）
+  const drawPark = parkMapDrawer(o.parkMap, o.outline);
+  const roadBox = roads.map((r) => boxOf(r.pts));
+  function drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void {
+    const view: Box = [c[0] - (w / 2) * mpp, c[1] - (h / 2) * mpp, c[0] + (w / 2) * mpp, c[1] + (h / 2) * mpp];
+    const seen = (b: Box, m = 0): boolean => b[0] - m <= view[2] && b[2] + m >= view[0] && b[1] - m <= view[3] && b[3] + m >= view[1];
+    const X = (x: number): number => w / 2 + (x - c[0]) / mpp;
+    const Y = (y: number): number => h / 2 - (y - c[1]) / mpp;
+    const ring = (r: Pt[]): void => {
+      r.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
+      g.closePath();
+    };
+    const rect = (b: Box): void => {
+      g.rect(X(b[0]), Y(b[3]), (b[2] - b[0]) / mpp, (b[3] - b[1]) / mpp);
+    };
+    // 畫的那一塊以外：還沒做（淡灰）
+    g.fillStyle = '#d9d6cf';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#eeebe4';
+    g.beginPath();
+    rect(D.area);
+    g.fill();
+    g.fillStyle = '#bcdc9c';
+    g.beginPath();
+    for (const a of greens) if (seen(a.box)) a.rings.forEach(ring);
+    g.fill('evenodd');
+    g.fillStyle = '#a6d2e4';
+    g.beginPath();
+    for (const a of waters) if (seen(a.box)) a.rings.forEach(ring);
+    g.fill('evenodd');
+    // 馬路：白色，照路寬（太細的至少 1 像素），外面一圈淡灰的邊
+    g.lineCap = g.lineJoin = 'round';
+    for (const [k, col] of [
+      [1.6, '#c9c4b8'],
+      [0, '#ffffff'],
+    ] as Array<[number, string]>) {
+      g.strokeStyle = col;
+      roads.forEach((r, i) => {
+        if (!seen(roadBox[i], r.w)) return;
+        g.lineWidth = Math.max(1, r.w / mpp) + k;
+        g.beginPath();
+        r.pts.forEach(([x, y], j) => (j ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))));
+        g.stroke();
+      });
+    }
+    g.fillStyle = '#cfc5b4';
+    g.beginPath();
+    for (const b of blds) if (seen(b.box)) b.rings.forEach(ring);
+    g.fill('evenodd');
+    drawPark(g, X, Y, mpp, view);
+    // 走得到的範圍外面蓋一層淡灰
+    g.fillStyle = 'rgba(70, 66, 60, 0.18)';
+    g.beginPath();
+    g.rect(0, 0, w, h);
+    rect(walk);
+    g.fill('evenodd');
+  }
   const inReach = (p: Pt): boolean => inBox(p, walk);
   const inBuilding = (p: Pt): boolean =>
     bGrid.at(p).some((b) => inBox(p, b.box, BODY) && ((inRing(p, b.rings[0]) && !b.rings.slice(1).some((h) => inRing(p, h))) || b.rings.some((r) => r.some((a, i) => segDist(p, a, r[(i + 1) % r.length]) < BODY))));
@@ -1265,5 +1327,6 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       buildNear(p, radiusM, budgetMs);
     },
     pending: () => chunkList.filter((c) => !c.built).length,
+    drawMap,
   };
 }

@@ -3044,7 +3044,16 @@ async function endWoofPick(ok: boolean): Promise<void> {
   pk.bar.remove();
   radar.redrawSpace();
 }
-setTeleport({ where: () => youOn, go: teleport, pick: () => void startWoofPick() });
+setTeleport({
+  where: () => youOn,
+  go: teleport,
+  // 開著 3D：打開 3D 的大地圖點（地球、汪星都可以，2026-12-21）；雷達上只有汪星能選一點
+  pick: () => {
+    if (p3dMod?.current3D()?.openBigMap()) return;
+    void startWoofPick();
+  },
+  canPick: () => youOn === 'woof' || !!p3dMod?.current3D()?.canMap(),
+});
 
 // ---- 太空：比「全球」再拉遠，畫地球、月球、太陽、行星（space.ts，第一次用到才載入；陸地用全世界的海岸線） ----
 let spaceMod: typeof import('./space') | null = null;

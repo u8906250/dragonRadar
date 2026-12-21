@@ -21,7 +21,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 import { drifting } from './water3d';
 import type { SpotKind } from './dogs';
-import { BIKE_PILE, b64Int16, boxOf, decodeQ, ESTIMATE_H, FLOOR_H, Grid, hash, hashAt, inBox, inRing, parkBlend, ringArea, ROAD_W, RUIN_H, ringDist, sampleTerrain, SEA_FLOOR_M, segDist, type Box, type Pt } from './woof-land';
+import { BIKE_PILE, b64Int16, boxOf, decodeQ, ESTIMATE_H, FLOOR_H, Grid, hash, hashAt, inBox, inRing, parkBlend, parkMapDrawer, ringArea, ROAD_W, RUIN_H, ringDist, sampleTerrain, SEA_FLOOR_M, segDist, type Box, type ParkMap, type Pt } from './woof-land';
 
 /** 一塊（1 公里）多近開始載入、多遠卸載（公尺，塊的邊算起）；一格（200 公尺）多遠拆掉 */
 const LOAD_M = 1800;
@@ -131,7 +131,7 @@ export interface WoofCityOptions {
   radiusM: number;
   anisotropy: number;
   /** 地圖上畫的國館（公尺，東、北）：草地、水面（外圈、小島）、步道中線、建築、樹（中心、樹冠半徑） */
-  parkMap: { lawns: Pt[][]; water: Array<{ outer: Pt[]; islands: Pt[][] }>; paths: Pt[][]; buildings: Pt[][]; trees: Array<[number, number, number]> };
+  parkMap: ParkMap;
 }
 
 export interface WoofCity {
@@ -1489,8 +1489,7 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
   }
 
   // ---- 地圖（小地圖、大地圖）：整顆的總覽（市界、大馬路、大的水面）加上載入的那幾塊（房子、所有的路、綠地、水）
-  const pm = o.parkMap;
-  const parkLawns = pm.lawns.map((r) => ({ r, box: boxOf(r) }));
+  const drawPark = parkMapDrawer(o.parkMap, o.outline);
   const overRoads = W.roads ? W.roads.split(';').map((str) => {
     const i = str.indexOf(':');
     const pts = decodeQ(str.slice(i + 1), 1);
@@ -1531,48 +1530,8 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       line(r.pts);
       g.stroke();
     }
-    // 國館：地面、草地、水（小島挖回草地）、步道、樹、建築，外框一圈
-    g.fillStyle = '#ece4d2';
-    g.beginPath();
-    ring(o.outline);
-    g.fill();
-    g.fillStyle = '#a8cf7e';
-    g.beginPath();
-    for (const l of parkLawns) if (seen(l.box)) ring(l.r);
-    g.fill();
-    for (const wt of pm.water) {
-      g.fillStyle = '#9fcde0';
-      g.beginPath();
-      ring(wt.outer);
-      g.fill();
-      g.fillStyle = '#a8cf7e';
-      g.beginPath();
-      wt.islands.forEach(ring);
-      g.fill();
-    }
-    g.strokeStyle = '#f6f0e2';
-    g.lineWidth = Math.max(1, 2.5 / mpp);
-    g.beginPath();
-    pm.paths.forEach(line);
-    g.stroke();
-    if (mpp < 3) {
-      g.fillStyle = 'rgba(86, 140, 62, 0.45)';
-      g.beginPath();
-      for (const [x, y, r] of pm.trees) {
-        g.moveTo(X(x) + Math.max(1, r / mpp), Y(y));
-        g.arc(X(x), Y(y), Math.max(1, r / mpp), 0, Math.PI * 2);
-      }
-      g.fill();
-    }
-    g.fillStyle = '#c9a77c';
-    g.beginPath();
-    pm.buildings.forEach(ring);
-    g.fill();
-    g.strokeStyle = 'rgba(90, 86, 78, 0.6)';
-    g.lineWidth = 1;
-    g.beginPath();
-    ring(o.outline);
-    g.stroke();
+    // 國館（跟地球的地圖共用，woof-land.ts drawParkMap）
+    drawPark(g, X, Y, mpp, view);
     // 市界（海岸）
     g.strokeStyle = 'rgba(70, 110, 130, 0.7)';
     g.lineWidth = 1.5;

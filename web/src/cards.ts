@@ -621,8 +621,10 @@ function openJerky(): void {
 export interface TeleportHook {
   where: () => 'earth' | 'woof' | 'kepler22b';
   go: (to: 'earth' | 'woof' | 'kepler22b') => Promise<void>;
-  /** 在雷達上的汪星選一點瞬間移動過去（v1.819；你在汪星才有） */
+  /** 在雷達上的汪星選一點瞬間移動過去（v1.819；你在汪星才有）；在 3D 裡打開 3D 的大地圖 */
   pick: () => void;
+  /** 「地圖上選一點」要不要出現：在汪星，或開著地球的 3D（2026-12-21 使用者說地球的 3D 也可以瞬間移動） */
+  canPick?: () => boolean;
 }
 let teleportHook: TeleportHook | null = null;
 export function setTeleport(h: TeleportHook): void {
@@ -689,7 +691,7 @@ function openCoin(onDone?: () => void): void {
         <div class="tc-coin-what"><b>瞬間移動</b><small>花 ${TELEPORT_COST} 枚：一閃就到${short(TELEPORT_COST)}</small></div>
         <div class="tc-coin-places">${places.map((p) => `<button type="button" class="chip primary" data-teleport="${p.to}" ${n < TELEPORT_COST ? 'disabled' : ''}>${esc(p.name)}</button>`).join('')}${
           // 在汪星：也可以在雷達上的汪星選一點（國館附近 2 公里內，v1.819）
-          where === 'woof' ? `<button type="button" class="chip primary" data-teleport-pick ${n < TELEPORT_COST ? 'disabled' : ''}>地圖上選一點</button>` : ''
+          (teleportHook?.canPick?.() ?? where === 'woof') ? `<button type="button" class="chip primary" data-teleport-pick ${n < TELEPORT_COST ? 'disabled' : ''}>地圖上選一點</button>` : ''
         }</div>
       </div>`
       }
