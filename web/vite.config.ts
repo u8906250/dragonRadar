@@ -39,6 +39,8 @@ export default defineConfig({
         stats: fileURLToPath(new URL('stats.html', import.meta.url)),
         // 雷達統計（大家都看得到，v1.694）
         numbers: fileURLToPath(new URL('numbers.html', import.meta.url)),
+        // 搬家頁（2026-12-21 雷達首頁改成 current.taipeiopen.com，舊網址把這台的設定帶過去；src/move-page.ts）
+        move: fileURLToPath(new URL('move.html', import.meta.url)),
       },
     },
   },

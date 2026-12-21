@@ -3,3 +3,8 @@
 # 網頁本身（index.html）、sw.js、version.json 照預設每次確認，才拿得到新版本
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# passkey 的相關網域（2026-12-21 雷達首頁改成 current.taipeiopen.com）：瀏覽器在新網址用 current-radar.pages.dev 的 passkey 前會讀這個，要是 JSON
+/.well-known/webauthn
+  Content-Type: application/json
+  Cache-Control: public, max-age=3600

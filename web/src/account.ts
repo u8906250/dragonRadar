@@ -10,9 +10,11 @@ import { overlay, resyncMine } from './cards';
 
 /** passkey 綁的網域（跟 worker 的 RP_ID 一樣） */
 export const RP_HOST = 'current-radar.pages.dev';
+/** 也能用 RP_HOST 的 passkey 的新網址（2026-12-21 雷達首頁改成 current.taipeiopen.com；跟 worker 的 RELATED_HOSTS、public/.well-known/webauthn 一樣） */
+const RELATED_HOSTS = ['current.taipeiopen.com', '3d.taipeiopen.com'];
 const rpHere = (): string | null => {
   const h = location.hostname;
-  if (h === RP_HOST || h.endsWith(`.${RP_HOST}`)) return RP_HOST;
+  if (h === RP_HOST || h.endsWith(`.${RP_HOST}`) || RELATED_HOSTS.includes(h)) return RP_HOST;
   return h === 'localhost' ? 'localhost' : null;
 };
 
@@ -33,7 +35,9 @@ function day(sec: number): string {
 function ceremonyMessage(e: unknown): string {
   const err = e as { name?: string; code?: string; message?: string };
   if (err.code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED') return '這台的密碼管理員已經有這個帳號的 passkey 了';
-  if (err.code === 'ERROR_INVALID_DOMAIN' || err.code === 'ERROR_INVALID_RP_ID' || err.name === 'SecurityError') return `這個網址不能用 passkey，請到 ${RP_HOST} 登入`;
+  if (err.code === 'ERROR_INVALID_DOMAIN' || err.code === 'ERROR_INVALID_RP_ID' || err.name === 'SecurityError')
+    // 新網址借用 pages.dev 的 passkey（相關網域）：有些瀏覽器還不支援
+    return RELATED_HOSTS.includes(location.hostname) ? '這個瀏覽器還不能在這個網址用 passkey，請換 Chrome、Edge 或 Safari 登入' : `這個網址不能用 passkey，請到 ${RP_HOST} 登入`;
   if (err.name === 'NotAllowedError' || err.code === 'ERROR_CEREMONY_ABORTED') return '沒有完成（取消了、逾時，或這台沒有這個網站的 passkey）';
   return `passkey 沒有完成：${err.message ?? '不明原因'}`;
 }

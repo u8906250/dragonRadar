@@ -20,6 +20,7 @@ import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, st
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { inTaipeiCity } from './taipei-outline';
+import { HOST_3D, NEW_ORIGIN } from './site-move';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
 import type { BottleOut, BottleProof, EventKind, EventOut, IssueUpdate, Item, SupportOffer, TaipaiSupport, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
@@ -1573,6 +1574,15 @@ const STAY_SITES: Record<string, RegExp> = { taipeiopen: /(^|\.)taipeiopen\.com$
 const SS_STAY3D = 'dr.stay3d';
 const OPEN_3D = ['3d', 'woof3d'];
 function stayIn3D(): boolean {
+  // 3d.taipeiopen.com（2026-12-21）：打開就進地球的 3D 國館、整個分頁待在 3D（跟從 taipeiopen.com 連進來一樣）
+  if (location.hostname === HOST_3D) {
+    try {
+      sessionStorage.setItem(SS_STAY3D, 'taipeiopen');
+    } catch {
+      // 不能記：這次照樣待在 3D
+    }
+    return true;
+  }
   const p = new URLSearchParams(location.search);
   if (OPEN_3D.includes(p.get('open') ?? '')) {
     const from = p.get('from') ?? '';
@@ -9254,10 +9264,11 @@ async function reveal(id: number, center = false): Promise<boolean> {
 }
 
 /**
- * 分享這一則（v1.688 使用者說的）：連結是 current-radar.pages.dev/e/編號（網站自己做 LINE、Threads 的預覽卡片，網址不出現後端的位址），
- * 手機叫出系統的分享選單，電腦（或不支援分享的）複製連結
+ * 分享這一則（v1.688 使用者說的）：連結是 網站/e/編號（網站自己做 LINE、Threads 的預覽卡片，網址不出現後端的位址），
+ * 手機叫出系統的分享選單，電腦（或不支援分享的）複製連結。2026-12-21 雷達首頁改成 current.taipeiopen.com：在新網址（含 3D 的）分享的用新網址，
+ * 還在舊網址的照舊（搬家打開以前新網址可能還沒設好）
  */
-const SHARE_ORIGIN = 'https://current-radar.pages.dev';
+const SHARE_ORIGIN = /(^|\.)taipeiopen\.com$/.test(location.hostname) ? NEW_ORIGIN : 'https://current-radar.pages.dev';
 async function shareEvent(ev: EventOut): Promise<void> {
   const url = `${SHARE_ORIGIN}/e/${ev.id}`;
   const title = titleOf(ev);

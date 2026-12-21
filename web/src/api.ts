@@ -6,7 +6,7 @@ import type { BottleOut, BottleProof, EditInput, EventOut, IssueUpdate, KeywordI
 /** 正式環境的 Worker 網址；本機開發打 localhost，VITE_API_BASE 可覆寫（空字串視為未設定，CI 沒設變數時會傳空字串） */
 const PROD_API_BASE = 'https://dragon-radar.happybadminton.workers.dev';
 const isLocal = typeof location !== 'undefined' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || (isLocal ? 'http://localhost:8787' : PROD_API_BASE)).replace(/\/$/, '');
+export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) || (isLocal ? 'http://localhost:8787' : PROD_API_BASE)).replace(/\/$/, '');
 
 /** 收多久以後開始的（跟伺服器的 MAX_FUTURE_SEC 一樣；v1.851 21 → 60 天，2026-12-09 → 90 天） */
 export const MAX_AHEAD_DAYS = 90;

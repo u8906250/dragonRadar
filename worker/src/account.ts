@@ -27,6 +27,8 @@ import { cleanText, NICK_MAX } from './wishes';
 
 /** passkey 綁的網域 */
 export const RP_ID = 'current-radar.pages.dev';
+/** 也能用 RP_ID 的 passkey 的新網址（web/public/.well-known/webauthn 要一起改） */
+export const RELATED_HOSTS = ['current.taipeiopen.com', '3d.taipeiopen.com'];
 const RP_NAME = '活動雷達';
 /** 一次性題目幾秒內有效 */
 export const CHALLENGE_TTL_SEC = 300;
@@ -62,6 +64,9 @@ export function rpFor(origin: string | null, allowedOrigins: string): { rpID: st
   }
   if (u.origin !== origin) return null;
   if (u.protocol === 'https:' && (u.hostname === RP_ID || u.hostname.endsWith(`.${RP_ID}`))) return { rpID: RP_ID, origin };
+  // 新網址（2026-12-21 雷達首頁改成 current.taipeiopen.com、3D 是 3d.taipeiopen.com）：passkey 照樣綁 pages.dev，
+  // 舊網址的 /.well-known/webauthn 列了這兩個（相關網域），已經建立的帳號在新網址也登入得了
+  if (u.protocol === 'https:' && RELATED_HOSTS.includes(u.hostname)) return { rpID: RP_ID, origin };
   const allowed = allowedOrigins.split(',').map((s) => s.trim());
   if (u.protocol === 'http:' && u.hostname === 'localhost' && allowed.includes(origin)) return { rpID: 'localhost', origin };
   return null;

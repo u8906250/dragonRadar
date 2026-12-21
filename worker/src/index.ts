@@ -1,5 +1,6 @@
 import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
+import { putMove, takeMove } from './siteMove';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
 import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, unmergeIssues, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
@@ -400,6 +401,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 餵小法一包雞肉乾（2026-12-17）
   if (req.method === 'POST' && path === '/api/cards/feed') return jsonResponse(await feedDog(env, await deviceId(env, req), now));
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
+  // 搬家（2026-12-21 雷達首頁改成 current.taipeiopen.com）：舊網址放進加密的設定、新網址拿一次（siteMove.ts）
+  if (req.method === 'POST' && path === '/api/site-move') return jsonResponse(await putMove(env, await ipHash(env, req), await readJson<unknown>(req), now));
+  if (req.method === 'POST' && path === '/api/site-move/take') return jsonResponse(await takeMove(env, await readJson<unknown>(req), now));
   // 引繼碼（換裝置，選單的「說明」裡）：舊裝置產生、新裝置輸入，卡片、道具搬過去
   if (req.method === 'POST' && path === '/api/cards/transfer') {
     // 登入帳號的不用引繼碼（產生了會把帳號裡的東西搬到別台）
