@@ -36,6 +36,8 @@ import type { WoofBuilds } from './woof-build3d';
 import type { Builder, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { drifting, setWaterTime } from './water3d';
+import { inLake, Wildlife } from './park-wildlife';
+import { wildlife3d } from './park-wildlife3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
 import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-widths';
 
@@ -2350,6 +2352,26 @@ export function openPark3D(o: Park3DOptions): () => void {
   // 汪星的國館外面照 woof-city3d.ts（房子、水、樹幹、路燈、2 公里），國館裡照舊
   const canStand = (p: Pt): boolean =>
     (city && world === 'woof' && !inside(p, outline) ? city.canStand(p) : personOk(ll(p[0], p[1]))) && !hitTrunk(p) && !hitWall(p) && !hitPlaza(p);
+  // ---- 國館裡的動物（2026-12-21 使用者說「國館裡面隨機草地放10隻黑冠麻鷺 然後翠湖幫我畫一些魚跟烏龜 烏龜可以走到岸邊 不要太遠」）：
+  // 麻鷺在草地上（花台、發射口那塊不算），魚和烏龜在翠湖；地球、汪星都有（park-wildlife.ts、park-wildlife3d.ts）
+  const hatchAt = en(HATCH_CENTER);
+  const wildLake = waters[1];
+  const wild = new Wildlife({
+    lawns: Z.green.filter((_, i) => !Z.flowerBeds.includes(i)).map(ringEN).filter((r) => !inside(hatchAt, r)),
+    lake: { outer: wildLake.outer, islands: wildLake.islands },
+    // 岸上：人站得住的地方，或小島上（亭子裡面不算）
+    bankOk: (p) => !inLake(wildLake, p) && (wildLake.islands.some((r) => inside(p, r)) ? !blds.some((r) => inside(p, r)) : canStand(p)),
+    blocked: hitTrunk,
+  });
+  const wild3d = wildlife3d(wild, (p) => floorAt(p), LAKE_WATER, 0x3f84b0);
+  scene.add(wild3d.group);
+  /** 小法現在在哪（drawDog 記下來；地球上沒有小法） */
+  let dogAt: Pt | null = null;
+  /** 動物往前走 dt 秒、擺好；附近有在動的回傳 true（要重畫） */
+  const stepWild = (dt: number): boolean => {
+    wild.step(dt, pos, [...(dogAt ? [dogAt] : []), ...(pal ? [pal.at] : [])]);
+    return wild3d.draw([camera.position.x, -camera.position.z], performance.now() / 1000);
+  };
   /** 碑林石階前面（火箭降落的發射口前面） */
   const stairsFront = (): Pt => [stepMid[0] + out[0] * (PLAZA_STEPS * STEP_DEPTH + 4), stepMid[1] + out[1] * (PLAZA_STEPS * STEP_DEPTH + 4)];
   /** 離 p 最近、站得住的地方（40 公尺內一圈圈找；瞬間移動點到房子、水裡的，站在旁邊，v1.819） */
@@ -2996,6 +3018,13 @@ export function openPark3D(o: Park3DOptions): () => void {
     const out: PalCritter[] = builds?.group.visible ? builds.beasts(at, r).map((b) => ({ id: `w${b.id}`, kind: 'beast', at: b.at, z: b.z, r: b.r, body: b.body })) : [];
     const h = builder?.spot();
     if (h && Math.hypot(h[0] - at[0], h[1] - at[1]) <= r) out.push({ id: 'helper', kind: 'helper', at: [h[0], h[1]], z: floorAt(h) + 0.45, r: 0.33 });
+    // 國館裡的黑冠麻鷺、爬上岸的烏龜（水裡的魚、烏龜碰不到）
+    wild.herons.forEach((b, i) => {
+      if (Math.hypot(b.at[0] - at[0], b.at[1] - at[1]) <= r) out.push({ id: `heron${i}`, kind: 'beast', at: b.at, z: floorAt(b.at) + 0.4, r: 0.15 });
+    });
+    wild.turtles.forEach((t, i) => {
+      if ((t.do === 'walk' || t.do === 'bask') && Math.hypot(t.at[0] - at[0], t.at[1] - at[1]) <= r) out.push({ id: `turtle${i}`, kind: 'beast', at: t.at, z: floorAt(t.at) + 0.08, r: 0.15 });
+    });
     return out;
   };
   /** 小法記得逛過的地方（汪星的 3D 座標，8 公尺一格），下次餵了還記得 */
@@ -3198,11 +3227,13 @@ export function openPark3D(o: Park3DOptions): () => void {
         [pal, palHome] = [null, true];
       }
       dogRoot.visible = false;
+      dogAt = null;
       return false;
     }
     stepPal(now);
     const d = dogNow(now);
     const p = d.p;
+    dogAt = p;
     if (Math.hypot(p[0] - pos[0], p[1] - pos[1]) > DOG_FAR_M) {
       dogRoot.visible = false;
       return false;
@@ -5325,6 +5356,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (stepBody(dt)) dirty = true;
     // 小法在附近就每一格都畫（會動）
     if (drawDog(now)) dirty = true;
+    if (stepWild(dt)) dirty = true;
     if (lookDown !== null) pitch += (lookDown - pitch) * (1 - Math.exp(-dt * 4));
     if (palHome) {
       palHome = false;
@@ -5372,6 +5404,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         ground: (p: Pt) => floorAt(p),
         can: (p: Pt) => canStand(p),
         step: palStep,
+        wild: () => wild,
         pal: () => (pal ? { at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw, playing: pal.playing, excite: pal.excite, life: palLife(pal.at, 20) } : null),
         // 點小法、固定跟著你的小法的亂數（測試翻肚、搭腳、去聞東西）
         pet: () => petTheDog(),
