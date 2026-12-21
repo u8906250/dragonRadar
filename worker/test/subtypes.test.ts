@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_SUB_KEYS, BEAUTY_SUBS, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, isSubOf, subTypeName, subTypesOf } from '../src/subtypes';
+import { ALL_SUB_KEYS, BEAUTY_SUBS, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, isSubOf, SHOP_SUBS, subTypeName, subTypesOf } from '../src/subtypes';
 import { normalizeTaipai, STORE_TYPES, storeExtra, TAIPAI_SPEC } from '../src/taipai';
 import { BOOK_TYPES } from '../src/books';
 import { SIGHT_TYPES } from '../src/sights';
@@ -16,21 +16,28 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
   it('has the sub-types the user listed, with keys that clash with nothing else', () => {
     expect(Object.values(CUISINE_SUBS)).toEqual(['義式', '美式', '日式', '韓式', '泰式東南亞', '中式港式', '台式小吃', '熱炒', '火鍋', '燒烤', '拉麵麵食', '素食', '早午餐', '冰品', '其他']);
     expect(Object.values(BEAUTY_SUBS)).toEqual(['理髮', '美甲', '美睫', '美容護膚', '按摩', '刺青', '其他']);
+    // 2026-12-21 使用者說選物雜貨新增細類（花藝、眼鏡行、文具…），照建議的 12 個
+    expect(Object.values(SHOP_SUBS)).toEqual(['花藝', '眼鏡鐘錶', '文具', '服飾', '生活選物', '香氛美妝', '玩具動漫', '家電3C', '食品伴手禮', '手作工藝', '運動戶外', '其他']);
     // 店家類型、新增類型的圖示、別的細類都不能撞名（網頁的圖示用同一個 switch）
     const taken = new Set([...Object.keys(STORE_TYPES), ...Object.keys(BOOK_TYPES), ...Object.keys(SIGHT_TYPES), ...Object.keys(FOOD_SHOP_TYPES), ...Object.keys(PET_TYPES), ...CUSTOM_ICONS]);
     for (const k of ALL_SUB_KEYS) {
       expect(taken.has(k)).toBe(false);
-      expect(k).toMatch(/^[cb]_[a-z]+$/);
+      expect(k).toMatch(/^[cbg]_[a-z]+$/);
     }
     expect(new Set(ALL_SUB_KEYS).size).toBe(ALL_SUB_KEYS.length);
     expect(subTypeName('c_hotpot')).toBe('火鍋');
     expect(subTypeName('b_nail')).toBe('美甲');
+    expect(subTypeName('g_glasses')).toBe('眼鏡鐘錶');
     expect(subTypeName('eat')).toBeUndefined();
   });
   it('knows which radar and type has which sub-types', () => {
     expect(subTypesOf('taipai', 'eat')).toBe(CUISINE_SUBS);
     expect(subTypesOf('taipai', 'beauty')).toBe(BEAUTY_SUBS);
     expect(subTypesOf('dog', 'eat')).toBe(CUISINE_SUBS);
+    expect(subTypesOf('taipai', 'shop')).toBe(SHOP_SUBS);
+    expect(isSubOf('taipai', 'shop', 'g_flower')).toBe(true);
+    expect(isSubOf('taipai', 'shop', 'c_ice')).toBe(false);
+    expect(isSubOf('taipai', 'eat', 'g_flower')).toBe(false);
     expect(subTypesOf('taipai', 'cafe')).toBeNull();
     expect(subTypesOf('dog', 'groom')).toBeNull();
     expect(subTypesOf('books', 'eat')).toBeNull();
@@ -63,6 +70,12 @@ describe('判讀時一起分細類', () => {
     const items = (TAIPAI_SPEC.schema as { properties: { events: { items: { properties: Record<string, { enum?: unknown[] }>; required: string[] } } } }).properties.events.items;
     expect(items.properties.sub.enum).toContain('b_tattoo');
     expect(items.properties.sub.enum).toContain(null);
+    // 選物雜貨的細類（2026-12-21）
+    expect(TAIPAI_SPEC.system).toContain('只有 type 是 eat、beauty 或 shop 才填');
+    expect(TAIPAI_SPEC.system).toContain('g_glasses（眼鏡鐘錶：眼鏡行、光學');
+    expect(items.properties.sub.enum).toContain('g_flower');
+    expect(storeExtra('shop', null, STORE_TYPES, 'G_Stationery', 'taipai')).toMatchObject({ type: 'shop', sub: 'g_stationery' });
+    expect(storeExtra('book', null, STORE_TYPES, 'g_stationery', 'taipai')).not.toHaveProperty('sub');
     expect(items.required).toContain('sub');
     const r = normalizeTaipai({
       is_event: true,

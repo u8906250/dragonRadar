@@ -2,7 +2,7 @@
  * 模組：同一套雷達、地圖、清單、回報，換不同主題的資料（跟伺服器的 worker/src/modules.ts 對應）。
  * 洋流有自己的官方航線、車掃、漂流瓶、地標、搜尋關鍵字；其他模組只有大家回報的貼文。
  */
-import { BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, FOOD_SHOP_TYPES, ISSUE_TYPES, PET_TYPES, SIGHT_TYPES, STORE_TYPES, type SubType } from './topic-icons';
+import { BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, FOOD_SHOP_TYPES, ISSUE_TYPES, PET_TYPES, SHOP_SUBS, SIGHT_TYPES, STORE_TYPES, type SubType } from './topic-icons';
 
 export type ModuleId = 'current' | 'dog' | 'badminton' | 'food' | 'work' | 'taipai' | 'books' | 'sights' | 'party';
 
@@ -111,8 +111,8 @@ MODULES.push({
   current: false,
   unit: '家',
   storeTypes: STORE_TYPES,
-  // 2026-12-03 使用者說餐廳、美容分細類（以前在咖啡的冰品、早午餐改成餐廳的細類）
-  subTypes: { eat: CUISINE_SUBS, beauty: BEAUTY_SUBS },
+  // 2026-12-03 使用者說餐廳、美容分細類（以前在咖啡的冰品、早午餐改成餐廳的細類）；2026-12-21 選物雜貨也分（花藝、眼鏡鐘錶、文具…）
+  subTypes: { eat: CUISINE_SUBS, beauty: BEAUTY_SUBS, shop: SHOP_SUBS },
   tagSuggest: ['咖啡', '甜點', '早午餐', '素食', '書店', '酒吧', '選物', '寵物友善', '市民之夜'],
   emptyText: '附近還沒有台派店家',
   searchPlaceholder: '搜尋店名、地點、咖啡、週一…',

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { isSubOf, subTypesFor } from '../src/modules';
-import { ALL_STORE_TYPES, BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, NOTICE_TYPES, PET_TYPES, registerCustomTypes, SIGHT_TYPES, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
+import { ALL_STORE_TYPES, BEAUTY_SUBS, BOOK_TYPES, CUISINE_SUBS, SHOP_SUBS, CUSTOM_ICONS, FOOD_SHOP_TYPES, glyphSvg, NOTICE_TYPES, PET_TYPES, registerCustomTypes, SIGHT_TYPES, STORE_GLYPH_MIN_SCALE, STORE_TYPES, storeColor, storeIconScale, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, typeColor } from '../src/topic-icons';
 
 describe('店家圖示（v1.776）', () => {
   it('gives every store type a colour and activities none', () => {
@@ -133,8 +133,8 @@ describe('寵物友善的店家類型、走失協尋（2026-12-03）', () => {
   });
 });
 
-describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）', () => {
-  const ALL = [...CUISINE_SUBS, ...BEAUTY_SUBS];
+describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類；2026-12-21 選物雜貨）', () => {
+  const ALL = [...CUISINE_SUBS, ...BEAUTY_SUBS, ...SHOP_SUBS];
   it('每個細類都有名稱和圖示（其他畫類型的），key 不跟類型、主題、圖示重複', () => {
     const keys = ALL.map((x) => x.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -151,10 +151,13 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
       expect(topicGlyph(x.key)).toBeNull();
       expect(storeColor(x.key)).toBeNull();
     }
-    // 圖示大多不一樣（台式小吃跟美食雷達的小吃、素食跟葉子圖示共用）
+    // 圖示大多不一樣（台式小吃跟美食雷達的小吃、素食跟葉子圖示共用；服飾、伴手禮、運動用新增類型的衣服、禮物、球）
     const drawn = ALL.filter((x) => subGlyph(x.key)).map((x) => glyphSvg(x.key, '#fff'));
     expect(new Set(drawn).size).toBe(drawn.length);
     expect(glyphSvg('c_taiwanese', '#fff')).toBe(glyphSvg('snack', '#fff'));
+    expect(glyphSvg('g_clothes', '#fff')).toBe(glyphSvg('shirt', '#fff'));
+    expect(glyphSvg('g_food', '#fff')).toBe(glyphSvg('gift', '#fff'));
+    expect(glyphSvg('g_sport', '#fff')).toBe(glyphSvg('ball', '#fff'));
     expect(subLabel('eat')).toBeNull();
     expect(subGlyph(null)).toBeNull();
   });
@@ -168,6 +171,9 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
   it('哪個雷達、哪個類型有細類：台派的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳（少早午餐、冰品、台式小吃）', () => {
     expect(subTypesFor('taipai', 'eat')).toBe(CUISINE_SUBS);
     expect(subTypesFor('taipai', 'beauty')).toBe(BEAUTY_SUBS);
+    expect(subTypesFor('taipai', 'shop')).toBe(SHOP_SUBS);
+    expect(isSubOf('taipai', 'shop', 'g_glasses')).toBe(true);
+    expect(isSubOf('taipai', 'eat', 'g_glasses')).toBe(false);
     expect(subTypesFor('taipai', 'cafe')).toBeNull();
     expect(subTypesFor('dog', 'eat')).toBe(CUISINE_SUBS);
     expect(subTypesFor('dog', 'groom')).toBeNull();
@@ -186,12 +192,13 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     const m = /const SUB_NAMES = (\{[^}]*\});/.exec(html);
     expect(m).not.toBeNull();
     const names = Object.fromEntries([...m![1].matchAll(/(\w+): '([^']*)'/g)].map((x) => [x[1], x[2]]));
-    expect(names).toEqual(Object.fromEntries([...CUISINE_SUBS, ...BEAUTY_SUBS].map((x) => [x.key, x.label])));
+    expect(names).toEqual(Object.fromEntries([...CUISINE_SUBS, ...BEAUTY_SUBS, ...SHOP_SUBS].map((x) => [x.key, x.label])));
   });
   it('跟伺服器 worker/src/subtypes.ts 一樣（key、名稱、順序、哪個雷達哪個類型）', async () => {
     const w = await import('../../worker/src/subtypes');
     expect(CUISINE_SUBS.map((x) => [x.key, x.label])).toEqual(Object.entries(w.CUISINE_SUBS));
     expect(BEAUTY_SUBS.map((x) => [x.key, x.label])).toEqual(Object.entries(w.BEAUTY_SUBS));
+    expect(SHOP_SUBS.map((x) => [x.key, x.label])).toEqual(Object.entries(w.SHOP_SUBS));
     const types = [...new Set([...ALL_STORE_TYPES, ...PET_TYPES, ...FOOD_SHOP_TYPES].map((t) => t.key))];
     for (const m of ['current', 'taipai', 'dog', 'food', 'books', 'sights', 'work', 'badminton', 'party'])
       for (const t of types) {

@@ -1,10 +1,10 @@
 /**
  * 店家的細類（2026-12-03 使用者說餐廳、美容分細類）：類型不變（類型按鈕不會變多），類型下面多一層「細類」，
  * 卡片寫「餐廳｜義式」「美容｜美甲」，選了有細類的類型按鈕，下面多一排細類按鈕；圖示照細類換（顏色照類型）。
- * - 台派雷達：餐廳（eat）分料理、美容（beauty）分美容細類
+ * - 台派雷達：餐廳（eat）分料理、美容（beauty）分美容細類、選物雜貨（shop）分賣什麼（2026-12-21 使用者說選物雜貨新增細類，例如花藝、眼鏡行、文具）
  * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、台式小吃
  * - 寵物友善：餐廳（eat）分料理（全部）
- * 存在 events.extra.sub（細類的 key）；代碼前面加 c_（料理）、b_（美容），不跟店家類型、活動主題、新增類型的圖示重複。
+ * 存在 events.extra.sub（細類的 key）；代碼前面加 c_（料理）、b_（美容）、g_（選物雜貨），不跟店家類型、活動主題、新增類型的圖示重複。
  * 跟網頁的 topic-icons.ts 一樣（名稱、順序都要一樣）。
  */
 import type { ModuleId } from './modules';
@@ -39,6 +39,22 @@ export const BEAUTY_SUBS: Record<string, string> = {
   b_other: '其他',
 };
 
+/** 選物雜貨的細類（照 2026-12-21 雷達上 55 家選物雜貨分的，使用者說照建議） */
+export const SHOP_SUBS: Record<string, string> = {
+  g_flower: '花藝',
+  g_glasses: '眼鏡鐘錶',
+  g_stationery: '文具',
+  g_clothes: '服飾',
+  g_living: '生活選物',
+  g_scent: '香氛美妝',
+  g_toy: '玩具動漫',
+  g_tech: '家電3C',
+  g_food: '食品伴手禮',
+  g_craft: '手作工藝',
+  g_sport: '運動戶外',
+  g_other: '其他',
+};
+
 /** 美食雷達的餐廳不分的料理：美食雷達本來就有早午餐（brunch）、甜點（dessert，冰品算這裡）、小吃（snack）類型 */
 export const FOOD_RESTAURANT_EXCLUDES: readonly string[] = ['c_brunch', 'c_ice', 'c_taiwanese'];
 const FOOD_RESTAURANT_SUBS: Record<string, string> = Object.fromEntries(Object.entries(CUISINE_SUBS).filter(([k]) => !FOOD_RESTAURANT_EXCLUDES.includes(k)));
@@ -68,6 +84,18 @@ const SUB_HINTS: Record<string, string> = {
   b_massage: '按摩、推拿、腳底按摩、SPA',
   b_tattoo: '刺青、紋身',
   b_other: '上面都不是的美容',
+  g_flower: '花店、花藝、花束、乾燥花、永生花、花市',
+  g_glasses: '眼鏡行、光學、隱形眼鏡、鐘錶、手錶',
+  g_stationery: '文具、紙品、筆、貼紙、印章、印刷',
+  g_clothes: '服飾、古著、童裝、帽子、鞋、內衣、和服、布料',
+  g_living: '選物店、生活雜貨、家居、家飾、日系雜貨、vintage 老物',
+  g_scent: '香水、香氛、蠟燭、精油、保養品、美妝',
+  g_toy: '玩具、公仔、模型、動漫、扭蛋',
+  g_tech: '家電、電器行、電腦、手機、相機、攝影器材、沖印',
+  g_food: '茶葉、伴手禮、肉鬆、南北貨、蔘藥行、食材、超市',
+  g_craft: '手作、木工、雕刻、陶藝、金工、皮件',
+  g_sport: '運動用品、球具、戶外用品、登山、單車、機車用品、安全帽',
+  g_other: '上面都不是的，例如五金行、彩券行、唱片行',
 };
 
 /**
@@ -76,7 +104,7 @@ const SUB_HINTS: Record<string, string> = {
  */
 export function subTypesOf(module: ModuleId | string | null | undefined, type: unknown): Record<string, string> | null {
   if (typeof type !== 'string') return null;
-  if (module === 'taipai') return type === 'eat' ? CUISINE_SUBS : type === 'beauty' ? BEAUTY_SUBS : null;
+  if (module === 'taipai') return type === 'eat' ? CUISINE_SUBS : type === 'beauty' ? BEAUTY_SUBS : type === 'shop' ? SHOP_SUBS : null;
   if (module === 'dog') return type === 'eat' ? CUISINE_SUBS : null;
   if (module === 'food') return type === 'restaurant' ? FOOD_RESTAURANT_SUBS : null;
   return null;
@@ -89,11 +117,14 @@ export const isSubOf = (module: ModuleId | string | null | undefined, type: unkn
 };
 
 /** 細類的名稱（所有雷達；key 不重複）；不是細類的是 undefined */
-export const subTypeName = (key: unknown): string | undefined =>
-  typeof key !== 'string' ? undefined : Object.prototype.hasOwnProperty.call(CUISINE_SUBS, key) ? CUISINE_SUBS[key] : Object.prototype.hasOwnProperty.call(BEAUTY_SUBS, key) ? BEAUTY_SUBS[key] : undefined;
+export const subTypeName = (key: unknown): string | undefined => {
+  if (typeof key !== 'string') return undefined;
+  const subs = [CUISINE_SUBS, BEAUTY_SUBS, SHOP_SUBS].find((x) => Object.prototype.hasOwnProperty.call(x, key));
+  return subs ? subs[key] : undefined;
+};
 
 /** 所有細類的 key（判讀的 schema 用） */
-export const ALL_SUB_KEYS: readonly string[] = [...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS)];
+export const ALL_SUB_KEYS: readonly string[] = [...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS), ...Object.keys(SHOP_SUBS)];
 
 /** 判讀說明裡列細類：「c_italian（義式：義大利麵、披薩、燉飯）、c_american（美式：…）…」 */
 export const subPromptList = (subs: Record<string, string>): string =>

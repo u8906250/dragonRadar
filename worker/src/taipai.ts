@@ -9,7 +9,7 @@ import { ABROAD_RULE, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type Extracted
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { joinDayLines, parseHours } from './hours';
 import type { ModuleId } from './modules';
-import { BEAUTY_SUBS, CUISINE_SUBS, isSubOf, subPromptList, subSchema } from './subtypes';
+import { BEAUTY_SUBS, CUISINE_SUBS, isSubOf, SHOP_SUBS, subPromptList, subSchema } from './subtypes';
 import { cleanTaipaiWord, SEED_TAIPAI_WORDS, type TaipaiWordLists } from './taipaiWords';
 
 /** 一則貼文最多幾家（「台派店家推薦」這種清單） */
@@ -81,9 +81,10 @@ export function taipaiPrompt(words: TaipaiWordLists): string {
 events 每筆的欄位：
 - name: 店名，照貼文寫的（不要加地點）。貼文沒寫店名、要用【帳號簡介】或個人頁的時候：先用那個帳號的「名稱」（帳號取的顯示名稱，多半就是店名），去掉表情符號和「｜」後面的介紹；名稱看不出是店名（只是人名、口號；只有一個英文名字或暱稱、看不出是哪種店的，例如「Amy」「阿明」，也算人名）或跟 @ 後面的帳號一樣時，才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
 - type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店、早午餐、冰品）、cafe（咖啡廳、甜點、豆花、麵包）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）${customTypeOptions('taipai')}、other（其他）
-- sub: 細類，只有 type 是 eat 或 beauty 才填，其他類型填 null；照店名、貼文、簡介看得出來的選一個，看不出來填 null，不要猜：
+- sub: 細類，只有 type 是 eat、beauty 或 shop 才填，其他類型填 null；照店名、貼文、簡介看得出來的選一個，看不出來填 null，不要猜：
   - eat 的料理：${subPromptList(CUISINE_SUBS)}
   - beauty：${subPromptList(BEAUTY_SUBS)}
+  - shop（主要賣什麼）：${subPromptList(SHOP_SUBS)}
 - hours: 營業時間，照貼文（或店家帳號的簡介）寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」「平日 09:30–20:30，假日 10:00–18:00」；沒寫則 null，不要自己猜
 - place_text: 貼文原文中的店址、地點
 - place_query: 給地圖搜尋用：有門牌就用門牌；貼文寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」），不要只填路名；只寫店名就只填店名，不要自己猜縣市；沒寫則 null
@@ -124,7 +125,7 @@ const taipaiSchema = (): Record<string, unknown> => ({
           name: { type: 'string' },
           type: { type: 'string', enum: Object.keys(storeTypes()) },
           // 2026-12-03 使用者說餐廳、美容分細類（subtypes.ts）
-          sub: subSchema([...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS)]),
+          sub: subSchema([...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS), ...Object.keys(SHOP_SUBS)]),
           hours: { type: ['string', 'null'] },
           from_profile: { type: 'array', items: { type: 'string', enum: ['taipai', 'name', 'hours', 'place'] } },
           place_text: { type: ['string', 'null'] },

@@ -387,7 +387,7 @@
     /** 寵物友善的店家類型（跟 worker/src/pets.ts 的 PET_TYPES 一樣，2026-12-03 使用者說狗狗陪伴改成寵物友善） */
     const PET_TYPES = { eat: '餐廳', cafe: '咖啡', stay: '住宿', goods: '商店', outdoor: '戶外場地', vet: '寵物醫院', groom: '寵物美容', pethotel: '寵物旅館', petsupply: '寵物用品', other: '其他' };
     /** 店家的細類（2026-12-03 使用者說餐廳、美容分細類；跟 worker/src/subtypes.ts 一樣）：回報問題寫「餐廳｜義式」 */
-    const SUB_NAMES = { c_italian: '義式', c_american: '美式', c_japanese: '日式', c_korean: '韓式', c_thai: '泰式東南亞', c_chinese: '中式港式', c_taiwanese: '台式小吃', c_stirfry: '熱炒', c_hotpot: '火鍋', c_grill: '燒烤', c_noodle: '拉麵麵食', c_veg: '素食', c_brunch: '早午餐', c_ice: '冰品', c_other: '其他', b_hair: '理髮', b_nail: '美甲', b_lash: '美睫', b_skin: '美容護膚', b_massage: '按摩', b_tattoo: '刺青', b_other: '其他' };
+    const SUB_NAMES = { c_italian: '義式', c_american: '美式', c_japanese: '日式', c_korean: '韓式', c_thai: '泰式東南亞', c_chinese: '中式港式', c_taiwanese: '台式小吃', c_stirfry: '熱炒', c_hotpot: '火鍋', c_grill: '燒烤', c_noodle: '拉麵麵食', c_veg: '素食', c_brunch: '早午餐', c_ice: '冰品', c_other: '其他', b_hair: '理髮', b_nail: '美甲', b_lash: '美睫', b_skin: '美容護膚', b_massage: '按摩', b_tattoo: '刺青', b_other: '其他', g_flower: '花藝', g_glasses: '眼鏡鐘錶', g_stationery: '文具', g_clothes: '服飾', g_living: '生活選物', g_scent: '香氛美妝', g_toy: '玩具動漫', g_tech: '家電3C', g_food: '食品伴手禮', g_craft: '手作工藝', g_sport: '運動戶外', g_other: '其他' };
     /** 店家的類型表：照那個雷達 */
     const storeTypesOf = (module) => (module === 'books' ? BOOK_TYPES : module === 'sights' ? SIGHT_TYPES : module === 'party' ? ISSUE_TYPES : module === 'food' ? FOOD_TYPES : module === 'dog' ? PET_TYPES : STORE_TYPES);
     /** 新增類型的範圍：店家照雷達，其他是活動 */

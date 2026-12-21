@@ -147,7 +147,8 @@ export const NOTICE_TYPES: Array<{ key: string; label: string }> = [
 /**
  * 店家的細類（2026-12-03 使用者說餐廳、美容分細類：卡片寫「餐廳｜義式」「美容｜美甲」，類型照舊、類型按鈕不變多；
  * 選了有細類的類型按鈕，下面多一排細類按鈕；雷達的小圖示換成細類的，顏色照類型）。跟伺服器 worker/src/subtypes.ts 一樣（存在 extra.sub）。
- * key 前面加 c_、b_，不跟類型、活動主題、新增類型的圖示重複；hint 是按鈕、選單上的補充說明；「其他」沒有自己的圖示，畫類型的
+ * key 前面加 c_、b_、g_，不跟類型、活動主題、新增類型的圖示重複；hint 是按鈕、選單上的補充說明；「其他」沒有自己的圖示，畫類型的。
+ * 2026-12-21 使用者說選物雜貨也分細類（例如花藝、眼鏡行、文具），照雷達上的店家建議的 12 個
  */
 export interface SubType {
   key: string;
@@ -184,7 +185,22 @@ export const BEAUTY_SUBS: SubType[] = [
   { key: 'b_tattoo', label: '刺青' },
   { key: 'b_other', label: '其他' },
 ];
-const ALL_SUBS = [...CUISINE_SUBS, ...BEAUTY_SUBS];
+/** 選物雜貨（台派雷達的選物雜貨；2026-12-21） */
+export const SHOP_SUBS: SubType[] = [
+  { key: 'g_flower', label: '花藝', hint: '花店、乾燥花' },
+  { key: 'g_glasses', label: '眼鏡鐘錶', hint: '眼鏡行、光學、鐘錶' },
+  { key: 'g_stationery', label: '文具', hint: '文具、紙品、印刷' },
+  { key: 'g_clothes', label: '服飾', hint: '古著、童裝、帽子、布料' },
+  { key: 'g_living', label: '生活選物', hint: '選物店、家居、雜貨' },
+  { key: 'g_scent', label: '香氛美妝', hint: '香水、香氛、保養品' },
+  { key: 'g_toy', label: '玩具動漫', hint: '玩具、公仔、模型' },
+  { key: 'g_tech', label: '家電3C', hint: '電器、電腦、相機、沖印' },
+  { key: 'g_food', label: '食品伴手禮', hint: '茶葉、伴手禮、南北貨' },
+  { key: 'g_craft', label: '手作工藝', hint: '木工、雕刻、皮件' },
+  { key: 'g_sport', label: '運動戶外', hint: '運動用品、戶外、安全帽' },
+  { key: 'g_other', label: '其他' },
+];
+const ALL_SUBS = [...CUISINE_SUBS, ...BEAUTY_SUBS, ...SHOP_SUBS];
 /** 細類的名稱（「義式」）；不是細類是 null */
 export const subLabel = (key: string | null | undefined): string | null => (key ? (ALL_SUBS.find((s) => s.key === key)?.label ?? null) : null);
 /** 有自己圖示的細類（「其他」沒有，畫類型的） */
@@ -574,6 +590,29 @@ export function glyphSvg(key: string, c: string): string {
       return `<ellipse cx="0" cy="5.2" rx="7.2" ry="2.2" fill="${c}"/><ellipse cx="0" cy="0.8" rx="5.4" ry="1.9" fill="${c}"/><ellipse cx="0" cy="-3" rx="3.8" ry="1.6" fill="${c}"/><path d="M0.2 -4.8 C0 -7 2 -8.4 4.2 -8.2 C4 -6.2 2.4 -4.9 0.2 -4.8 Z" fill="${c}"/>`;
     case 'b_tattoo': // 刺青機（斜斜的握把、針、後面的電線，針尖滴一滴墨）
       return `<g transform="rotate(40)"><rect x="-2.6" y="-6.6" width="5.2" height="8" rx="2" fill="${c}"/><path d="M-2.6 -3.6 H2.6 M-2.6 -1.6 H2.6" stroke="#00000044" stroke-width="0.9"/><path d="M-1.6 1.4 H1.6 L0.5 4.4 H-0.5 Z" fill="${c}"/><path d="M0 4.4 V5.8" ${s} stroke-width="1.1"/><path d="M0 -6.6 C0 -8.6 2.6 -8.4 2.4 -10" ${s} stroke-width="1.2"/></g><path d="M-3.4 4.8 C-4.4 6.2 -4.8 6.9 -4.8 7.5 a1.4 1.4 0 0 0 2.8 0 C-2 6.9 -2.4 6.2 -3.4 4.8 Z" fill="${c}"/>`;
+    // ---- 選物雜貨的細類（2026-12-21 使用者說選物雜貨新增細類；「其他」畫購物袋）----
+    case 'g_flower': // 一束花（三朵花、包裝紙、緞帶）
+      return `<path d="M-3.8 0.6 H3.8 L1.3 7.6 H-1.3 Z" fill="${c}"/><path d="M-1.8 4.2 H1.8" stroke="#00000055" stroke-width="1.1" stroke-linecap="round"/><circle cx="-3.5" cy="-2.4" r="2.6" fill="${c}"/><circle cx="3.5" cy="-2.4" r="2.6" fill="${c}"/><circle cx="0" cy="-5" r="2.8" fill="${c}"/><circle cx="-3.5" cy="-2.4" r="0.9" fill="#00000055"/><circle cx="3.5" cy="-2.4" r="0.9" fill="#00000055"/><circle cx="0" cy="-5" r="1" fill="#00000055"/>`;
+    case 'g_glasses': // 眼鏡（兩片鏡片、鼻樑、鏡腳）
+      return `<circle cx="-3.9" cy="1.2" r="3.2" fill="${c}" fill-opacity="0.35" stroke="${c}" stroke-width="1.9"/><circle cx="3.9" cy="1.2" r="3.2" fill="${c}" fill-opacity="0.35" stroke="${c}" stroke-width="1.9"/><path d="M-1.3 0.2 q1.3 -1.3 2.6 0" ${s} stroke-width="1.5"/><path d="M-7 0.4 L-7.8 -3.4 M7 0.4 L7.8 -3.4" ${s} stroke-width="1.5"/>`;
+    case 'g_stationery': // 鉛筆（斜斜的，筆尾的橡皮擦、削好的筆尖）
+      return `<g transform="rotate(45)"><rect x="-2.4" y="-7.8" width="4.8" height="10.6" rx="0.6" fill="${c}"/><rect x="-2.4" y="-7.8" width="4.8" height="2.3" rx="0.6" fill="#00000044"/><path d="M-2.4 2.8 H2.4 L0 7.8 Z" fill="${c}"/><path d="M-0.9 5.9 L0 7.8 L0.9 5.9 Z" fill="#00000077"/><path d="M0 -4.6 V2.2" stroke="#00000033" stroke-width="0.9"/></g>`;
+    case 'g_clothes': // 衣服（跟新增類型的衣服一樣）
+      return glyphSvg('shirt', c);
+    case 'g_living': // 花瓶（陶器、家居；一道線、波浪紋）
+      return `<path d="M-2 -7.2 H2 V-5.6 C2 -4.4 5.6 -2.8 5.6 1.4 C5.6 4.9 3.4 7.2 0 7.2 C-3.4 7.2 -5.6 4.9 -5.6 1.4 C-5.6 -2.8 -2 -4.4 -2 -5.6 Z" fill="${c}"/><path d="M-4.6 0.6 H4.6" stroke="#00000044" stroke-width="1.1"/><path d="M-3.4 3.4 q1.7 -1.4 3.4 0 q1.7 1.4 3.4 0" stroke="#00000044" stroke-width="1" fill="none" stroke-linecap="round"/>`;
+    case 'g_scent': // 香水瓶（噴頭、噴氣球、噴出來的小點）
+      return `<rect x="-4.6" y="-1.4" width="9.6" height="8.8" rx="2.4" fill="${c}"/><rect x="-1.4" y="-4.2" width="3.2" height="3" rx="0.6" fill="${c}"/><path d="M1.8 -3.2 H4.2" ${s} stroke-width="1.2"/><circle cx="5.7" cy="-3.2" r="1.7" fill="${c}"/><circle cx="-3.4" cy="-4.4" r="0.75" fill="${c}"/><circle cx="-5.6" cy="-5.6" r="0.75" fill="${c}"/><circle cx="-4.6" cy="-7.4" r="0.65" fill="${c}"/><circle cx="-6.8" cy="-3.4" r="0.65" fill="${c}"/><path d="M-2.4 1.4 V4.6" stroke="#00000044" stroke-width="1.3" stroke-linecap="round"/>`;
+    case 'g_toy': // 小熊（耳朵、口鼻）
+      return `<circle cx="-4.6" cy="-4.4" r="2.6" fill="${c}"/><circle cx="4.6" cy="-4.4" r="2.6" fill="${c}"/><circle cx="-4.6" cy="-4.4" r="1.1" fill="#00000044"/><circle cx="4.6" cy="-4.4" r="1.1" fill="#00000044"/><circle cx="0" cy="1" r="6.3" fill="${c}"/><ellipse cx="0" cy="3.3" rx="2.7" ry="2.1" fill="#00000033"/><circle cx="-2.4" cy="-0.4" r="0.95" fill="#00000077"/><circle cx="2.4" cy="-0.4" r="0.95" fill="#00000077"/><ellipse cx="0" cy="2.5" rx="1" ry="0.75" fill="#00000077"/>`;
+    case 'g_tech': // 老電視（天線、螢幕、兩顆旋鈕、腳；家電 3C）
+      return `<rect x="-7" y="-3.4" width="14" height="10" rx="1.8" fill="${c}"/><rect x="-5.2" y="-1.6" width="8" height="6.4" rx="1" fill="#00000055"/><circle cx="4.8" cy="0" r="0.9" fill="#00000055"/><circle cx="4.8" cy="3" r="0.9" fill="#00000055"/><path d="M-2.6 -7.4 L0 -3.6 L2.6 -7.4" ${s} stroke-width="1.4"/><path d="M-4.4 6.6 V7.8 M4.4 6.6 V7.8" ${s} stroke-width="1.4"/>`;
+    case 'g_food': // 禮物盒（伴手禮）
+      return glyphSvg('gift', c);
+    case 'g_craft': // 毛線球和兩根棒針（手作）
+      return `<circle cx="-1" cy="1.6" r="5.8" fill="${c}"/><path d="M-6.2 0.2 C-3 -1.8 1 -2.2 4.6 -0.4 M-5.8 3.6 C-2 1.8 2 1.8 4.4 4 M-3.6 -3.4 C-1.2 0.2 -1.4 4.2 -3.2 6.8" stroke="#00000044" stroke-width="1" fill="none" stroke-linecap="round"/><path d="M1.6 -2.6 L7.2 -8 M-1.6 -3 L1.8 -8.4" ${s} stroke-width="1.3"/><path d="M4.4 5 C6 6.2 6.8 5.6 7.6 7.6" ${s} stroke-width="1.2"/>`;
+    case 'g_sport': // 球（運動用品）
+      return glyphSvg('ball', c);
     case 'other': // 小店面（遮雨棚加門）
       return `<path d="M-7 -2 L-5.5 -6.5 H5.5 L7 -2 Z" fill="${c}"/><rect x="-5.5" y="-1" width="11" height="7.5" fill="${c}"/><rect x="-1.6" y="1.8" width="3.2" height="4.7" fill="#00000055"/>`;
     // 新增類型可以選的圖示（CUSTOM_ICONS）
