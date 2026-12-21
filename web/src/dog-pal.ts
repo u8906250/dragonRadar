@@ -20,7 +20,7 @@ type Pt = [number, number];
 
 /** 一小步從 a 走到 b（腳現在在 z 高；NaN：直接放在 b，不管高低）：走得過去回傳 b 的地面多高，過不去（牆、水、太高）是 null */
 export type PalStep = (a: Pt, b: Pt, z: number) => number | null;
-/** at 附近 r 公尺內會想過去聞的東西（公尺，[東, 北]）、是什麼（路燈、電線杆、樹聞完有時候抬腳尿尿） */
+/** at 附近 r 公尺內會想過去聞的東西（公尺，[東, 北]）、是什麼（路燈、樹聞完有時候抬腳尿尿） */
 export type PalThings = (at: Pt, r: number) => Array<{ at: Pt; kind: SpotKind }>;
 /** 附近的生物：作品裡的生物（beast）、建造小幫手（helper）；id 每一格都一樣（認得是同一隻） */
 export interface PalCritter {
@@ -91,7 +91,7 @@ const len = (v: Pt): number => Math.hypot(v[0], v[1]);
 const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
 const headOf = (v: Pt): number => Math.atan2(v[0], v[1]) / DEG;
 const dirOf = (deg: number): Pt => [Math.sin(deg * DEG), Math.cos(deg * DEG)];
-/** 抬腳尿尿的路燈、電線杆、樹幹大概多粗（半徑，公尺；估的） */
+/** 抬腳尿尿的路燈、樹幹大概多粗（半徑，公尺；估的） */
 const PEE_THICK = 0.15;
 /** 生物身體中間那一段上離 p 最近的一點、身體從那裡往外多寬（圓的：中心、半徑） */
 function coreOf(c: PalCritter, p: Pt): [Pt, number] {
@@ -392,7 +392,7 @@ export class DogPal {
         this.at = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
         if (k >= 1) this.shuffle = null;
       }
-      // 聞完、看完、休息夠了、你走過來了（讓開）：挑下一件事（沒得挑就回來看看你）；聞完路燈、電線杆、樹有時候先抬腳尿尿
+      // 聞完、看完、休息夠了、你走過來了（讓開）：挑下一件事（沒得挑就回來看看你）；聞完路燈、樹有時候先抬腳尿尿
       const coming = !this.lead && this.coming(you, far);
       if (this.e >= (this.seg.rise ?? 0) + this.target.ms || coming) {
         if (!coming && this.pee(step)) return;
@@ -416,7 +416,7 @@ export class DogPal {
   }
 
   /**
-   * 聞完路燈、電線杆、樹：照 XIAOFA_PEE 的機率（剛尿過 PEE_GAP_MS 內不尿）往左或往右轉約 90 度，讓它在身體旁邊，抬起那一邊的後腳尿一下
+   * 聞完路燈、樹：照 XIAOFA_PEE 的機率（剛尿過 PEE_GAP_MS 內不尿）往左或往右轉約 90 度，讓它在身體旁邊，抬起那一邊的後腳尿一下
    * （2026-12-21 使用者說的）；尿完照樣挑下一件事
    */
   private pee(step: PalStep): boolean {
@@ -427,7 +427,7 @@ export class DogPal {
     const side = this.rand() < 0.5 ? 1 : -1;
     const h1 = headOf(sub(t.face, this.at)) + side * (80 + this.rand() * 15);
     // 它在左邊（side 1）就站到它右邊，身體中間在它前面一點（它在後腳旁邊）；挪過去走不到就原地轉
-    // （路燈、電線杆、樹幹多粗不知道，估 PEE_THICK）
+    // （路燈、樹幹多粗不知道，估 PEE_THICK）
     const [f, r] = [dirOf(h1), dirOf(h1 + 90 * side)];
     const gap = PEE_SIDE_M + PEE_THICK;
     const c: Pt = [t.face[0] + f[0] * PEE_BACK_M + r[0] * gap, t.face[1] + f[1] * PEE_BACK_M + r[1] * gap];

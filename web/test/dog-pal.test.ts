@@ -517,7 +517,7 @@ describe('跟著你的小法抬腳尿尿（2026-12-21 使用者說加）', () =>
     }
     return { sniffs, pees, peeTimes };
   };
-  it('聞完路燈、電線杆常常尿，樹少一點，其他的東西不尿；剛尿過的不尿', () => {
+  it('聞完路燈常常尿，樹少一點，其他的東西不尿；剛尿過的不尿', () => {
     const rate = (kind: SpotKind): number => {
       let [s, p] = [0, 0];
       for (const seed of [3, 5, 7, 11, 13, 17]) {
@@ -528,12 +528,11 @@ describe('跟著你的小法抬腳尿尿（2026-12-21 使用者說加）', () =>
       expect(s).toBeGreaterThan(20);
       return p / s;
     };
-    const [lamp, pole, tree, other] = (['lamp', 'pole', 'tree', 'other'] as const).map(rate);
+    const [lamp, tree, other] = (['lamp', 'tree', 'other'] as const).map(rate);
     expect(other).toBe(0);
     expect(lamp).toBeGreaterThan(0.05);
-    expect(pole).toBeGreaterThan(0.05);
     expect(tree).toBeGreaterThan(0);
-    expect(tree).toBeLessThan(Math.min(lamp, pole));
+    expect(tree).toBeLessThan(lamp);
   });
   it('轉身讓它在身體旁邊，抬靠近它那一邊的後腳；尿完照樣去逛', () => {
     let checked = 0;

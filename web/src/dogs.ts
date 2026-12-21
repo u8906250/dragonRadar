@@ -11,7 +11,7 @@
  * belly 翻肚（2026-12-18 使用者說加：大相簿裡常這樣）：趴下來、翻過去肚子朝天，腳朝天扭來扭去、搖尾巴、張嘴笑，再翻回來站起來；
  * 趴久了偶爾翻、點了趴著的小法常常翻肚給你摸。paws 搭腳（同一天）：3D 裡點小法、你站得夠近，有時候牠跑到你面前，
  * 用後腳站起來、前腳搭在你腳上抬頭看你，再放下來坐著看你。
- * pee 抬腳尿尿（2026-12-21 使用者說加，目標是路燈、電線杆、樹，前兩個比例高、樹少一點）：走過去聞完，有時候轉身讓它在身體旁邊，
+ * pee 抬腳尿尿（2026-12-21 使用者說加，目標是路燈、樹，路燈比例高、樹少一點；電線杆一開始也有，使用者說 3D 的電線杆拿掉）：走過去聞完，有時候轉身讓它在身體旁邊，
  * 靠近它那一邊的後腳往旁邊抬起來尿一下，再放下來走開；尿完一陣子（PEE_GAP_MS）不會再尿。
  * 每一段開始時慢慢轉到要走的方向（dir0 → dir，緯經度的方向；原地轉身的照 turn 踏步轉）。拉近畫出整隻時每一格畫面重畫（animateDogs：照這一段在畫面上從哪到哪、
  * 面向哪邊，用 dog.ts 畫 3D 的狗），這一段結束時重畫整層（onDogMove 給的 redraw，算下一段在畫面上的位置）
@@ -20,8 +20,8 @@ import { dogHeight, dogSvg, STILL, type DogLook, type DogPose } from './dog';
 
 type Pt = [number, number];
 export type DogDo = 'stand' | 'idle' | 'sniff' | 'sit' | 'lie' | 'sleep' | 'stretch' | 'drink' | 'walk' | 'trot' | 'run' | 'belly' | 'paws' | 'gaze' | 'bow' | 'pee';
-/** 狗會走過去聞的東西是什麼（抬腳尿尿看這個：路燈、電線杆、樹） */
-export type SpotKind = 'lamp' | 'pole' | 'tree' | 'other';
+/** 狗會走過去聞的東西是什麼（抬腳尿尿看這個：路燈、樹） */
+export type SpotKind = 'lamp' | 'tree' | 'other';
 /** 會移動的（走、快走、跑）：從 from 走到 to */
 export const isMoving = (d: DogDo): boolean => d === 'walk' || d === 'trot' || d === 'run';
 export interface DogSeg {
@@ -179,8 +179,8 @@ export const NATURE: DogNature = {
   paws: 0.5,
   pee: {},
 };
-/** 小法聞完抬腳尿尿的機率（2026-12-21 使用者說：路燈、電線杆比例高，樹少一點） */
-export const XIAOFA_PEE: Partial<Record<SpotKind, number>> = { lamp: 0.5, pole: 0.5, tree: 0.25 };
+/** 小法聞完抬腳尿尿的機率（2026-12-21 使用者說：路燈比例高，樹少一點） */
+export const XIAOFA_PEE: Partial<Record<SpotKind, number>> = { lamp: 0.5, tree: 0.25 };
 /** 這一段走多快 */
 export const speedOf = (s: DogSeg, nature: DogNature = NATURE): number => nature.speed[s.do === 'run' ? 'run' : s.do === 'trot' ? 'trot' : s.nose ? 'sniff' : 'walk'];
 /** 走去聞完（路燈、樹下）走開：最多走多遠（樹冠最大半徑約 8 公尺，走得出去） */
@@ -546,7 +546,7 @@ export class Dog {
       const [lo, hi] = N.last.sniff ?? [2000, 5000];
       return { do: 'sniff', from: at, to, start, ms: lo + rand() * (hi - lo) + (turn?.[1] ?? 0), dir0, dir, ring: s.ring, goal: 'sniff', face: s.face, turn, ...(s.spot ? { spot: s.spot } : {}) };
     }
-    // 聞完路燈、電線杆、樹：有時候轉身讓它在旁邊，抬腳尿尿（剛尿過的不尿）
+    // 聞完路燈、樹：有時候轉身讓它在旁邊，抬腳尿尿（剛尿過的不尿）
     const peeP = (s.spot && N.pee[s.spot.kind]) || 0;
     if (s.do === 'sniff' && s.goal === 'sniff' && s.face && peeP > 0 && !(s.peed !== undefined && Math.abs(start - s.peed) < PEE_GAP_MS) && rand() < peeP) {
       return this.peeAt(at, s.face, s.spot?.r ?? 0.2, start, dir0, s.ring, rand);
