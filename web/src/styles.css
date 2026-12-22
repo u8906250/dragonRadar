@@ -2754,7 +2754,7 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-bigmap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(10, 14, 20, 0.55); cursor: pointer; }
 .p3d-bigmap[hidden] { display: none; }
 .p3d-bigmap canvas { border-radius: 16px; border: 2px solid #15171c; box-shadow: 3px 3px 0 #15171c; background: #cfe2ae; }
-.p3d-bigmap small { color: #fff; font-size: 13px; }
+.p3d-bigmap small { color: #fff; font-size: 13px; max-width: min(640px, 92vw); text-align: center; }
 .p3d.p3d-flying .p3d-minimap, .p3d.p3d-flying .p3d-bigmap { display: none; }
 .p3d-hint { position: absolute; left: 50%; top: calc(64px + env(safe-area-inset-top)); transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(21, 23, 28, 0.72); color: #fff; font-size: 13px; white-space: nowrap; pointer-events: none; }
 /* 現況／提案切換列（2026-12-22 使用者說「建議在圖上顯示切換提案」）：走到有提案的市政問題附近出現在上面中間；開頭的提示先收起來 */
@@ -2799,6 +2799,8 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-taxi { width: 56px; height: 56px; padding: 0; font-size: 13px; line-height: 1.2; margin-bottom: 40px; background: #ecd08f; }
 .p3d-taxi small { display: block; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .p3d-taxi[hidden], .p3d.p3d-climbing .p3d-taxi, .p3d.p3d-riding .p3d-crouch, .p3d.p3d-riding .p3d-jump, .p3d.p3d-riding .p3d-cross { display: none; }
+.p3d-dest { width: 60px; height: 60px; padding: 0; font-size: 13px; line-height: 1.2; background: #ecd08f; }
+.p3d-dest[hidden] { display: none; }
 .p3d.p3d-riding .p3d-taxi { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }

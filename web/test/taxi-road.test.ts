@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
 import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
-import { decodeQ, type Pt } from '../src/woof-land';
+import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
 const roads: TaxiRoad[] = X.r.split(';').map((s) => {
@@ -10,6 +10,11 @@ const roads: TaxiRoad[] = X.r.split(';').map((s) => {
   return { cls, w: Number(w), two: two === '1', pts: decodeQ(s.slice(i + 1), X.q) };
 });
 const R = new TaxiRoads(roads);
+const segDist = (p: Pt, a: Pt, b: Pt): number => {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]);
+};
 const never = (): boolean => false;
 const cross = (h: number, d: Pt): number => Math.cos(h) * d[0] - Math.sin(h) * d[1];
 
@@ -75,6 +80,103 @@ describe('叫車的路線', () => {
     expect(near / ok, String(near / ok)).toBeGreaterThan(0.7);
     expect(long / n).toBeGreaterThan(0.85);
     expect(worst).toBeLessThan(0.7);
+  });
+});
+
+describe('自動開到地圖上選的地方（2026-12-22 使用者說「叫車後 能否指定地圖的位置 自動開過去？」）', () => {
+  const houses = new Grid<Pt[]>(20);
+  for (const b of X.b.split(';')) {
+    const i = b.indexOf(':');
+    // 底下是空的（騎樓、天橋）不算
+    if (Number(b.slice(0, i).split(',')[1]) >= 2.2) continue;
+    const r = decodeQ(b.slice(i + 1).split('/')[0], X.q);
+    houses.add([Math.min(...r.map((p) => p[0])), Math.min(...r.map((p) => p[1])), Math.max(...r.map((p) => p[0])), Math.max(...r.map((p) => p[1]))], r);
+  }
+  const [x0, y0, x1, y1] = X.walk;
+  const ok = (p: Pt): boolean => p[0] >= x0 && p[1] >= y0 && p[0] <= x1 && p[1] <= y1 && !houses.at(p).some((r) => inRing(p, r));
+  const free = (q: { at: Pt; h: number }): boolean => badness(q, (p) => R.off(p), (p) => !ok(p)) < 0.5;
+
+  it('雙向的馬路：前面的直接開過去靠右停；後面的先迴轉；就在旁邊的不用開', () => {
+    const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -300], [0, 300]] }]);
+    const q = { at: [4.7, 0] as Pt, h: 0 };
+    const a = one.route(q, [9, 100]);
+    if (!a || a === 'here') throw new Error('開不到');
+    const end = poseOn(a, a.len);
+    expect(Math.abs(end.at[1] - 100)).toBeLessThan(2);
+    expect(end.at[0]).toBeGreaterThan(4);
+    expect(end.h).toBeCloseTo(0, 1);
+    const b = one.route(q, [-9, -100]);
+    if (!b || b === 'here') throw new Error('開不到');
+    const e2 = poseOn(b, b.len);
+    expect(Math.abs(e2.at[1] + 100)).toBeLessThan(2);
+    expect(e2.at[0]).toBeLessThan(-4);
+    expect(Math.abs(e2.h)).toBeCloseTo(Math.PI, 1);
+    for (let s = 0; s < b.len; s++) expect(one.off(poseOn(b, s).at)).toBe(0);
+    expect(one.route(q, [9, 3])).toBe('here');
+  });
+
+  it('單行道不逆向，要繞一圈；照規矩到不了才逆向', () => {
+    const P: Pt[] = [[0, 0], [200, 0], [200, 200], [0, 200]];
+    const ring = P.map((p, i) => ({ cls: 's', w: 9, two: false, pts: [p, P[(i + 1) % 4]] }));
+    const a = new TaxiRoads(ring).route({ at: [100, 0], h: Math.PI / 2 }, [40, -8]);
+    if (!a || a === 'here') throw new Error('開不到');
+    expect(a.len).toBeGreaterThan(650);
+    const b = new TaxiRoads([ring[0]]).route({ at: [100, 0], h: Math.PI / 2 }, [40, -8]);
+    if (!b || b === 'here') throw new Error('開不到');
+    expect(b.len).toBeLessThan(120);
+  });
+
+  it('真的馬路：隨便兩個地方大多開得到，停在最近的馬路邊附近，不穿過房子、不原地打轉；半路換你開不會卡住', { timeout: 30_000 }, () => {
+    let seed = 5;
+    const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const spot = (): Pt => [x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0)];
+    let [n, got, near, stuck, tries, slow] = [0, 0, 0, 0, 0, 0];
+    while (n < 60) {
+      const [a, b] = [spot(), spot()];
+      const h = R.canHail(a) && R.hail(a, free);
+      if (!h) continue;
+      n++;
+      const q = poseOn(h, h.len);
+      // 有些是你自己開反了
+      if (n % 5 === 0) q.h += Math.PI;
+      const path = R.route(q, b, ok, free);
+      if (!path || path === 'here') continue;
+      got++;
+      const end = poseOn(path, path.len).at;
+      let edge = Infinity;
+      for (const r of roads) if (r.cls !== 'v') for (let i = 0; i + 1 < r.pts.length; i++) edge = Math.min(edge, segDist(b, r.pts[i], r.pts[i + 1]) - r.w / 2);
+      if (Math.hypot(end[0] - b[0], end[1] - b[1]) < Math.max(0, edge) + 30) near++;
+      let was = poseOn(path, 0).h;
+      for (let s = 1; s < path.len; s++) {
+        const p = poseOn(path, s);
+        if (s > 5) expect(R.off(p.at)).toBeLessThan(1);
+        if (s > 5) expect(ok(p.at)).toBe(true);
+        expect(Math.abs(Math.sin((p.h - was) / 2))).toBeLessThan(0.5);
+        was = p.h;
+        // 在這裡換你開：往前、往前打方向盤、倒車，總有一個走得動
+        if (s % 23 === 7) {
+          tries++;
+          const goes = [[1, 0], [1, 1], [1, -1], [-1, 0], [-1, 1], [-1, -1]].some(([g, t]) => {
+            let d: Drive = { ...p, v: 0, steer: 0 };
+            for (let k = 0; k < 60; k++) d = driveStep(d, g, t, 0.033, false, (z) => R.off(z), (z) => !ok(z));
+            return Math.hypot(d.at[0] - p.at[0], d.at[1] - p.at[1]) > 1.5;
+          });
+          if (!goes) stuck++;
+        }
+      }
+      // 一路開到停下來
+      let [s, v, t] = [0, 0, 0];
+      while (s < path.len - 0.02 && t < 600) {
+        v = autoSpeed(path, s, v, 0.05, true);
+        s += Math.max(0.15, v) * 0.05;
+        t += 0.05;
+      }
+      if (path.len / t < 5) slow++;
+    }
+    expect(got / n, `開得到 ${got}/${n}`).toBeGreaterThan(0.93);
+    expect(near / got, `停在附近 ${near}/${got}`).toBeGreaterThan(0.9);
+    expect(stuck, `卡住 ${stuck}/${tries}`).toBe(0);
+    expect(slow / got, `太慢 ${slow}/${got}`).toBeLessThan(0.15);
   });
 });
 

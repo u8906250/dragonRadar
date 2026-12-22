@@ -40,6 +40,9 @@ const CURB_M = CAR_W / 2 + 0.35;
 /** 停車的地方離路口中間至少多遠；為了這個最多往回退多遠（公尺） */
 const JUNCTION_M = 11;
 const STOP_BACK = 24;
+/** 自動開過去：迴轉算多繞幾公尺（盡量不迴轉；開到這一塊的邊上只能迴轉）、目的地至少在前面多遠才停得下來 */
+const UTURN_M = 150;
+const AHEAD_M = 12;
 /** 車子可以超出畫的馬路邊一點（公尺） */
 const LOOSE_M = 0.35;
 
@@ -65,6 +68,16 @@ interface Edge {
   len: number;
   h: number;
 }
+/** 一段馬路的一個方向（自動開過去找路線用）：rev 是同一段的另一個方向；wrong：單行道逆向（照規矩開不到才用） */
+interface Dir {
+  seg: Seg;
+  from: number;
+  to: number;
+  h: number;
+  len: number;
+  rev: number;
+  wrong: boolean;
+}
 interface Near {
   seg: Seg;
   /** 線上最近的一點 */
@@ -81,6 +94,11 @@ export class TaxiRoads {
   private readonly junctions = new Grid<Pt>(25);
   private readonly out: Edge[][] = [];
   private readonly into: Edge[][] = [];
+  private readonly dirs: Dir[] = [];
+  /** 從這個路口開得出去的方向（dirs 的編號） */
+  private readonly outDirs: number[][] = [];
+  /** 這個方向整段開得過去嗎（房子、水、走得到的範圍外不行；不會變，算過就記著） */
+  private readonly open: Array<boolean | undefined> = [];
   constructor(roads: ReadonlyArray<TaxiRoad>) {
     const ids = new Map<string, number>();
     const id = (p: Pt): number => {
@@ -91,6 +109,7 @@ export class TaxiRoads {
         this.nodes.push(p);
         this.out.push([]);
         this.into.push([]);
+        this.outDirs.push([]);
       }
       return n;
     };
@@ -110,6 +129,10 @@ export class TaxiRoads {
         this.grid.add([Math.min(a[0], b[0]) - m, Math.min(a[1], b[1]) - m, Math.max(a[0], b[0]) + m, Math.max(a[1], b[1]) + m], s);
         link(s.na, s.nb, s.hw, s.two);
         if (s.two) link(s.nb, s.na, s.hw, true);
+        const [h, len, k] = [Math.atan2(b[0] - a[0], b[1] - a[1]), dist(a, b), this.dirs.length];
+        this.dirs.push({ seg: s, from: s.na, to: s.nb, h, len, rev: k + 1, wrong: false }, { seg: s, from: s.nb, to: s.na, h: wrap(h + Math.PI), len, rev: k, wrong: !s.two });
+        this.outDirs[s.na].push(k);
+        this.outDirs[s.nb].push(k + 1);
       }
     // 路口：接了三條以上的馬路
     this.nodes.forEach((p, n) => {
@@ -205,6 +228,35 @@ export class TaxiRoads {
     return two ? Math.min(Math.max(hw / 2, 0), hw - Math.min(hw, CURB_M)) : 0;
   }
 
+  /** 開到路的最後靠邊停（side 1 右邊、-1 左邊）：不停在路口，最後慢慢往馬路邊挪；直接改 path */
+  private park(path: TaxiPath, hw: number, side: 1 | -1): void {
+    // 不停在路口中間、斜斜的一小段：前面一點、馬路直的地方就停（最多退 STOP_BACK 公尺，走幾步過去上車）
+    const back = (clear: boolean): number => {
+      for (let k = 0; k <= STOP_BACK && path.len - k > 30; k++) {
+        const q = poseOn(path, path.len - k);
+        if (Math.abs(wrap(q.h - poseOn(path, path.len - k - 9).h)) < 0.1 && (!clear || !this.crossing(q))) return k;
+      }
+      return -1;
+    };
+    const cut = Math.max(0, back(true) >= 0 ? back(true) : back(false));
+    if (cut) {
+      path.pts = path.pts.slice(0, Math.floor((path.len - cut) / STEP_M) + 1);
+      path.len = (path.pts.length - 1) * STEP_M;
+    }
+    // 最後 22 公尺慢慢靠邊（往旁邊挪，車頭一直順著馬路）：從車道往那一邊量到馬路邊
+    const e = poseOn(path, path.len);
+    const r1 = fwd(e.h + Math.PI / 2);
+    let over = 0;
+    while (over < hw * 2 && this.off([e.at[0] + r1[0] * (over + 0.2 + CURB_M) * side, e.at[1] + r1[1] * (over + 0.2 + CURB_M) * side]) === 0) over += 0.2;
+    const rights = path.pts.map((_, i) => fwd(poseOn(path, i * STEP_M).h + Math.PI / 2));
+    path.pts = path.pts.map((q, i) => {
+      const k = Math.max(0, Math.min(1, 1 - (path.len - 3 - i * STEP_M) / 19));
+      const m = over * side * k * k * (3 - 2 * k);
+      const n = i * STEP_M > path.len - 6 ? r1 : rights[i];
+      return [q[0] + n[0] * m, q[1] + n[1] * m];
+    });
+  }
+
   /**
    * 在 p 叫車：車子從一兩百公尺外沿著馬路開過來，靠你這一邊停下來（雙向的馬路從你那一側的車道來；單行道照方向）。
    * 叫不到（附近沒有馬路、開過來的路太短）回傳 null
@@ -230,31 +282,7 @@ export class TaxiRoads {
       const pts = this.lay(way, { h: t.h, hw: s.hw, two: s.two });
       pts.push([c.q[0] + r[0] * lane, c.q[1] + r[1] * lane]);
       const path = smooth(pts);
-      // 不停在路口中間、斜斜的一小段：前面一點、馬路直的地方就停（最多退 STOP_BACK 公尺，走幾步過去上車）
-      const back = (clear: boolean): number => {
-        for (let k = 0; k <= STOP_BACK && path.len - k > 30; k++) {
-          const q = poseOn(path, path.len - k);
-          if (Math.abs(wrap(q.h - poseOn(path, path.len - k - 9).h)) < 0.1 && (!clear || !this.crossing(q))) return k;
-        }
-        return -1;
-      };
-      const cut = Math.max(0, back(true) >= 0 ? back(true) : back(false));
-      if (cut) {
-        path.pts = path.pts.slice(0, Math.floor((path.len - cut) / STEP_M) + 1);
-        path.len = (path.pts.length - 1) * STEP_M;
-      }
-      // 最後 22 公尺慢慢靠邊（往旁邊挪，車頭一直順著馬路）：從車道往那一邊量到馬路邊
-      const e = poseOn(path, path.len);
-      const r1 = fwd(e.h + Math.PI / 2);
-      let over = 0;
-      while (over < s.hw * 2 && this.off([e.at[0] + r1[0] * (over + 0.2 + CURB_M) * t.side, e.at[1] + r1[1] * (over + 0.2 + CURB_M) * t.side]) === 0) over += 0.2;
-      const side = path.pts.map((_, i) => fwd(poseOn(path, i * STEP_M).h + Math.PI / 2));
-      path.pts = path.pts.map((q, i) => {
-        const k = Math.max(0, Math.min(1, 1 - (path.len - 3 - i * STEP_M) / 19));
-        const m = over * t.side * k * k * (3 - 2 * k);
-        const n = i * STEP_M > path.len - 6 ? r1 : side[i];
-        return [q[0] + n[0] * m, q[1] + n[1] * m];
-      });
+      this.park(path, s.hw, t.side);
       const end = poseOn(path, path.len);
       if (!free(end)) continue;
       if (path.len >= COME_M[0] * 0.75) return path;
@@ -263,8 +291,8 @@ export class TaxiRoads {
     return best && best.len >= 40 ? best : null;
   }
 
-  /** 從現在這裡開走：沿著馬路往前開一段（找不到馬路就往前直直開一小段） */
-  leave(q: Pose): TaxiPath {
+  /** 車子現在在哪一段馬路上、照哪個方向開（離馬路太遠是 null） */
+  private onto(q: Pose): { n: Near; h: number } | null {
     let best: { n: Near; h: number; cost: number } | null = null;
     for (const s of this.grid.at(q.at)) {
       const n = this.nearOn(s, q.at);
@@ -275,6 +303,12 @@ export class TaxiRoads {
         if (!best || cost < best.cost) best = { n, h: hh, cost };
       }
     }
+    return best;
+  }
+
+  /** 從現在這裡開走：沿著馬路往前開一段（找不到馬路就往前直直開一小段） */
+  leave(q: Pose): TaxiPath {
+    const best = this.onto(q);
     const f = fwd(q.h);
     if (!best) return smooth([q.at, [q.at[0] + f[0] * 25, q.at[1] + f[1] * 25]]);
     const s = best.n.seg;
@@ -283,8 +317,170 @@ export class TaxiRoads {
     const way = this.roam(to, best.h, GO_M, false, ban);
     const rest = this.lay(way, { h: best.h, hw: s.hw, two: s.two }, true);
     // 太近的點先跳過，才不會在原地扭一下
-    while (rest.length > 1 && (dist(rest[0], q.at) < 8 || (rest[0][0] - q.at[0]) * f[0] + (rest[0][1] - q.at[1]) * f[1] < 0)) rest.shift();
+    skipNear(rest, q);
     return smooth([q.at, [q.at[0] + f[0] * 4, q.at[1] + f[1] * 4], ...rest]);
+  }
+
+  /** 照方向 k 從 m0 公尺開到 m1 公尺，車道上過得去嗎（車子左右兩邊都看） */
+  private clear(k: number, m0: number, m1: number, ok: (p: Pt) => boolean): boolean {
+    const d = this.dirs[k];
+    const [a, f, r] = [this.nodes[d.from], fwd(d.h), fwd(d.h + Math.PI / 2)];
+    const lane = this.lane(d.seg.hw, d.seg.two);
+    const n = Math.max(1, Math.ceil((m1 - m0) / 3));
+    for (let i = 0; i <= n; i++) {
+      const m = m0 + ((m1 - m0) * i) / n;
+      for (const w of [lane - CAR_W / 2, lane + CAR_W / 2]) if (!ok([a[0] + f[0] * m + r[0] * w, a[1] + f[1] * m + r[1] * w])) return false;
+    }
+    return true;
+  }
+  /** 這個方向整段開得過去嗎 */
+  private passable(k: number, ok: (p: Pt) => boolean): boolean {
+    return (this.open[k] ??= this.clear(k, 0, this.dirs[k].len, ok));
+  }
+
+  /**
+   * 從 q（車子現在的位置）自動開到 to 附近（2026-12-22 使用者說「叫車後 能否指定地圖的位置 自動開過去？」）：
+   * 沿著馬路、照單行道的方向、靠右開，停在離 to 最近的馬路邊；盡量不迴轉、不走停車場的通道。
+   * 這一塊的邊上有些單行道只能往外開，照規矩到不了的話才逆向開一段。
+   * ok：這裡開得過去嗎（房子、水、範圍外不行）；free：停在這裡行嗎。開不到是 null，已經在旁邊是 'here'
+   */
+  route(q: Pose, to: Pt, ok: (p: Pt) => boolean = () => true, free: (q: Pose) => boolean = () => true): TaxiPath | 'here' | null {
+    return this.find(q, to, ok, free, false) ?? this.find(q, to, ok, free, true);
+  }
+  private find(q: Pose, to: Pt, ok: (p: Pt) => boolean, free: (q: Pose) => boolean, wrong: boolean): TaxiPath | 'here' | null {
+    const st = this.onto(q);
+    if (!st) return null;
+    // 車頭朝的那個方向（可能是單行道逆向：你自己開反了，先迴轉）
+    const s0 = this.dirs.findIndex((d) => d.seg === st.n.seg && Math.abs(wrap(d.h - q.h)) <= Math.PI / 2 + 1e-9);
+    const s1 = this.dirs[s0].rev;
+    const legal = (k: number): boolean => wrong || !this.dirs[k].wrong;
+    const N = this.dirs.length;
+    const cost = new Float64Array(N).fill(Infinity);
+    const prev = new Int32Array(N).fill(-1);
+    const done = new Uint8Array(N);
+    const left = (k: number): number => dist(st.n.q, this.nodes[this.dirs[k].to]);
+    // 開完一個方向（到那一頭的路口）要多少；一開始是車子所在的那一段剩下的，或原地迴轉開回去
+    const start = [s0, s1].filter((k) => legal(k) && this.clear(k, this.dirs[k].len - left(k), this.dirs[k].len, ok));
+    // 窄的路不好迴轉，多算一倍；太窄的不迴轉
+    const uturn = (k: number): number => (this.dirs[k].seg.hw < 2.4 ? Infinity : UTURN_M * (this.dirs[k].seg.hw < 4.5 ? 2 : 1));
+    for (const k of start) cost[k] = left(k) + (k === s1 ? uturn(k) : 0);
+    const turn = (a: number, b: number): number => {
+      if (b === this.dirs[a].rev) return uturn(a);
+      const bend = Math.abs(wrap(this.dirs[b].h - this.dirs[a].h));
+      return bend > 2.4 ? Infinity : bend * 15;
+    };
+    const open = new Set<number>(start);
+    while (open.size) {
+      let k = -1;
+      for (const i of open) if (k < 0 || cost[i] < cost[k]) k = i;
+      open.delete(k);
+      done[k] = 1;
+      for (const e of this.outDirs[this.dirs[k].to]) {
+        if (done[e] || !legal(e) || !this.passable(e, ok)) continue;
+        const { seg, len } = this.dirs[e];
+        const c = cost[k] + turn(k, e) + len * (seg.hw < 2.5 ? 2 : 1) * (seg.cls === 'v' ? 4 : 1) * (this.dirs[e].wrong ? 5 : 1);
+        if (c < cost[e]) {
+          cost[e] = c;
+          prev[e] = k;
+          open.add(e);
+        }
+      }
+    }
+    // 停哪裡：離 to 最近的幾段馬路，兩個方向都看
+    const near = this.segs
+      .filter((s) => s.cls !== 'v')
+      .map((s) => this.nearOn(s, to))
+      .filter((n) => ok(n.q))
+      .sort((a, b) => a.edge - b.edge);
+    const stops = near.filter((n, i) => i < 40 && Math.max(0, n.edge) <= Math.max(0, near[0].edge) + 60);
+    const tries: Array<{ k: number; from: number; n: Near; side: 1 | -1; score: number }> = [];
+    for (const n of stops)
+      this.dirs.forEach((d, k) => {
+        if (d.seg !== n.seg || !legal(k)) return;
+        const along = dist(this.nodes[d.from], n.q);
+        // from -1：就在車子前面、同一段上（或迴轉回去的那一段上）
+        let [from, c] = [-2, Infinity];
+        if (start.includes(k) && Number.isFinite(cost[k])) {
+          const ahead = along - dist(this.nodes[d.from], st.n.q);
+          if (ahead >= AHEAD_M + (k === s1 ? 12 : 0)) [from, c] = [-1, ahead + (k === s1 ? uturn(k) : 0)];
+        }
+        for (let p = 0; p < N; p++)
+          if (this.dirs[p].to === d.from && cost[p] + turn(p, k) + along < c) [from, c] = [p, cost[p] + turn(p, k) + along];
+        if (from === -2 || !this.clear(k, from === -1 ? along - c + (k === s1 ? uturn(k) : 0) : 0, along, ok)) return;
+        const r = fwd(d.h + Math.PI / 2);
+        const right = (to[0] - n.q[0]) * r[0] + (to[1] - n.q[1]) * r[1] >= 0;
+        const side = d.seg.two || right ? 1 : -1;
+        tries.push({ k, from, n, side, score: c * 0.15 + Math.max(0, n.edge) * 5 + (d.seg.two && !right ? 8 : 0) });
+      });
+    // 已經在旁邊了
+    if (near.length && dist(q.at, to) < Math.max(0, near[0].edge) + 14) return 'here';
+    tries.sort((a, b) => a.score - b.score);
+    for (const t of tries.slice(0, 12)) {
+      const way = [t.k];
+      for (let p = t.from; p >= 0; p = prev[p]) way.unshift(p);
+      const path = this.drive(q, st.n, s0, t.from === -1 ? [t.k] : way, t.n.q);
+      this.park(path, t.n.seg.hw, t.side);
+      if (!free(poseOn(path, path.len))) continue;
+      // 整條再看一次：都在馬路上、沒穿過房子
+      let good = true;
+      for (let s = 6; good && s < path.len; s += 2) {
+        const { at } = poseOn(path, s);
+        good = this.off(at) < 0.8 && ok(at);
+      }
+      if (good) return path;
+    }
+    return null;
+  }
+
+  /** 一段接一段的方向 → 靠右開的路：從車子現在的位置到 end（最後那一段馬路線上的一點）；first 是車子現在的方向 */
+  private drive(q: Pose, on: Near, first: number, way: number[], end: Pt): TaxiPath {
+    const f = fwd(q.h);
+    const lane = (k: number): number => this.lane(this.dirs[k].seg.hw, this.dirs[k].seg.two);
+    const parts: Pt[][] = [];
+    let cur: Pt[] = [q.at, [q.at[0] + f[0] * 4, q.at[1] + f[1] * 4]];
+    /** 在 p（馬路線上）迴轉到對向：從右邊 x 公尺繞半圈到左邊，盡量繞大圈 */
+    const around = (p: Pt, k: number, x: number): void => {
+      const [g, r, hw] = [fwd(this.dirs[k].h), fwd(this.dirs[k].h + Math.PI / 2), this.dirs[k].seg.hw - 1];
+      const b = Math.min(hw, Math.max(lane(k), 3));
+      const a = Math.min(hw, Math.max(x, 6.5 - b));
+      const [R, c] = [(a + b) / 2, (a - b) / 2];
+      const at = (w: number, m: number): Pt => [p[0] + r[0] * w + g[0] * m, p[1] + r[1] * w + g[1] * m];
+      cur.push(at(a, -3), at(a, 0));
+      parts.push(soften(cur));
+      parts.push(Array.from({ length: 13 }, (_, i) => at(c + R * Math.cos((i * Math.PI) / 12), R * Math.sin((i * Math.PI) / 12))));
+      cur = [at(-b, 0), at(-b, -3)];
+    };
+    const rest: Array<Pt | number> = [];
+    for (let i = 0; i + 1 < way.length; i++) {
+      const [a, b] = [this.dirs[way[i]], this.dirs[way[i + 1]]];
+      if (way[i + 1] === a.rev) {
+        rest.push(way[i]);
+        continue;
+      }
+      const p = this.nodes[a.to];
+      const r = fwd(a.h + wrap(b.h - a.h) / 2 + Math.PI / 2);
+      const m = (lane(way[i]) + lane(way[i + 1])) / 2;
+      rest.push([p[0] + r[0] * m, p[1] + r[1] * m]);
+    }
+    const last = way[way.length - 1];
+    const r = fwd(this.dirs[last].h + Math.PI / 2);
+    rest.push([end[0] + r[0] * lane(last), end[1] + r[1] * lane(last)]);
+    if (way[0] !== first) {
+      const [g, n] = [fwd(this.dirs[first].h), fwd(this.dirs[first].h + Math.PI / 2)];
+      cur = [q.at];
+      around([on.q[0] + g[0] * 6, on.q[1] + g[1] * 6], first, (q.at[0] - on.q[0]) * n[0] + (q.at[1] - on.q[1]) * n[1]);
+    } else skipNear(rest, q);
+    for (const p of rest) {
+      if (typeof p !== 'number') cur.push(p);
+      else {
+        // 迴轉在路口（路的盡頭）前面一點，不超出去
+        const d = this.dirs[p];
+        const [g, back] = [fwd(d.h), Math.min(6.5, d.len / 2)];
+        around([this.nodes[d.to][0] - g[0] * back, this.nodes[d.to][1] - g[1] * back], p, lane(p));
+      }
+    }
+    parts.push(soften(cur));
+    return measure(even(parts.flat().filter((p, i, l) => i === 0 || dist(p, l[i - 1]) > 0.02)));
   }
 
   /** 路口一個接一個 → 靠右的線；last：最後（開過來）或最前面（開走）那一段馬路 */
@@ -308,28 +504,45 @@ export class TaxiRoads {
   }
 }
 
-/** 折線 → 每 STEP_M 公尺一個點，轉角磨圓（頭尾不動） */
-function smooth(raw: Pt[]): TaxiPath {
-  const line = raw.filter((p, i) => i === 0 || dist(p, raw[i - 1]) > 0.3);
-  if (line.length < 2) return { pts: [raw[0], raw[raw.length - 1]], len: dist(raw[0], raw[raw.length - 1]) };
-  const even = (l: Pt[]): Pt[] => {
-    const out: Pt[] = [l[0]];
-    let left = STEP_M;
-    for (let i = 0; i + 1 < l.length; i++) {
-      const d = dist(l[i], l[i + 1]);
-      let t = left;
-      for (; t < d; t += STEP_M) out.push([l[i][0] + ((l[i + 1][0] - l[i][0]) * t) / d, l[i][1] + ((l[i + 1][1] - l[i][1]) * t) / d]);
-      left = t - d;
-    }
-    if (dist(out[out.length - 1], l[l.length - 1]) > 0.05) out.push(l[l.length - 1]);
-    return out;
-  };
-  let pts = even(line);
+/** 從 q 開始走 rest：太近的點拿掉；第一點在車子後面的也拿掉（後面的點是轉過去的，要留著；數字是迴轉，不動） */
+function skipNear(rest: Array<Pt | number>, q: Pose): void {
+  const f = fwd(q.h);
+  for (let first = true; rest.length > 1; first = false) {
+    const p = rest[0];
+    if (typeof p === 'number' || !((first && (p[0] - q.at[0]) * f[0] + (p[1] - q.at[1]) * f[1] < 4) || dist(p, q.at) < 7)) return;
+    rest.shift();
+  }
+}
+
+/** 折線 → 每 STEP_M 公尺一個點 */
+function even(l: Pt[]): Pt[] {
+  const out: Pt[] = [l[0]];
+  let left = STEP_M;
+  for (let i = 0; i + 1 < l.length; i++) {
+    const d = dist(l[i], l[i + 1]);
+    let t = left;
+    for (; t < d; t += STEP_M) out.push([l[i][0] + ((l[i + 1][0] - l[i][0]) * t) / d, l[i][1] + ((l[i + 1][1] - l[i][1]) * t) / d]);
+    left = t - d;
+  }
+  if (dist(out[out.length - 1], l[l.length - 1]) > 0.05) out.push(l[l.length - 1]);
+  return out;
+}
+/** 每 STEP_M 公尺一個點，轉角磨圓（頭尾不動） */
+function soften(line: Pt[]): Pt[] {
+  let pts = even(line.filter((p, i) => i === 0 || dist(p, line[i - 1]) > 0.3));
   for (let k = 0; k < 24; k++) pts = pts.map((p, i) => (i === 0 || i === pts.length - 1 ? p : [(pts[i - 1][0] + p[0] * 2 + pts[i + 1][0]) / 4, (pts[i - 1][1] + p[1] * 2 + pts[i + 1][1]) / 4]));
-  pts = even(pts);
+  return pts;
+}
+function measure(pts: Pt[]): TaxiPath {
   let len = 0;
   for (let i = 0; i + 1 < pts.length; i++) len += dist(pts[i], pts[i + 1]);
   return { pts, len };
+}
+/** 折線 → 車子開的路 */
+function smooth(raw: Pt[]): TaxiPath {
+  const line = raw.filter((p, i) => i === 0 || dist(p, raw[i - 1]) > 0.3);
+  if (line.length < 2) return measure([raw[0], raw[raw.length - 1]]);
+  return measure(even(soften(line)));
 }
 
 /** 路上走了 s 公尺的位置和面向（面向看前後各 1.4 公尺，像前後輪都在線上） */
