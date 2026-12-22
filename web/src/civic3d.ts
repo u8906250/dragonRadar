@@ -573,8 +573,8 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
         const at = model?.pin ?? toEN(ev.lat, ev.lng);
         if (!inBox(at, box)) continue;
         const sprite = pinSprite(ev);
-        // 圖示在傘的上面（有模型的），其他的在頭上一點
-        const y = model ? 8.2 : 3.4;
+        // 圖示在傘的上面（有模型的），其他的在頭上一點；沒寫地點的（放在台北市政府裡面，2026-12-22）浮在市政府的屋頂上
+        const y = model ? 8.2 : ev.extra?.no_place === true ? 54 : 3.4;
         sprite.position.set(at[0], y, -at[1]);
         group.add(sprite);
         let root: THREE.Object3D | null = null;

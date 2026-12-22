@@ -8,6 +8,7 @@
 import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
 import { MAX_STORES, storeEvents } from './taipai';
+import { toLL } from '../../web/src/woof-land';
 
 /** 同一件事最多再列幾個其他地點（卡片上列出來） */
 export const MAX_OTHER_PLACES = 10;
@@ -56,7 +57,7 @@ const partyPrompt = (): string => `你是「政黨雷達」的市政問題抽取
 只輸出 JSON：
 {
   "is_event": 是否在講某個實際地點的市政問題（布林值）,
-  "reason": is_event 為 false 時，用一句話（20 字以內）說明，例如「沒寫地點」「不是市政問題」「是活動宣傳」；true 則 null,
+  "reason": is_event 為 false 時，用一句話（20 字以內）說明，例如「不是市政問題」「是活動宣傳」「只是政治評論」；true 則 null,
   "tags": 這則貼文的關鍵字 3～6 個，每個 2～4 字、不含 #，只寫貼文裡提到的，讓人搜尋得到，例如「人行道」「坑洞」「行人安全」「積水」「路燈」；不要寫地名、人名、政黨名,
   "events": [ 每個地點的問題一筆，最多 ${MAX_STORES} 筆 ]
 }
@@ -70,7 +71,9 @@ events 每筆的欄位：
 - confidence: 0 到 1 的信心分數
 
 規則：
-- 只收寫得出具體地點的問題（路名、路口、地址、公園、學校、車站、地標都可以）；只談整個城市、整個區的政策（例如托育補助、預算、交通政策）不收。
+- 寫得出具體地點的（路名、路口、地址、公園、學校、車站、地標都可以）照地點填。
+- 沒寫具體地點的市政問題也收（整個城市、整個區的問題，例如公車班次太少、托育名額不夠、全市路燈老舊，或貼文只說「我家附近」）：place_text、place_query 填 null，不要猜地點。只寫了縣市、區的，place_text、place_query 填那個縣市、區。
+- 不是要政府處理的問題不收：政策宣傳、政見、活動、單純的政治評論。
 - 同一件事分布在好幾個地點（同一個採購案、標案、工程、政策，或同一種設施在好幾處，例如同一個工程在 5 個路口裝的設施）：合成一筆。name 寫整件事（可以寫幾處，例如「人行道遮陽設施工程（5 處）」）；place_text、place_query 用最主要的地點（貼文最先寫的、或講最多的那個）；other_places 照原文列其他地點。
 - 各自要處理的不同問題（例如三個路段各有坑洞、兩座公園的遊具各自壞掉）：每個地點各列一筆（最多 ${MAX_STORES} 筆），other_places 填 []；同一個地點的好幾個問題合成一筆，標題寫最主要的。
 - 標題只寫地點和問題本身，不寫誰提出、不評論、不寫政黨。
@@ -120,6 +123,25 @@ export function normalizeParty(raw: unknown): Extraction | null {
     events: isEvent ? events : [],
     tags: aiTags(o, isEvent),
   };
+}
+
+/**
+ * 沒寫地點的市政問題（2026-12-22 使用者說「沒有地點的市政問題幫我放在台北市政府裡面」）：地點寫這句，
+ * 位置放在台北市政府大樓裡面（地球 3D 的市政府那幾棟，earth3d/xinyi.json），同一則貼文的每一筆照 key 錯開，不疊在一起
+ */
+export const NO_PLACE_TEXT = '沒寫地點（先放在台北市政府）';
+/** 市政府大樓裡的位置（地球 3D 的公尺）：南北那一長條主樓、東西兩邊的翼樓，每 8 公尺一格 */
+const HALL_SLOTS: Array<[number, number]> = [
+  ...Array.from({ length: 24 }, (_, i): [number, number] => [(i % 2 ? 502 : 494), -118 - Math.floor(i / 2) * 15]),
+  ...Array.from({ length: 14 }, (_, i): [number, number] => [428 + (i % 7) * 8, i < 7 ? -198 : -214]),
+  ...Array.from({ length: 10 }, (_, i): [number, number] => [516 + (i % 5) * 8, i < 5 ? -198 : -214]),
+];
+export function cityHallSpot(key: string): { lat: number; lng: number; displayName: string } {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  const [e, n] = HALL_SLOTS[(h >>> 0) % HALL_SLOTS.length];
+  const [lat, lng] = toLL(e, n);
+  return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6, displayName: '臺北市政府' };
 }
 
 /** 政黨雷達的判讀：判讀時才組判讀說明、schema（管理者新增的問題類型隨時會變） */

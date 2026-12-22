@@ -4768,7 +4768,8 @@ function render(): void {
       sub: it.ev.kind === 'store' ? storeSubOf(it.ev) : null,
       // 名稱：選取的寫全名；全螢幕拉近到外圈 TITLE_KM 內每個都寫（v1.917 使用者說放大到某個程度顯示標題，選了 2 km、只有全螢幕、標題優先：
       // 雷達寫前 8 個字、不重疊，擠不下的不寫，路名、地標讓開）；一般雷達、拉遠只寫選取的，光點一多標題會蓋成一片
-      showLabel: it.ev.id === selectedId || allTitles,
+      // 結案的市政問題只是一個小點（2026-12-22），拉近也不寫名稱，選到才寫
+      showLabel: it.ev.id === selectedId || (allTitles && issueClosedAt(it.ev) === null),
       selected: it.ev.id === selectedId,
       // 稍後開始的越久越淡；還沒開始的都在光點下寫還有多久
       // 回報的車掃：寫還有多久經過（不是前 10 分鐘的開始）
@@ -6946,7 +6947,7 @@ function renderDetail(items: Item[], now: number): void {
         ${ev.kind === 'store' && sourceLinkHref(ev) !== storeMapsHref(ev) ? `<a class="btn" href="${esc(storeMapsHref(ev))}" target="_blank" rel="noopener">在 Google 地圖查看</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
-        ${mod.issues && ev.kind === 'store' && in3DArea(ev) ? '<button type="button" class="btn" data-act="view-3d">在 3D 看</button>' : ''}
+        ${mod.issues && ev.kind === 'store' && in3DArea(ev) && ev.extra?.no_place !== true ? '<button type="button" class="btn" data-act="view-3d">在 3D 看</button>' : ''}
         ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
         ${mod.issues && ev.kind === 'store' && lsGet(LS_ADMIN_TOKEN) ? `<button type="button" class="btn" data-act="close-issue">${issueClosedAt(ev) ? '重新開啟' : '結案'}</button>` : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>

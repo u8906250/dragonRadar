@@ -44,7 +44,7 @@ describe('政黨雷達的市政問題（2026-12-06）', () => {
     expect(isStoreModule('party')).toBe(true);
     expect(reportModules('true')).toContain('party');
     expect(moduleSpec('party')).toBe(PARTY_SPEC);
-    expect(PARTY_SPEC.system).toContain('只談整個城市、整個區的政策');
+    expect(PARTY_SPEC.system).toContain('不是要政府處理的問題不收');
     expect(PARTY_SPEC.system).toContain('不寫誰提出、不評論、不寫政黨');
     expect(JSON.stringify(PARTY_SPEC.schema)).toContain('"noise"');
     expect(JSON.stringify(PARTY_SPEC.schema)).not.toContain('hours');
@@ -64,5 +64,30 @@ describe('政黨雷達的市政問題（2026-12-06）', () => {
     const env = { REPORTS_ENABLED: 'true' } as never;
     // 一般人、管理者都照常往下走（這裡沒有資料庫，走到讀貼文才失敗，不是 403）
     for (const admin of [false, true]) await expect(submitLink(env, 'https://example.com/x', 'ip', 0, 'dev', 'party', admin)).rejects.not.toMatchObject({ status: 403 });
+  });
+});
+
+describe('沒寫地點的市政問題放在台北市政府裡面（2026-12-22）', () => {
+  it('每個位置都在市政府大樓（地球 3D 的那幾棟）裡面，不同的 key 會錯開', async () => {
+    const { cityHallSpot } = await import('../src/party');
+    const { decodeQ, inRing, toEN } = await import('../../web/src/woof-land');
+    const X = (await import('../../web/public/earth3d/xinyi.json')).default as { q: number; b: string };
+    const hall = X.b
+      .split(';')
+      .filter((s) => /^[^,]*,[^,]*,[HK],/.test(s))
+      .map((s) => decodeQ(s.slice(s.indexOf(':') + 1).split('/')[0], X.q));
+    const seen = new Set<string>();
+    for (let i = 0; i < 300; i++) {
+      const p = cityHallSpot(`post${i}#0`);
+      expect(p.displayName).toBe('臺北市政府');
+      const en = toEN(p.lat, p.lng);
+      expect(hall.some((r) => inRing(en, r)), `${en}`).toBe(true);
+      seen.add(`${p.lat},${p.lng}`);
+    }
+    expect(seen.size).toBeGreaterThan(30);
+  });
+  it('判讀說明：沒寫地點的也收、不要猜地點', () => {
+    expect(PARTY_SPEC.system).toContain('沒寫具體地點的市政問題也收');
+    expect(PARTY_SPEC.system).not.toContain('只收寫得出具體地點的問題');
   });
 });

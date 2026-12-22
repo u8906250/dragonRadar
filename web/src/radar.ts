@@ -53,7 +53,7 @@ export interface RadarItem {
   approx?: boolean;
   /** 圖示外面一圈淡淡的光慢慢一明一暗（2026-12-15 使用者說台派分數到 10 的店家閃淡淡的銅光） */
   glow?: 'bronze';
-  /** 灰階（2026-12-10 結案的市政問題）：圓點、小圖示底色、名稱都是灰色 */
+  /** 灰階（2026-12-10 結案的市政問題）：灰色的小點（2026-12-22 起不畫圖示）、名稱是灰色 */
   gray?: boolean;
   /** 不在範圍內（全螢幕鋪滿時畫面角落、外圈外面的）：畫小、畫淡 */
   outside?: boolean;
@@ -4700,7 +4700,8 @@ export class Radar {
     if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
     const body = el('g', { class: 'body' });
     // 全螢幕：光點後面墊一圈底色（淺色主題白、深色主題底色），疊在綠地上也看得清楚（v1.705）
-    if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: glyph ? 12.5 : 9 }));
+    const haloR = glyph ? 12.5 : it.gray ? 5.5 : 9;
+    if (this.fill && !out && !it.flag) node.appendChild(el('circle', { class: 'halo', r: haloR }));
     // 即將開始（30 分鐘內）：外面一圈黃色實線環，不會動（2026-12-11 使用者選的；減少動態也看得到），跟著光點大小縮放
     if (it.phase === 'soon' && !out && !it.flag && !it.store) body.appendChild(el('circle', { class: 'soon-ring', r: glyph ? 12.4 : 8.6 }));
     if (it.flag) {
@@ -4722,7 +4723,8 @@ export class Radar {
           body.appendChild(ink);
         }
       }
-    } else this.appendMark(body, out, it.spot, it.office);
+    } else if (it.gray) body.appendChild(el('circle', { class: 'dot', r: out ? 2.5 : 3.5 }));
+    else this.appendMark(body, out, it.spot, it.office);
     // 離開始越久越淡、越模糊；選取時看清楚（有小圖示的只淡一點、不整個模糊，圓點自己模糊）；
     // 稍後開始的最清楚也比即將開始淡（2026-12-11 使用者說兩種分不出來）；越近越清楚、差距拉大（laterLook）
     if (glyph && it.fade !== undefined && !it.selected) body.setAttribute('style', `opacity:${laterLook(it.fade).opacity.toFixed(2)}`);
@@ -4732,7 +4734,7 @@ export class Radar {
       body.dataset.blur = blur;
     }
     node.appendChild(body);
-    this.blipMeta.set(node, { look: v.look, big: 1, body, halo: node.querySelector<SVGCircleElement>('.halo'), haloR: glyph ? 12.5 : 9, badgeEl: null, badgeText: '', labelEl: null, labelKey: '', labelText: '', titleEl: null, tip: '' });
+    this.blipMeta.set(node, { look: v.look, big: 1, body, halo: node.querySelector<SVGCircleElement>('.halo'), haloR, badgeEl: null, badgeText: '', labelEl: null, labelKey: '', labelText: '', titleEl: null, tip: '' });
     this.sizeBlip(node, v.big);
     return node;
   }
@@ -4741,7 +4743,8 @@ export class Radar {
   private blipLook(it: RadarItem, out: boolean): BlipLook {
     // 分得出主題的活動畫大一點的圓點、裡面畫小圖示（v1.672 使用者說全螢幕也顯示地圖的新圖示，v1.674 說雷達裡面也一樣）；範圍外的小點、據點照舊。
     // 約略位置也畫（v1.795 使用者說宜蘭的 M.Y.J.S 圖示沒畫出來），淡一點、虛線框
-    const glyph = !out && !it.flag && !it.spot ? topicGlyph(it.topic) : null;
+    // 灰階的（結案的市政問題）只畫一個小灰點（2026-12-22 使用者說「已經結案的圖改成一個小點就好」）
+    const glyph = !out && !it.flag && !it.spot && !it.gray ? topicGlyph(it.topic) : null;
     // 店家（光點的 kind 跟活動一樣，照小圖示是店家類型分）：照類型上色，範圍拉遠跟著縮小，太小只畫圓點
     // （v1.776 使用者說台派店家的圖縮小後要跟著縮小、多一點顏色）；活動也照類型上色（v1.849），大小照舊
     const tint = it.gray ? GRAY_TINT : it.phase === 'later' && !it.selected ? mutedTint(typeColor(glyph), it.fade === undefined ? 0.5 : laterLook(it.fade).gray) : typeColor(glyph);

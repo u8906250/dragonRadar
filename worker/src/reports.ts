@@ -518,7 +518,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 66：店家判讀很不確定的也把讀到的留下來（PlanItem.draft），補充資料的表單先填好（2026-12-20 貼個人頁結果是空白的）
 // 67：台派、書店、美食、景點、寵物友善的判讀說明寫清楚國外的也收（Claude 把巴黎的店判成不收，2026-12-20）
 // 68：台派雷達的選物雜貨分細類（SHOP_SUBS：花藝、眼鏡鐘錶、文具…，2026-12-21 使用者說的）
-export const PLAN_VERSION = 68;
+// 69：沒寫地點的市政問題也收，放在台北市政府大樓裡面（2026-12-22 使用者說的）
+export const PLAN_VERSION = 69;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

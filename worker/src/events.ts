@@ -12,7 +12,7 @@ import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
 import { SIGHTS_SPEC } from './sights';
-import { otherPlaces, PARTY_SPEC } from './party';
+import { cityHallSpot, NO_PLACE_TEXT, otherPlaces, PARTY_SPEC } from './party';
 import { addMergedPost, approvedUpdates, issuePostCode, moveIssueUpdates, placeKeyOfIssue, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
 import { storeTypesOf } from './stores';
@@ -937,8 +937,14 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
     if (!profileHint) for (const e of extraction.events) delete e.extra?.from_profile;
     // 回報的人、管理者改過的位置、類型、關鍵字（manual_fixes）：重新判讀照樣用
     const fixes = await manualFixesOf(env, post.id);
-    const located = extraction.events.map((ex) => {
+    const located = extraction.events.map((ex, i) => {
       const fix = applyManualFixes(ex, fixes, module);
+      // 沒寫地點的市政問題（2026-12-22 使用者說的）：放在台北市政府大樓裡面；拖過位置的照拖的
+      if (module === 'party' && !(ex.place_query ?? ex.place_text)) {
+        ex.place_text = NO_PLACE_TEXT;
+        ex.extra = { ...(ex.extra ?? {}), no_place: true };
+        return { point: fix.point ?? cityHallSpot(`${post.id}#${i}`), approxArea: null };
+      }
       return fix.point ? { point: fix.point, approxArea: null } : undefined;
     });
     const items = await planStores(env, extraction.events, now, 0, located);
