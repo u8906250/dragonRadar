@@ -558,15 +558,24 @@ export function poseOn(path: TaxiPath, s: number): Pose {
   return { at: on(Math.max(0, Math.min(path.len, s))), h: Math.atan2(b[0] - a[0], b[1] - a[1]) };
 }
 
-/** 自己開的時候：最快、煞車多用力、加速多快、轉彎往旁邊多用力（公尺／秒、公尺／秒²） */
+/** 自己開的時候：平常最快、煞車多用力、加速多快、轉彎往旁邊多用力（公尺／秒、公尺／秒²） */
 const AUTO = { max: 13, brake: 2.4, gas: 3.2, side: 2.4 };
+/** 在車上可以調的速度（公里／小時；2026-12-23 使用者說「坐進車內可以調速度」）：自己開最快到這裡，自動開也照這個 */
+export const TAXI_KMH = [20, 30, 40, 50, 60, 70] as const;
+export const TAXI_KMH_0 = 50;
+/** 快一級（d 是 1）、慢一級（-1）；存的數字不對就從平常的開始 */
+export function stepKmh(kmh: number, d: number): number {
+  const i = (TAXI_KMH as readonly number[]).indexOf(kmh);
+  return i < 0 ? TAXI_KMH_0 : TAXI_KMH[Math.max(0, Math.min(TAXI_KMH.length - 1, i + d))];
+}
 /**
  * 自己開（開過來、開走、自動開）：這一格開多快。彎越急越慢，提早慢慢煞車、慢慢加速（一下煞一下衝看起來像卡住）；
- * stop：最後要停下來
+ * stop：最後要停下來；max：最快（調慢了就慢慢降下來，不急煞）
  */
-export function autoSpeed(path: TaxiPath, s: number, v: number, dt: number, stop: boolean): number {
+export function autoSpeed(path: TaxiPath, s: number, v: number, dt: number, stop: boolean, max: number = AUTO.max): number {
   const rest = Math.max(0, path.len - s);
-  let want = Math.min(AUTO.max, stop ? Math.sqrt(2 * 2.6 * rest) : AUTO.max);
+  let want = Math.max(max, v - 2.5 * dt);
+  if (stop) want = Math.min(want, Math.sqrt(2 * 2.6 * rest));
   // 往前看到煞得住的地方：每一個彎能開多快，從現在開始慢慢煞到剛好（看路上固定的點，不跟著車子移，才不會忽快忽慢）
   const end = Math.min(path.len, s + (v * v) / (2 * AUTO.brake) + 6);
   let q = Math.floor(s / 2) * 2;
@@ -587,7 +596,6 @@ export interface Drive extends Pose {
   /** 前輪轉的角度（弧度，往右是正的） */
   steer: number;
 }
-/** 最快：平常 50 公里、快一點（Shift、搖桿推到底）70 公里；倒車 */
 /** 開車的時候鏡頭在車子後面多遠：最近、最遠、一開始（公尺） */
 export const RIDE_CAM = [5.5, 20, 8.5] as const;
 /**
@@ -598,6 +606,7 @@ export function rideZoom(v: number, d: number): { v: number; cam: number } {
   const n = Math.min(RIDE_CAM[1], Math.max(3.5, v + d));
   return { v: n, cam: n < 4.5 ? 0 : Math.max(RIDE_CAM[0], n) };
 }
+/** 自己開最快（公尺／秒）：平常 50 公里、按住 Shift 70 公里；倒車 */
 export const DRIVE_MAX = 14;
 export const DRIVE_FAST = 19.5;
 const REVERSE_MAX = 4;
@@ -618,11 +627,10 @@ export function badness(q: Pose, off: (p: Pt) => number, solid: (p: Pt) => boole
   return n;
 }
 /**
- * 開車的這一格：gas 往前 1、往後 -1（往前開的時候往後是煞車），turn 往右 1；fast 快一點。
+ * 開車的這一格：gas 往前 1、往後 -1（往前開的時候往後是煞車），turn 往右 1；max 最快多快（公尺／秒）。
  * 開到馬路邊擋住：斜斜靠上去會沿著邊滑（方向轉一點），正面撞上去停下來。hit 是這一格被擋住了
  */
-export function driveStep(d: Drive, gas: number, turn: number, dt: number, fast: boolean, off: (p: Pt) => number, solid: (p: Pt) => boolean): Drive & { hit: boolean } {
-  const max = fast ? DRIVE_FAST : DRIVE_MAX;
+export function driveStep(d: Drive, gas: number, turn: number, dt: number, max: number, off: (p: Pt) => number, solid: (p: Pt) => boolean): Drive & { hit: boolean } {
   let v = d.v;
   if (gas > 0.05) v += (v < 0 ? 9 : 5.5 * gas * Math.max(0.25, 1 - Math.max(0, v) / (max * 1.15))) * dt;
   else if (gas < -0.05) v += (v > 0.2 ? -10 : -3.5) * -gas * dt;

@@ -34,7 +34,7 @@ import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
 import { FramePace } from './frame-pace';
 import { GrassTiles } from './grass-tiles';
 import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } from './earth-places';
-import { autoSpeed, badness, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
+import { autoSpeed, badness, DRIVE_FAST, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
 import { buildTaxi, CABIN_EYE, CABIN_EYE_TALL, prepareTaxi, type Taxi3d } from './taxi3d';
 import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, starEnu, sunEnu } from './sky';
@@ -743,6 +743,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       <button type="button" class="p3d-trail" hidden>跟著小法</button>
       <button type="button" class="p3d-feed" hidden></button>
     </div>
+    <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
+    <div class="p3d-speed" role="group" aria-label="最快開多快"><button type="button" class="p3d-slower" aria-label="慢一點">−</button><b aria-live="polite"><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="快一點">＋</button></div>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
       <!-- 爬 101（2026-12-22）：走到 101 的牆邊、平台的牆邊或外緣才出現；爬的時候是「放手」，滑下去的時候是「抓住」 -->
@@ -4150,7 +4152,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       camera.rotation.set(pitch, -yaw, 0);
       const a = taxi!.auto;
       const left = a ? Math.max(0, Math.round((a.path.len - a.s) / 10) * 10) : 0;
-      taxi!.car.screen(Math.round(Math.abs(taxi!.at.v) * 3.6), a ? a.name || '目的地' : '', a ? (left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${left} m`) : '');
+      taxi!.car.screen(Math.round(Math.abs(taxi!.at.v) * 3.6), a ? a.name || '目的地' : '', a ? (left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${left} m`) : '', kmh);
     } else if (camDist > 0.01) {
       const [cp, sp, cy, sy] = [Math.cos(pitch), Math.sin(pitch), Math.cos(yaw), Math.sin(yaw)];
       const base = eyeFloor + eyeH + jumper.h + CAM_LIFT * Math.min(1, camDist / CAM_MIN);
@@ -4317,7 +4319,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     stickHeld = full && !crouching ? stickHeld + (jumper.airborne ? 0 : dt) : 0;
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
-    if (riding()) return driveMove(dt, f, s + turn, keys.has('shift') || boost > 1.05);
+    // 開車的時候推到底就是調好的速度（按住 Shift 才暫時開到最快）
+    if (riding()) return knob.classList.remove('run'), driveMove(dt, f, s + turn, keys.has('shift'));
     if (hold) return climbMove(dt, f, s, keys.has('shift') || boost > 1.05) || !!turn;
     const go = l >= 0.05;
     if (go) {
@@ -4479,7 +4482,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const t = taxi!;
     const a = t.auto!;
     const at = { ...t.at };
-    at.v = t.out ? Math.max(0, at.v - 8 * dt) : autoSpeed(a.path, a.s, Math.max(0, at.v), dt, true);
+    at.v = t.out ? Math.max(0, at.v - 8 * dt) : autoSpeed(a.path, a.s, Math.max(0, at.v), dt, true, topSpeed());
     a.s = alongPath(at, a.path, a.s, (t.out ? at.v : Math.max(at.v, 0.15)) * dt, dt);
     t.at = at;
     if (t.out ? at.v > 0 : a.s < a.path.len - 0.02) return;
@@ -4503,6 +4506,30 @@ export function openPark3D(o: Park3DOptions): () => void {
     feetY = eyeFloor = NaN;
     Object.assign(t, { mode: 'go', path: roadsOf()!.leave(t.at), s: 0, since: performance.now() });
     remember();
+  }
+  /** 調好的速度（公里／小時）：下次叫車、下次來也記得 */
+  const LS_KMH = 'dr.taxiKmh';
+  let kmh: number = TAXI_KMH_0;
+  try {
+    kmh = stepKmh(Number(localStorage.getItem(LS_KMH)), 0);
+  } catch {
+    /* 沒有 localStorage 就從平常的開始 */
+  }
+  const topSpeed = (): number => kmh / 3.6;
+  function showSpeed(): void {
+    $('.p3d-speed span').textContent = String(kmh);
+    $<HTMLButtonElement>('.p3d-slower').disabled = kmh === TAXI_KMH[0];
+    $<HTMLButtonElement>('.p3d-faster').disabled = kmh === TAXI_KMH[TAXI_KMH.length - 1];
+  }
+  function setSpeed(d: number): void {
+    kmh = stepKmh(kmh, d);
+    try {
+      localStorage.setItem(LS_KMH, String(kmh));
+    } catch {
+      /* 沒有 localStorage 就不記 */
+    }
+    showSpeed();
+    dirty = true;
   }
   function leaveCar(): void {
     camGoal = camBefore;
@@ -4530,8 +4557,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     if (t.auto) {
       if (shut) autoDrive(dt);
-    } else if (t.out) t.at = driveStep(t.at, t.at.v > 0 ? -1 : 0, 0, dt, false, offRoad, noCar);
-    else if (shut) t.at = driveStep(t.at, Math.max(-1, Math.min(1, f)), Math.max(-1, Math.min(1, s)), dt, fast, offRoad, noCar);
+    } else if (t.out) t.at = driveStep(t.at, t.at.v > 0 ? -1 : 0, 0, dt, topSpeed(), offRoad, noCar);
+    else if (shut) t.at = driveStep(t.at, Math.max(-1, Math.min(1, f)), Math.max(-1, Math.min(1, s)), dt, fast ? Math.max(DRIVE_FAST, topSpeed()) : topSpeed(), offRoad, noCar);
     if (t.out && Math.abs(t.at.v) < 0.4) t.at.v = 0;
     const k = Math.min(1, (now - t.since) / 500);
     const e = k * k * (3 - 2 * k);
@@ -6326,6 +6353,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         e.preventDefault();
         if (!e.repeat) pickDest();
       }
+      if ('+=-_'.includes(k) && riding()) {
+        e.preventDefault();
+        setSpeed(k === '+' || k === '=' ? 1 : -1);
+      }
       // 空白鍵跳、C 蹲下／站起來（2026-12-14）
       if (k === ' ' || k === 'c') {
         e.preventDefault();
@@ -6354,6 +6385,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     ['.p3d-climb', climbPress],
     ['.p3d-taxi', taxiPress],
     ['.p3d-dest', pickDest],
+    ['.p3d-slower', () => setSpeed(-1)],
+    ['.p3d-faster', () => setSpeed(1)],
   ] as const)
   {
     const b = $<HTMLButtonElement>(cls);
@@ -6372,6 +6405,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     });
   }
   syncCrouch();
+  showSpeed();
   // 指北針：手機上點一下開關「跟著手機轉」（v1.802）；電腦沒有方向感測器，點一下轉回面向北（轉最近的那一邊）
   const compassEl = $<HTMLButtonElement>('.p3d-compass');
   const canFollow = touch && compassSupported();
@@ -6688,6 +6722,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         climbPress: () => climbPress(),
         taxi: () => (taxi ? { mode: taxi.mode, ...taxi.at, s: taxi.s, len: taxi.path.len, door: taxi.door, off: taxiRoads?.off(taxi.at.at), label: taxiShown, auto: taxi.auto && { s: taxi.auto.s, len: taxi.auto.path.len, end: taxi.auto.path.pts[taxi.auto.path.pts.length - 1] } } : { label: taxiShown }),
         taxiPress: () => taxiPress(),
+        kmh: () => kmh,
         issuePins: () => civic?.group.children.filter((c) => c instanceof THREE.Sprite).map((c) => c.visible),
         taxiSkip: (m: number) => taxi && (taxi.auto ? (taxi.auto.s = Math.max(0, taxi.auto.path.len - m)) : (taxi.s = Math.max(0, taxi.path.len - m))),
         jump: () => jump(),

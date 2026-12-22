@@ -338,7 +338,7 @@ function slab(pts: Array<[number, number]>, w: number, x: number, round: number)
 export interface Taxi3d {
   group: THREE.Group;
   /** 儀表台的螢幕：時速、自動開到哪裡、還有多遠 */
-  screen(kmh: number, to: string, left: string): void;
+  screen(kmh: number, to: string, left: string, max?: number): void;
   /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1，往右邊那一扇）、晚上多暗 */
   pose(at: [number, number], h: number, steer: number, rolled: number, door: number, night: number): void;
   /** 0 看不見～1（開走的時候慢慢不見） */
@@ -415,8 +415,8 @@ export function buildTaxi(): Taxi3d {
   add(shaded(new THREE.BoxGeometry(0.47, 0.3, 0.022), 0x1b1c20), cabin, stand).position.z = -0.013;
   add(new THREE.PlaneGeometry(0.448, 0.28), lcd, stand);
   let shown = '';
-  const screen = (kmh: number, to: string, left: string): void => {
-    const key = `${kmh}|${to}|${left}`;
+  const screen = (kmh: number, to: string, left: string, max = 0): void => {
+    const key = `${kmh}|${to}|${left}|${max}`;
     if (key === shown) return;
     shown = key;
     const g = (face.image as HTMLCanvasElement).getContext('2d')!;
@@ -430,7 +430,7 @@ export function buildTaxi(): Taxi3d {
     g.fillText(String(kmh), 256, to ? 158 : 200);
     g.fillStyle = '#8f99a6';
     g.font = font(30, 500);
-    g.fillText('km/h', 256, to ? 200 : 246);
+    g.fillText(max ? `km/h・最快 ${max}` : 'km/h', 256, to ? 200 : 246);
     if (to) {
       g.fillStyle = '#232a33';
       g.fillRect(0, 226, 512, 94);

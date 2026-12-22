@@ -2830,9 +2830,17 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-dest { width: 60px; height: 60px; padding: 0; font-size: 13px; line-height: 1.2; background: #ecd08f; }
 .p3d-dest[hidden] { display: none; }
 .p3d.p3d-riding .p3d-taxi { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
+/* 調速度（2026-12-23）：在車上才有，「下車」「選目的地」上面 */
+.p3d-speed { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(106px + env(safe-area-inset-bottom)); display: none; align-items: stretch; height: 44px; border: 2px solid #15171c; border-radius: 999px; overflow: hidden; background: rgba(244, 239, 230, 0.95); color: #15171c; box-shadow: 2px 2px 0 #15171c; -webkit-user-select: none; user-select: none; }
+.p3d.p3d-riding .p3d-speed { display: flex; }
+.p3d-speed button { font: inherit; font-size: 24px; font-weight: 700; line-height: 1; width: 44px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; touch-action: manipulation; }
+.p3d-speed button:active { background: #ecd08f; }
+.p3d-speed button:disabled { opacity: 0.3; cursor: default; background: none; }
+.p3d-speed b { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 44px; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
+.p3d-speed small { font-size: 10px; font-weight: 700; opacity: 0.7; margin-top: 2px; }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
-.p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }
+.p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-speed, .p3d.p3d-flying .p3d-speed, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }
 /* 搖桿推到底在快走：圓鈕變橘色 */
 .p3d-knob.run { background: #ea611d; }
 .p3d-panel { position: absolute; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); width: min(360px, calc(100% - 24px)); padding: 10px; border: 2px solid #15171c; border-radius: 14px; background: rgba(244, 239, 230, 0.95); box-shadow: 3px 3px 0 #15171c; color: #15171c; display: flex; flex-direction: column; gap: 8px; }

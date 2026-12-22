@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
-import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
+import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
 import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
@@ -158,7 +158,7 @@ describe('自動開到地圖上選的地方（2026-12-22 使用者說「叫車�
           tries++;
           const goes = [[1, 0], [1, 1], [1, -1], [-1, 0], [-1, 1], [-1, -1]].some(([g, t]) => {
             let d: Drive = { ...p, v: 0, steer: 0 };
-            for (let k = 0; k < 60; k++) d = driveStep(d, g, t, 0.033, false, (z) => R.off(z), (z) => !ok(z));
+            for (let k = 0; k < 60; k++) d = driveStep(d, g, t, 0.033, DRIVE_MAX, (z) => R.off(z), (z) => !ok(z));
             return Math.hypot(d.at[0] - p.at[0], d.at[1] - p.at[1]) > 1.5;
           });
           if (!goes) stuck++;
@@ -209,6 +209,52 @@ describe('自動開的快慢', () => {
   });
 });
 
+describe('在車上調速度（2026-12-23 使用者說「坐進車內可以調速度」）', () => {
+  it('一次 10 公里，20 到 70；存壞了從 50 開始', () => {
+    expect(stepKmh(50, 1)).toBe(60);
+    expect(stepKmh(50, -1)).toBe(40);
+    expect(stepKmh(70, 1)).toBe(70);
+    expect(stepKmh(20, -1)).toBe(20);
+    expect(stepKmh(40, 0)).toBe(40);
+    for (const bad of [0, NaN, 55, 999]) expect(stepKmh(bad, 0)).toBe(TAXI_KMH_0);
+  });
+  it('自動開：直路上開到調的速度；半路調慢慢慢降下來，不急煞；最後照樣停好', () => {
+    const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -600], [0, 600]] }]);
+    const path = one.route({ at: [3, -550], h: 0 }, [3, 550], () => true, () => true);
+    if (!path || path === 'here') throw new Error('沒有路');
+    const dt = 1 / 60;
+    for (const k of TAXI_KMH) {
+      let [s, v, top] = [0, 0, 0];
+      while (s < path.len - 0.02) {
+        v = autoSpeed(path, s, v, dt, true, k / 3.6);
+        s = Math.min(path.len, s + Math.max(0.15, v) * dt);
+        top = Math.max(top, v);
+      }
+      expect(top * 3.6, String(k)).toBeGreaterThan(k - 1);
+      expect(top * 3.6, String(k)).toBeLessThanOrEqual(k + 1e-6);
+      expect(v).toBeLessThan(0.6);
+    }
+    let [s, v, hard] = [0, 0, 0];
+    for (let i = 0; i < 60 * 30; i++) {
+      const was = v;
+      v = autoSpeed(path, s, v, dt, true, (i < 60 * 12 ? 70 : 30) / 3.6);
+      s += v * dt;
+      hard = Math.max(hard, (was - v) / dt);
+    }
+    expect(v * 3.6).toBeCloseTo(30, 1);
+    expect(hard).toBeLessThan(3);
+  });
+  it('自己開：油門踩到底也只到調的速度', () => {
+    const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -900], [0, 900]] }]);
+    for (const k of [20, 70]) {
+      let c: Drive = { at: [3, -800], h: 0, v: 0, steer: 0 };
+      for (let t = 0; t < 14; t += 0.02) c = driveStep(c, 1, 0, 0.02, k / 3.6, (p) => one.off(p), never);
+      expect(c.v * 3.6).toBeGreaterThan(k - 6);
+      expect(c.v * 3.6).toBeLessThanOrEqual(k + 1e-6);
+    }
+  });
+});
+
 describe('自己開', () => {
   const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -500], [0, 500]] }]);
   const off = (p: Pt): number => one.off(p);
@@ -216,7 +262,7 @@ describe('自己開', () => {
     let c: Drive & { hit?: boolean } = d;
     let hit = false;
     for (let t = 0; t < s; t += 0.02) {
-      c = driveStep(c, gas, turn, 0.02, fast, o, solid);
+      c = driveStep(c, gas, turn, 0.02, fast ? DRIVE_FAST : DRIVE_MAX, o, solid);
       hit ||= !!c.hit;
     }
     return { ...c, hit };
@@ -239,7 +285,7 @@ describe('自己開', () => {
     expect(r.h).toBeGreaterThan(0);
     let c: Drive = { ...start, v: 8 };
     for (let i = 0; i < 600; i++) {
-      c = driveStep(c, 1, Math.sin(i / 40), 0.02, true, off, never);
+      c = driveStep(c, 1, Math.sin(i / 40), 0.02, DRIVE_FAST, off, never);
       expect(badness(c, off, never)).toBeLessThan(1e-3);
     }
     // 正面開向馬路邊：停下來
