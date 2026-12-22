@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_TOP, climbStep, grab, groundBelow, HALF_PODIUM, wayOut, LEDGES, place, ray, SEG_H, toLocal, toWorld, TOP, walkLedge, wallPoint, type Hold } from '../src/tower101';
+import { atEdge, BASE_TOP, fallStep, leap, climbStep, grab, groundBelow, HALF_PODIUM, wayOut, LEDGES, place, ray, SEG_H, toLocal, toWorld, TOP, walkLedge, wallPoint, type Hold } from '../src/tower101';
 
 /** 爬 101（2026-12-22 使用者說的）：照著外牆爬、平台站得上去、放手滑到下一層 */
 describe('爬 101', () => {
@@ -92,6 +92,33 @@ describe('爬 101', () => {
     // 記住站哪：牆外面的地上
     const b = toLocal(groundBelow({ on: 'wall', th: 0, z: 400 }));
     expect(b[0]).toBeGreaterThan(HALF_PODIUM + 1);
+  });
+
+  it('跳下去：照重力掉、不穿過塔；底下是房子就換方向或不跳', () => {
+    const deck = LEDGES.findIndex((l) => l.name === '91 樓的平台');
+    const h: Hold = { on: 'ledge', i: deck, p: [24, 0] };
+    expect(atEdge(h)).toBe(true);
+    expect(atEdge({ on: 'ledge', i: deck, p: [18, 0] })).toBe(false);
+    const free = (): number => 0;
+    const yes = (): boolean => true;
+    let f = leap(h, Math.PI / 2, free, yes)!;
+    expect(f.land).toBe(-1);
+    // 391 公尺：往上跳 3.4 m/s 再掉下來 9.3 秒、時速約 316 公里
+    expect(f.end).toBeCloseTo(9.29, 1);
+    let r = fallStep(f, 1);
+    expect(place(r.fall).z).toBeCloseTo(391 + 3.4 - 4.9, 6);
+    for (let i = 0; i < 100 && !r.done; i++) r = fallStep(r.fall, 0.1);
+    expect(place(r.fall).z).toBeCloseTo(0, 6);
+    expect(r.done!.drop).toBe(391);
+    expect(Math.round(r.done!.kmh)).toBeGreaterThan(310);
+    // 背對外面也是往外跳；到處都是房子就不跳
+    f = leap(h, -Math.PI / 2, free, yes)!;
+    expect(f.v[0]).toBeGreaterThan(0);
+    expect(leap(h, Math.PI / 2, () => 60, yes)).toBeNull();
+    expect(leap(h, Math.PI / 2, free, () => false)).toBeNull();
+    // 最頂端跳下去先落在下面的平台；購物中心的屋頂跳到街上
+    expect(leap({ on: 'ledge', i: LEDGES.length - 1, p: [0, 0] }, 0, free, yes)!.land).toBeGreaterThan(0);
+    expect(leap({ on: 'ledge', i: 0, p: [31.8, 15] }, Math.PI / 2, free, yes)!.land).toBe(-1);
   });
 
   it('尖塔爬到頂站在最上面；左右沿著牆繞', () => {

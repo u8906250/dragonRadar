@@ -82,6 +82,11 @@ export class Jumper {
     if (this.again > 0) this.press(run);
     this.again = 0;
   }
+  /** 從很高的地方落地：膝蓋彎到最低再站起來 */
+  thud(): void {
+    [this.h, this.v, this.ready, this.again] = [0, 0, null, 0];
+    this.land = { dip: LAND_MAX, t: 0 };
+  }
   /** 膝蓋彎了眼睛低多少（公尺） */
   get dip(): number {
     const r = this.ready ? this.ready.dip * ease(0, this.ready.s, this.ready.t) : 0;

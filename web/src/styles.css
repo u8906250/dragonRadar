@@ -2789,6 +2789,7 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-feed small { font-size: 12px; font-weight: 400; opacity: 0.75; }
 .p3d-feed:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d-jump { width: 68px; height: 68px; font-size: 18px; }
+.p3d-jump.off { font-size: 15px; }
 .p3d-crouch { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
 .p3d-crouch[aria-pressed='true'] { background: #ea611d; color: #fff; }
 /* 爬 101（2026-12-22）：靠著 101 的牆、平台外緣才出現；貼在牆上時跳、蹲下收起來，「放手」「抓住」變大、橘色 */

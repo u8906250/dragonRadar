@@ -32,7 +32,7 @@ import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { autoSpeed, badness, driveStep, exitSpot, poseOn, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
 import { buildTaxi, type Taxi3d } from './taxi3d';
-import { climbStep, grab, groundBelow, LEDGES, place as holdAt, tangent, walkLedge, type Hold } from './tower101';
+import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
 import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } from './woof-build';
@@ -3232,8 +3232,14 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 爬 101 的按鈕：現在能做什麼就寫什麼（不能就收起來） */
   const climbBtn = $<HTMLButtonElement>('.p3d-climb');
   let climbShown = '';
+  const jumpBtn = $<HTMLButtonElement>('.p3d-jump');
   function showClimb(): void {
     const label = climbWhat()?.label ?? '';
+    const down = hold && atEdge(hold) ? '跳下去' : '跳';
+    if (jumpBtn.textContent !== down) {
+      jumpBtn.textContent = down;
+      jumpBtn.classList.toggle('off', down !== '跳');
+    }
     if (label === climbShown) return;
     climbShown = label;
     climbBtn.hidden = !label;
@@ -3702,7 +3708,14 @@ export function openPark3D(o: Park3DOptions): () => void {
   function jump(): void {
     if (flight || riding() || (hold && hold.on !== 'ledge')) return;
     if ((crouching || seat) && !airborne()) standUp();
-    else if (!crouching) {
+    else if (hold && atEdge(hold) && !airborne()) {
+      // 站在 101 平台的外緣：跳下去，照重力自由落體（2026-12-22 使用者說的）
+      const f = leapOff(hold, yaw, (p) => earthCity?.roofAt(p) ?? 0, canStand);
+      if (!f) return msg('這一邊底下是房子，換一邊再跳', 3000);
+      stopFollow();
+      hold = f;
+      placeHold(0);
+    } else if (!crouching) {
       jumper.press(running());
       // 從椅子上站起來之後：姿勢換回一般的
       if (eyeH === EYE) poseKind = 'crouch';
@@ -3973,20 +3986,21 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
     const speed = Math.hypot(vel[0], vel[1]);
     // 貼在 101 的牆上：照爬了多遠擺手腳、面向牆
-    const onWall = !!hold && hold.on !== 'ledge';
+    const falling = hold?.on === 'fall';
+    const onWall = !!hold && hold.on !== 'ledge' && !falling;
     climbK = toward0(climbK, onWall ? 1 : 0, dt, 10);
     if (onWall && climbed > 0) walkPhase += (climbed / 0.55) * Math.PI;
     climbed = 0;
-    const walking = !onWall && moved > 0.0005 && !jumper.airborne && !seat && moved < 2;
+    const walking = !onWall && !falling && moved > 0.0005 && !jumper.airborne && !seat && moved < 2;
     const toward = (v: number, to: number, rate: number): number => (Math.abs(to - v) < 0.01 ? to : v + (to - v) * Math.min(1, dt * rate));
     runK = toward(runK, walking ? Math.max(0, Math.min(1, (speed / WALK - 1) / (FAST - 1))) : jumper.airborne ? runK : 0, 8);
     if (walking) walkPhase += (moved / (STRIDE_M * (1 + 0.7 * runK) + (CRAWL_STRIDE_M - STRIDE_M) * crawl)) * Math.PI;
     walkSwing = toward(walkSwing, walking ? 1 : 0, 8);
-    if (jumper.airborne && airK === 0) {
+    if ((jumper.airborne || falling) && airK === 0) {
       leap = Math.max(0, Math.min(1, speed / WALK - 0.6));
       lead = Math.sin(walkPhase) > 0 ? -1 : 1;
     }
-    airK = toward(airK, jumper.airborne ? Math.min(1, jumper.h / 0.12) : 0, 16);
+    airK = toward(airK, falling ? 1 : jumper.airborne ? Math.min(1, jumper.h / 0.12) : 0, 16);
     const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead, climb: climbK };
     const key = `${poseKind}|${lead}|${[k, crawl, (walkSwing || climbK) && walkPhase, walkSwing, runK, m.bend, airK, leap, climbK].map((v) => v.toFixed(3)).join()}`;
     if (key !== bodyKey) {
@@ -4003,7 +4017,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function updateCamera(dt = 1): boolean {
     // 坐著的時候腳在地上（座位的高度算在眼睛裡）；站在椅子、映池邊上照頂面
     const floor = hold ? holdAt(hold).z : seat ? (seat.floor ?? floorAt(pos)) : standFloor(pos);
-    eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
+    eyeFloor = hold?.on !== 'fall' && Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
     // 膝蓋彎下去眼睛跟著低（蹲著、爬的時候少一點）
     const eyeUp = eyeH + jumper.h - jumper.dip * (crouching ? 0.35 : 1);
     camera.position.set(pos[0], eyeFloor + eyeUp, -pos[1]);
@@ -4448,6 +4462,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function climbWhat(): { label: string; go: () => void } | null {
     if (world !== 'earth' || flight || !earthCity) return null;
     const h = hold;
+    if (h?.on === 'fall') return null;
     if (h && h.on !== 'ledge')
       return h.on === 'wall' ? { label: '放手', go: () => (hold = { ...h, on: 'slide' }) } : { label: '抓住', go: () => (hold = { ...h, on: 'wall' }) };
     if (seat || airborne() || riding()) return null;
@@ -4466,6 +4481,28 @@ export function openPark3D(o: Park3DOptions): () => void {
    */
   function climbMove(dt: number, f: number, s: number, fast: boolean): boolean {
     const h = hold!;
+    if (h.on === 'fall') {
+      const r = fallStep(h, dt);
+      hold = r.fall;
+      placeHold(0);
+      vel = [0, 0];
+      if (!r.done) return true;
+      // 落地：站在平台上，或站在街上；膝蓋彎一下
+      const { at, z } = holdAt(r.fall);
+      if (h.land >= 0) {
+        hold = { on: 'ledge', i: h.land, p: toLocal(at) };
+        placeHold(0);
+      } else {
+        dropHold();
+        pos = at;
+        feetY = NaN;
+      }
+      eyeFloor = z;
+      jumper.thud();
+      msg(`${h.land >= 0 ? `落在${LEDGES[h.land].name}` : '落地'}！掉了 ${Math.round(r.done.drop)} 公尺、${r.done.s.toFixed(1)} 秒，落地時速 ${Math.round(r.done.kmh)} 公里`, 6000);
+      dirty = true;
+      return true;
+    }
     if (h.on === 'ledge') {
       const l = Math.hypot(f, s);
       if (l < 0.05) {
@@ -6323,6 +6360,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         taxiPress: () => taxiPress(),
         issuePins: () => civic?.group.children.filter((c) => c instanceof THREE.Sprite).map((c) => c.visible),
         taxiSkip: (m: number) => taxi && (taxi.s = Math.max(0, taxi.path.len - m)),
+        jump: () => jump(),
         climbTo: (th: number, z: number) => startClimb({ on: 'wall', th, z }),
         ledgeTo: (i: number, p: Pt) => startClimb({ on: 'ledge', i, p }),
         face: (y: number, pt: number) => ((yaw = y), (pitch = pt), (dirty = true)),

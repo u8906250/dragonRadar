@@ -72,6 +72,8 @@ export interface EarthCity {
   inBuilding(p: Pt): boolean;
   /** 從 a 看得到 b 嗎（[東, 北, 高]）：中間沒有房子擋住（b 自己在房子裡的那一棟不算） */
   sees(a: [number, number, number], b: [number, number, number]): boolean;
+  /** 那裡的房子頂多高（沒有房子是 0） */
+  roofAt(p: Pt): number;
   /** 車子開不過去：房子、水、國館裡、走得到的範圍外面 */
   noCar(p: Pt): boolean;
   /** 每一格：還沒蓋的格子近的先蓋一點、晚上窗戶亮；回傳要不要重畫 */
@@ -1470,6 +1472,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       }
       return true;
     },
+    roofAt: (p) => sGrid.at(p).reduce((h, x) => (x.h > h && inBox(p, x.box) && inRing(p, x.rings[0]) && !x.rings.slice(1).some((r) => inRing(p, r)) ? x.h : h), 0),
     noCar: (p) => !inReach(p) || inPark(p) || inBuilding(p) || inWater(p),
     canStand: (p) => inReach(p) && !inPark(p) && !inBuilding(p) && !inWater(p) && !hitPole(p),
     update(you, night) {

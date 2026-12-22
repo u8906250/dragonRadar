@@ -5,6 +5,8 @@
  * 貼在外牆上往上下左右爬；每節頂上那一圈平台、91 樓的平台、頂部方塊上面、尖塔底下站得上去、走一圈；一路爬到尖塔頂端 508 公尺。
  * 座標：park3d 的公尺 [東, 北]（world）；101 自己的座標（local）是轉正、中心在原點的
  */
+import { GRAVITY, JUMP_V } from './body-motion';
+
 export type Pt = [number, number];
 
 /** 中心（公尺，往東、往北，跟 park3d 同一個原點） */
@@ -190,7 +192,17 @@ const roofBlocked = (q: Pt): boolean => (q[1] > 11.5 && q[0] < -12) || (Math.abs
 const ledgeAt = (z: number): number => LEDGES.findIndex((l) => Math.abs(l.z - z) < 1e-6);
 
 // ---- 人在 101 上：貼在牆上、滑下去、站在平台上
-export type Hold = { on: 'wall' | 'slide'; th: number; z: number } | { on: 'ledge'; i: number; p: Pt };
+export type Hold = { on: 'wall' | 'slide'; th: number; z: number } | { on: 'ledge'; i: number; p: Pt } | Fall;
+/** 跳下去：從 from（world）、z0 高，水平 v（公尺／秒，不變）、往上 JUMP_V 起跳，重力往下；t 過了幾秒、end 幾秒落地；land 落在第幾個平台（-1 是地上） */
+export interface Fall {
+  on: 'fall';
+  from: Pt;
+  z0: number;
+  v: Pt;
+  t: number;
+  end: number;
+  land: number;
+}
 /** 身體離牆多遠（公尺） */
 const OFF = 0.4;
 /** 爬的速度（公尺／秒）：上下、左右、快一點的倍數；放手滑下去 */
@@ -207,6 +219,7 @@ const HANG_M = 1.7;
 /** 人在哪（world）、腳多高、面向牆的方向（照 park3d 的 yaw：0 是往北、往東是正；站在平台上沒有） */
 export function place(h: Hold): { at: Pt; z: number; face: number | null } {
   if (h.on === 'ledge') return { at: toWorld(h.p), z: LEDGES[h.i].z, face: null };
+  if (h.on === 'fall') return { at: [h.from[0] + h.v[0] * h.t, h.from[1] + h.v[1] * h.t], z: h.z0 + JUMP_V * h.t - (GRAVITY * h.t * h.t) / 2, face: null };
   const { q, n } = wallPoint(h.th, h.z);
   const nw = turnVec(n);
   return { at: toWorld([q[0] + n[0] * OFF, q[1] + n[1] * OFF]), z: h.z, face: Math.atan2(-nw[0], -nw[1]) };
@@ -277,7 +290,7 @@ export interface StepOut {
  * 往上爬到平台的邊就踏上去；往下爬、滑到下面有平台就站上去，到地面就下來
  */
 export function climbStep(h: Hold, up: number, side: number, dt: number, fast = false): StepOut {
-  if (h.on === 'ledge') return { hold: h };
+  if (h.on === 'ledge' || h.on === 'fall') return { hold: h };
   const k = fast ? FAST_K : 1;
   const i0 = secAt(h.z);
   const s0 = SECS[i0];
@@ -329,7 +342,70 @@ export function walkLedge(h: Hold & { on: 'ledge' }, d: Pt): Hold {
 }
 /** 記住站哪用的：101 底下、這一面牆外面的地上 */
 export function groundBelow(h: Hold): Pt {
+  if (h.on === 'fall') return groundBelow({ on: 'wall', th: Math.atan2(...(toLocal(place(h).at).reverse() as Pt)), z: 0 });
   const th = h.on === 'ledge' ? Math.atan2(h.p[1], h.p[0]) : h.th;
   const { q, n } = wallPoint(freeTh(th), 0);
   return toWorld([q[0] + n[0] * 1.5, q[1] + n[1] * 1.5]);
+}
+
+// ---- 跳下去（2026-12-22 使用者說「新增跳下去 根據重力  自由落體」）：沒有空氣阻力，從 91 樓的平台到街上大約 9 秒
+/** 站在平台外緣（按跳是跳下去） */
+export function atEdge(h: Hold): boolean {
+  if (h.on !== 'ledge') return false;
+  const l = LEDGES[h.i];
+  return !l.inner || ledgeGap(l, h.p).out <= REACH_M;
+}
+/** 往前跳多快（公尺／秒）：先試站著跳的，會撞到房子再用跑的 */
+const LEAP_V = [3, 4.5, 6];
+const LEAP_TURN = [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.1, -1.1];
+/**
+ * 從平台外緣往 yaw 那邊跳（背對外面就往正外面）：roof 那裡的房子多高（沒有是 0）、ok 地上站得住嗎。
+ * 先把整條路算過：不會穿過房子、落在站得住的地方才跳；都不行是 null
+ */
+export function leap(h: Hold, yaw: number, roof: (p: Pt) => number, ok: (p: Pt) => boolean): Fall | null {
+  if (h.on !== 'ledge') return null;
+  const from = toWorld(h.p);
+  const z0 = LEDGES[h.i].z;
+  const out = turnVec(h.p);
+  const outYaw = Math.atan2(out[0], out[1]);
+  const base = LEDGES[h.i].inner && Math.cos(yaw - outYaw) < 0.3 ? outYaw : yaw;
+  for (const turn of LEAP_TURN)
+    for (const sp of LEAP_V) {
+      const f: Fall = { on: 'fall', from, z0, v: [Math.sin(base + turn) * sp, Math.cos(base + turn) * sp], t: 0, end: 0, land: -1 };
+      const hit = flight(f, h.i, roof, ok);
+      if (hit) return { ...f, ...hit };
+    }
+  return null;
+}
+/** 掉到 z 要幾秒 */
+const fallTime = (z0: number, z: number): number => (JUMP_V + Math.sqrt(JUMP_V * JUMP_V + 2 * GRAVITY * (z0 - z))) / GRAVITY;
+function flight(f: Fall, start: number, roof: (p: Pt) => number, ok: (p: Pt) => boolean): { end: number; land: number } | null {
+  const total = fallTime(f.z0, 0);
+  // 經過的平台：落在上面站得住就停在那裡，擦到邊的不算
+  let end = total;
+  let land = -1;
+  for (let i = start; i >= 0; i--) {
+    const t = fallTime(f.z0, LEDGES[i].z);
+    const q = toLocal(place({ ...f, t }).at);
+    if (Math.hypot(q[0], q[1]) > LEDGES[i].outer.w * ray(LEDGES[i].outer.shape, Math.atan2(q[1], q[0])).r + 0.3) continue;
+    if (i === start || !ledgeOk(LEDGES[i], q)) return null;
+    [end, land] = [t, i];
+    break;
+  }
+  for (let t = 0; t < end; t += 1 / 60) {
+    const { at, z } = place({ ...f, t });
+    const q = toLocal(at);
+    const w = wallAt(z);
+    if (t > 0 && z < TOP && Math.hypot(q[0], q[1]) < w.w * ray(w.shape, Math.atan2(q[1], q[0])).r) return null;
+    for (const [x, y] of [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]) if (roof([at[0] + x, at[1] + y]) > z + 0.1) return null;
+  }
+  if (land < 0 && !ok(place({ ...f, t: end }).at)) return null;
+  return { end, land };
+}
+/** 掉了 dt 秒：落地 done（掉了幾公尺、幾秒、落地時速幾公里） */
+export function fallStep(f: Fall, dt: number): { fall: Fall; done: { drop: number; s: number; kmh: number } | null } {
+  const t = Math.min(f.end, f.t + dt);
+  const fall = { ...f, t };
+  if (t < f.end) return { fall, done: null };
+  return { fall, done: { drop: f.z0 - (f.land < 0 ? 0 : LEDGES[f.land].z), s: f.end, kmh: Math.abs(JUMP_V - GRAVITY * f.end) * 3.6 } };
 }
