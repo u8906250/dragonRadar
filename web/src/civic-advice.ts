@@ -2,9 +2,9 @@
  * 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」，選了：自己打問題、大家都看得到、一次 1 枚順幣）：
  * 公民雷達的卡片、3D 的市政問題卡片下面列出大家問過的建議（worker/src/civicAdvice.ts），可以評分（1～5 顆星，自己問的不能評），
  * 管理員採用、不採用、刪掉；採用別人問的給那個人 100 枚順幣（使用者說「被管理員選擇的解決方法 可以提供獎勵 例如100枚順幣」）。
- * 雷達的卡片直接在這裡打字問（inline）；3D 的卡片按「問小幫手」打開小幫手的面板問（onAsk）
+ * 問建議只在 3D 裡問（2026-12-22 使用者說的）：3D 的卡片按「問小幫手」打開小幫手的面板；雷達的卡片按「到 3D 問小幫手」進 3D、打開面板（onAsk）
  */
-import { ADOPT_COINS, ADVICE_COINS, askCivicAdvice, decideCivicAdvice, fetchCivicAdvice, rateCivicAdvice, removeCivicAdvice, type CivicAdvice } from './api';
+import { ADOPT_COINS, ADVICE_COINS, decideCivicAdvice, fetchCivicAdvice, rateCivicAdvice, removeCivicAdvice, type CivicAdvice } from './api';
 
 export interface AdviceOpts {
   issue: number;
@@ -12,14 +12,12 @@ export interface AdviceOpts {
   token?: string;
   /** 結案的：只看、不能問 */
   closed?: boolean;
-  /** 在這裡打字問（雷達的卡片） */
-  inline?: boolean;
-  /** 3D：按「問小幫手」打開小幫手的面板 */
+  /** 按「問小幫手」：3D 打開小幫手的面板，雷達進 3D 再打開（沒給就不能問） */
   onAsk?: () => void;
+  /** 按鈕上寫什麼（沒給是「問小幫手（1 枚順幣）」） */
+  askLabel?: string;
   /** 3D：蓋得出來的建議按「照這個蓋」，請小幫手蓋成提案 */
   onBuild?: (text: string) => void;
-  coins(): number;
-  setCoins(n: number): void;
   msg(text: string): void;
 }
 export interface AdviceBox {
@@ -30,11 +28,9 @@ export interface AdviceBox {
 /** 先列幾個（其他按「看全部」） */
 const SHOW = 3;
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/** 卡片重畫（雷達的卡片隔一陣子會重寫）不要閃、不要丟掉打到一半的字和正在問的 */
+/** 卡片重畫（雷達的卡片隔一陣子會重寫）不要閃 */
 const cache = new Map<number, CivicAdvice[]>();
-const drafts = new Map<number, string>();
-const asking = new Set<number>();
-/** 問的那一則的錯誤（重畫後還在） */
+/** 評分、管理員按的錯誤（重畫後還在） */
 const errors = new Map<number, string>();
 
 export function mountAdvice(box: HTMLElement, o: AdviceOpts): AdviceBox {
@@ -82,44 +78,30 @@ export function mountAdvice(box: HTMLElement, o: AdviceOpts): AdviceBox {
   }
 
   function askHtml(): string {
-    if (o.closed) return '';
-    if (o.onAsk) return `<div class="ca-ask-row"><button type="button" class="chip primary" data-ca-panel>問小幫手${admin ? '' : `（${ADVICE_COINS} 枚順幣）`}</button></div>`;
-    if (!o.inline) return '';
-    const busy = asking.has(o.issue);
-    const n = o.coins();
-    const hint = admin ? '管理員不用順幣' : n < ADVICE_COINS ? `問一次要 ${ADVICE_COINS} 枚順幣，你有 ${n} 枚。回報一則活動放上雷達就拿到一枚` : `你有 ${n} 枚。回答大家都看得到；被管理員採用的話，你會拿到 ${ADOPT_COINS} 枚順幣`;
-    return `<div class="ca-ask"><textarea rows="2" maxlength="300" placeholder="想問小幫手什麼？例如：有什麼辦法改善？" ${busy ? 'disabled' : ''}>${esc(drafts.get(o.issue) ?? '')}</textarea><div class="ca-ask-row"><button type="button" class="btn" data-ca-ask ${
-      busy || (!admin && n < ADVICE_COINS) ? 'disabled' : ''
-    }>${busy ? '小幫手在想…（大約半分鐘）' : `問小幫手${admin ? '' : `（${ADVICE_COINS} 枚順幣）`}`}</button><small>${esc(hint)}</small></div></div>`;
+    if (o.closed || !o.onAsk) return '';
+    return `<div class="ca-ask-row"><button type="button" class="chip primary" data-ca-panel>${esc(o.askLabel ?? `問小幫手${admin ? '' : `（${ADVICE_COINS} 枚順幣）`}`)}</button></div>`;
   }
 
   function draw(): void {
     if (!box.isConnected) return;
-    // 打到一半的字由 input 事件記在 drafts（問完清掉）
-    const had = document.activeElement === box.querySelector('textarea');
     const items = ordered();
     const shown = all ? items : items.slice(0, SHOW);
     const err = errors.get(o.issue);
     box.innerHTML = `<div class="civic-advice"><p class="ca-head">小幫手的建議${items.length ? `（${items.length}）` : ''}</p>${
       items.length
         ? `<ul class="ca-list">${shown.map(one).join('')}</ul>${items.length > shown.length ? `<button type="button" class="chip ca-more" data-ca-more>看全部 ${items.length} 個</button>` : ''}`
-        : `<p class="ca-empty">${o.closed ? '沒有人問過。' : '還沒有人問過。打字問市政小幫手有什麼辦法，他會讀過這則問題、原貼文和後續進度再回答。'}</p>`
+        : `<p class="ca-empty">${o.closed || !o.onAsk ? '沒有人問過。' : '還沒有人問過。在 3D 裡問市政小幫手有什麼辦法，他會讀過這則問題、原貼文和後續進度再用文字回答。'}</p>`
     }${askHtml()}${err ? `<p class="ca-error" role="status">${esc(err)}</p>` : ''}</div>`;
     for (const b of box.querySelectorAll<HTMLButtonElement>('[data-ca-star], [data-ca-decide], [data-ca-del]')) b.disabled = acting;
-    const nt = box.querySelector('textarea');
-    if (had && nt) {
-      nt.focus();
-      nt.setSelectionRange(nt.value.length, nt.value.length);
-    }
   }
 
   async function refresh(): Promise<void> {
     const got = await fetchCivicAdvice(o.issue, o.token);
     cache.set(o.issue, got);
     draw();
-    // 還在想的（自己剛問、3D 的面板問的、網頁關掉又打開的）：過幾秒再讀
+    // 還在想的（3D 的面板剛問的、網頁關掉又打開的）：過幾秒再讀
     window.clearTimeout(timer);
-    if (box.isConnected && (asking.has(o.issue) || got.some((a) => a.status === 'think'))) timer = window.setTimeout(() => void refresh(), 5000);
+    if (box.isConnected && got.some((a) => a.status === 'think')) timer = window.setTimeout(() => void refresh(), 5000);
   }
 
   async function act(f: () => Promise<unknown>): Promise<void> {
@@ -136,37 +118,6 @@ export function mountAdvice(box: HTMLElement, o: AdviceOpts): AdviceBox {
     draw();
   }
 
-  async function ask(): Promise<void> {
-    const ta = box.querySelector('textarea');
-    const q = ta?.value.trim() ?? '';
-    if (asking.has(o.issue)) return;
-    if (q.length < 2) {
-      errors.set(o.issue, '想問他什麼？');
-      return draw();
-    }
-    if (!admin && !window.confirm(`花 ${ADVICE_COINS} 枚順幣問市政小幫手？沒回答會退回。`)) return;
-    drafts.set(o.issue, q);
-    asking.add(o.issue);
-    errors.delete(o.issue);
-    draw();
-    try {
-      const a = await askCivicAdvice(o.issue, q, o.token);
-      drafts.delete(o.issue);
-      cache.set(o.issue, [a, ...list().filter((x) => x.id !== a.id)]);
-      if (!admin) o.setCoins(Math.max(0, o.coins() - ADVICE_COINS));
-      all = false;
-      o.msg(a.items.length ? '小幫手回答了，大家都看得到' : a.note || '小幫手沒有建議');
-    } catch (e) {
-      errors.set(o.issue, (e as Error).message);
-    }
-    asking.delete(o.issue);
-    draw();
-  }
-
-  box.addEventListener('input', (e) => {
-    const t = e.target as HTMLElement;
-    if (t instanceof HTMLTextAreaElement) drafts.set(o.issue, t.value);
-  });
   box.addEventListener('click', (e) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!t) return;
@@ -178,7 +129,6 @@ export function mountAdvice(box: HTMLElement, o: AdviceOpts): AdviceBox {
       all = true;
       draw();
     } else if (t.dataset.caPanel !== undefined) o.onAsk?.();
-    else if (t.dataset.caAsk !== undefined) void ask();
     else if (t.dataset.caBuild) {
       const [id, k] = pair(t.dataset.caBuild);
       const i = list().find((a) => a.id === id)?.items[Number(k)];

@@ -3316,16 +3316,14 @@ path.map-canal-flow { --p: 14px; }
 .ca-points .ca-build { display: block; margin-top: 4px; }
 .ca-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .ca-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; }
-.ca-rate small, .ca-admin small, .ca-ask small { color: var(--muted); }
+.ca-rate small, .ca-admin small { color: var(--muted); }
 .ca-stars { display: inline-flex; gap: 1px; }
 .ca-stars button { padding: 0 2px; border: 0; background: none; font-size: 22px; line-height: 1; color: #c9c2b3; cursor: pointer; }
 .ca-stars button.on { color: #f2a516; }
 .ca-stars button:disabled { cursor: default; }
 .ca-admin { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ca-more { margin-top: 6px; }
-.ca-ask { margin-top: 8px; }
-.ca-ask textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: var(--border-w) solid var(--line); border-radius: 10px; font: inherit; font-size: 16px; line-height: 1.45; background: #fff; color: #15171c; resize: vertical; }
-.ca-ask-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+.ca-ask-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; }
 .ca-error { margin: 6px 0 0; font-size: 13px; font-weight: 700; color: #c2402a; }
 .p3d-civic .civic-advice { margin: 0; }
 .p3d-civic .ca-one { background: #fffaf0; border-color: #c9c2b3; }

@@ -26,7 +26,7 @@ import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { coinsNow, feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
+import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
@@ -509,9 +509,9 @@ export interface Park3DOptions {
   stay?: boolean;
   /**
    * 公民雷達的市政問題卡片點「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）：進地球的 3D，不管上次停在哪，
-   * 站到那則問題前面看得到它的地方、面向它（lookSpot）
+   * 站到那則問題前面看得到它的地方、面向它（lookSpot）；ask：卡片的「到 3D 問小幫手」（問建議只在 3D 裡問，2026-12-22），小幫手出來就打開問建議
    */
-  look?: { id: number; lat: number; lng: number };
+  look?: { id: number; lat: number; lng: number; ask?: boolean };
 }
 
 /**
@@ -4840,8 +4840,6 @@ export function openPark3D(o: Park3DOptions): () => void {
             closed: typeof ev.extra?.closed_at === 'number',
             onAsk: () => go('ask'),
             ...(ev.extra?.no_place === true ? {} : { onBuild: (t: string) => go('build', t) }),
-            coins: coinsNow,
-            setCoins,
             msg: (t) => msg(t, 5000),
           });
         },
@@ -5072,6 +5070,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       },
       ...builderCommon(),
     });
+    // 雷達卡片的「到 3D 問小幫手」：小幫手出來就打開問建議（只問一次）
+    if (o.look?.ask && world === 'earth') earthBuilder.open(undefined, o.look.id, 'ask');
     dirty = true;
   }
   /**
@@ -5881,7 +5881,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         build: () => onScreen(curBuilds()?.spots()[0]?.c ?? null, 3.4),
         // 地球的市政提案：讀到哪些、每一則畫哪一個；打開小幫手的面板（看某一個提案、替某一則想辦法）
         proposals: () => ({ ids: proposals.map((b) => b.id), shown: Object.fromEntries(shownNow), replaced: proposals.filter((b) => b.replaces && shownNow.get(b.issue!) === b.id).map((b) => b.issue) }),
-        openHelper: (id?: number, issue?: number) => curBuilder()?.open(proposals.find((b) => b.id === id), issue),
+        openHelper: (id?: number, issue?: number, mode?: 'ask' | 'build') => curBuilder()?.open(proposals.find((b) => b.id === id), issue, mode),
+        himAt: () => curBuilder()?.spot() ?? null,
         issueCard: (id: number) => civic?.open(id) ?? false,
         stand: (p: Pt, z: number, y: number, pt = 0) => ((pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },

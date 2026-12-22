@@ -15,7 +15,7 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
@@ -1622,7 +1622,7 @@ function in3DArea(ev: { lat: number; lng: number }): boolean {
 
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
 let opening3D = false;
-function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: number; lng: number }): void {
+function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: number; lng: number; ask?: boolean }): void {
   if (opening3D) return;
   opening3D = true;
   const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
@@ -6936,7 +6936,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
-      ${mod.issues && ev.kind === 'store' ? '<div class="civic-advice-box"></div>' : ''}
+      ${mod.issues && ev.kind === 'store' && in3DArea(ev) ? '<div class="civic-advice-box"></div>' : ''}
       ${taipaiScoreHtml(ev)}
       <div class="sheet-actions">
         ${
@@ -7020,10 +7020,18 @@ function renderDetail(items: Item[], now: number): void {
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
   detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng }));
-  // 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」）：列出大家問過的、評分，在這裡打字問（civic-advice.ts）
+  // 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」）：列出大家問過的、評分（civic-advice.ts）；
+  // 問建議只在 3D 裡問（使用者說的）：3D 走得到的那一塊裡的才有，按「到 3D 問小幫手」進 3D、打開小幫手面板的問建議
   const adviceBox = detailEl.querySelector<HTMLElement>('.civic-advice-box');
   if (adviceBox)
-    mountAdvice(adviceBox, { issue: ev.id, token: lsGet(LS_ADMIN_TOKEN) ?? undefined, closed: issueClosedAt(ev) !== null, inline: true, coins: coinsNow, setCoins, msg: (t) => showBanner(bannerEl, t, 4000) });
+    mountAdvice(adviceBox, {
+      issue: ev.id,
+      token: lsGet(LS_ADMIN_TOKEN) ?? undefined,
+      closed: issueClosedAt(ev) !== null,
+      onAsk: () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng, ask: true }),
+      askLabel: '到 3D 問小幫手',
+      msg: (t) => showBanner(bannerEl, t, 4000),
+    });
   detailEl.querySelector('[data-act="route"]')?.addEventListener('click', () => {
     const r = routeOf(ev);
     if (r) selectRoute(r.id);

@@ -102,8 +102,61 @@ const POLL_MS = 4000;
 const WAIT_MS = 10_000;
 const EYES = 1.6;
 
+/** 在想的時候頭上的想法雲：白色的雲、右下兩顆小泡泡（接到他的頭，他面向你的時候雲在你看過去的左上），裡面 n 個點（1～3，一個一個亮） */
+function thinkTexture(n: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [128, 96];
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.strokeStyle = '#2c211c';
+  g.lineWidth = 4;
+  const blob = (x: number, y: number, r: number): void => {
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  };
+  blob(114, 86, 6);
+  blob(100, 72, 9);
+  // 雲：幾個圓疊起來，先描邊再塗白蓋掉裡面的線
+  const puffs: Array<[number, number, number]> = [[72, 44, 24], [48, 34, 24], [28, 48, 20], [52, 56, 22]];
+  g.beginPath();
+  for (const [x, y, r] of puffs) {
+    g.moveTo(x + r + 2, y);
+    g.arc(x, y, r + 2, 0, Math.PI * 2);
+  }
+  g.fillStyle = '#2c211c';
+  g.fill();
+  g.beginPath();
+  for (const [x, y, r] of puffs) {
+    g.moveTo(x + r, y);
+    g.arc(x, y, r, 0, Math.PI * 2);
+  }
+  g.fillStyle = '#ffffff';
+  g.fill();
+  g.fillStyle = '#2c211c';
+  for (let k = 0; k < 3; k++) {
+    g.globalAlpha = k < n ? 1 : 0.22;
+    g.beginPath();
+    g.arc(32 + k * 18, 46, 5.5, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** 在想的樣子要動的部分：眼睛（連亮點）往上看、笑臉換成小圓嘴、頭上的想法雲 */
+interface ThinkParts {
+  eyes: Array<{ m: THREE.Mesh; base: THREE.Vector3 }>;
+  smile: THREE.Mesh;
+  oh: THREE.Mesh;
+  cloud: THREE.Sprite;
+  frames: THREE.CanvasTexture[];
+}
+
 /** 他的樣子：往北（−z）看，約 0.9 公尺高 */
-function makeBody(): { root: THREE.Group; hammer: THREE.Group } {
+function makeBody(): { root: THREE.Group; hammer: THREE.Group; think: ThinkParts } {
   const root = new THREE.Group();
   root.name = 'woof-builder';
   const lam = (color: string, glow = 0.16): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: glow });
@@ -122,15 +175,29 @@ function makeBody(): { root: THREE.Group; hammer: THREE.Group } {
   // 圓圓的身體、淺色的肚子、兩隻短短的腳
   add(ball, skin, [0, 0.4, 0], [0.33, 0.34, 0.31]);
   add(ball, lam('#fde6cd'), [0, 0.31, -0.1], [0.235, 0.2, 0.24]);
+  const eyes: ThinkParts['eyes'] = [];
   for (const s of [-1, 1]) {
     add(ball, lam('#cf7b4b'), [s * 0.14, 0.055, -0.07], [0.1, 0.06, 0.14]);
     // 眼睛、眼睛裡的亮點、臉頰
-    add(ball, dark, [s * 0.105, 0.5, -0.275], [0.036, 0.052, 0.024]);
-    add(ball, new THREE.MeshBasicMaterial({ color: '#ffffff' }), [s * 0.105 + 0.012, 0.52, -0.297], [0.012, 0.014, 0.008]).castShadow = false;
+    const eye = add(ball, dark, [s * 0.105, 0.5, -0.275], [0.036, 0.052, 0.024]);
+    const glint = add(ball, new THREE.MeshBasicMaterial({ color: '#ffffff' }), [s * 0.105 + 0.012, 0.52, -0.297], [0.012, 0.014, 0.008]);
+    glint.castShadow = false;
+    for (const m of [eye, glint]) eyes.push({ m, base: m.position.clone() });
     add(ball, lam('#f59a94'), [s * 0.185, 0.43, -0.24], [0.04, 0.024, 0.02]);
   }
-  // 微笑
-  add(new THREE.TorusGeometry(0.034, 0.0085, 6, 14, Math.PI), dark, [0, 0.468, -0.308]).rotation.set(-0.12, 0, Math.PI);
+  // 微笑；在想的時候換成歪一邊的小圓嘴
+  const smile = add(new THREE.TorusGeometry(0.034, 0.0085, 6, 14, Math.PI), dark, [0, 0.468, -0.308]);
+  smile.rotation.set(-0.12, 0, Math.PI);
+  const oh = add(new THREE.TorusGeometry(0.016, 0.0075, 6, 14), dark, [0.028, 0.462, -0.306]);
+  oh.rotation.x = -0.12;
+  oh.visible = false;
+  // 頭上的想法雲（一直面向你）
+  const frames = [1, 2, 3].map(thinkTexture);
+  const cloud = new THREE.Sprite(new THREE.SpriteMaterial({ map: frames[2], transparent: true, depthWrite: false }));
+  cloud.scale.set(0.62, 0.465, 1);
+  cloud.position.set(0.3, 1.02, 0);
+  cloud.visible = false;
+  root.add(cloud);
   // 工地帽：半圓的帽子、帽簷（前面長一點）、中間一條
   const hat = new THREE.Group();
   hat.position.set(0, 0.585, 0.015);
@@ -147,7 +214,7 @@ function makeBody(): { root: THREE.Group; hammer: THREE.Group } {
   root.add(hammer);
   add(new THREE.CylinderGeometry(0.018, 0.022, 0.36, 8), lam('#a9794f'), [0, 0.14, 0], [1, 1, 1], hammer);
   add(new THREE.BoxGeometry(0.09, 0.09, 0.19), lam('#8d959a'), [0, 0.33, 0], [1, 1, 1], hammer);
-  return { root, hammer };
+  return { root, hammer, think: { eyes, smile, oh, cloud, frames } };
 }
 
 /** 拍作品的五個角度（白天四張、晚上一張；裡面有生物的，後面和近看換成拍牠、晚上拍牠睡覺）；free 是鏡頭到作品中間有沒有被房子、樹幹擋住 */
@@ -188,7 +255,10 @@ export function shotsOf(f: Pick<BuildFrame, 'c' | 'base' | 'far' | 'hi' | 'beast
 }
 
 export function createBuilder(h: BuilderHost): Builder {
-  const { root: body, hammer } = makeBody();
+  const { root: body, hammer, think } = makeBody();
+  /** 現在是不是在想的樣子、想法雲亮到第幾個點 */
+  let pondering = false;
+  let dots = -1;
   body.visible = false;
   h.scene.add(body);
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -279,8 +349,33 @@ export function createBuilder(h: BuilderHost): Builder {
         moving = true;
       }
     }
+    // 在想（2026-12-22 使用者說「小幫手在想的動作表情也幫我改變」）：等建議的回答、請他提案還沒蓋出第一版的時候；
+    // 槌子收起來、眼睛往上看、小圓嘴、身體慢慢左右歪、頭上想法雲的點一個一個亮（減少動態：不晃、點不動）
+    const thinking = !walk && (advising || (busy() && job()?.status === 'think' && !job()?.version));
+    if (thinking !== pondering) {
+      pondering = thinking;
+      think.smile.visible = !thinking;
+      think.oh.visible = thinking;
+      think.cloud.visible = thinking;
+      for (const e of think.eyes) e.m.position.copy(e.base).add(thinking ? new THREE.Vector3(0.016, 0.022, 0.004) : new THREE.Vector3());
+      if (!thinking) body.rotation.z = 0;
+      dots = -1;
+      moving = true;
+    }
+    if (thinking) {
+      const n = calm ? 2 : Math.floor(now / 420) % 3;
+      if (n !== dots) {
+        dots = n;
+        (think.cloud.material as THREE.SpriteMaterial).map = think.frames[n];
+        moving = true;
+      }
+      if (!calm && gap(at, y) < 60) {
+        body.rotation.z = Math.sin(now / 900) * 0.09;
+        moving = true;
+      } else body.rotation.z = calm ? 0.08 : body.rotation.z;
+    }
     // 在蓋：拿著槌子敲
-    const works = (busy() || state.others) && !walk;
+    const works = (busy() || state.others) && !walk && !thinking;
     if (hammer.visible !== works) moving = true;
     hammer.visible = works;
     if (works && !calm && gap(at, y) < 60) {
@@ -744,6 +839,7 @@ export function createBuilder(h: BuilderHost): Builder {
     dispose() {
       closed = true;
       clearTimeout(timer);
+      for (const t of think.frames) t.dispose();
       el.remove();
     },
   };
