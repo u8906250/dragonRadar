@@ -11,7 +11,7 @@ import type { Env } from './env';
 import { claudeDownReason, noteClaude } from './extract';
 import { pushAdmins } from './push';
 import { ReportError } from './reports';
-import { costOf, monthOf, PRICE, reserve, spend } from './woofBuilder';
+import { costOf, monthOf, NO_PLACE_LATER, PRICE, reserve, spend } from './woofBuilder';
 import type { Who } from './woofbuilds';
 
 const MODEL = 'claude-opus-5-5';
@@ -227,6 +227,7 @@ export async function askAdvice(env: Env, raw: unknown, now: number, who: Who = 
   const e = await issueOf(env, Number(b.issue));
   if (!e) throw new ReportError(404, '找不到這則市政問題');
   if (typeof extraOf(e.extra).closed_at === 'number') throw new ReportError(400, '這則已經結案了');
+  if (extraOf(e.extra).no_place === true) throw new ReportError(400, NO_PLACE_LATER);
   await sweep(env, now);
   if (who !== null) {
     const [mine, issueN] = await Promise.all([

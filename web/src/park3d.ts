@@ -4842,7 +4842,7 @@ export function openPark3D(o: Park3DOptions): () => void {
             token: civicAdmin ? o.token : undefined,
             closed: typeof ev.extra?.closed_at === 'number',
             onAsk: () => go('ask'),
-            ...(ev.extra?.no_place === true ? {} : { onBuild: (t: string) => go('build', t) }),
+            onBuild: (t: string) => go('build', t),
             msg: (t) => msg(t, 5000),
           });
         },
@@ -4855,7 +4855,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     void fetchEvents({ lat: mid[0], lng: mid[1] }, 1.2, [], 'party')
       .then((list) => {
         if (closed) return;
-        c.set(list, walk);
+        // 沒寫地點、放在市政府裡面的先不畫：之後開放進市政府再說（2026-12-22 使用者說「市政府裡面的問題 之後開放進去再來提供解決方案 現在先不用顯示」）
+        c.set(
+          list.filter((ev) => ev.extra?.no_place !== true),
+          walk,
+        );
         if (world === 'earth' && !inside(pos, outline) && !canStand(pos)) pos = nearestStand(pos) ?? pos;
         renderer.shadowMap.needsUpdate = true;
         drawMaps(true);

@@ -10,7 +10,7 @@ import advice from '../migrations/0080_civic_advice.sql?raw';
 import { ADVICE_PER_DAY, type AdviceAsk, type AdviceCheck, askAdvice, decideAdvice, listAdvice, rateAdvice, removeAdvice } from '../src/civicAdvice';
 import type { Env } from '../src/env';
 
-/** 市政小幫手的建議（2026-12-22）：文山區低收入戶資格審查爭議（沒寫地點）、遮陽傘、結案的、別的雷達的 */
+/** 市政小幫手的建議（2026-12-22）：文山區低收入戶資格審查爭議（測試裡當成有寫地點）、沒寫地點的（放在市政府裡面，先不能問）、遮陽傘、結案的、別的雷達的 */
 const mf = new Miniflare({ modules: true, script: 'export default { fetch: () => new Response() }', d1Databases: ['DB'] });
 let env: Env;
 beforeAll(async () => {
@@ -29,7 +29,8 @@ beforeAll(async () => {
     "INSERT INTO posts VALUES ('p1', '【台北市寒冬悲歌】公所承辦人員要求證明母親是否還活著，低收入戶改列中低收入戶', 'party'), ('p2', '信義區行人遮陽傘一座 744 萬', 'party'), ('p3', '活動', 'current')",
   ).run();
   await DB.prepare(
-    `INSERT INTO events VALUES (2771, 'p1', '文山區低收入戶資格審查爭議', '沒寫地點（先放在台北市政府）', '{"type":"other","no_place":true}', 'store', 'active', NULL),
+    `INSERT INTO events VALUES (2771, 'p1', '文山區低收入戶資格審查爭議', '文山區公所', '{"type":"other"}', 'store', 'active', NULL),
+      (2772, 'p1', '沒寫地點的', '沒寫地點（先放在台北市政府）', '{"type":"other","no_place":true}', 'store', 'active', NULL),
       (2514, 'p2', '信義區行人遮陽傘', '遠雄金融中心南側', '{"type":"other"}', 'store', 'active', NULL),
       (2600, 'p2', '結案的', '某地', '{"closed_at":1}', 'store', 'active', NULL),
       (3000, 'p3', '活動', '市府', '{}', 'activity', 'active', NULL)`,
@@ -78,7 +79,7 @@ describe('市政小幫手的建議', () => {
     expect(a).toMatchObject({ issue: 2771, status: 'done', public: true, mine: true, items: ANSWER.items, note: ANSWER.note });
     expect(await coins('amy')).toBe(1);
     // 沒寫地點的不寫「台北市政府」，給原貼文、問的問題
-    expect(c.got[0]).toContain('貼文沒寫具體地點');
+    expect(c.got[0]).toContain('地點：文山區公所');
     expect(c.got[0]).not.toContain('先放在台北市政府');
     expect(c.got[0]).toContain('證明母親是否還活著');
     expect(c.got[0]).toContain('市民問：「公所要人證明母親還活著，有什麼辦法改善？」');
@@ -96,10 +97,12 @@ describe('市政小幫手的建議', () => {
     expect(e.got[0]).toContain('「傘太貴了有別的辦法嗎」→ 戶政與社會局資料串接');
   });
 
-  it('不能問的：別的雷達、結案的、找不到的、順幣不夠、審核沒過、一天太多次', async () => {
+  it('不能問的：別的雷達、結案的、市政府裡面的、找不到的、順幣不夠、審核沒過、一天太多次', async () => {
     const c = fake();
     await expect(askAdvice(env, { issue: 3000, question: '怎麼辦' }, T0, null, c.ask, ok)).rejects.toThrow('找不到這則市政問題');
     await expect(askAdvice(env, { issue: 2600, question: '怎麼辦' }, T0, null, c.ask, ok)).rejects.toThrow('已經結案');
+    // 市政府裡面的（沒寫地點）：之後開放進去再問（2026-12-22 使用者說的）
+    await expect(askAdvice(env, { issue: 2772, question: '怎麼辦' }, T0, null, c.ask, ok)).rejects.toThrow('之後開放進去');
     await expect(askAdvice(env, { issue: 2771, question: ' ' }, T0, null, c.ask, ok)).rejects.toThrow('想問他什麼');
     await expect(askAdvice(env, { issue: 2771, question: '怎麼辦' }, T0, 'amy', c.ask, ok)).rejects.toThrow('順幣不夠');
     await give('amy', ADVICE_PER_DAY + 2);

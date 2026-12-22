@@ -25,7 +25,7 @@ beforeAll(async () => {
   const tables = [
     'CREATE TABLE admin_push_subscriptions (endpoint TEXT, p256dh TEXT, auth TEXT)',
     'CREATE TABLE posts (id TEXT PRIMARY KEY, text TEXT, module TEXT)',
-    'CREATE TABLE events (id INTEGER PRIMARY KEY, post_id TEXT, title TEXT, place_text TEXT, lat REAL, lng REAL, kind TEXT, merged_into INTEGER)',
+    'CREATE TABLE events (id INTEGER PRIMARY KEY, post_id TEXT, title TEXT, place_text TEXT, lat REAL, lng REAL, kind TEXT, merged_into INTEGER, extra TEXT)',
     'CREATE TABLE issue_updates (id INTEGER PRIMARY KEY, event_id INTEGER, post_id TEXT, place_key TEXT, status TEXT, title TEXT, posted_at INTEGER)',
   ];
   for (const sql of [items, wishes, builds, builder, coins, civic, ...tables]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
@@ -33,7 +33,8 @@ beforeAll(async () => {
   env = { DB, AI, AI_MODEL: '@cf/test/model' } as unknown as Env;
   await DB.prepare("INSERT INTO posts VALUES ('p1', '信義區行人遮陽傘一座 744 萬，醜又擋路', 'party'), ('p2', '大安區某條路的坑洞', 'party'), ('p3', '活動', 'current')").run();
   await DB.prepare(
-    "INSERT INTO events VALUES (2514, 'p1', '信義區行人遮陽傘', '台北市信義區 遠雄金融中心南側', 25.0392, 121.5642, 'store', NULL), (2513, 'p2', '坑洞', '大安區', 25.027, 121.5474, 'store', NULL), (3000, 'p3', '活動', '市府', 25.0392, 121.5642, 'activity', NULL)",
+    `INSERT INTO events VALUES (2514, 'p1', '信義區行人遮陽傘', '台北市信義區 遠雄金融中心南側', 25.0392, 121.5642, 'store', NULL, NULL), (2513, 'p2', '坑洞', '大安區', 25.027, 121.5474, 'store', NULL, NULL),
+      (3000, 'p3', '活動', '市府', 25.0392, 121.5642, 'activity', NULL, NULL), (2772, 'p2', '沒寫地點的', '沒寫地點（先放在台北市政府）', 25.0375, 121.5637, 'store', NULL, '{"no_place":true}')`,
   ).run();
   await DB.prepare("INSERT INTO issue_updates VALUES (1, 2514, 'p1', 'x', 'approved', '行人遮陽傘補土已粉刷', 1765670400)").run();
 }, 30_000);
@@ -152,6 +153,10 @@ describe('地球的市政小幫手', { timeout: 30_000 }, () => {
     await decideProposal(env, 1, { decision: null }, T0);
     expect(await decideProposal(env, 1, { decision: 'adopted' }, T0)).toEqual({ reward: 0 });
     expect(await coins()).toBe(had + 100);
+  });
+
+  it('市政府裡面的（沒寫地點）：之後開放進去再請他蓋', async () => {
+    await expect(askBuilder(env, { text: '想辦法', ...HERE, issue: 2772 }, T0, null, get)).rejects.toThrow('之後開放進去');
   });
 
   it('一般人一週提一個新提案、每個提案請他改 2 次（沒改成的不算），改別的提案要打開那一個', async () => {

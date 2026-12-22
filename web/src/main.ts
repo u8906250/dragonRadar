@@ -6936,7 +6936,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
-      ${mod.issues && ev.kind === 'store' && in3DArea(ev) ? '<div class="civic-advice-box"></div>' : ''}
+      ${mod.issues && ev.kind === 'store' && in3DArea(ev) && ev.extra?.no_place !== true ? '<div class="civic-advice-box"></div>' : ''}
       ${taipaiScoreHtml(ev)}
       <div class="sheet-actions">
         ${

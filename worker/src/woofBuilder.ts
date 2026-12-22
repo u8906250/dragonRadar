@@ -487,6 +487,15 @@ export const checkProposal: Check = async (env, text) => {
   return v.allowed ? null : v.category === 'sexual' ? '裸體或色情' : (MODERATION_LABEL[v.category] ?? '內容不適合');
 };
 
+/** 沒寫地點的市政問題（放在市政府裡面）：使用者說「市政府裡面的問題 之後開放進去再來提供解決方案 現在先不用顯示」 */
+export const NO_PLACE_LATER = '沒寫地點的市政問題放在市政府裡面，之後開放進去再請小幫手想辦法';
+export function noPlace(extra: string | null): boolean {
+  try {
+    return (JSON.parse(extra ?? '{}') as { no_place?: unknown }).no_place === true;
+  } catch {
+    return false;
+  }
+}
 /** 一則市政問題（給市政小幫手看的）：公民雷達上有位置、在地球 3D 走得到的那一塊裡的才行 */
 interface Issue {
   id: number;
@@ -498,12 +507,14 @@ interface Issue {
 }
 async function issueOf(env: Env, id: number, get?: FetchJson): Promise<Issue | null> {
   const e = await env.DB.prepare(
-    "SELECT e.id, e.title, e.place_text, e.post_id, p.text, p.module FROM events e JOIN posts p ON p.id = e.post_id WHERE e.id = ? AND e.kind = 'store' AND e.lat IS NOT NULL AND e.merged_into IS NULL",
+    "SELECT e.id, e.title, e.place_text, e.post_id, e.extra, p.text, p.module FROM events e JOIN posts p ON p.id = e.post_id WHERE e.id = ? AND e.kind = 'store' AND e.lat IS NOT NULL AND e.merged_into IS NULL",
   )
     .bind(id)
-    .first<{ id: number; title: string; place_text: string; post_id: string; text: string; module: string | null }>();
+    .first<{ id: number; title: string; place_text: string; post_id: string; extra: string | null; text: string; module: string | null }>();
   const at = e?.module === 'party' ? await issueSpot(env, id) : null;
   if (!e || !at) return null;
+  // 沒寫地點、放在市政府裡面的：之後開放進市政府再請小幫手（2026-12-22 使用者說的）
+  if (noPlace(e.extra)) throw new ReportError(400, NO_PLACE_LATER);
   const land = await loadEarthLand(get);
   if (land.kindAt(at) === 'unknown') return null;
   const { results } = await env.DB.prepare("SELECT title, posted_at FROM issue_updates WHERE status = 'approved' AND (event_id = ? OR (post_id = ? AND place_key = ?)) ORDER BY posted_at DESC LIMIT 5")
