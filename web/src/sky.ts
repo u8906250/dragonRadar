@@ -148,7 +148,47 @@ export const TAURUS: Constellation = {
   label: { ra: 4.3, dec: 10.6 },
   anchor: 0,
 };
-export const CONSTELLATIONS: Constellation[] = [ORION, TAURUS];
+/**
+ * 大犬座（2026-12-22 使用者說的）：獵戶座東南邊，腰帶三顆往左下延長就是天狼星（全天最亮的恆星）。
+ * 座標 J2000、視星等照 HYG 星表（依巴谷衛星）；頭是 θ、γ、ι，胸口天狼星，前腳 β（軍市一），身體 ο²，後半身 δ（弧矢一）、
+ * 後腳 ε（弧矢七）、ζ，尾巴 η（弧矢二）
+ */
+export const CANIS_MAJOR: Constellation = {
+  name: '大犬座',
+  stars: [
+    { name: '天狼星（α CMa）', ra: 6.752481, dec: -16.716116, mag: -1.44, color: '#e4ecff' },
+    { name: 'β CMa', ra: 6.378329, dec: -17.955918, mag: 1.98, color: '#d0dcff' },
+    { name: 'ε CMa', ra: 6.977097, dec: -28.972084, mag: 1.5, color: '#d0dcff' },
+    { name: 'δ CMa', ra: 7.139857, dec: -26.3932, mag: 1.83, color: '#fff3de' },
+    { name: 'η CMa', ra: 7.401584, dec: -29.303104, mag: 2.45, color: '#d6e0ff' },
+    { name: 'ζ CMa', ra: 6.338553, dec: -30.063367, mag: 3.02, color: '#d3deff' },
+    { name: 'ο² CMa', ra: 7.050409, dec: -23.833291, mag: 3.02, color: '#d6e0ff' },
+    { name: 'σ CMa', ra: 7.028652, dec: -27.93483, mag: 3.49, color: '#ffc995' },
+    { name: 'ο¹ CMa', ra: 6.902209, dec: -24.184211, mag: 3.89, color: '#ffc995' },
+    { name: 'θ CMa', ra: 6.903167, dec: -12.038628, mag: 4.08, color: '#ffd3a6' },
+    { name: 'γ CMa', ra: 7.062637, dec: -15.633286, mag: 4.11, color: '#d6e0ff' },
+    { name: 'ι CMa', ra: 6.935618, dec: -17.054242, mag: 4.36, color: '#d6e0ff' },
+  ],
+  // 頭：天狼星 → ι → γ → θ → ι；前腳：天狼星 → β；身體：天狼星 → ο² → δ；尾巴：δ → η；後腳：δ → ε → ζ
+  lines: [[0, 11], [11, 10], [10, 9], [9, 11], [0, 1], [0, 6], [6, 3], [3, 4], [3, 2], [2, 5]],
+  soft: [],
+  label: { ra: 6.45, dec: -24 },
+  anchor: 0,
+};
+/** 小犬座（2026-12-22 使用者說的）：獵戶座東邊、大犬座北邊，主要就南河三、南河二兩顆，加上南河二旁邊的 γ */
+export const CANIS_MINOR: Constellation = {
+  name: '小犬座',
+  stars: [
+    { name: '南河三（α CMi）', ra: 7.655033, dec: 5.224993, mag: 0.4, color: '#fff7ea' },
+    { name: '南河二（β CMi）', ra: 7.452512, dec: 8.289315, mag: 2.89, color: '#d8e2ff' },
+    { name: 'γ CMi', ra: 7.469387, dec: 8.92553, mag: 4.33, color: '#ffd3a6' },
+  ],
+  lines: [[0, 1], [1, 2]],
+  soft: [],
+  label: { ra: 7.8, dec: 8.5 },
+  anchor: 0,
+};
+export const CONSTELLATIONS: Constellation[] = [ORION, TAURUS, CANIS_MAJOR, CANIS_MINOR];
 
 /** 高度（度，地平線 0、頭頂 90） */
 export const altOf = (d: Enu): number => Math.asin(Math.max(-1, Math.min(1, d[2]))) / RAD;

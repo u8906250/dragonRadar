@@ -37,7 +37,7 @@ import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } fro
 import { autoSpeed, badness, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
 import { buildTaxi, CABIN_EYE, CABIN_EYE_TALL, prepareTaxi, type Taxi3d } from './taxi3d';
 import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
-import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
+import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
 import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } from './woof-build';
 import type { WoofBuilds } from './woof-build3d';
@@ -962,39 +962,58 @@ export function openPark3D(o: Park3DOptions): () => void {
   // 天黑才看得到，地平線附近被光害、霧擋掉慢慢變淡；亮星照星等畫大小、顏色照星的顏色（參宿四橘紅、參宿七藍白），
   // 淡淡的線連成星座、旁邊寫「獵戶座」，劍上的大星雲畫一小團霧。樹、建築擋得住（照深度畫，不寫深度）
   const STAR_D = SKY_D * 0.98;
-  const starTex = (soft: boolean): THREE.CanvasTexture => {
-    const cv = document.createElement('canvas');
-    [cv.width, cv.height] = [64, 64];
-    const g = cv.getContext('2d')!;
-    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    rg.addColorStop(0, 'rgba(255,255,255,1)');
-    rg.addColorStop(soft ? 0.1 : 0.22, `rgba(255,255,255,${soft ? 0.8 : 0.95})`);
-    rg.addColorStop(soft ? 0.45 : 0.38, `rgba(255,255,255,${soft ? 0.3 : 0.22})`);
-    rg.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = rg;
-    g.fillRect(0, 0, 64, 64);
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
+  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30、大犬座、小犬座 2026-12-22 使用者說也畫上去）：亮星、一小團霧（星雲、星團）
+  // （連接線 2026-12-18、名字 2026-12-22 使用者說拿掉）。全部的星一次畫完，不一顆一顆畫（晚上開車才不會多幾十次）
+  const starList = CONSTELLATIONS.flatMap((c) => [
+    ...c.stars.map((s) => ({ s, soft: 0, alpha: null as number | null, px: null as number | null })),
+    ...c.soft.map((x) => ({ s: x.s, soft: 1, alpha: x.alpha as number | null, px: x.px as number | null })),
+  ]);
+  const starGeo = new THREE.BufferGeometry();
+  const starPos = new THREE.Float32BufferAttribute(new Float32Array(starList.length * 3), 3);
+  /** 畫多大（CSS 像素）、多亮、是不是一小團霧 */
+  const starLook = new THREE.Float32BufferAttribute(new Float32Array(starList.length * 3), 3);
+  starGeo.setAttribute('position', starPos);
+  starGeo.setAttribute('look', starLook);
+  starGeo.setAttribute('tint', new THREE.Float32BufferAttribute(starList.flatMap((x) => new THREE.Color(x.s.color).toArray()), 3));
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: { px: { value: 1 } },
+    vertexShader: `
+      attribute vec3 look;
+      attribute vec3 tint;
+      uniform float px;
+      varying vec3 vTint;
+      varying vec2 vLook;
+      void main() {
+        vTint = tint;
+        vLook = look.yz;
+        gl_PointSize = look.x * px;
+        gl_Position = look.y > 0.01 ? projectionMatrix * modelViewMatrix * vec4(position, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+      }`,
+    // 中間亮、往外很快變淡；一小團霧淡得比較慢
+    fragmentShader: `
+      varying vec3 vTint;
+      varying vec2 vLook;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        vec2 a = mix(vec2(0.22, 0.95), vec2(0.1, 0.8), vLook.y);
+        vec2 b = mix(vec2(0.38, 0.22), vec2(0.45, 0.3), vLook.y);
+        float k = r < a.x ? mix(1.0, a.y, r / a.x) : r < b.x ? mix(a.y, b.y, (r - a.x) / (b.x - a.x)) : mix(b.y, 0.0, min(1.0, (r - b.x) / (1.0 - b.x)));
+        gl_FragColor = vec4(vTint, k * vLook.x);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+  });
+  const starDots = new THREE.Points(starGeo, starMat);
+  starDots.renderOrder = -8;
+  starDots.frustumCulled = false;
+  // 畫得慢會自動畫粗一點（setFine）：星星在畫面上一樣大
+  starDots.onBeforeRender = () => {
+    starMat.uniforms.px.value = renderer.getPixelRatio();
+    starMat.uniformsNeedUpdate = true;
   };
-  const orion = new THREE.Group();
-  skyGroup.add(orion);
-  const starDot = (s: SkyStar, soft: boolean): { s: SkyStar; p: THREE.Points; mat: THREE.PointsMaterial } => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
-    const mat = new THREE.PointsMaterial({ size: 1, sizeAttenuation: false, map: starTex(soft), color: new THREE.Color(s.color), transparent: true, depthWrite: false, fog: false });
-    const p = new THREE.Points(geo, mat);
-    p.renderOrder = -8;
-    orion.add(p);
-    return { s, p, mat };
-  };
-  // 星座（sky.ts 的 CONSTELLATIONS：獵戶座 v1.801、金牛座 2026-11-30 使用者說也畫上去）：亮星、一小團霧（星雲、星團）
-  // （連接線 2026-12-18、名字 2026-12-22 使用者說拿掉）
-  const constellations = CONSTELLATIONS.map((c) => ({
-    c,
-    stars: c.stars.map((s) => ({ ...starDot(s, false), alpha: null as number | null, px: null as number | null })),
-    soft: c.soft.map((x) => ({ ...starDot(x.s, true), alpha: x.alpha as number | null, px: x.px as number | null })),
-  }));
+  skyGroup.add(starDots);
   /** 星等 → 畫多大（CSS 像素，中間亮的那一點約三成）、多亮（暗的星在城市裡淡一點） */
   // 2026-11-30 使用者說獵戶座太亮：小一點、淡一點（原本 17.5 − 3 × 星等、1.15 − 0.17 × 星等）
   const starPx = (mag: number): number => Math.max(4, 12 - 2 * mag);
@@ -4232,23 +4251,22 @@ export function openPark3D(o: Park3DOptions): () => void {
       m.opacity = look.night * (m.userData.k as number);
       m.visible = look.night > 0.02;
     }
-    // 星座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）；汪星是別的星球，看不到地球的獵戶座、金牛座（2026-12-18 使用者說的）
+    // 星座：天黑透才看得到（太陽在地平線下 2 度以下慢慢出來）；汪星是別的星球，看不到地球的星座（2026-12-18 使用者說的）
     const dark = world === 'woof' ? 0 : Math.max(0, Math.min(1, (look.night - 0.2) / 0.6));
-    const px = renderer.getPixelRatio();
-    for (const k of constellations) {
-      for (const st of [...k.stars, ...k.soft]) {
-        const d = starEnu(at, st.s.ra, st.s.dec, O[0], O[1]);
-        st.p.position.copy(toWorld(d)).multiplyScalar(STAR_D);
-        const a = dark * rise(altOf(d)) * (st.alpha ?? starAlpha(st.s.mag));
-        st.mat.opacity = a;
-        st.mat.size = (st.px ?? starPx(st.s.mag)) * px;
-        st.p.visible = a > 0.01;
-      }
-      // 測試用：星座在天上的高度、方位（獵戶座是腰帶中間的參宿二、金牛座是畢宿五）
-      const anchor = k.c.stars[k.c.anchor];
+    starDots.visible = dark > 0.01;
+    starList.forEach(({ s: star, soft, alpha, px }, i) => {
+      const d = starEnu(at, star.ra, star.dec, O[0], O[1]);
+      const w = toWorld(d);
+      starPos.setXYZ(i, w.x * STAR_D, w.y * STAR_D, w.z * STAR_D);
+      starLook.setXYZ(i, px ?? starPx(star.mag), dark * rise(altOf(d)) * (alpha ?? starAlpha(star.mag)), soft);
+    });
+    starPos.needsUpdate = starLook.needsUpdate = true;
+    // 測試用：星座在天上的高度、方位（獵戶座是腰帶中間的參宿二、金牛座是畢宿五、大犬座是天狼星、小犬座是南河三）
+    CONSTELLATIONS.forEach((c, i) => {
+      const anchor = c.stars[c.anchor];
       const ad = starEnu(at, anchor.ra, anchor.dec, O[0], O[1]);
-      root.dataset[k.c === CONSTELLATIONS[0] ? 'orion' : 'taurus'] = `${altOf(ad).toFixed(1)},${azOf(ad).toFixed(1)}`;
-    }
+      root.dataset[(['orion', 'taurus', 'canisMajor', 'canisMinor'] as const)[i]] = `${altOf(ad).toFixed(1)},${azOf(ad).toFixed(1)}`;
+    });
     root.dataset.sky = `${sAlt.toFixed(1)},${azOf(sd).toFixed(1)};${mAlt.toFixed(1)},${azOf(md).toFixed(1)},${lit.toFixed(2)};${look.night.toFixed(2)}`;
     dirty = true;
   }
