@@ -2727,6 +2727,22 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 
 /* 3D 的中山公園（park3d.ts，蓋在整個畫面上面） */
 .p3d { position: fixed; inset: 0; z-index: 1000; background: #bcd6ea; touch-action: none; user-select: none; -webkit-user-select: none; font-family: var(--font); }
+/* 點了 3D 馬上蓋上來的「載入中」（main.ts showLoading3D）：小法的頭一跳一跳；只動 transform、opacity，蓋 3D 整頁忙的時候也會動 */
+.p3d-loading { position: fixed; inset: 0; z-index: 1002; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #bcd6ea; color: #15171c; font-family: var(--font); touch-action: none; user-select: none; -webkit-user-select: none; transition: opacity 0.3s; }
+.p3d-loading.night { background: #16213a; color: #f4efe6; }
+.p3d-loading.out { opacity: 0; pointer-events: none; }
+.p3d-loading-dog { animation: p3d-hop 0.5s cubic-bezier(0.3, 0, 0.5, 1) infinite alternate; will-change: transform; }
+.p3d-loading-dog svg { display: block; width: 84px; height: 84px; }
+.p3d-loading-shade { width: 56px; height: 9px; margin-top: 4px; border-radius: 50%; background: #15171c; opacity: 0.22; animation: p3d-shade 0.5s cubic-bezier(0.3, 0, 0.5, 1) infinite alternate; will-change: transform; }
+.p3d-loading p { margin: 18px 0 0; font-size: 18px; font-weight: 700; }
+.p3d-loading p b { animation: p3d-dot 1.2s infinite; will-change: opacity; }
+.p3d-loading p b:nth-child(2) { animation-delay: 0.2s; }
+.p3d-loading p b:nth-child(3) { animation-delay: 0.4s; }
+.p3d-loading .chip { margin-top: 22px; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.p3d-loading .chip[hidden] { display: none; }
+@keyframes p3d-hop { from { transform: translateY(4px) scale(1.04, 0.95); } to { transform: translateY(-22px); } }
+@keyframes p3d-shade { from { transform: scale(1); } to { transform: scale(0.6); } }
+@keyframes p3d-dot { 0%, 60%, 100% { opacity: 0.2; } 30% { opacity: 1; } }
 /* 3D 打開時底下整個不畫（main.ts cover3D）；提示（「小法回國館了」）照樣出現 */
 .in-3d #app { visibility: hidden; }
 .in-3d #app *, .in-3d #app *::before, .in-3d #app *::after { animation-play-state: paused !important; }

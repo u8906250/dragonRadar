@@ -537,6 +537,8 @@ export interface Park3DOptions {
   onDogHome?: () => void;
   /** 離開（at：最後站的台北經緯度、在哪一邊；main.ts 把雷達上的汪星轉到那裡） */
   onExit: (at?: [number, number], world?: 'earth' | 'woof') => void;
+  /** 第一個看得到的畫面畫好了（街道要等的話是載入以後）：外面的「載入中」收起來 */
+  onReady?: () => void;
   /**
    * 從合作網站（taipeiopen.com）連進來、整個分頁待在 3D（2026-12-21 使用者說的）：不顯示「離開」、點銅像不叫火箭、不能搭火箭；
    * 道具裡的瞬間移動 main.ts 那邊拿掉（cards.ts lockTravel），大地圖上點一點在汪星裡移動照舊
@@ -6533,6 +6535,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let drawnAt = 0;
   let warmed = false;
   let taxiReady = false;
+  /** 畫過看得到的畫面了（onReady） */
+  let ready = false;
   let last = performance.now();
   const openedAt = last;
   let frame = 0;
@@ -6645,6 +6649,15 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (bendU.value) bendScene();
     renderer.render(scene, camera);
     drawMaps();
+    if (!ready && !earthCover && !cityCover) {
+      ready = true;
+      // 外面的「載入中」淡出，不用再從黑的亮起來
+      if (o.onReady && fadeIn) {
+        fadeIn = 0;
+        cover('black', 0);
+      }
+      o.onReady?.();
+    }
   };
   /**
    * 國館裡小東西（燈、椅子、欄杆…）離鏡頭遠到畫出來不到 2 個像素就不畫：開車到信義路那頭，國館還有一百多樣一直在畫。

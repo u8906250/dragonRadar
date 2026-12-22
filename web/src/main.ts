@@ -10,7 +10,7 @@ import type { SceneKind } from './hq-scenes';
 import { STOPS_OF, VILLAGES_OF, type ElectionKind } from './election-years';
 import { LANDMARKS } from './landmarks';
 import { slotsOn, storeWindow, tzOffsetSec } from './open-days';
-import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, OTHER_MODULES, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
+import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, OTHER_MODULES, RED_POODLE, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
@@ -1622,6 +1622,44 @@ function in3DArea(ev: { lat: number; lng: number }): boolean {
 
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
 let opening3D = false;
+/**
+ * 點了 3D 馬上蓋上去的「載入中」（2026-12-23 使用者說「點3D 可以直接進入載入中 不要停在那邊沒反應 然後才進去」）：
+ * 下載、蓋 3D 要幾秒，蓋的時候整頁不會動，所以先畫好這個再開始；cancel：按「取消」要做的事（沒有就不放）
+ */
+let loading3D: HTMLElement | null = null;
+function showLoading3D(cancel?: () => void): void {
+  if (!loading3D) {
+    loading3D = document.createElement('div');
+    // 台北晚上的時候深藍色（等一下的 3D 也是晚上，不會先白一下）
+    const h = (new Date().getUTCHours() + 8) % 24;
+    loading3D.className = `p3d-loading${h >= 18 || h < 6 ? ' night' : ''}`;
+    loading3D.setAttribute('role', 'status');
+    loading3D.innerHTML = `<div class="p3d-loading-dog">${RED_POODLE}</div><i class="p3d-loading-shade"></i><p>3D 載入中<b>.</b><b>.</b><b>.</b></p><button type="button" class="chip" hidden>取消</button>`;
+    document.body.append(loading3D);
+  }
+  const b = loading3D.querySelector('button')!;
+  b.hidden = !cancel;
+  b.onclick = () => cancel?.();
+}
+function hideLoading3D(): void {
+  const el = loading3D;
+  if (!el) return;
+  loading3D = null;
+  el.classList.add('out');
+  window.setTimeout(() => el.remove(), 320);
+}
+/** 等畫面真的畫出來（分頁在背景不畫，就不等；整頁很忙的時候會慢一點，最多等 2 秒） */
+const painted = (): Promise<void> =>
+  new Promise((res) => {
+    if (document.hidden) return res();
+    requestAnimationFrame(() => requestAnimationFrame(() => res()));
+    window.setTimeout(res, 2000);
+  });
+// 連結直接進 3D（/w；open3D 在最下面，雷達準備好才開）：一打開就是「載入中」，不先看到雷達；15 秒還沒開始就收起來
+if (stayIn3D() || OPEN_3D.includes(new URLSearchParams(location.search).get('open') ?? '')) {
+  showLoading3D();
+  window.setTimeout(() => !opening3D && hideLoading3D(), 15_000);
+}
 let under3D = false;
 /**
  * 3D 打開的時候底下的雷達整個不畫、不動（2026-12-22 使用者說「坐車的時候 看路上還是卡卡的」：
@@ -1640,21 +1678,31 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
   const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
   const btn = $<HTMLButtonElement>('#park3d-btn');
   btn.disabled = true;
+  let gone = false;
+  let close3D: (() => void) | null = null;
   const done = (): void => {
+    if (gone) return;
+    gone = true;
     opening3D = false;
     btn.disabled = false;
     cover3D(false);
+    hideLoading3D();
   };
-  void import('./park3d')
+  showLoading3D(stay ? undefined : () => (close3D ?? done)());
+  void painted()
+    .then(() => import('./park3d'))
     .then((m) => {
+      // 載入的時候按了取消
+      if (gone) return;
       p3dMod = m;
       cover3D(true);
-      return m.openPark3D({
+      close3D = m.openPark3D({
         token,
         // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
         world: to ?? (youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth'),
         stay,
         look,
+        onReady: hideLoading3D,
         onExit: (at, w) => {
           done();
           // 汪星：雷達上的汪星轉到你在 3D 裡走到的地方（v1.812 可以走出國館）
