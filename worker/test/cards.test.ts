@@ -4,7 +4,7 @@ import cardsSql from '../migrations/0043_card_claims.sql?raw';
 import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
 import wishesSql from '../migrations/0048_wishes.sql?raw';
 import sticksSql from '../migrations/0077_jerky_sticks.sql?raw';
-import { buyItem, cleanCode, creditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import { buyItem, cleanCode, creditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTaxi, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
 import type { Env } from '../src/env';
 
 describe('parseClaim', () => {
@@ -104,6 +104,23 @@ describe('瞬間移動（花一枚順幣）', () => {
     await expect(spendTeleport(fakeDb(0).env, 'dev', { to: 'woof' }, 100)).rejects.toThrow('順幣不夠');
     await expect(spendTeleport(fakeDb(1).env, null, { to: 'woof' }, 100)).rejects.toThrow('裝置代碼');
     await expect(spendTeleport(fakeDb(1).env, 'dev', { to: 'mars' }, 100)).rejects.toThrow('不能瞬間移動');
+  });
+});
+
+describe('地球的 3D 叫車（一枚順幣）', () => {
+  const db = (changes: number) => {
+    const sql: Array<{ q: string; binds: unknown[] }> = [];
+    const prepare = (q: string) => ({ bind: (...binds: unknown[]) => ({ run: async () => (sql.push({ q, binds }), { meta: { changes } }), all: async () => ({ results: [] }) }) });
+    return { sql, env: { DB: { prepare, batch: async () => [{ results: [] }, { results: [{ item: 'coin', count: 2 }] }] } } as never };
+  };
+  it('扣一枚、回傳剩下的；順幣不夠、沒有裝置代碼不行', async () => {
+    const d = db(1);
+    expect((await spendTaxi(d.env, 'dev', 100)).items).toEqual([{ item: 'coin', count: 2 }]);
+    expect(d.sql[0].q).toContain("used_for = 'taxi:earth'");
+    expect(d.sql[0].q).toContain("item = 'coin' AND used_at IS NULL ORDER BY id LIMIT 1");
+    expect(d.sql[0].binds).toEqual([100, 'dev']);
+    await expect(spendTaxi(db(0).env, 'dev', 100)).rejects.toThrow('順幣不夠');
+    await expect(spendTaxi(db(1).env, null, 100)).rejects.toThrow('裝置代碼');
   });
 });
 

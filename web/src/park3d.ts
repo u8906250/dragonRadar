@@ -26,10 +26,12 @@ import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
+import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTaxiCoin, spendTeleportCoin, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
+import { autoSpeed, badness, driveStep, exitSpot, poseOn, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
+import { buildTaxi, type Taxi3d } from './taxi3d';
 import { climbStep, grab, groundBelow, LEDGES, place as holdAt, tangent, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
@@ -238,6 +240,12 @@ const PERSON_R = 0.2;
  */
 const CAM_MAX = 6;
 const CAM_MIN = 1.2;
+/** 開車的時候鏡頭在車子後面多遠：最近、最遠、一開始 */
+const RIDE_CAM = [5.5, 20, 8.5] as const;
+/** 開車的時候往下看多少（弧度） */
+const RIDE_PITCH = -0.17;
+/** 離車子多近可以上車（公尺） */
+const BOARD_M = 4.5;
 const CAM_WHEEL = 0.006;
 const CAM_PINCH = 0.02;
 const CAM_LIFT = -0.3;
@@ -711,6 +719,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-acts">
       <!-- 爬 101（2026-12-22）：走到 101 的牆邊、平台的牆邊或外緣才出現；爬的時候是「放手」，滑下去的時候是「抓住」 -->
       <button type="button" class="p3d-act p3d-climb" hidden>爬</button>
+      <!-- 叫車（2026-12-22）：地球的馬路邊才出現；車子停在旁邊是「上車」，開車的時候是「下車」 -->
+      <button type="button" class="p3d-act p3d-taxi" hidden></button>
       <button type="button" class="p3d-act p3d-crouch" aria-pressed="false">蹲下</button>
       <button type="button" class="p3d-act p3d-jump">跳</button>
     </div>
@@ -3207,6 +3217,18 @@ export function openPark3D(o: Park3DOptions): () => void {
     feedBtn.hidden = !n;
     if (n) feedBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">餵小法一根雞肉乾<small>還有 ${n} 根</small>`;
   }
+  /** 叫車的按鈕：叫車、上車、下車（旁邊有「爬」的時候先不出現「叫車」） */
+  const taxiBtn = $<HTMLButtonElement>('.p3d-taxi');
+  let taxiShown = '';
+  function showTaxi(): void {
+    let label = taxiWhat()?.label ?? '';
+    if (label === '叫車' && climbShown) label = '';
+    if (label === taxiShown) return;
+    taxiShown = label;
+    taxiBtn.hidden = !label;
+    taxiBtn.innerHTML = label === '叫車' ? '叫車<small>1 枚順幣</small>' : label;
+    taxiBtn.title = label ? `${label}${label === '叫車' ? '：1 枚順幣' : ''}${touch ? '' : '（E）'}` : '';
+  }
   /** 爬 101 的按鈕：現在能做什麼就寫什麼（不能就收起來） */
   const climbBtn = $<HTMLButtonElement>('.p3d-climb');
   let climbShown = '';
@@ -3628,6 +3650,12 @@ export function openPark3D(o: Park3DOptions): () => void {
    * null 是平常在地上。holdFace：面向牆的方向（轉角那裡牆的方向一下子變了，慢慢轉過去）；climbed：爬了多遠（擺手腳用）
    */
   let hold: Hold | null = null;
+  /**
+   * 叫來的車（2026-12-22 使用者說「在馬路邊可以叫車1順幣 叫完後一台外型像robotaxi(金色那台) 遠處開過來 進去後可以開這台車直到下車為止」）：
+   * come 開過來、wait 停在旁邊等你、ride 你在開（out：按了下車，煞車、開門）、go 下車後自己開走。怎麼開在 taxi-road.ts、樣子在 taxi3d.ts
+   */
+  let taxi: { car: Taxi3d; mode: 'come' | 'wait' | 'ride' | 'go'; at: Drive; path: TaxiPath; s: number; door: number; since: number; out: boolean; from: Pt } | null = null;
+  const riding = (): boolean => taxi?.mode === 'ride';
   let holdFace = NaN;
   let climbed = 0;
   /** 現在往哪走多快（公尺／秒）：跳起來照這個往前飛 */
@@ -3672,7 +3700,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 跳：先微蹲再跳起來（跑著也可以跳）；快落地時按的落地再跳；蹲著、坐著按跳是站起來 */
   function jump(): void {
-    if (flight || (hold && hold.on !== 'ledge')) return;
+    if (flight || riding() || (hold && hold.on !== 'ledge')) return;
     if ((crouching || seat) && !airborne()) standUp();
     else if (!crouching) {
       jumper.press(running());
@@ -3683,7 +3711,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 蹲下、站起來（在空中不行；坐著按是站起來） */
   function toggleCrouch(): void {
-    if (flight || airborne() || (hold && hold.on !== 'ledge')) return;
+    if (flight || riding() || airborne() || (hold && hold.on !== 'ledge')) return;
     if (seat || crouching) return standUp();
     crouching = true;
     poseKind = 'crouch';
@@ -3874,6 +3902,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     camera.updateProjectionMatrix();
   };
   const zoomBy = (d: number): void => {
+    // 開車的時候都從車子後面看，拉近拉遠
+    if (riding()) {
+      camGoal = Math.min(RIDE_CAM[1], Math.max(RIDE_CAM[0], camGoal + d * 2.5));
+      dirty = true;
+      return;
+    }
     // 第一人稱再拉近就放大；放大了往外先縮回來，縮回一倍才退到人後面
     if (camGoal === 0 && camDist < 0.05 && (d < 0 || magGoal > 1)) {
       let m = Math.min(MAG_MAX, Math.max(1, magGoal * Math.exp(-d * MAG_RATE)));
@@ -3924,7 +3958,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let lastBodyAt: Pt = [NaN, NaN];
   /** 人跟著站的地方、面向、蹲下坐下跳起來、走路擺手腳；回傳還在擺（要重畫） */
   function updateBody(dt: number): boolean {
-    const show = camDist >= CAM_MIN * 0.9 && !flight;
+    const show = camDist >= CAM_MIN * 0.9 && !flight && !riding();
     body.visible = show;
     if (!show) {
       lastBodyAt = [NaN, NaN];
@@ -3983,7 +4017,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 後面是紀念館的牆：鏡頭停在牆前面
       let d = camDist;
       let c = at(d);
-      while (d > 0.3 && (hitWall([c[0], -c[2]]) || spansAt([c[0], -c[2]]).some((s) => s.lo < c[1] + 0.2 && s.hi > c[1] - 0.2))) c = at((d -= 0.25));
+      while (d > 0.3 && (hitWall([c[0], -c[2]]) || (riding() && d > 3 && earthCity?.inBuilding([c[0], -c[2]])) || spansAt([c[0], -c[2]]).some((s) => s.lo < c[1] + 0.2 && s.hi > c[1] - 0.2))) c = at((d -= 0.25));
       camera.position.set(c[0], Math.max(c[1], standFloor([c[0], -c[2]]) + 0.25), c[2]);
     }
     root.dataset.cam = camDist.toFixed(2);
@@ -4116,7 +4150,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 方向鍵左右轉頭（按下去慢慢加速）
     const turn = (keys.has('arrowright') ? 1 : 0) - (keys.has('arrowleft') ? 1 : 0);
     turnHeld = turn ? turnHeld + dt : 0;
-    if (turn) {
+    if (turn && !riding()) {
       toNorth = null;
       stopFollow();
       yaw += (turn * dt * TURN_KEY * Math.min(1, 0.25 + turnHeld / TURN_RAMP_S)) / mag;
@@ -4136,6 +4170,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     stickHeld = full && !crouching ? stickHeld + (jumper.airborne ? 0 : dt) : 0;
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
+    if (riding()) return driveMove(dt, f, s + turn, keys.has('shift') || boost > 1.05);
     if (hold) return climbMove(dt, f, s, keys.has('shift') || boost > 1.05) || !!turn;
     const go = l >= 0.05;
     if (go) {
@@ -4199,6 +4234,164 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   let edgeMsgAt = -Infinity;
 
+  // ---- 叫車（2026-12-22）
+  let taxiRoads: TaxiRoads | null = null;
+  const roadsOf = (): TaxiRoads | null => (taxiRoads ??= earthCity ? new TaxiRoads(earthCity.roads) : null);
+  const offRoad = (p: Pt): number => roadsOf()?.off(p) ?? Infinity;
+  const noCar = (p: Pt): boolean => earthCity?.noCar(p) ?? true;
+  /** 付順幣的時候 */
+  let calling = false;
+  /** 上車前鏡頭多遠、上車後鏡頭轉到哪裡（不一樣就是你自己轉的，等一下才跟著車子轉） */
+  let camBefore = 0;
+  let rideYaw = NaN;
+  let lookedAt = -Infinity;
+  /** 按鈕（E）現在會做什麼 */
+  function taxiWhat(): { label: string; go: () => void } | null {
+    if (world !== 'earth' || flight || !earthCity || calling) return null;
+    if (taxi?.mode === 'ride') return taxi.out ? null : { label: '下車', go: () => (taxi!.out = true) };
+    if (hold || seatMove || airborne()) return null;
+    if (taxi?.mode === 'wait' && Math.hypot(pos[0] - taxi.at.at[0], pos[1] - taxi.at.at[1]) < BOARD_M) return { label: '上車', go: board };
+    if (taxi && taxi.mode !== 'go') return null;
+    return !seat && roadsOf()!.canHail(pos) ? { label: '叫車', go: hail } : null;
+  }
+  function taxiPress(): void {
+    taxiWhat()?.go();
+    dirty = true;
+  }
+  /** 叫車：先找好車子開過來的路，找得到才扣順幣 */
+  function hail(): void {
+    const path = roadsOf()!.hail(pos, (q) => badness(q, offRoad, noCar) < 0.5);
+    if (!path) return msg('這裡叫不到車，走到大一點的馬路邊再叫', 4000);
+    if (!window.confirm('花 1 枚順幣叫一台車過來？開到你下車為止')) return;
+    calling = true;
+    void spendTaxiCoin().then((r) => {
+      calling = false;
+      if (!r.ok) return msg(r.message, 5000);
+      if (closed || world !== 'earth' || flight) return;
+      dropTaxi();
+      const at = poseOn(path, 0);
+      taxi = { car: buildTaxi(), mode: 'come', at: { ...at, v: 9, steer: 0 }, path, s: 0, door: 0, since: performance.now(), out: false, from: pos };
+      scene.add(taxi.car.group);
+      msg('車子來了，停下來就可以上車', 5000);
+      dirty = true;
+    });
+  }
+  function board(): void {
+    if (!taxi) return;
+    if (seat || crouching) standUp();
+    stopFollow();
+    toNorth = null;
+    if (trailing) stopTrail();
+    vel = [0, 0];
+    camBefore = camGoal;
+    camGoal = RIDE_CAM[2];
+    mag = magGoal = 1;
+    applyFov();
+    Object.assign(taxi, { mode: 'ride', from: pos, since: performance.now(), out: false });
+    taxi.at.v = 0;
+    rideYaw = yaw;
+    lookedAt = -Infinity;
+    root.classList.add('p3d-riding');
+  }
+  /** 車子停好、門開了：站到人行道，車子等一下自己開走 */
+  function getOff(): void {
+    const t = taxi!;
+    const p = exitSpot(t.at, offRoad, (q) => standOk(q));
+    t.out = false;
+    if (!p) return msg('這裡下不了車，再往前開一點', 4000);
+    leaveCar();
+    pos = p;
+    feetY = eyeFloor = NaN;
+    Object.assign(t, { mode: 'go', path: roadsOf()!.leave(t.at), s: 0, since: performance.now() });
+    remember();
+  }
+  function leaveCar(): void {
+    camGoal = camBefore;
+    root.classList.remove('p3d-riding');
+  }
+  /** 車子不見（瞬間移動、換星球、搭火箭、離開 3D、開走了） */
+  function dropTaxi(): void {
+    if (!taxi) return;
+    if (riding()) leaveCar();
+    taxi.car.dispose();
+    taxi = null;
+    dirty = true;
+  }
+  /** 你在開的這一格：f 往前（往後是煞車、倒車）、s 方向盤；鏡頭慢慢轉到車子後面（自己轉頭看的話等一下再轉回來） */
+  function driveMove(dt: number, f: number, s: number, fast: boolean): boolean {
+    const t = taxi!;
+    const now = performance.now();
+    const shut = t.door < 0.1;
+    const was = t.at;
+    if (t.out) t.at = driveStep(t.at, t.at.v > 0 ? -1 : 0, 0, dt, false, offRoad, noCar);
+    else if (shut) t.at = driveStep(t.at, Math.max(-1, Math.min(1, f)), Math.max(-1, Math.min(1, s)), dt, fast, offRoad, noCar);
+    if (t.out && Math.abs(t.at.v) < 0.4) t.at.v = 0;
+    const k = Math.min(1, (now - t.since) / 500);
+    const e = k * k * (3 - 2 * k);
+    pos = [t.from[0] + (t.at.at[0] - t.from[0]) * e, t.from[1] + (t.at.at[1] - t.from[1]) * e];
+    if (yaw !== rideYaw && Number.isFinite(rideYaw)) lookedAt = now;
+    if (now - lookedAt > 1500 && (Math.abs(t.at.v) > 0.6 || now - t.since < 1500)) {
+      const r = 1 - Math.exp(-dt * 2.8);
+      yaw += angDiff(t.at.h, yaw) * r;
+      pitch += (RIDE_PITCH - pitch) * r;
+    }
+    rideYaw = yaw;
+    // 開到這一塊的邊
+    const nose: Pt = [t.at.at[0] + Math.sin(t.at.h) * 4, t.at.at[1] + Math.cos(t.at.h) * 4];
+    if (f > 0 && t.at.v < 0.5 && !earthCity!.inReach(nose) && now - edgeMsgAt > 8000) {
+      edgeMsgAt = now;
+      msg('國館外面先做到這裡');
+    }
+    return k < 1 || t.at.v !== 0 || t.at.steer !== was.steer || Math.abs(angDiff(t.at.h, yaw)) > 0.005;
+  }
+  /** 車子的這一格：自己開過來、開走，門，畫在哪裡；回傳要不要重畫 */
+  function stepTaxi(dt: number, now: number): boolean {
+    const t = taxi;
+    if (!t) return false;
+    let rolled = t.at.v * dt;
+    if (t.mode === 'come' || (t.mode === 'go' && t.door < 0.05)) {
+      t.at.v = autoSpeed(t.path, t.s, t.at.v, dt, t.mode === 'come');
+      const s = Math.min(t.path.len, t.s + Math.max(t.at.v, 0.15) * dt);
+      rolled = s - t.s;
+      const h = t.at.h;
+      t.s = s;
+      Object.assign(t.at, poseOn(t.path, s));
+      const bend = rolled > 1e-4 ? angDiff(t.at.h, h) / rolled : 0;
+      t.at.steer += (Math.max(-0.6, Math.min(0.6, Math.atan(bend * 2.75))) - t.at.steer) * Math.min(1, dt * 8);
+      if (s >= t.path.len - 0.02) {
+        if (t.mode === 'go') {
+          dropTaxi();
+          return true;
+        }
+        t.mode = 'wait';
+        t.at.v = 0;
+        if (Math.hypot(pos[0] - t.at.at[0], pos[1] - t.at.at[1]) > BOARD_M) msg('車子停好了，走過去上車（地圖上金色的點）', 5000);
+      }
+    }
+    const near = Math.hypot(pos[0] - t.at.at[0], pos[1] - t.at.at[1]) < BOARD_M + 1;
+    const open = t.mode === 'wait' ? near : t.mode === 'ride' ? t.out && t.at.v === 0 : t.mode === 'go' && now - t.since < 900;
+    const door = Math.max(0, Math.min(1, t.door + (open ? dt : -dt) * 1.7));
+    const moving = door !== t.door || t.mode === 'come' || t.mode === 'go' || t.at.v !== 0;
+    t.door = door;
+    if (t.mode === 'ride' && t.out && door >= 1) getOff();
+    // 開走的最後 30 公尺慢慢不見
+    if (t.mode === 'go') t.car.fade(Math.min(1, (t.path.len - t.s) / 30));
+    t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door, nightNow);
+    return moving;
+  }
+  /** 地圖上的車：金色的小圓點（你在車上就不用畫） */
+  function drawTaxiSpot(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number): void {
+    if (!taxi || world !== 'earth' || riding()) return;
+    const [x, y] = [S / 2 + (taxi.at.at[0] - c[0]) / mpp, S / 2 - (taxi.at.at[1] - c[1]) / mpp];
+    g.beginPath();
+    g.arc(x, y, 4.5 * dpr, 0, Math.PI * 2);
+    g.fillStyle = '#d8b165';
+    g.strokeStyle = '#15171c';
+    g.lineWidth = 1.5 * dpr;
+    g.fill();
+    g.stroke();
+  }
+
   // ---- 爬 101（2026-12-22）
   const angDiff = (a: number, b: number): number => ((((a - b + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
   /** 越高霧越遠、看得越遠（跟搭火箭一樣；下來了換回原本的） */
@@ -4257,7 +4450,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const h = hold;
     if (h && h.on !== 'ledge')
       return h.on === 'wall' ? { label: '放手', go: () => (hold = { ...h, on: 'slide' }) } : { label: '抓住', go: () => (hold = { ...h, on: 'wall' }) };
-    if (seat || airborne()) return null;
+    if (seat || airborne() || riding()) return null;
     const g = grab(pos, h ? holdAt(h).z : feet(), h?.on === 'ledge' ? h.i : null);
     return g ? { label: g.dir === 'up' ? '爬' : '往下爬', go: () => startClimb(g.hold) } : null;
   }
@@ -4563,7 +4756,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     mapBtn.setAttribute('aria-pressed', String(mapOn));
     miniMap.hidden = !show;
     if (!mp) return;
-    const key = `${pos[0].toFixed(1)},${pos[1].toFixed(1)},${yaw.toFixed(2)}`;
+    const key = `${pos[0].toFixed(1)},${pos[1].toFixed(1)},${yaw.toFixed(2)},${taxi && !riding() ? taxi.s.toFixed(0) : ''}`;
     const now = performance.now();
     if (!force && (key === miniAt || now - miniDrawnAt < 100)) return;
     miniAt = key;
@@ -4577,6 +4770,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       mp.drawMap(g, pos, (2 * MINI_M) / S, S, S);
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
+      drawTaxiSpot(g, pos, (2 * MINI_M) / S, S, dpr);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
     if (!bigMap.hidden) drawBig();
@@ -4603,6 +4797,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     mp.drawMap(g, bigView.c, mpp, S, S);
     if (world === 'woof') drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
     drawIssueSpots(g, bigView.c, mpp, S, dpr);
+    drawTaxiSpot(g, bigView.c, mpp, S, dpr);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }
   /** 大地圖上一點（CSS 像素，相對畫布左上）→ 汪星上的公尺座標 */
@@ -4773,6 +4968,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function earthArrive(p: Pt): void {
     if (closed || world !== 'earth') return;
     dropHold();
+    dropTaxi();
     pos = p;
     pendingFrom = pos;
     eyeFloor = NaN;
@@ -4805,6 +5001,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 換到哪一邊（一開始、搭火箭到了）：汪星有荒廢的街道（第一次才載入）、整個畫面彎、霧比較遠、草地；地球照舊 */
   function applyWorld(): void {
     dropHold();
+    dropTaxi();
     const woof = world === 'woof';
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
@@ -5402,6 +5599,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   const parkAt = (w: World): [number, number] => (w === 'woof' ? toWoof(HATCH_CENTER) : HATCH_CENTER);
   function startFlight(): void {
     dropHold();
+    dropTaxi();
     const to: World = world === 'earth' ? 'woof' : 'earth';
     flight = { t0: performance.now(), to, space: spaceScene(world, parkAt(world), parkAt(to)), clouds: cloudLayer(bedC[0], -bedC[1], 850, 1250), departed: false, switched: false };
     scene.add(flight.clouds);
@@ -5533,7 +5731,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     return ray;
   };
   function tap(cx: number, cy: number): void {
-    if (flight) return;
+    if (flight || riding()) return;
     if (!marking) return tapScene(cx, cy);
     if (busy) return;
     aim(cx, cy);
@@ -5802,7 +6000,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       // E 爬 101、放手、抓住（2026-12-22）
       if (k === 'e') {
         e.preventDefault();
-        if (!e.repeat) climbPress();
+        if (!e.repeat) (climbWhat() ? climbPress : taxiPress)();
       }
       // 空白鍵跳、C 蹲下／站起來（2026-12-14）
       if (k === ' ' || k === 'c') {
@@ -5832,6 +6030,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     ['.p3d-jump', jump],
     ['.p3d-crouch', toggleCrouch],
     ['.p3d-climb', climbPress],
+    ['.p3d-taxi', taxiPress],
   ] as const)
   {
     const b = $<HTMLButtonElement>(cls);
@@ -6039,7 +6238,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       msg('回到地球了，小法回國館了');
     }
     showFeed();
+    if (stepTaxi(dt, now)) dirty = true;
     showClimb();
+    showTaxi();
     showSwitch(now);
     if (now - rememberedAt > 2000) {
       rememberedAt = now;
@@ -6118,11 +6319,14 @@ export function openPark3D(o: Park3DOptions): () => void {
         himAt: () => curBuilder()?.spot() ?? null,
         climb: () => (hold ? { ...hold, ...holdAt(hold), label: climbShown } : { label: climbShown }),
         climbPress: () => climbPress(),
+        taxi: () => (taxi ? { mode: taxi.mode, ...taxi.at, s: taxi.s, len: taxi.path.len, door: taxi.door, off: taxiRoads?.off(taxi.at.at), label: taxiShown } : { label: taxiShown }),
+        taxiPress: () => taxiPress(),
+        taxiSkip: (m: number) => taxi && (taxi.s = Math.max(0, taxi.path.len - m)),
         climbTo: (th: number, z: number) => startClimb({ on: 'wall', th, z }),
         ledgeTo: (i: number, p: Pt) => startClimb({ on: 'ledge', i, p }),
         face: (y: number, pt: number) => ((yaw = y), (pitch = pt), (dirty = true)),
         issueCard: (id: number) => civic?.open(id) ?? false,
-        stand: (p: Pt, z: number, y: number, pt = 0) => (dropHold(), (pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
+        stand: (p: Pt, z: number, y: number, pt = 0) => (dropHold(), dropTaxi(), (pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },
     });
   applyWorld();
@@ -6141,6 +6345,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (pal) o.onDogHome?.();
     builder?.dispose();
     earthBuilder?.dispose();
+    dropTaxi();
     cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
     stopFollow();

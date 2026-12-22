@@ -6,7 +6,7 @@
  * 卡片的內容寫在這裡（照片在 public/cards/），拿到的卡、道具存在伺服器（裝置代碼，worker/src/cards.ts），
  * 這個瀏覽器另外記一份（dr.cards、dr.items、dr.picks）：點小法時拿過的就不再問伺服器
  */
-import { accountToken, ADOPT_COINS, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
+import { accountToken, ADOPT_COINS, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTaxi, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
 
 export interface CardDef {
   /** 跟伺服器的 CARDS 一樣 */
@@ -647,6 +647,14 @@ export const JERKY_COST = 5;
 /** 花一枚順幣瞬間移動（道具欄、3D 的大地圖、雷達上選一點都用這個）：伺服器扣好了才回 ok，這台的道具跟著更新 */
 export async function spendTeleportCoin(to: 'woof' | 'earth' | 'kepler22b'): Promise<{ ok: true } | { ok: false; message: string }> {
   const r = await spendTeleport(to);
+  if (!r.ok) return { ok: false, message: r.message };
+  saveItems(r.data.items);
+  return { ok: true };
+}
+
+/** 花一枚順幣叫車（地球的 3D）：伺服器扣好了才回 ok */
+export async function spendTaxiCoin(): Promise<{ ok: true } | { ok: false; message: string }> {
+  const r = await spendTaxi();
   if (!r.ok) return { ok: false, message: r.message };
   saveItems(r.data.items);
   return { ok: true };

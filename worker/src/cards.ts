@@ -150,6 +150,20 @@ export async function spendTeleport(env: Env, device: string | null, body: unkno
   return { to: to as TeleportTo, items: (await myCards(env, device)).items };
 }
 
+/**
+ * 地球的 3D 在馬路邊叫車（2026-12-22 使用者說「在馬路邊可以叫車1順幣 叫完後一台外型像robotaxi(金色那台) 遠處開過來 進去後可以開這台車直到下車為止」）：
+ * 扣一枚順幣（used_for = taxi:earth）；車子怎麼開來、開到哪裡都是 3D 裡自己算的（web taxi-road.ts），下車就開走
+ */
+export const TAXI_COST = 1;
+export async function spendTaxi(env: Env, device: string | null, now: number): Promise<{ items: ItemCount[] }> {
+  if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
+  const r = await env.DB.prepare("UPDATE item_grants SET used_at = ?, used_for = 'taxi:earth' WHERE id = (SELECT id FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL ORDER BY id LIMIT 1) AND used_at IS NULL")
+    .bind(now, device)
+    .run();
+  if (!r.meta.changes) throw new ReportError(400, `順幣不夠：叫一台車要 ${TAXI_COST} 枚`);
+  return { items: (await myCards(env, device)).items };
+}
+
 /** 一包雞肉乾有幾根 */
 export const JERKY_STICKS = 5;
 /**

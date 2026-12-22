@@ -13,7 +13,7 @@ import { apifyTrial } from './sources/apify';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources/link';
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
-import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTeleport, buyItem, creditReport, feedDog } from './cards';
+import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTaxi, spendTeleport, buyItem, creditReport, feedDog } from './cards';
 import { addIssueUpdate, adminDecideUpdate, adminListIssues, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
@@ -432,6 +432,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/cards/buy') return jsonResponse(await buyItem(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 餵小法一包雞肉乾（2026-12-17）
   if (req.method === 'POST' && path === '/api/cards/feed') return jsonResponse(await feedDog(env, await deviceId(env, req), now));
+  // 地球的 3D 叫車：一枚順幣（2026-12-22）
+  if (req.method === 'POST' && path === '/api/cards/taxi') return jsonResponse(await spendTaxi(env, await deviceId(env, req), now));
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 搬家（2026-12-21 雷達首頁改成 current.taipeiopen.com）：舊網址放進加密的設定、新網址拿一次（siteMove.ts）
   if (req.method === 'POST' && path === '/api/site-move') return jsonResponse(await putMove(env, await ipHash(env, req), await readJson<unknown>(req), now));

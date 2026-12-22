@@ -750,6 +750,11 @@ export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b'): Promise<Resul
   return deviceJson('/api/cards/teleport', 'POST', { to });
 }
 
+/** 地球的 3D 在馬路邊叫車（2026-12-22）：花一枚順幣，回傳這台現在的道具 */
+export function spendTaxi(): Promise<Result<{ items: ItemCount[] }>> {
+  return deviceJson('/api/cards/taxi', 'POST', {});
+}
+
 /** 餵小法一根雞肉乾（2026-12-17；2026-12-18 起一次一根），回傳這台現在的道具 */
 export function feedDog(): Promise<Result<{ items: ItemCount[] }>> {
   return deviceJson('/api/cards/feed', 'POST', {});

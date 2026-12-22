@@ -2794,6 +2794,11 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 /* 爬 101（2026-12-22）：靠著 101 的牆、平台外緣才出現；貼在牆上時跳、蹲下收起來，「放手」「抓住」變大、橘色 */
 .p3d-climb { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
 .p3d-climb[hidden], .p3d.p3d-climbing .p3d-crouch, .p3d.p3d-climbing .p3d-jump { display: none; }
+/* 叫車（2026-12-22）：馬路邊才出現；開車的時候跳、蹲下收起來，「下車」變大、橘色 */
+.p3d-taxi { width: 56px; height: 56px; padding: 0; font-size: 13px; line-height: 1.2; margin-bottom: 40px; background: #ecd08f; }
+.p3d-taxi small { display: block; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.p3d-taxi[hidden], .p3d.p3d-climbing .p3d-taxi, .p3d.p3d-riding .p3d-crouch, .p3d.p3d-riding .p3d-jump, .p3d.p3d-riding .p3d-cross { display: none; }
+.p3d.p3d-riding .p3d-taxi { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }

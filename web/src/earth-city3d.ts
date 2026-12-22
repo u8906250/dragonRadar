@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three';
 
+import type { TaxiRoad } from './taxi-road';
 import { boxOf, decodeQ, Grid, hash, hashAt, inBox, inRing, parkMapDrawer, segDist, type Box, type ParkMap, type Pt } from './woof-land';
 
 /** web/public/earth3d/xinyi.json（gen-earth3d.py） */
@@ -65,6 +66,12 @@ export interface EarthCity {
   canStand(p: Pt): boolean;
   /** 在走得到的範圍裡 */
   inReach(p: Pt): boolean;
+  /** 馬路（叫車用，taxi-road.ts） */
+  roads: ReadonlyArray<TaxiRoad>;
+  /** 在房子裡（叫來的車後面的鏡頭不要鑽進去） */
+  inBuilding(p: Pt): boolean;
+  /** 車子開不過去：房子、水、國館裡、走得到的範圍外面 */
+  noCar(p: Pt): boolean;
   /** 每一格：還沒蓋的格子近的先蓋一點、晚上窗戶亮；回傳要不要重畫 */
   update(you: Pt, night: number): boolean;
   /** p 附近 radiusM 公尺內的格子先蓋好（最多花 budgetMs 毫秒） */
@@ -1445,6 +1452,9 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     group,
     walk,
     inReach,
+    roads,
+    inBuilding,
+    noCar: (p) => !inReach(p) || inPark(p) || inBuilding(p) || inWater(p),
     canStand: (p) => inReach(p) && !inPark(p) && !inBuilding(p) && !inWater(p) && !hitPole(p),
     update(you, night) {
       let changed = buildNear(you, 1e9, BUILD_MS);
