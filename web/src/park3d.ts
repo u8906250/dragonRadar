@@ -30,6 +30,8 @@ import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTa
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
+import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
+import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } from './earth-places';
 import { autoSpeed, badness, driveStep, exitSpot, poseOn, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
 import { buildTaxi, type Taxi3d } from './taxi3d';
 import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
@@ -723,7 +725,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     <button type="button" class="p3d-compass" title="指北針：點一下轉回面向北" aria-label="指北針，點一下面向北"><svg viewBox="-20 -20 40 40" aria-hidden="true"><g class="p3d-needle"><path class="needle-n" d="M0 -13 L5 0 L-5 0 Z"/><path class="needle-s" d="M0 13 L5 0 L-5 0 Z"/><text class="needle-letter" y="-14.5" text-anchor="middle">N</text></g></svg></button>
     <!-- 汪星的小地圖（v1.818 使用者說 3D 裡可以打開小地圖）：北朝上、你是中間的箭頭，點一下放大看整個 2 公里 -->
     <canvas class="p3d-minimap" hidden role="button" aria-label="小地圖，點一下放大"></canvas>
-    <div class="p3d-bigmap" hidden role="dialog" aria-label="大地圖"><canvas></canvas><small></small></div>
+    <div class="p3d-bigmap" hidden role="dialog" aria-label="大地圖"><div class="p3d-bigrow"><canvas></canvas>
+      <!-- 常去的地方（2026-12-22）：開車選目的地的時候才有，按了就出發 -->
+      <div class="p3d-places" hidden role="group" aria-label="常去的地方"><b>常去的地方</b>${EARTH_PLACES.map((p, i) => (p.chip ? `<button type="button" data-place="${i}">${kindSvg(p.kind)}${p.chip}</button>` : '')).join('')}</div></div><small></small></div>
     <div class="p3d-hint"></div>
     <!-- 現況／提案切換列（2026-12-22 使用者說「建議在圖上顯示切換提案」）：走到有提案的市政問題附近出現 -->
     <div class="p3d-switch" hidden role="group" aria-label="換著看現況和提案"><button type="button" class="p3d-sw-step" data-sw="-1" aria-label="上一個">‹</button><button type="button" class="p3d-sw-now" data-sw="0"><small></small><b></b></button><button type="button" class="p3d-sw-step" data-sw="1" aria-label="下一個">›</button></div>
@@ -3695,7 +3699,7 @@ export function openPark3D(o: Park3DOptions): () => void {
    * come 開過來、wait 停在旁邊等你、ride 你在開（out：按了下車，煞車、開門）、go 下車後自己開走。怎麼開在 taxi-road.ts、樣子在 taxi3d.ts。
    * auto：你在地圖上選了目的地（to），車子自動開過去（2026-12-22 使用者說「叫車後 能否指定地圖的位置 自動開過去？」）；推方向就換你開
    */
-  let taxi: { car: Taxi3d; mode: 'come' | 'wait' | 'ride' | 'go'; at: Drive; path: TaxiPath; s: number; door: number; since: number; out: boolean; from: Pt; auto: { path: TaxiPath; s: number; to: Pt } | null } | null = null;
+  let taxi: { car: Taxi3d; mode: 'come' | 'wait' | 'ride' | 'go'; at: Drive; path: TaxiPath; s: number; door: number; since: number; out: boolean; from: Pt; auto: { path: TaxiPath; s: number; to: Pt; name: string } | null } | null = null;
   const riding = (): boolean => taxi?.mode === 'ride';
   let holdFace = NaN;
   let climbed = 0;
@@ -4358,18 +4362,18 @@ export function openPark3D(o: Park3DOptions): () => void {
     rodeBefore = true;
   }
   let rodeBefore = false;
-  /** 自動開到 p 附近的馬路邊（在大地圖上點的） */
-  function driveTo(p: Pt): void {
+  /** 自動開到 p 附近的馬路邊（在大地圖上點的）；name：點的是哪個地標 */
+  function driveTo(p: Pt, name = ''): void {
     const t = taxi;
     if (!t || t.mode !== 'ride' || t.out || !earthCity) return;
     if (!inside(p, outline) && !earthCity.inReach(p)) return msg('那裡還沒做好，換近一點的地方');
     const path = roadsOf()!.route(t.at, p, (q) => !noCar(q), (q) => badness(q, offRoad, noCar) < 0.5);
     if (!path) return msg('車子開不到那裡，換一個地方');
     bigMap.hidden = true;
-    if (path === 'here') return msg('就在旁邊了，按「下車」走過去');
-    t.auto = { path, s: 0, to: p };
+    if (path === 'here') return msg(`${name || '那裡'}就在旁邊了，按「下車」走過去`);
+    t.auto = { path, s: 0, to: p, name };
     const m = path.len;
-    msg(`自動開過去，大約 ${m >= 1000 ? `${(m / 1000).toFixed(1)} 公里` : `${Math.round(m / 10) * 10} 公尺`}；想自己開就推方向`, 5000);
+    msg(`自動開${name ? `到${name}` : '過去'}，大約 ${m >= 1000 ? `${(m / 1000).toFixed(1)} 公里` : `${Math.round(m / 10) * 10} 公尺`}；想自己開就推方向`, 5000);
     drawMaps(true);
     dirty = true;
   }
@@ -4395,7 +4399,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     t.auto = null;
     if (!t.out) {
       const m = Math.hypot(a.to[0] - at.at[0], a.to[1] - at.at[1]);
-      msg(m > 35 ? `到了，下車走過去大約 ${Math.round(m / 10) * 10} 公尺` : '到了', 5000);
+      const here = a.name ? `到${a.name}了` : '到了';
+      msg(m > 35 ? `${here}，下車走過去大約 ${Math.round(m / 10) * 10} 公尺` : here, 5000);
     }
     drawMaps(true);
   }
@@ -4805,6 +4810,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   const miniMap = $<HTMLCanvasElement>('.p3d-minimap');
   const bigMap = $<HTMLElement>('.p3d-bigmap');
   const bigCv = bigMap.querySelector('canvas')!;
+  const places = bigMap.querySelector<HTMLElement>('.p3d-places')!;
   let mapOn = ((): boolean => {
     try {
       return localStorage.getItem(LS_MAP) === '1';
@@ -4929,6 +4935,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       mp.drawMap(g, pos, (2 * MINI_M) / S, S, S);
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawRoute(g, pos, (2 * MINI_M) / S, S, dpr);
+      if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9]]).places, dpr);
       drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawTaxiSpot(g, pos, (2 * MINI_M) / S, S, dpr);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
@@ -4941,11 +4948,18 @@ export function openPark3D(o: Park3DOptions): () => void {
    */
   const bigView = { c: [0, 0] as Pt, mpp: 6 };
   let bigCss = 0;
+  /** 大地圖上排好的地標（點得到） */
+  let bigMarks: PlaceMark[] = [];
+  /** 大地圖多大（CSS 像素）：選目的地的時候旁邊（直的畫面是下面）要放「常去的地方」 */
+  const bigSize = (): number => {
+    const [w, h] = [root.clientWidth, root.clientHeight];
+    return Math.round(!riding() ? Math.min(640, w * 0.92, h * 0.78) : w > h ? Math.min(640, w * 0.92 - (h < 460 ? 330 : 180), h * 0.78) : Math.min(640, w * 0.92, h * 0.58));
+  };
   function drawBig(): void {
     const mp = mapOf();
     if (!mp) return;
     const dpr = Math.min(2, devicePixelRatio || 1);
-    const css = Math.round(Math.min(640, root.clientWidth * 0.92, root.clientHeight * 0.78));
+    const css = bigSize();
     const S = Math.round(css * dpr);
     if (bigCv.width !== S) {
       [bigCv.width, bigCv.height] = [S, S];
@@ -4956,7 +4970,17 @@ export function openPark3D(o: Park3DOptions): () => void {
     const g = bigCv.getContext('2d')!;
     mp.drawMap(g, bigView.c, mpp, S, S);
     if (world === 'woof') drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
-    drawRoute(g, bigView.c, mpp, S, dpr);
+    if (world === 'earth') {
+      // 地標、路名避開市政問題的圖示（22 像素）
+      const busy = (civic?.spots() ?? []).map((sp): [number, number, number, number] => {
+        const [x, y] = [css / 2 + (sp.at[0] - bigView.c[0]) / bigView.mpp, css / 2 - (sp.at[1] - bigView.c[1]) / bigView.mpp];
+        return [x - 11, y - 11, x + 11, y + 11];
+      });
+      const lay = layoutMap(bigView.c, bigView.mpp, css, css, false, busy);
+      drawRoadMarks(g, lay.roads, dpr);
+      drawRoute(g, bigView.c, mpp, S, dpr);
+      drawPlaceMarks(g, (bigMarks = lay.places), dpr);
+    }
     drawIssueSpots(g, bigView.c, mpp, S, dpr);
     drawTaxiSpot(g, bigView.c, mpp, S, dpr);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
@@ -5031,18 +5055,31 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 大地圖（在 3D 裡選「地圖上選一點」、點小地圖）：汪星的街道、地球的國館外面載入了才打得開 */
   function openBigMap(): boolean {
     if (!canMap()) return false;
+    const picking = riding() && !!earthCity;
+    places.hidden = !picking;
     bigView.c = [pos[0], pos[1]];
     bigView.mpp = world === 'woof' ? 4 : 2;
+    if (picking) {
+      // 選目的地：打開就看得到整個開得到的範圍（2026-12-22 使用者說「地圖沒有地標顯示 例如101 很難選地點」，101 本來在畫面外）
+      const w = earthCity!.walk;
+      bigView.c = [(w[0] + w[2]) / 2, (w[1] + w[3]) / 2];
+      bigView.mpp = (Math.max(w[2] - w[0], w[3] - w[1]) * 1.08) / bigSize();
+    }
     bigMap.hidden = false;
     // 開車的時候點地圖是選目的地；待在 3D 的（從 taipeiopen.com 連進來）不能瞬間移動，走路的時候地圖只看
-    const tap = riding() ? '點要去的地方，車子自動開過去；' : o.stay ? '' : '點一個點瞬間移動過去（1 枚順幣）；';
+    const tap = picking ? '點地圖或「常去的地方」，車子自動開過去；' : o.stay ? '' : '點一個點瞬間移動過去（1 枚順幣）；';
     bigMap.querySelector('small')!.textContent = `${tap}拖曳移動、滾輪或兩指縮放，點旁邊收起來`;
     drawMaps(true);
     return true;
   }
   // 點旁邊收起來
   bigMap.addEventListener('click', (e) => {
-    if (e.target !== bigCv) bigMap.hidden = true;
+    const b = (e.target as Element).closest<HTMLElement>('[data-place]');
+    if (b) {
+      const p = EARTH_PLACES[Number(b.dataset.place)];
+      return driveTo(p.go, p.name);
+    }
+    if (e.target !== bigCv && !(e.target as Element).closest('.p3d-places')) bigMap.hidden = true;
   });
   // 拖曳移動、滾輪／兩指縮放、點一下瞬間移動
   const bigPtrs = new Map<number, { x: number; y: number }>();
@@ -5116,7 +5153,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function tapBig(x: number, y: number): void {
     if (teleporting || flight) return;
     const p = bigAt(x, y);
-    if (world === 'earth') return tapEarth(p);
+    if (world === 'earth') return tapEarth(p, placeAt(bigMarks, x, y));
     if (!city) return;
     if (city.isSea(p)) return msg('那裡是海，換一個地方');
     if (!window.confirm('花 1 枚順幣瞬間移動到這裡？')) return;
@@ -5147,14 +5184,16 @@ export function openPark3D(o: Park3DOptions): () => void {
    * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、國館到 101 那一塊裡面，花一枚順幣；
    * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
    */
-  function tapEarth(p: Pt): void {
+  function tapEarth(tap: Pt, place: EarthPlace | null): void {
     if (!earthCity) return;
-    if (riding()) return driveTo(p);
+    if (riding()) return driveTo(place?.go ?? tap, place?.name);
+    // 點到地標：站到門口（公園、廣場站到裡面）
+    const p = place ? (place.stand ?? place.go) : tap;
     if (o.stay) return msg('這裡不能瞬間移動');
     if (!inside(p, outline) && !earthCity.inReach(p)) return msg('那裡還沒做好，換近一點的地方');
     const to = canStand(p) ? p : nearestStand(p);
     if (!to) return msg('那裡站不住，換一個地方');
-    if (!window.confirm('花 1 枚順幣瞬間移動到這裡？')) return;
+    if (!window.confirm(`花 1 枚順幣瞬間移動到${place?.name ?? '這裡'}？`)) return;
     teleporting = true;
     void spendTeleportCoin('earth').then((res) => {
       teleporting = false;

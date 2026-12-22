@@ -181,7 +181,8 @@ def main():
     items = []  # {rings, tags, id, part}
     for w in ways.values():
         t = w.get('tags', {})
-        if 'building' not in t and 'building:part' not in t:
+        # 地下的（捷運市政府站、國父紀念館站、象山站）不畫：以前畫成房子橫在忠孝東路上
+        if ('building' not in t and 'building:part' not in t) or t.get('location') == 'underground':
             continue
         r = closed_ring(w)
         if r and abs(area(r)) >= 4:

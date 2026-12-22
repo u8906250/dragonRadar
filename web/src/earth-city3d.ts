@@ -1401,7 +1401,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   let litAt0 = -Infinity;
   const walk = D.walk;
   // ---- 地圖（小地圖、大地圖；2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）：照 OSM 畫綠地、水、馬路、房子、國館，
-  // 走得到的那一塊外面淡淡蓋一層灰（瞬間移動只能點走得到的地方）
+  // 走得到的那一塊外面蓋淡（瞬間移動、車子只能去走得到的地方；地標、路名另外畫，earth-map-labels.ts）
   const drawPark = parkMapDrawer(o.parkMap, o.outline);
   const roadBox = roads.map((r) => boxOf(r.pts));
   function drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void {
@@ -1451,8 +1451,8 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     for (const b of blds) if (seen(b.box)) b.rings.forEach(ring);
     g.fill('evenodd');
     drawPark(g, X, Y, mpp, view);
-    // 走得到的範圍外面蓋一層淡灰
-    g.fillStyle = 'rgba(70, 66, 60, 0.18)';
+    // 走得到的範圍外面蓋淡
+    g.fillStyle = 'rgba(236, 233, 226, 0.68)';
     g.beginPath();
     g.rect(0, 0, w, h);
     rect(walk);
