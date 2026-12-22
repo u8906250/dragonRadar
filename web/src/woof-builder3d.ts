@@ -9,7 +9,7 @@
  * 他用文字回答（worker/src/civicAdvice.ts），回答列在市政問題的卡片，大家評分；蓋得出來的建議可以「照這個蓋」切回請他提案
  */
 import * as THREE from 'three';
-import { ADOPT_COINS, ADVICE_COINS, type CivicAdvice, type WoofBuilderApi, type WoofBuilderState } from './api';
+import { ADOPT_COINS, ADVICE_COINS, PROPOSAL_EDITS, type CivicAdvice, type WoofBuilderApi, type WoofBuilderState } from './api';
 import type { WoofBuild } from './woof-build';
 import type { BuildFrame } from './woof-build3d';
 import type { Pt } from './woof-land';
@@ -477,6 +477,11 @@ export function createBuilder(h: BuilderHost): Builder {
       box.append(row);
     }
   }
+  /** 台北時間「12/29 14:30」 */
+  function whenText(t: number): string {
+    const d = new Date((t + 8 * 3600) * 1000);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  }
   /** 管理員看這個月的額度還剩幾成（2026-12-22 使用者說「把用了多少錢拿掉 只顯示剩幾%額度」，不寫金額） */
   function left(): string {
     const { spent = 0, cap = 0 } = state;
@@ -526,17 +531,35 @@ export function createBuilder(h: BuilderHost): Builder {
       $('[data-act=public]').hidden = !admin || b.public;
       $('[data-act=undo]').hidden = b.version < 2 || !!b.decision;
     }
-    const why = b ? (b.decision ? (admin ? `已經${b.decision === 'adopted' ? '採用' : '不採用'}了，要他改先按「取消${b.decision === 'adopted' ? '採用' : '不採用'}」` : '管理員已經決定了，不能再改') : '') : iss === null ? '這附近沒有市政問題' : '';
+    // 一般人一週一個新提案、每個提案改 2 次（2026-12-22 使用者說的）
+    const next = !admin && state.nextProposal && state.nextProposal * 1000 > Date.now() ? state.nextProposal : 0;
+    const why = b
+      ? b.decision
+        ? admin
+          ? `已經${b.decision === 'adopted' ? '採用' : '不採用'}了，要他改先按「取消${b.decision === 'adopted' ? '採用' : '不採用'}」`
+          : '管理員已經決定了，不能再改'
+        : own && !admin && b.editsLeft === 0
+          ? `這個提案已經請他改了 ${PROPOSAL_EDITS} 次，不能再改了（還可以還原上一版）`
+          : ''
+      : iss === null
+        ? '這附近沒有市政問題'
+        : next
+          ? `一週可以提一個新提案，${whenText(next)} 以後可以再提；可以打開你的提案請他改`
+          : '';
     const wait = waitWhy(why);
     // 別人的提案：只評分、不能請他改（也不寫原因）
     $('.p3d-b-say').hidden = busy() || !!wait || (!!b && !own);
     const note = $('.p3d-b-note');
-    note.textContent = b ? b.note : busy() || wait ? '' : '說說你想怎麼解決，他會在現場蓋出提案。只能蓋地球做得到的：真的材料、不能浮在空中、不能有生物。蓋好大家都看得到、可以評分，最後由管理員決定採不採用。';
+    note.textContent = b
+      ? b.note
+      : busy() || wait
+        ? ''
+        : `說說你想怎麼解決，他會在現場蓋出提案、取代原本的東西。只能蓋地球做得到的：真的材料、不能浮在空中、不能有生物。蓋好大家都看得到、可以評分，最後由管理員決定採不採用。${admin ? '' : `一週可以提一個新提案，每個提案可以請他改 ${PROPOSAL_EDITS} 次。`}`;
     note.hidden = !note.textContent;
     const { cost = 0, coins = 0 } = state;
     text.placeholder = b ? '要他改什麼？例如：樹再多種兩棵、椅子換成木頭的' : '想怎麼解決？例如：把傘換成幾棵大樹和長椅';
     $('[data-act=send]').textContent = `${b ? '請他改' : '請他提案'}${cost ? `（${cost} 枚順幣）` : ''}`;
-    $('.p3d-b-say small').textContent = admin ? left() : `你有 ${coins} 枚。蓋好大家都看得到、可以評分`;
+    $('.p3d-b-say small').textContent = admin ? left() : b ? `你有 ${coins} 枚。這個提案還可以請他改 ${b.editsLeft ?? PROPOSAL_EDITS} 次` : `你有 ${coins} 枚。蓋好大家都看得到、可以評分`;
     const doing = j?.status === 'photos' ? '蓋好了，他在看照片檢查…' : j?.version ? '他在修…' : '他在想怎麼解決…要幾分鐘，可以先去逛逛，蓋好會跟你說';
     const said = j ? `「${j.text.length > 16 ? `${j.text.slice(0, 16)}…` : j.text}」` : '';
     const last = !b && j ? `上一次${said}：${j.reply}${admin ? '' : back(j)}` : '';

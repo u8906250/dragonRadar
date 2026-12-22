@@ -568,6 +568,8 @@ export interface WoofBuilderState {
   /** 蓋一次幾枚順幣、你有幾枚（管理者不用順幣） */
   cost?: number;
   coins?: number;
+  /** 一般人一週一個市政提案：下一次什麼時候可以提（秒；現在就可以是沒有） */
+  nextProposal?: number;
 }
 export interface WoofBuilderApi {
   admin: boolean;
@@ -681,6 +683,8 @@ export interface CivicAdvice {
 /** 問一次幾枚順幣、採用給幾枚（跟伺服器的 ADVICE_COINS、ADOPT_COINS 一樣） */
 export const ADVICE_COINS = 1;
 export const ADOPT_COINS = 100;
+/** 一般人每個市政提案可以請小幫手改幾次（worker/src/civicProposals.ts PROPOSAL_EDITS，2026-12-22 使用者說一週一次、2 次修改） */
+export const PROPOSAL_EDITS = 2;
 /** 一則市政問題的建議（新的在前）：管理員全部都有，其他人是公開的和自己問的 */
 export async function fetchCivicAdvice(issue: number, token?: string): Promise<CivicAdvice[]> {
   const all = token ? await adminJson<{ advice: CivicAdvice[] }>(token, `/api/admin/civic-advice?issue=${issue}`).catch(() => null) : null;

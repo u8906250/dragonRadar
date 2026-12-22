@@ -18,6 +18,7 @@ import { claudeDownReason, noteClaude } from './extract';
 import { pushAdmins } from './push';
 import { ReportError } from './reports';
 import { CIVIC_LIMITS, CIVIC_SITES } from '../../web/src/civic-sites';
+import { editsUsed, nextProposalAt, PROPOSAL_EDITS } from './civicProposals';
 import { addBuild, earthLandReport, getBuild, issueSpot, landReport, loadEarthLand, ownsBuild, PARK_GAP_M, removeBuild, setBuildPublic, updateBuild, type FetchJson, type Who, type World } from './woofbuilds';
 import { compileRecipe, mergeRecipe, type Recipe } from './woofRecipe';
 
@@ -99,8 +100,15 @@ export interface BuilderState {
   /** 蓋一次要幾枚順幣、你有幾枚（管理者不用，沒有這兩個） */
   cost?: number;
   coins?: number;
+  /** 一般人：一週一個市政提案，下一次什麼時候可以提（現在就可以是沒有） */
+  nextProposal?: number;
 }
 
+/** 台北時間「12/29 14:30」 */
+const taipeiTime = (t: number): string => {
+  const d = new Date((t + 8 * 3600) * 1000);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+};
 /** 台北的月份（2026-12） */
 export const monthOf = (now: number): string => new Date((now + 8 * 3600) * 1000).toISOString().slice(0, 7);
 const usd = (micro: number): number => Math.round(micro / 10_000) / 100;
@@ -427,12 +435,12 @@ const coinsOf = async (env: Env, device: string): Promise<number> =>
 
 /** 現在的狀態：who 是 null（管理者）看得到全部；其他人只看得到自己的那一次、自己有幾枚順幣 */
 export async function builderState(env: Env, now: number, who: Who = null): Promise<BuilderState> {
-  const [cur, micro, coins] = await Promise.all([currentJob(env, now), monthSpent(env, now), who === null ? 0 : coinsOf(env, who)]);
+  const [cur, micro, coins, next] = await Promise.all([currentJob(env, now), monthSpent(env, now), who === null ? 0 : coinsOf(env, who), who === null ? null : nextProposalAt(env, who, now)]);
   const own = who === null || cur?.device_id === who;
   const j = own ? cur : await env.DB.prepare(`SELECT ${COLS} FROM woof_jobs WHERE device_id = ? ORDER BY id DESC LIMIT 1`).bind(who).first<JobRow>();
   const job = j && { id: j.id, world: j.world, issue: j.issue_id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, at: j.created_at };
   const all = { others: !own && busy(cur), full: isFull(micro) };
-  if (who !== null) return { job, ...all, cost: BUILD_COINS, coins };
+  if (who !== null) return { job, ...all, cost: BUILD_COINS, coins, ...(next ? { nextProposal: next } : {}) };
   return { job: j && job && { ...job, usd: usd(j.micro), asked: j.device_id !== null }, ...all, spent: usd(micro), cap: usd(MONTH_CAP) };
 }
 
@@ -580,6 +588,13 @@ export async function askBuilder(env: Env, raw: unknown, now: number, who: Who =
     if (issue ? old.decision : old.public) throw new ReportError(400, issue ? '管理員已經決定了，不能再改' : who === null ? '公開的作品要先收回來才能改' : '已經公開了，不能再改');
     if (!(await recipeOf(env, target))) throw new ReportError(400, '這個作品不是他蓋的，他不會改');
   }
+  // 一般人的市政提案：一週一個新提案、每個提案改 2 次（2026-12-22 使用者說的）
+  if (who !== null && issue) {
+    if (target === null) {
+      const next = await nextProposalAt(env, who, now);
+      if (next) throw new ReportError(429, `一週只能提一個新提案，${taipeiTime(next)} 以後可以再提；現在可以打開你的提案請他改`);
+    } else if ((await editsUsed(env, target)) >= PROPOSAL_EDITS) throw new ReportError(429, `每個提案只能請他改 ${PROPOSAL_EDITS} 次，這個已經改完了（還原上一版不算）`);
+  }
   const bad = who === null ? null : await (issue && check === checkText ? checkProposal : check)(env, text);
   if (bad) throw new ReportError(422, `這個他不能蓋：${bad}`);
   // 位置從哪裡算：汪星從人站的地方，市政提案從問題的位置
@@ -709,6 +724,9 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
     old = await recipeOf(env, id);
     if (!old) return no('This build was not made with a recipe, so you cannot change it.');
   } else if (j.build_id !== null) return no(`This request already has build #${j.build_id}. Give id: ${j.build_id} to change it.`);
+  // 一般人的市政提案一次只能動這一次說的那一個（改別的提案要打開那一個再說，才算得到次數）
+  if (earth && j.device_id !== null && id !== null && id !== j.build_id)
+    return no(j.build_id === null ? 'This request is for a new proposal; to change another proposal the person has to open it and ask there.' : `This request is only about proposal #${j.build_id}.`);
   const c = input.at === undefined && id !== null ? undefined : point(input.at);
   if (c === null) return no(`at must be [east, north], at most ${reach} m from ${from}`);
   const recipe = mergeRecipe(old, input);

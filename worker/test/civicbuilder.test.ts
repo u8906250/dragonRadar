@@ -154,6 +154,40 @@ describe('地球的市政小幫手', { timeout: 30_000 }, () => {
     expect(await coins()).toBe(had + 100);
   });
 
+  it('一般人一週提一個新提案、每個提案請他改 2 次（沒改成的不算），改別的提案要打開那一個', async () => {
+    await give('amy', 80);
+    const c = fake({ content: [use('put_build', shade)] }, { content: [says('好')] });
+    await askBuilder(env, { text: '種樹', ...HERE }, T0, 'amy', get, ok);
+    await step(c.ask);
+    await step(c.ask, T0 + PHOTO_WAIT);
+    const WEEK = 7 * 86_400;
+    expect((await builderState(env, T0 + 100, 'amy')).nextProposal).toBe(T0 + WEEK);
+    expect((await builderState(env, T0 + 100, null)).nextProposal).toBeUndefined();
+    expect((await listProposals(env, 'amy'))[0]).toMatchObject({ editsLeft: 2 });
+    expect((await listProposals(env, 'bob'))[0].editsLeft).toBeUndefined();
+    await expect(askBuilder(env, { text: '再蓋一個', ...HERE }, T0 + 200, 'amy', get, ok)).rejects.toThrow('一週只能提一個新提案，12/29 12:00 以後可以再提');
+    // 沒改成（他只回話）：不算
+    const no = fake({ content: [says('這樣改不了')] });
+    await askBuilder(env, { text: '改成飛起來', ...HERE, build: 1 }, T0 + 300, 'amy', get, ok);
+    await step(no.ask, T0 + 300);
+    expect((await listProposals(env, 'amy'))[0]).toMatchObject({ editsLeft: 2 });
+    for (const [k, t] of [[1, T0 + 400], [2, T0 + 400 + PHOTO_WAIT * 2]]) {
+      const e = fake({ content: [use('put_build', { id: 1, name: `綠蔭花架${k}` })] }, { content: [says('改好了')] });
+      await askBuilder(env, { text: '改名字', ...HERE, build: 1 }, t, 'amy', get, ok);
+      await step(e.ask, t);
+      await step(e.ask, t + PHOTO_WAIT);
+    }
+    expect((await listProposals(env, 'amy'))[0]).toMatchObject({ name: '綠蔭花架2', editsLeft: 0 });
+    await expect(askBuilder(env, { text: '再改', ...HERE, build: 1 }, T0 + 4000, 'amy', get, ok)).rejects.toThrow('每個提案只能請他改 2 次');
+    // 一週後可以再提；這一次不能順便改上一個
+    const d = fake({ content: [use('put_build', { id: 1, name: '偷改' })] }, { content: [says('好')] });
+    await askBuilder(env, { text: '把上一個改掉', ...HERE }, T0 + WEEK + 1, 'amy', get, ok);
+    await step(d.ask, T0 + WEEK + 1);
+    await step(d.ask, T0 + WEEK + 2);
+    expect(String(errorOf(d, 1).content)).toContain('for a new proposal');
+    expect((await listProposals(env, 'amy'))[0].name).toBe('綠蔭花架2');
+  });
+
   it('名字、說明沒通過審核：留草稿等管理員', async () => {
     await give('amy', 10);
     const c = fake({ content: [use('put_build', shade)] }, { content: [says('好')] });

@@ -119,6 +119,8 @@ export interface WoofBuild extends BuildInput {
   issue?: number;
   decision?: 'adopted' | 'rejected' | null;
   replaces?: boolean;
+  /** 自己請市政小幫手提的：還可以請他改幾次（一般人一個提案 2 次） */
+  editsLeft?: number;
   /** 大家的評分：平均幾顆星、幾個人評、你給幾顆（沒評是沒有） */
   stars?: number;
   votes?: number;

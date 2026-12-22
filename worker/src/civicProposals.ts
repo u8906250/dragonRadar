@@ -10,7 +10,25 @@ import { ReportError } from './reports';
 import { BUILD_COLS, toBuild, type BuildRow, type Who } from './woofbuilds';
 
 export type Decision = 'adopted' | 'rejected';
-type ListRow = BuildRow & { own: number | null; made: number; asked: number; avg: number | null; n: number; my: number | null };
+type ListRow = BuildRow & { own: number | null; made: number; asked: number; avg: number | null; n: number; my: number | null; jobs: number };
+
+/**
+ * 一般人請市政小幫手（2026-12-22 使用者說「我建議一周一次 然後2次修改機會」）：7 天提一個新提案、每個提案請他改 2 次。
+ * 沒蓋成、沒改成（順幣退回的）、還原上一版都不算；拆掉的提案照算（不能拆掉重提）。管理員不限
+ */
+export const PROPOSAL_WEEK_S = 7 * 86_400;
+export const PROPOSAL_EDITS = 2;
+/** 這個人下一次可以提新提案的時間（現在就可以是 null） */
+export async function nextProposalAt(env: Env, who: string, now: number): Promise<number | null> {
+  const r = await env.DB.prepare("SELECT MAX(created_at) AS t FROM woof_builds WHERE world = 'earth' AND device_id = ? AND created_at > ?").bind(who, now - PROPOSAL_WEEK_S).first<{ t: number | null }>();
+  return r?.t ? r.t + PROPOSAL_WEEK_S : null;
+}
+/** 請他改過幾次：這個人在這個提案上有存到新版本的那幾次，減掉蓋出來的那一次 */
+const JOBS_SQL = 'SELECT COUNT(*) FROM woof_jobs j WHERE j.build_id = woof_builds.id AND j.device_id = woof_builds.device_id AND j.build_version IS NOT NULL';
+export async function editsUsed(env: Env, build: number): Promise<number> {
+  const r = await env.DB.prepare(`SELECT (${JOBS_SQL}) AS n FROM woof_builds WHERE id = ?`).bind(build).first<{ n: number }>();
+  return Math.max(0, (r?.n ?? 0) - 1);
+}
 
 /**
  * 市政提案（issue：只要這一則的）：管理員（who = null）全部都有，連草稿、不採用的（asked 是別人用順幣請他蓋的）；
@@ -22,16 +40,19 @@ export async function listProposals(env: Env, who: Who, issue?: number): Promise
     `SELECT ${BUILD_COLS}, device_id = ?1 AS own, recipe IS NOT NULL AS made, device_id IS NOT NULL AS asked,
       (SELECT AVG(stars) FROM civic_ratings r WHERE r.build_id = woof_builds.id) AS avg,
       (SELECT COUNT(*) FROM civic_ratings r WHERE r.build_id = woof_builds.id) AS n,
-      (SELECT stars FROM civic_ratings r WHERE r.build_id = woof_builds.id AND r.who = ?1) AS my
+      (SELECT stars FROM civic_ratings r WHERE r.build_id = woof_builds.id AND r.who = ?1) AS my,
+      (${JOBS_SQL}) AS jobs
     FROM woof_builds WHERE removed = 0 AND world = 'earth' AND (?2 IS NULL OR issue_id = ?2)
       AND (?3 = 1 OR (public = 1 AND (decision IS NULL OR decision != 'rejected')) OR device_id = ?1)
     ORDER BY id`,
   )
     .bind(who, issue ?? null, admin ? 1 : 0)
     .all<ListRow>();
-  return (results ?? []).map(({ own, made, asked, avg, n, my, ...r }) => ({
+  return (results ?? []).map(({ own, made, asked, avg, n, my, jobs, ...r }) => ({
     ...toBuild(r),
     ...((admin ? made : own) === 1 ? { mine: true } : {}),
+    // 自己請他提的：還可以請他改幾次
+    ...(!admin && own === 1 ? { editsLeft: Math.max(0, PROPOSAL_EDITS - Math.max(0, jobs - 1)) } : {}),
     ...(admin && asked === 1 ? { asked: true } : {}),
     stars: avg === null ? 0 : Math.round(avg * 10) / 10,
     votes: n,
