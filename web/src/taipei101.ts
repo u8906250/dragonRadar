@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 
 // 形狀的數字（中心、轉向、各段高度、半寬、缺角）在 tower101.ts（爬 101 也用）
-import { BASE_TOP, CAP, CORNER_IN, CORNER_MID, CROWN, CENTER, DECK, HALF_GROUND, HALF_SEG_BOTTOM, HALF_SEG_TOP, SEG_FLOORS, SEG_H, SEG_N, SPIRE, TURN, type Pt } from './tower101';
+import { BASE_TOP, CAP, CORNER_IN, CORNER_MID, CROWN, CENTER, DECK, HALF_GROUND, HALF_SEG_BOTTOM, HALF_SEG_TOP, PODIUM_TOP, SEG_FLOORS, SEG_H, SEG_N, SPIRE, TURN, type Pt } from './tower101';
 /** 霧從離鏡頭多遠開始蒙、多遠蒙滿（公尺，水平距離；國館中間離 101 約 830 公尺） */
 const HAZE_NEAR = 120;
 const HAZE_FAR = 650;
@@ -79,15 +79,15 @@ function frustum(runs: Run[], y0: number, y1: number, s0: number, s1: number, v1
     g.computeVertexNormals();
     return g;
   };
-  // 上面的蓋子：從中心拉扇形（形狀對中心是星形的）
+  // 上面的蓋子（站得上去的平台地板）：從中心拉扇形（形狀對中心是星形的），正面朝上；貼圖一張 3 公尺
   const ring = runs.flatMap((r) => r.pts.slice(0, -1)).map((p) => place(p, s1));
   const [cx, cz] = place([0, 0], 1);
   const lid: number[] = [];
   const luv: number[] = [];
   ring.forEach((p, i) => {
     const q = ring[(i + 1) % ring.length];
-    lid.push(cx, y1, cz, q[0], y1, q[1], p[0], y1, p[1]);
-    luv.push(0.5, 0.5, 0.5, 0.5, 0.5, 0.5);
+    lid.push(cx, y1, cz, p[0], y1, p[1], q[0], y1, q[1]);
+    luv.push(0, 0, (p[0] - cx) / 3, (p[1] - cz) / 3, (q[0] - cx) / 3, (q[1] - cz) / 3);
   });
   return { face: geo(out.face), corner: out.corner.p.length ? geo(out.corner) : null, lid: geo({ p: lid, uv: luv }) };
 }
@@ -223,6 +223,20 @@ const flat = (color: string): THREE.CanvasTexture => canvasTex(4, 4, (g) => {
   g.fillStyle = color;
   g.fillRect(0, 0, 4, 4);
 });
+/** 平台地板：1.5 公尺一塊的地磚 */
+const floorTex = (): THREE.CanvasTexture =>
+  canvasTex(128, 128, (g) => {
+    g.fillStyle = '#8fa5a2';
+    g.fillRect(0, 0, 128, 128);
+    g.fillStyle = '#97ada9';
+    g.fillRect(0, 0, 64, 64);
+    g.fillRect(64, 64, 64, 64);
+    g.fillStyle = '#78908d';
+    for (const k of [0, 64]) {
+      g.fillRect(k, 0, 2, 128);
+      g.fillRect(0, k, 128, 2);
+    }
+  });
 /** 尖塔最頂端的燈：暖黃色的光暈 */
 const glowTex = (): THREE.CanvasTexture =>
   canvasTex(64, 64, (g) => {
@@ -281,12 +295,15 @@ export function buildTaipei101(): Taipei101 {
   const dayCorner = glassDay(SEG_FLOORS, false);
   const segMat = glass(day8, segNight(), THREE.DoubleSide);
   const cornerMat = glass(dayCorner, flat('#000000'), THREE.DoubleSide);
-  const lidMat = glass(flat('#7d9896'), flat('#cdeff4'));
+  // 平台的地板：灰綠色的地磚，晚上只有一點點光
+  const lidMat = glass(floorTex(), flat('#26343a'));
   // 底座：地面往上收到第一節的底，26 層樓
   const base = frustum(notched(), 0, BASE_TOP, HALF_GROUND, HALF_SEG_BOTTOM);
   const baseMat = glass(glassDay(26, false), baseNight(), THREE.DoubleSide);
   add(base.face, baseMat);
   add(base.corner, glass(glassDay(26, false), baseNight(), THREE.DoubleSide));
+  // 購物中心屋頂跟塔中間的縫（OSM 的裙樓在塔的四周留了一圈洞）：補一片屋頂，站在塔邊才不會踩空
+  add(frustum(square(), 0, PODIUM_TOP + 0.05, 28.6, 28.6).lid, lidMat);
   // 八節：每節底下窄、上面寬（往外斜 7 度）
   for (let i = 0; i < SEG_N; i++) {
     const y0 = BASE_TOP + i * SEG_H;
@@ -310,7 +327,7 @@ export function buildTaipei101(): Taipei101 {
   const cap = frustum(octagon(), CAP[0], CAP[1], CAP[2], CAP[2] * 0.82);
   const whiteMat = glass(flat('#a9b6b5'), flat('#f4fbff'), THREE.DoubleSide);
   add(cap.face, whiteMat);
-  add(cap.lid, whiteMat);
+  add(cap.lid, lidMat);
   // 尖塔：細細的白色，最頂端一顆暖黃色的燈
   const [sx, sz] = place([0, 0], 1);
   const spireGeo = new THREE.CylinderGeometry(SPIRE[3], SPIRE[2], SPIRE[1] - SPIRE[0], 10);
