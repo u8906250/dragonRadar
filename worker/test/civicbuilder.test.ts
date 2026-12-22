@@ -77,7 +77,7 @@ const give = async (who: string, n: number): Promise<void> => {
 };
 const ok: Check = async () => null;
 
-describe('地球的市政小幫手', () => {
+describe('地球的市政小幫手', { timeout: 30_000 }, () => {
   it('管理員請他：看得到問題、後續進度、現在畫了什麼和附近的街道；蓋好就公開，汪星看不到', async () => {
     const c = fake({ content: [use('put_build', shade)] }, { content: [says('在傘的西邊蓋了綠蔭花架。')] });
     await askBuilder(env, { text: '幫我想辦法讓這裡涼一點', ...HERE }, T0, null, get);

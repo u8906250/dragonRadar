@@ -1343,8 +1343,10 @@ export async function planEdited(env: Env, post: PostRow, acts: ManualActivity[]
       const sub = a.storeSub !== undefined ? a.storeSub : extra.sub;
       // 公民雷達同一件事的其他地點（2026-12-13）照判讀的留著
       const more = Array.isArray(extra.more_places) ? { more_places: extra.more_places } : {};
-      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags, ...more, ...(planTitle ? { plan: { title: planTitle, n: ++stopNo } } : {}) } };
-      items.push(...(await planStores(env, [store], now, group, [located])));
+      // 公民雷達沒寫地點的（2026-12-22）：地點填「沒寫地點（先放在台北市政府）」的放在市政府大樓裡面（拖過位置的照拖的）
+      const noPlace = module === 'party' && placeKey(a.place) === placeKey(NO_PLACE_TEXT);
+      const store = { ...ex, extra: { ...storeExtra(a.storeType ?? extra.type, a.hours !== undefined ? a.hours : str(extra.hours), storeTypesOf(module), sub, module), tags, ...more, ...(noPlace ? { no_place: true } : {}), ...(planTitle ? { plan: { title: planTitle, n: ++stopNo } } : {}) } };
+      items.push(...(await planStores(env, [store], now, group, [located ?? (noPlace ? { point: cityHallSpot(`${post.id}#${group}`), approxArea: null } : undefined)])));
     } else if (kind === 'job') {
       const job: JobInfo = {
         role: extra.role === 'offer' ? 'offer' : 'hire',
