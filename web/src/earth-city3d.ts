@@ -77,7 +77,7 @@ export interface EarthCity {
   /** 車子開不過去：房子、水、國館裡、走得到的範圍外面 */
   noCar(p: Pt): boolean;
   /** 每一格：還沒蓋的格子近的先蓋一點、晚上窗戶亮；回傳要不要重畫 */
-  update(you: Pt, night: number): boolean;
+  update(you: Pt, night: number, up: number): boolean;
   /** p 附近 radiusM 公尺內的格子先蓋好（最多花 budgetMs 毫秒） */
   prebuild(p: Pt, radiusM: number, budgetMs: number): void;
   /** 還有幾格沒蓋（測試用） */
@@ -96,8 +96,12 @@ const SHOP_H = 4.5;
 const PASS_H = 2.2;
 /** 每一格畫面最多花幾毫秒蓋格子 */
 const BUILD_MS = 6;
-/** 地面上一層層的東西：往鏡頭拉近多少（polygonOffset），越後面越上面 */
-const LAYER = { ground: -1, grass: -2, path: -3, water: -3, road: -4, line: -6, zebra: -7 };
+/**
+ * 地面上一層層的東西都在同一個高度：不比深度，最先畫、照這個順序一層蓋一層（renderOrder；park3d.ts 的 outsideMesh 在最底下，
+ * 其他東西之後才畫、蓋在上面）。比深度（polygonOffset）的話有的顯示卡會閃、兩條路疊到的地方誰在上面會變
+ * （2026-12-22 使用者說「道路有時候在移動的時候會改變 重畫之類的」）
+ */
+const LAYER = { ground: -8.9, grass: -8.8, path: -8.7, water: -8.6, road: -8.5, white: -8.4, yellow: -8.3, zebra: -8.2 };
 /** 每公尺幾個像素（牆的圖） */
 const PX = 32;
 /** 人行空橋：橋面的底、頂，屋頂的底（gen-earth3d.py SKY_ROOF）離地幾公尺（橋下要讓車過，約 5 公尺） */
@@ -326,9 +330,9 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   const inPark = (p: Pt): boolean => inRing(p, o.outline);
 
   // ---- 材質
-  const lambert = (p: THREE.MeshLambertMaterialParameters, layer?: number): THREE.MeshLambertMaterial => {
+  const lambert = (p: THREE.MeshLambertMaterialParameters, layer = false): THREE.MeshLambertMaterial => {
     const m = new THREE.MeshLambertMaterial(p);
-    if (layer !== undefined) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: layer, polygonOffsetUnits: layer });
+    if (layer) Object.assign(m, { depthTest: false, depthWrite: false });
     return m;
   };
   // 人行道、廣場：淺灰的地磚（50 公分一塊，深淺有一點不一樣），4 公尺一張
@@ -658,14 +662,14 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     M: wallMat(mallF, 1, LIT_MALL),
     shop: wallMat(shopF, 1, LIT_SHOP),
     roof: lambert({ map: roofTex, vertexColors: true }),
-    ground: lambert({ map: paveTex }, LAYER.ground),
+    ground: lambert({ map: paveTex }, true),
     grass: o.grass.clone(),
-    path: lambert({ map: paveTex, color: 0xf2eee6 }, LAYER.path),
-    water: lambert({ color: 0x6f9fbf, emissive: 0x0b2236, emissiveIntensity: 0.4 }, LAYER.water),
-    road: lambert({ map: asphaltTex }, LAYER.road),
-    white: lambert({ color: 0xf2f2ee }, LAYER.line),
-    yellow: lambert({ color: 0xe8b830 }, LAYER.line),
-    zebra: lambert({ color: 0xf4f4f0 }, LAYER.zebra),
+    path: lambert({ map: paveTex, color: 0xf2eee6 }, true),
+    water: lambert({ color: 0x6f9fbf, emissive: 0x0b2236, emissiveIntensity: 0.4 }, true),
+    road: lambert({ map: asphaltTex }, true),
+    white: lambert({ color: 0xf2f2ee }, true),
+    yellow: lambert({ color: 0xe8b830 }, true),
+    zebra: lambert({ color: 0xf4f4f0 }, true),
     pole: lambert({ color: 0x6e7378 }),
     dark: lambert({ color: 0x26292c }),
     lensG: lambert({ color: 0x1d3d29, emissive: 0x52ff86, emissiveIntensity: 0.9 }),
@@ -678,7 +682,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     trunk: lambert({ color: 0x6e5640 }),
     crown: lambert({ color: 0xffffff, flatShading: true }),
   };
-  Object.assign(M.grass, { polygonOffset: true, polygonOffsetFactor: LAYER.grass, polygonOffsetUnits: LAYER.grass });
+  Object.assign(M.grass, { depthTest: false, depthWrite: false });
   M.ribbon.userData.glow = 0.5;
   glowMats.push(M.ribbon);
 
@@ -831,6 +835,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     ], 0);
     const ground = new THREE.Mesh(acc.geometry(), M.ground);
     ground.receiveShadow = true;
+    ground.renderOrder = LAYER.ground;
     ground.matrixAutoUpdate = false;
     group.add(ground);
   }
@@ -1333,6 +1338,8 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       const solid = ['g', 'o', 'r', 'H', 'K', 'C', 'M', 'shop', 'roof', 'ribbon', 'sigPole', 'sigBox', 'deck'].includes(k);
       mesh.castShadow = solid;
       mesh.receiveShadow = true;
+      // 每一格的順序固定：疊到的地方不會因為你走到哪就換上下
+      if (k in LAYER) mesh.renderOrder = LAYER[k as keyof typeof LAYER] + chunkList.indexOf(ch) * 1e-3;
       mesh.matrixAutoUpdate = false;
       root.add(mesh);
     }
@@ -1364,16 +1371,17 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   const chunkList = [...chunks.values()];
   /** 離你多遠以外整格不畫：場景的霧 700 公尺就全白了，大棟的房子（市政府 270 公尺長）跨出格子，多留一點 */
   const HIDE_M = 700 + 150;
-  let shownAt: Pt = [NaN, NaN];
-  const showNear = (p: Pt): boolean => {
-    if (Math.hypot(p[0] - shownAt[0], p[1] - shownAt[1]) < 20) return false;
-    shownAt = [p[0], p[1]];
+  let shownAt: [number, number, number] = [NaN, NaN, NaN];
+  /** up：你多高（爬 101）：越高霧越遠（park3d.ts altFog 一公尺遠 4 公尺），遠的街道也要畫 */
+  const showNear = (p: Pt, up: number): boolean => {
+    if (Math.hypot(p[0] - shownAt[0], p[1] - shownAt[1], up - shownAt[2]) < 20) return false;
+    shownAt = [p[0], p[1], up];
     let changed = false;
     for (const ch of chunkList) {
       if (!ch.root) continue;
       const dx = Math.max(0, Math.abs(p[0] - ch.c[0]) - CHUNK / 2);
       const dy = Math.max(0, Math.abs(p[1] - ch.c[1]) - CHUNK / 2);
-      const v = Math.hypot(dx, dy) < HIDE_M;
+      const v = Math.hypot(dx, dy) < HIDE_M + up * 4;
       if (ch.root.visible !== v) [ch.root.visible, changed] = [v, true];
     }
     return changed;
@@ -1475,10 +1483,10 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     roofAt: (p) => sGrid.at(p).reduce((h, x) => (x.h > h && inBox(p, x.box) && inRing(p, x.rings[0]) && !x.rings.slice(1).some((r) => inRing(p, r)) ? x.h : h), 0),
     noCar: (p) => !inReach(p) || inPark(p) || inBuilding(p) || inWater(p),
     canStand: (p) => inReach(p) && !inPark(p) && !inBuilding(p) && !inWater(p) && !hitPole(p),
-    update(you, night) {
+    update(you, night, up) {
       let changed = buildNear(you, 1e9, BUILD_MS);
-      if (changed) shownAt = [NaN, NaN];
-      if (showNear(you)) changed = true;
+      if (changed) shownAt = [NaN, NaN, NaN];
+      if (showNear(you, up)) changed = true;
       if (Math.abs(night - glow) > 0.02) {
         glow = night;
         for (const m of glowMats) m.emissiveIntensity = night * (m.userData.glow as number);

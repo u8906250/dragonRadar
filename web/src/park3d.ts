@@ -48,6 +48,24 @@ import { wildlife3d } from './park-wildlife3d';
 import { ZHONGSHAN_PARK as Z } from './zhongshan';
 import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-widths';
 
+/**
+ * 影子畫到離鏡頭多遠（公尺），從七成的地方開始慢慢淡掉：影子圖只有四周一塊、每走 20 公尺挪一次，不淡掉的話
+ * 馬路遠一點的地方大樓的影子會一下子出現、不見（2026-12-22 使用者說「道路有時候在移動的時候會改變 重畫之類的」）
+ */
+const SHADOW_FAR = 110;
+{
+  const at = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
+  const src = THREE.ShaderChunk.lights_fragment_begin;
+  const i = src.indexOf(at);
+  const end = src.indexOf(': 1.0;', i);
+  if (i >= 0 && end > 0 && !src.includes('shadowFade')) {
+    const call = src.slice(src.indexOf('getShadow(', i), end).trim();
+    THREE.ShaderChunk.lights_fragment_begin = `${src.slice(0, i)}float shadowFade = smoothstep( ${(SHADOW_FAR * 0.7).toFixed(1)}, ${SHADOW_FAR.toFixed(1)}, length( vViewPosition ) );
+		directLight.color *= ( directLight.visible && receiveShadow && shadowFade < 1.0 ) ? mix( ${call}, 1.0, shadowFade ) : 1.0;${src.slice(end + 6)}`;
+  }
+}
+
+
 type Pt = [number, number];
 /** 線上的一點和那裡的寬（公尺） */
 type WP = [number, number, number];
@@ -269,7 +287,8 @@ const STICK_RUN_S = 0.5;
 const TAP_MAX_M = 150;
 
 const KIND_NAME: Record<ParkMarkKind, string> = { lamp: '路燈', bench: '長椅', slab: '石板凳', slablong: '長石板凳', vending: '販賣機', bin: '垃圾桶', stele: '石碑', grass: '草地', floor: '灰色石板', ground: '地板', tree: '樹', other: '其他' };
-const KINDS = Object.keys(KIND_NAME) as ParkMarkKind[];
+/** 標記選單列的種類：灰色石板、地板拿掉了（2026-12-22 使用者說的）；以前標的照樣畫，選「草地」點得到、可以刪 */
+const KINDS = (Object.keys(KIND_NAME) as ParkMarkKind[]).filter((k) => k !== 'floor' && k !== 'ground');
 /** 草地、地板（2026-12-08 使用者說加；地板在標記那邊叫「灰色石板」）：一塊長方形，w 寬、l 長（公尺，長的那邊朝 heading），拖四個角拉大小 */
 const isArea = (k: ParkMarkKind): k is AreaKind => k === 'grass' || k === 'floor' || k === 'ground';
 /** 草地、灰色石板、地板（2026-12-08 使用者給截圖：映池前面那種，跟公園的地面一樣） */
@@ -777,11 +796,13 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 光照下來的方向（updateSky 照太陽、月亮改） */
   const lightDir = new THREE.Vector3(-0.5, 1.1, 0.6).normalize();
   sun.castShadow = true;
-  sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
-  const SH = 70;
-  Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 300 });
+  // 影子算四周 SH 公尺（跟著人每 20 公尺挪一次），SHADOW_FAR 以前就慢慢淡掉（檔案最上面），挪的時候才看不出來
+  const SH = SHADOW_FAR + 16;
+  const SHADOW_PX = touch ? 1536 : 3072;
+  sun.shadow.mapSize.set(SHADOW_PX, SHADOW_PX);
+  Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 1000 });
   sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.bias = -0.0005;
+  sun.shadow.bias = -0.00015;
   // 影子淡一點、邊緣柔和（像真的樹蔭，不是一塊黑）
   sun.shadow.intensity = 0.72;
 
@@ -1093,6 +1114,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   const outsideMat = mat(0xffffff, { map: earthGround });
   const outsideMesh = add(flatGeo([shapeOf(far, [outline])], -0.01), outsideMat);
   outsideMesh.userData.noCut = true;
+  // 最先畫（天空之後）：國館外面的地磚、馬路一層層蓋在上面（earth-city3d.ts LAYER）
+  outsideMesh.renderOrder = -9.5;
   // 台北 101（2026-11-30 使用者說把國館的 101 畫出來，晚上照使用者給的照片）：只在地球（taipei101.ts），天色照 updateSky
   const t101 = buildTaipei101();
   scene.add(t101.group);
@@ -3646,7 +3669,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let dirty = true;
   /** 天黑了多少（0～1，updateSky 照現在的時間算）：汪星的螢火蟲、蝴蝶照這個 */
   let nightNow = 0;
-  let shadowAt: Pt = [Infinity, Infinity];
+  let shadowAt: [number, number, number] = [Infinity, Infinity, Infinity];
   /** 腳下的高度（眼睛跟著慢慢變：跳下碑林、上下石階不會一下子跳） */
   let eyeFloor = NaN;
   /** 跳（離地多高是 jumper.h） */
@@ -4054,11 +4077,18 @@ export function openPark3D(o: Park3DOptions): () => void {
     root.dataset.eye = eyeUp.toFixed(2);
     root.dataset.foot = jumper.h.toFixed(2);
     // 影子的範圍跟著人（每 20 公尺挪一次，影子才不會一直閃）
-    const snap: Pt = [Math.round(pos[0] / 20) * 20, Math.round(pos[1] / 20) * 20];
-    if (snap[0] !== shadowAt[0] || snap[1] !== shadowAt[1]) {
+    const snap: [number, number, number] = [Math.round(pos[0] / 20) * 20, Math.round(pos[1] / 20) * 20, Math.round(floor / 20) * 20];
+    if (snap.some((v, k) => v !== shadowAt[k])) {
       shadowAt = snap;
-      sun.target.position.set(snap[0], floor, -snap[1]);
-      sun.position.copy(sun.target.position).addScaledVector(lightDir, 150);
+      // 對齊影子圖的格子：挪的時候影子的邊不會抖
+      const t = sun.target.position.set(snap[0], snap[2], -snap[1]);
+      const right = new THREE.Vector3(0, 1, 0).cross(lightDir).normalize();
+      const px = (2 * SH) / SHADOW_PX;
+      for (const ax of [right, lightDir.clone().cross(right)]) {
+        const d = t.dot(ax);
+        t.addScaledVector(ax, Math.round(d / px) * px - d);
+      }
+      sun.position.copy(t).addScaledVector(lightDir, 600);
       sun.target.updateMatrixWorld();
       renderer.shadowMap.needsUpdate = true;
     }
@@ -4120,7 +4150,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     sun.shadow.intensity = byMoon ? 0.45 : 0.72;
     lightDir.copy(lightFrom(byMoon ? md : sd));
     // 影子重畫
-    shadowAt = [Infinity, Infinity];
+    shadowAt = [Infinity, Infinity, Infinity];
     // 晚上：不照光的東西變暗、路燈亮
     nightTint.setRGB(1, 1, 1).lerp(new THREE.Color(0.36, 0.41, 0.58), look.night);
     for (const u of unlit) u.m.color.copy(u.base).multiply(nightTint);
@@ -6286,7 +6316,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
     // 地球的國館外面：還沒蓋的格子近的先蓋、晚上窗戶亮
-    if (earthCity?.group.visible && earthCity.update(pos, nightNow)) {
+    if (earthCity?.group.visible && earthCity.update(pos, nightNow, hold ? feet() : 0)) {
       dirty = true;
       renderer.shadowMap.needsUpdate = true;
     }
