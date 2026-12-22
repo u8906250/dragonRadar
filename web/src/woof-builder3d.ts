@@ -1,7 +1,7 @@
 /**
  * 3D 汪星的建造小幫手（2026-12-16 使用者說在 3D 裡請他蓋）：一顆戴工地帽的橘色小圓球，大家都看得到（12-17 起）。
  * 管理者請他蓋不用順幣，其他人一次 10 枚（先暫扣，沒蓋成退回），大家合起來到這個月的額度用完為止。
- * 在國館外面跟著你（不進國館）；點他打開面板說要蓋什麼、蓋在哪裡，伺服器請 Claude 蓋成草稿（worker/src/woofBuilder.ts），
+ * 在國館外面陪著你（不進國館，你停下來才出現在旁邊）；點他打開面板說要蓋什麼、蓋在哪裡，伺服器請 Claude 蓋成草稿（worker/src/woofBuilder.ts），
  * 蓋好在這裡拍幾張照片給他看、他自己修，最後回一句。點作品可以請他改、還原、拆掉；公開、收回只有管理者能按。
  * 地球的市政小幫手（2026-12-22 使用者說「放個小幫手 用來解決市政問題 使用可以詢問 並 實作解決 在地圖上可檢視並評分 最後由管理員決定」，在 3D 裡面）：
  * 同一個小幫手（host 給 civic），請他替公民雷達的市政問題蓋解決方案；蓋好大家都看得到、可以給 1～5 顆星，管理員最後按採用、不採用。
@@ -55,6 +55,8 @@ export interface BuilderHost {
   /** 你在汪星走著（沒在搭火箭、街道載入好了） */
   active(): boolean;
   you(): { p: Pt; yaw: number };
+  /** 你在車上：他不跟，下車才出現 */
+  riding(): boolean;
   inHall(p: Pt): boolean;
   /** 他站得住：國館外面、不是房子、水、作品的牆 */
   ok(p: Pt): boolean;
@@ -76,7 +78,7 @@ export interface BuilderHost {
   redrawMaps(): void;
 }
 export interface Builder {
-  /** 每一格：走路、轉頭；有變回傳 true */
+  /** 每一格：過來、轉頭；有變回傳 true */
   update(now: number, dt: number): boolean;
   /** 點到他的話多遠 */
   pick(r: THREE.Raycaster): number | null;
@@ -92,11 +94,11 @@ export interface Builder {
   dispose(): void;
 }
 
-/** 離你多遠就跟過來、跟到多近、太遠就直接出現在旁邊（公尺） */
+/** 離你多遠就過來、出現在多近的地方（公尺） */
 const FOLLOW_M = 14;
 const BESIDE_M = 4.8;
-const POP_M = 45;
-const HOP_M = 1.1;
+/** 你停下來多久他才過來（2026-12-22 使用者說「移動時小幫手不用一直跟著 停下來再瞬間移動即可」） */
+const STILL_MS = 1000;
 const POLL_MS = 4000;
 /** 開著面板等他幫別人蓋完：多久看一次 */
 const WAIT_MS = 10_000;
@@ -264,7 +266,9 @@ export function createBuilder(h: BuilderHost): Builder {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let at: Pt | null = null;
   let yaw = 0;
-  let walk: { from: Pt; to: Pt; len: number; s: number } | null = null;
+  /** 你上一格在哪裡、從什麼時候停下來的 */
+  let youAt: Pt | null = null;
+  let stillAt = 0;
   let grow = 1;
   let lookAt = -Infinity;
   let state: WoofBuilderState = h.first;
@@ -285,10 +289,12 @@ export function createBuilder(h: BuilderHost): Builder {
     const y = h.you();
     const site = busy() && job()?.build ? h.frame(job()!.build!) : null;
     if (site && gap(site.c, y.p) < 120) {
+      // 已經在作品旁邊就不換地方（作品長大蓋到他站的地方才換）
+      if (at && gap(at, site.c) < site.far + 2.5 && h.ok(at)) return at;
       const a = Math.atan2(y.p[0] - site.c[0], y.p[1] - site.c[1]);
       for (const t of [0.5, -0.5, 1, -1, 1.8, -1.8, 3]) {
         const q = turned(site.c, a + t, site.far + 1.2);
-        if (h.ok(q)) return at && gap(at, q) < 1.5 ? at : q;
+        if (h.ok(q)) return q;
       }
     }
     if (h.inHall(y.p)) return at && gap(at, y.p) < 90 ? at : h.outsideNear(y.p);
@@ -307,15 +313,15 @@ export function createBuilder(h: BuilderHost): Builder {
       body.visible = false;
       return was;
     }
-    if (now - lookAt > 400) {
+    // 你走路、坐車的時候他留在原地；停下來才直接出現在旁邊
+    const y = h.you().p;
+    if (!youAt || h.riding() || gap(y, youAt) > 0.01) [youAt, stillAt] = [[y[0], y[1]], now];
+    if (now - stillAt > STILL_MS && now - lookAt > 400) {
       lookAt = now;
       const to = goal();
-      if (to && (!at || gap(at, to) > 0.05) && (!walk || gap(walk.to, to) > 1)) {
-        if (!at || gap(at, to) > POP_M) {
-          [at, walk, grow] = [to, null, 0];
-          const y = h.you().p;
-          yaw = Math.atan2(y[0] - to[0], y[1] - to[1]);
-        } else walk = { from: at, to, len: gap(at, to), s: 0 };
+      if (to && (!at || gap(at, to) > 0.05)) {
+        [at, grow] = [to, 0];
+        yaw = Math.atan2(y[0] - to[0], y[1] - to[1]);
         h.redrawMaps();
       }
     }
@@ -327,21 +333,8 @@ export function createBuilder(h: BuilderHost): Builder {
       grow = Math.min(1, grow + dt * 4);
       moving = true;
     }
-    // 一跳一跳過來，遠的跳快一點
-    if (walk) {
-      walk.s = Math.min(walk.len, walk.s + dt * Math.max(3.6, (walk.len - walk.s) * 1.3));
-      const k = walk.len ? walk.s / walk.len : 1;
-      at = [walk.from[0] + (walk.to[0] - walk.from[0]) * k, walk.from[1] + (walk.to[1] - walk.from[1]) * k];
-      up = Math.abs(Math.sin((Math.PI * walk.s) / HOP_M)) * 0.24;
-      if (walk.s >= walk.len) {
-        [walk, up] = [null, 0];
-        h.redrawMaps();
-      }
-      moving = true;
-    }
     const site = busy() && job()?.build ? h.frame(job()!.build!) : null;
-    const y = h.you().p;
-    const face = walk ? walk.to : (site?.c ?? y);
+    const face = site?.c ?? y;
     if (gap(face, at) > 0.3) {
       const d = ((((Math.atan2(face[0] - at[0], face[1] - at[1]) - yaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
       if (Math.abs(d) > 0.02) {
@@ -351,7 +344,7 @@ export function createBuilder(h: BuilderHost): Builder {
     }
     // 在想（2026-12-22 使用者說「小幫手在想的動作表情也幫我改變」）：等建議的回答、請他提案還沒蓋出第一版的時候；
     // 槌子收起來、眼睛往上看、小圓嘴、身體慢慢左右歪、頭上想法雲的點一個一個亮（減少動態：不晃、點不動）
-    const thinking = !walk && (advising || (busy() && job()?.status === 'think' && !job()?.version));
+    const thinking = advising || (busy() && job()?.status === 'think' && !job()?.version);
     if (thinking !== pondering) {
       pondering = thinking;
       think.smile.visible = !thinking;
@@ -375,7 +368,7 @@ export function createBuilder(h: BuilderHost): Builder {
       } else body.rotation.z = calm ? 0.08 : body.rotation.z;
     }
     // 在蓋：拿著槌子敲
-    const works = (busy() || state.others) && !walk && !thinking;
+    const works = (busy() || state.others) && !thinking;
     if (hammer.visible !== works) moving = true;
     hammer.visible = works;
     if (works && !calm && gap(at, y) < 60) {

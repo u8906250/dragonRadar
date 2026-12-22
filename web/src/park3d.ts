@@ -31,9 +31,10 @@ import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
+import { GrassTiles } from './grass-tiles';
 import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } from './earth-places';
-import { autoSpeed, badness, driveStep, exitSpot, poseOn, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
-import { buildTaxi, type Taxi3d } from './taxi3d';
+import { autoSpeed, badness, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
+import { buildTaxi, CABIN_EYE, CABIN_EYE_TALL, prepareTaxi, type Taxi3d } from './taxi3d';
 import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
@@ -155,7 +156,7 @@ const SAKURA_LINE_W = 0.15;
 const SAKURA_GRASS_M = 6;
 /**
  * 草（像雷達上一叢叢的草）：草地上每 GRASS_CELL 公尺一格，大多長一叢（2～4 根往上長、往兩邊散開一點的草葉，7～16 公分），
- * 只長在你附近 GRASS_NEAR 公尺內（遠的本來就小到看不到），每走 GRASS_CHUNK 公尺重排一次；路上不長
+ * 只長在你附近 GRASS_NEAR 公尺內（遠的本來就小到看不到），一塊 GRASS_CHUNK 公尺、算過就記著（grass-tiles.ts）；路上不長
  */
 const GRASS_CELL = 0.22;
 const GRASS_NEAR = 14;
@@ -260,10 +261,10 @@ const PERSON_R = 0.2;
  */
 const CAM_MAX = 6;
 const CAM_MIN = 1.2;
-/** 開車的時候鏡頭在車子後面多遠：最近、最遠、一開始 */
-const RIDE_CAM = [5.5, 20, 8.5] as const;
-/** 開車的時候往下看多少（弧度） */
+/** 開車的時候往下看多少（弧度）：從車子後面、坐在車裡；鏡頭離車子多近就換到車裡（公尺） */
 const RIDE_PITCH = -0.17;
+const CABIN_PITCH = -0.07;
+const CABIN_NEAR = 3.2;
 /** 離車子多近可以上車（公尺） */
 const BOARD_M = 4.5;
 const CAM_WHEEL = 0.006;
@@ -788,6 +789,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   root.prepend(renderer.domElement);
+  // 正式網站不檢查著色器有沒有寫錯（每一種材質第一次畫的時候要停下來等顯示卡回答）
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xbcd6ea);
@@ -2331,39 +2334,54 @@ export function openPark3D(o: Park3DOptions): () => void {
     h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
     return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   };
-  let grassAt = '';
   /** 標的草地、灰色石板、地板（公尺座標的四個角）：草地上也長一叢叢的草，灰色石板、地板上不長 */
   let lawnMarks: { grass: Pt[][]; floor: Pt[][] } = { grass: [], floor: [] };
-  /** 人走到別的一塊（GRASS_CHUNK 公尺）就重排附近的草 */
-  function placeGrass(): void {
-    const key = `${Math.floor(pos[0] / GRASS_CHUNK)},${Math.floor(pos[1] / GRASS_CHUNK)}`;
-    if (key === grassAt) return;
-    grassAt = key;
-    const counts = [0, 0, 0];
+  /** 一塊幾格草 */
+  const GRASS_N = Math.round(GRASS_CHUNK / GRASS_CELL);
+  const NO_GRASS = [0, 1, 2].map(() => new Float32Array(0));
+  const lawnBox = [0, 1, 2, 3].map((k) => (k < 2 ? Math.min : Math.max)(...lawnRings.map((l) => l.box[k])));
+  /** 第 (ti, tj) 塊的草（三種，各一串矩陣） */
+  function growTile(ti: number, tj: number): Float32Array[] {
+    const size = GRASS_N * GRASS_CELL;
+    const [x0, y0] = [ti * size, tj * size];
+    const near = (b: number[]): boolean => b[0] < x0 + size && b[2] > x0 && b[1] < y0 + size && b[3] > y0;
+    const boxOf = (r: Pt[]): number[] => [Math.min(...r.map((p) => p[0])), Math.min(...r.map((p) => p[1])), Math.max(...r.map((p) => p[0])), Math.max(...r.map((p) => p[1]))];
+    if (!near(lawnBox) && !lawnMarks.grass.some((r) => near(boxOf(r)))) return NO_GRASS;
+    const out: number[][] = [[], [], []];
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
-    // 排到 GRASS_NEAR 再多一塊（走到下一塊重排之前，邊上的也都有草，畫的時候照距離變矮）
-    const R = GRASS_NEAR + GRASS_CHUNK;
-    const [i0, i1] = [Math.floor((pos[0] - R) / GRASS_CELL), Math.floor((pos[0] + R) / GRASS_CELL)];
-    const [j0, j1] = [Math.floor((pos[1] - R) / GRASS_CELL), Math.floor((pos[1] + R) / GRASS_CELL)];
-    for (let i = i0; i <= i1; i++)
-      for (let j = j0; j <= j1; j++) {
+    for (let i = ti * GRASS_N; i < (ti + 1) * GRASS_N; i++)
+      for (let j = tj * GRASS_N; j < (tj + 1) * GRASS_N; j++) {
         if (cellRnd(i, j, 0) < 0.1) continue;
         const p: Pt = [(i + cellRnd(i, j, 1)) * GRASS_CELL, (j + cellRnd(i, j, 2)) * GRASS_CELL];
-        const dist = Math.hypot(p[0] - pos[0], p[1] - pos[1]);
-        if (dist > R || onPath(p) || lawnMarks.floor.some((r) => inside(p, r))) continue;
-        if (!lawnMarks.grass.some((r) => inside(p, r)) && (!onLawn(p) || (inside(p, plazaRing) && !plazaLawnInner.some((r) => inside(p, r))))) continue;
-        const v = Math.floor(cellRnd(i, j, 3) * 3);
-        if (counts[v] >= GRASS_MAX) continue;
+        const marked = lawnMarks.grass.some((r) => inside(p, r));
+        if (!marked && (!onLawn(p) || (inside(p, plazaRing) && !plazaLawnInner.some((r) => inside(p, r))))) continue;
+        if (onPath(p) || lawnMarks.floor.some((r) => inside(p, r))) continue;
         // 草叢 0.18～0.26 公尺寬、高一半（9～13 公分）；越遠越矮在畫的時候算（fadeByDistance）
         const size = 0.18 + 0.08 * cellRnd(i, j, 4);
         q.setFromAxisAngle(up, cellRnd(i, j, 5) * Math.PI * 2);
         m.compose(new THREE.Vector3(p[0], plazaFloor(p) + 0.02, -p[1]), q, new THREE.Vector3(size, size * (0.8 + 0.4 * cellRnd(i, j, 6)), size));
-        tuftMesh[v].setMatrixAt(counts[v]++, m);
+        out[Math.floor(cellRnd(i, j, 3) * 3)].push(...m.elements);
       }
+    return out.map((a) => new Float32Array(a));
+  }
+  const turf = new GrassTiles(GRASS_N * GRASS_CELL, GRASS_NEAR, growTile);
+  /** 人走到別的一塊就換成附近那幾塊的草 */
+  function placeGrass(): void {
+    const tiles = turf.step(pos, 3);
+    if (!tiles) return;
     tuftMesh.forEach((im, v) => {
-      im.count = counts[v];
+      let n = 0;
+      for (const t of tiles) {
+        if (n + t[v].length > GRASS_MAX * 16) break;
+        (im.instanceMatrix.array as Float32Array).set(t[v], n);
+        n += t[v].length;
+      }
+      if (!n && !im.count) return;
+      im.count = n / 16;
+      im.instanceMatrix.clearUpdateRanges();
+      im.instanceMatrix.addUpdateRange(0, n);
       im.instanceMatrix.needsUpdate = true;
     });
   }
@@ -2442,6 +2460,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let dogAt: Pt | null = null;
   /** 動物往前走 dt 秒、擺好；附近有在動的回傳 true（要重畫） */
   const stepWild = (dt: number): boolean => {
+    // 離國館很遠（開車、走到 101）：看不到，不用算
+    if (Math.max(lawnBox[0] - pos[0], pos[0] - lawnBox[2], lawnBox[1] - pos[1], pos[1] - lawnBox[3]) > 60) return false;
     wild.step(dt, pos, [...(dogAt ? [dogAt] : []), ...(pal ? [pal.at] : [])]);
     return wild3d.draw([camera.position.x, -camera.position.z], performance.now() / 1000);
   };
@@ -2853,7 +2873,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       return [{ c: en([m.lat, m.lng]), ax: [Math.cos(h), -Math.sin(h)] as Pt, fwd: [Math.sin(h), Math.cos(h)] as Pt, ext }];
     });
     lawnMarks = { grass: shown.filter((m) => m.kind === 'grass').map(areaCorners), floor: shown.filter((m) => m.kind === 'floor' || m.kind === 'ground').map(areaCorners) };
-    grassAt = '';
+    turf.reset(true);
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
   }
@@ -3945,6 +3965,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 鏡頭退到人後面多遠：camGoal 是要去的（滾輪、兩指改這個），camDist 慢慢跟上；0 是第一人稱 */
   let camGoal = 0;
   let camDist = 0;
+  /** 開車時滾輪、兩指累積到哪（rideZoom）、是不是坐在車裡看 */
+  let rideV: number = RIDE_CAM[2];
+  let cabin = false;
   /** 放大幾倍（第一人稱再拉近）：magGoal 是要去的，mag 慢慢跟上 */
   let mag = 1;
   let magGoal = 1;
@@ -3954,9 +3977,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     camera.updateProjectionMatrix();
   };
   const zoomBy = (d: number): void => {
-    // 開車的時候都從車子後面看，拉近拉遠
+    // 開車的時候從車子後面看，拉近拉遠；拉到最近再拉就坐進車裡
     if (riding()) {
-      camGoal = Math.min(RIDE_CAM[1], Math.max(RIDE_CAM[0], camGoal + d * 2.5));
+      const z = rideZoom(rideV, d * 2.5);
+      [rideV, camGoal] = [z.v, z.cam];
       dirty = true;
       return;
     }
@@ -4063,7 +4087,26 @@ export function openPark3D(o: Park3DOptions): () => void {
     camera.rotation.set(pitch, -yaw, 0);
     // 拉遠：鏡頭從眼睛上面一點往後退（跟著轉頭繞著人轉），不鑽到地面下
     camDist = Math.abs(camGoal - camDist) < 0.01 ? camGoal : camDist + (camGoal - camDist) * Math.min(1, dt * 10);
-    if (camDist > 0.01) {
+    // 開車拉到最近：鏡頭靠到車尾就換到車裡，往外拉就從車尾退出來
+    const wasIn = cabin;
+    cabin = riding() && camGoal === 0 && (cabin || camDist < CABIN_NEAR);
+    if (cabin) camDist = 0;
+    else if (wasIn && riding()) camDist = CABIN_NEAR;
+    if (cabin !== wasIn && riding()) {
+      pitch += (CABIN_PITCH - RIDE_PITCH) * (cabin ? 1 : -1);
+      // 坐進去就面向車頭
+      if (cabin) [yaw, rideYaw, lookedAt] = [taxi!.at.h, taxi!.at.h, -Infinity];
+    }
+    if (cabin) {
+      // 坐在左邊的位子，跟著車子走、跟著車子轉（driveMove）
+      const { at, h } = taxi!.at;
+      const [x, y, z] = camera.aspect < 0.8 ? CABIN_EYE_TALL : CABIN_EYE;
+      camera.position.set(at[0] + x * Math.cos(h) - z * Math.sin(h), y, -(at[1] - x * Math.sin(h) - z * Math.cos(h)));
+      camera.rotation.set(pitch, -yaw, 0);
+      const a = taxi!.auto;
+      const left = a ? Math.max(0, Math.round((a.path.len - a.s) / 10) * 10) : 0;
+      taxi!.car.screen(Math.round(Math.abs(taxi!.at.v) * 3.6), a ? a.name || '目的地' : '', a ? (left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${left} m`) : '');
+    } else if (camDist > 0.01) {
       const [cp, sp, cy, sy] = [Math.cos(pitch), Math.sin(pitch), Math.cos(yaw), Math.sin(yaw)];
       const base = eyeFloor + eyeH + jumper.h + CAM_LIFT * Math.min(1, camDist / CAM_MIN);
       const at = (d: number): [number, number, number] => [pos[0] - cp * sy * d, base - sp * d, -pos[1] + cp * cy * d];
@@ -4338,6 +4381,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       const at = poseOn(path, 0);
       taxi = { car: buildTaxi(), mode: 'come', at: { ...at, v: 9, steer: 0 }, path, s: 0, door: 0, since: performance.now(), out: false, from: pos, auto: null };
       scene.add(taxi.car.group);
+      renderer.compile(taxi.car.group, camera, scene);
       msg('車子來了，停下來就可以上車', 5000);
       dirty = true;
     });
@@ -4350,7 +4394,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (trailing) stopTrail();
     vel = [0, 0];
     camBefore = camGoal;
-    camGoal = RIDE_CAM[2];
+    rideV = camGoal = RIDE_CAM[2];
     mag = magGoal = 1;
     applyFov();
     Object.assign(taxi, { mode: 'ride', from: pos, since: performance.now(), out: false });
@@ -4449,10 +4493,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     const e = k * k * (3 - 2 * k);
     pos = [t.from[0] + (t.at.at[0] - t.from[0]) * e, t.from[1] + (t.at.at[1] - t.from[1]) * e];
     if (yaw !== rideYaw && Number.isFinite(rideYaw)) lookedAt = now;
-    if (now - lookedAt > 1500 && (Math.abs(t.at.v) > 0.6 || now - t.since < 1500)) {
+    // 坐在車裡：車子轉你就跟著轉；自動開的時候可以一直看窗外，不轉回來
+    if (cabin) yaw += angDiff(t.at.h, was.h);
+    if ((cabin && t.auto ? lookedAt === -Infinity : now - lookedAt > 1500) && (Math.abs(t.at.v) > 0.6 || now - t.since < 1500)) {
       const r = 1 - Math.exp(-dt * 2.8);
       yaw += angDiff(t.at.h, yaw) * r;
-      pitch += (RIDE_PITCH - pitch) * r;
+      pitch += ((cabin ? CABIN_PITCH : RIDE_PITCH) - pitch) * r;
     }
     rideYaw = yaw;
     // 開到這一塊的邊
@@ -4864,6 +4910,18 @@ export function openPark3D(o: Park3DOptions): () => void {
    * 地圖上的市政問題：類型顏色的圓圈＋圖示。小地圖（ring）上範圍外的貼在圓的邊上、往外一個小箭頭、寫多遠
    * （2026-12-22 使用者說小地圖要標市政問題：從國館進來遮陽傘在 500 公尺外，原本小地圖看不到）
    */
+  /** 小地圖上市政問題的圖示、距離佔的地方（CSS 像素）：地標的名字避開 */
+  function issueBoxes(c: Pt, mpp: number, css: number): Array<[number, number, number, number]> {
+    return (civic?.spots() ?? []).flatMap((sp) => {
+      const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
+      const r = Math.hypot(dx, dy);
+      const R = css / 2 - 22;
+      const k = r > R ? R / r : 1;
+      const box = (x: number, y: number, w: number, h: number): [number, number, number, number] => [css / 2 + x - w, css / 2 + y - h, css / 2 + x + w, css / 2 + y + h];
+      const icon = box(dx * k, dy * k, 10, 10);
+      return k < 1 ? [icon, box(dx * k - (dx / r) * 18, dy * k - (dy / r) * 18, 18, 7)] : [icon];
+    });
+  }
   function drawIssueSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, ring = false): void {
     if (world !== 'earth' || !civic) return;
     for (const sp of civic.spots()) {
@@ -4915,6 +4973,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       }
     }
   }
+  /** 小地圖的底圖（地球）：哪一份地圖、中間在哪裡 */
+  const miniBase = { cv: document.createElement('canvas'), c: [0, 0] as Pt, of: null as unknown };
   function drawMaps(force = false): void {
     const mp = mapOf();
     const show = !!mp && mapOn;
@@ -4932,10 +4992,21 @@ export function openPark3D(o: Park3DOptions): () => void {
       const S = Math.round(css * dpr);
       if (miniMap.width !== S) [miniMap.width, miniMap.height] = [S, S];
       const g = miniMap.getContext('2d')!;
-      mp.drawMap(g, pos, (2 * MINI_M) / S, S, S);
+      const mpp = (2 * MINI_M) / S;
+      if (world === 'earth') {
+        // 地球的底圖不會變：畫大一點留著，移動的時候整張挪（每 0.1 秒重畫幾百條路、房子，手機開車會頓），快到邊了才重畫
+        const B = Math.round(S * 1.6);
+        const far = ((B - S) / 2 - 1) * mpp;
+        if (miniBase.of !== mp || miniBase.cv.width !== B || Math.max(Math.abs(pos[0] - miniBase.c[0]), Math.abs(pos[1] - miniBase.c[1])) > far) {
+          Object.assign(miniBase, { of: mp, c: [pos[0], pos[1]] });
+          miniBase.cv.width = miniBase.cv.height = B;
+          mp.drawMap(miniBase.cv.getContext('2d')!, miniBase.c, mpp, B, B);
+        }
+        g.drawImage(miniBase.cv, (S - B) / 2 + (miniBase.c[0] - pos[0]) / mpp, (S - B) / 2 - (miniBase.c[1] - pos[1]) / mpp);
+      } else mp.drawMap(g, pos, mpp, S, S);
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawRoute(g, pos, (2 * MINI_M) / S, S, dpr);
-      if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9]]).places, dpr);
+      if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9], ...issueBoxes(pos, (2 * MINI_M) / css, css)]).places, dpr);
       drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawTaxiSpot(g, pos, (2 * MINI_M) / S, S, dpr);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
@@ -5042,7 +5113,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (pendingSpot && city) coverCity();
     [yaw, pitch] = face;
     eyeFloor = NaN;
-    grassAt = '';
+    turf.reset();
     bigMap.hidden = true;
     dirty = true;
     remember();
@@ -5173,7 +5244,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     pos = p;
     pendingFrom = pos;
     eyeFloor = NaN;
-    grassAt = '';
+    turf.reset();
     bigMap.hidden = true;
     earthCity?.prebuild(pos, 450, 300);
     renderer.shadowMap.needsUpdate = true;
@@ -5481,10 +5552,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     return null;
   }
   /** 汪星、地球的小幫手都一樣的 */
-  function builderCommon(): Pick<BuilderHost, 'shoot' | 'msg' | 'release' | 'redraw' | 'redrawMaps'> {
+  function builderCommon(): Pick<BuilderHost, 'shoot' | 'msg' | 'release' | 'redraw' | 'redrawMaps' | 'riding'> {
     return {
       shoot,
       msg,
+      riding,
       release: () => {
         keys.clear();
         [stick.x, stick.y, stick.id] = [0, 0, -1];
@@ -5922,7 +5994,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (canStand(front)) pos = front;
     yaw = Math.atan2(-out[0], -out[1]);
     pitch = 0.32;
-    grassAt = '';
+    turf.reset();
     fadeIn = now;
     dirty = true;
     remember();
@@ -6381,6 +6453,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     return waterBoxes.some((b) => b.distanceToPoint(camera.position) < 90 && waterView.intersectsBox(b));
   };
   let drawnAt = 0;
+  let warmed = false;
+  let taxiReady = false;
   let last = performance.now();
   let frame = 0;
   const loop = (now: number): void => {
@@ -6460,6 +6534,11 @@ export function openPark3D(o: Park3DOptions): () => void {
       dirty = true;
       renderer.shadowMap.needsUpdate = true;
     }
+    // 街道都蓋好了：每一種材質先準備好，第一次看到（開車轉個彎）的時候才不會停下來等
+    if (!warmed && world === 'earth' && earthCity?.pending() === 0) {
+      warmed = true;
+      renderer.compile(scene, camera);
+    } else if (warmed && !taxiReady) taxiReady = prepareTaxi(3);
     if (civic?.update(nightNow, camera.position, earthCity?.sees)) dirty = true;
     if (updateBuilds()) dirty = true;
     const cb = curBuilds();
@@ -6496,6 +6575,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         big: () => ({ c: [...bigView.c], mpp: bigView.mpp, css: bigCss, open: !bigMap.hidden, ptrs: bigPtrs.size, drag: bigDrag && { ...bigDrag }, pinch: !!bigPinch, at: (x: number, y: number) => bigAt(x, y) }),
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
+        gl: () => renderer,
+        scene: () => scene,
         ground: (p: Pt) => floorAt(p),
         earth: () => (earthCity ? { pending: earthCity.pending(), walk: earthCity.walk, pos: [...pos] } : null),
         can: (p: Pt) => canStand(p),

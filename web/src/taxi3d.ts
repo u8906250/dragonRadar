@@ -1,6 +1,8 @@
 /**
  * 叫來的車的樣子（2026-12-22 使用者說「外型像robotaxi(金色那台)」）：香檳金色的兩人座小車，車頭低、車頂一路滑到車尾、
  * 前後各一條細細的燈、金色的圓盤輪圈、門往上掀開、裡面沒有方向盤。照那種樣子自己做的，不放廠牌的標誌和名字。
+ * 拉近可以坐進車裡看（2026-12-22 使用者說「車子有辦法拉近視角到車內嗎」）：車身是兩層，外面那層只畫朝外的面（金色、黑玻璃），
+ * 裡面那層是內裝、窗戶挖空，所以從外面看玻璃是黑的、坐在裡面看得出去。
  * 車身是一圈一圈的斷面接起來的（車頭在 -z），顏色、玻璃、燈照每一點在車上的位置畫在一張圖上；怎麼開在 taxi-road.ts
  */
 import * as THREE from 'three';
@@ -49,21 +51,31 @@ const WHEEL_Z = WHEEL_BASE / 2;
 
 /** 斷面（右半邊，從車底中間往上到車頂中間）：u 0～1 */
 const RING = 44;
-function section(z: number, u: number, pinch: number): [number, number, number] {
-  const [w, y0, yb, h] = [HALF(z), BOTTOM(z), BELT(z), TOP(z)];
-  let [x, y] = [0, 0];
-  if (u < 0.16) [x, y] = [(u / 0.16) * w * 0.84, y0];
+/** 斷面 u 的地方照寬、高怎麼算（x = 寬×a + b，y = 車底×c + 腰線×d + 車頂×e + f）：畫圖要查幾十萬次，每個 u 只算一次 */
+const COEF = new Map<number, [number, number, number, number, number, number]>();
+function coefOf(u: number): [number, number, number, number, number, number] {
+  let v = COEF.get(u);
+  if (v) return v;
+  if (u < 0.16) v = [(u / 0.16) * 0.84, 0, 1, 0, 0, 0];
   else if (u < 0.24) {
     const a = ((u - 0.16) / 0.08) * (Math.PI / 2);
-    [x, y] = [w * 0.84 + w * 0.16 * Math.sin(a), y0 + 0.12 * (1 - Math.cos(a))];
+    v = [0.84 + 0.16 * Math.sin(a), 0, 1, 0, 0, 0.12 * (1 - Math.cos(a))];
   } else if (u < 0.5) {
     const t = (u - 0.24) / 0.26;
-    [x, y] = [w * (1 - 0.018 * t * t) - 0.012 * Math.sin(t * Math.PI), y0 + 0.12 + (yb - y0 - 0.12) * t];
+    v = [1 - 0.018 * t * t, -0.012 * Math.sin(t * Math.PI), 1 - t, t, 0, 0.12 * (1 - t)];
   } else {
     // 腰線以上：越靠中間（駕駛艙）窗戶越往裡斜
     const a = ((u - 0.5) / 0.5) * (Math.PI / 2);
-    [x, y] = [w * 0.982 * Math.cos(a) ** 0.86, yb + (h - yb) * Math.sin(a) ** 0.92];
+    const k = Math.sin(a) ** 0.92;
+    v = [0.982 * Math.max(0, Math.cos(a)) ** 0.86, 0, 0, 1 - k, k, 0];
   }
+  COEF.set(u, v);
+  return v;
+}
+function section(z: number, u: number, pinch: number): [number, number, number] {
+  const [w, y0, yb, h] = [HALF(z), BOTTOM(z), BELT(z), TOP(z)];
+  const f = coefOf(u);
+  const [x, y] = [w * f[0] + f[1], y0 * f[2] + yb * f[3] + h * f[4] + f[5]];
   const yc = (y0 + h) / 2;
   const k = z < 0 ? Math.max(0, (-z - 1.3) / (END - 1.3)) : Math.max(0, (z - 1.45) / (END - 1.45));
   return [x * (1 - 0.06 * (1 - pinch)), yc + (y - yc) * pinch, z - Math.sign(z) * BOW * k * k * (x / 0.9) ** 2];
@@ -109,20 +121,20 @@ const mix = (a: Paint, b: Paint, k: number): Paint => {
   const m = (p: number, q: number): number => p + (q - p) * k;
   return { c: [m(a.c[0], b.c[0]), m(a.c[1], b.c[1]), m(a.c[2], b.c[2])], rough: m(a.rough, b.rough), metal: m(a.metal, b.metal), glow: [m(a.glow[0], b.glow[0]), m(a.glow[1], b.glow[1]), m(a.glow[2], b.glow[2])] };
 };
-/** 前擋風玻璃的下緣、上緣（從上面看是彎的），側窗的下緣、上緣、前後 */
+/** 離擋風玻璃的邊多遠（公尺，裡面是正的）：車頭蓋後面到車頂前面，從上面看是彎的，A 柱留一條 */
+const windOf = (x: number, z: number): number => Math.min(z - (-1.12 + 0.2 * x * x), -0.12 - 0.12 * x * x - z, 0.74 - 0.2 * smooth(-1, -0.2, z) - Math.abs(x));
+/** 離側窗的邊多遠：腰線上面一點到車頂邊，前後收尖 */
+function sideOf(x: number, y: number, z: number, wind: number): number {
+  if (x <= 0.3) return -1;
+  const belt = BELT(z);
+  return Math.min(y - (belt + 0.035), belt + (TOP(z) - belt) * 0.8 - y, z + 0.8 - (y - belt) * 1.35, 1.12 - z - (y - belt) * 1.5, x - 0.42, -wind - 0.05);
+}
 function paint(x: number, y: number, z: number, u: number, si: number): Paint {
   const E = 0.006;
   let p = GOLD;
-  const [belt, top] = [BELT(z), TOP(z)];
-  // 擋風玻璃：車頭蓋後面到車頂前面，A 柱留一條金色
-  const wind = Math.min(z - (-1.12 + 0.2 * x * x), -0.12 - 0.12 * x * x - z, 0.74 - 0.2 * smooth(-1, -0.2, z) - Math.abs(x));
-  p = mix(p, GLASS, smooth(-E, E, wind));
-  // 側窗：腰線上面一點到車頂邊，前後收尖
-  if (x > 0.3) {
-    const hi = belt + (top - belt) * 0.8;
-    const side = Math.min(y - (belt + 0.035), hi - y, z + 0.8 - (y - belt) * 1.35, 1.12 - z - (y - belt) * 1.5, x - 0.42, -wind - 0.05);
-    p = mix(p, GLASS, smooth(-E, E, side));
-  }
+  const belt = BELT(z);
+  const wind = windOf(x, z);
+  p = mix(p, GLASS, smooth(-E, E, Math.max(wind, sideOf(x, y, z, wind))));
   // 車底、門檻、前後保險桿下面：黑的
   const low = z < -1.6 ? 0.36 : z > 1.6 ? 0.5 : 0.26;
   p = mix(p, TRIM, smooth(low + E, low - E, y));
@@ -144,24 +156,58 @@ function paint(x: number, y: number, z: number, u: number, si: number): Paint {
   if (z > 1.6) p = mix(p, { c: [200, 24, 20], rough: 0.4, metal: 0, glow: [255, 38, 24] }, smooth(0.017, 0.011, Math.abs(y - 0.74)) * smooth(0.82, 0.8, x));
   return p;
 }
-/** 三張圖：顏色、粗糙（綠）金屬（藍）、發光。左右對稱，只畫右半邊 */
-function paintMaps(): { map: THREE.DataTexture; mr: THREE.DataTexture; glow: THREE.DataTexture } {
-  const [W, H] = [384, 896];
-  const [c, m, g] = [new Uint8Array(W * H * 4), new Uint8Array(W * H * 4), new Uint8Array(W * H * 4)];
-  for (let j = 0; j < H; j++) {
-    const si = ((j + 0.5) / H) * (STATIONS.length - 1);
-    for (let i = 0; i < W; i++) {
-      const u = (i + 0.5) / W;
+/** 內裝的這一點：車頂、柱子淺灰，門板米色、上緣和下面深灰，窗戶邊一圈黑的；窗戶透明（最後一個數字 0） */
+function lining(x: number, y: number, z: number, si: number): [number, number, number, number] {
+  const wind = windOf(x, z);
+  const d = Math.max(wind, sideOf(x, y, z, wind));
+  const belt = BELT(z);
+  type C3 = [number, number, number];
+  const blend = (a: C3, b: C3, k: number): C3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const dark: C3 = [44, 44, 47];
+  // 腰線上面：車頂比較暗（光從窗戶進來），越後面越暗
+  const roof = 0.9 - 0.18 * smooth(0.45, 0, x) - 0.2 * smooth(0.2, 1.1, z);
+  let c: C3 = [206 * roof, 201 * roof, 191 * roof];
+  // 門板：上緣深灰、中間米色（越下面越暗）、扶手的陰影、腳邊深灰
+  const door = 0.62 + 0.36 * smooth(0.3, belt, y);
+  c = blend(c, dark, smooth(belt + 0.03, belt + 0.015, y));
+  c = blend(c, [201 * door, 184 * door, 155 * door], smooth(belt - 0.07, belt - 0.08, y));
+  c = blend(c, [96, 88, 76], 0.75 * smooth(0.022, 0.004, Math.abs(y - 0.585)));
+  c = blend(c, dark, smooth(0.4, 0.385, y));
+  // 前面車頭蓋底下、後面
+  c = blend(c, [26, 26, 28], Math.max(smooth(-1.0, -1.06, z) * smooth(0.02, -0.02, wind), smooth(0.98, 1.02, z)));
+  for (const s of [DOOR.s0, DOOR.s1]) c = blend(c, [22, 22, 24], 0.8 * smooth(0.008, 0.004, Math.abs((si - s) * (CAR_L / 64))));
+  c = blend(c, [20, 20, 22], smooth(-0.038, -0.02, d));
+  return [...c, 255 * (1 - smooth(-0.009, 0.009, d))];
+}
+/** 四張圖：顏色、粗糙（綠）金屬（藍）、發光、內裝。左右對稱，只畫右半邊；畫一次就留著 */
+const [MAP_W, MAP_H] = [384, 896];
+const maps4 = [0, 1, 2, 3].map(() => new Uint8Array(0));
+let painted = 0;
+/** 先畫好車子的圖：一次畫 budgetMs 毫秒（手機整張要一秒多，叫車那一下才不會停住）；畫完了回傳 true */
+export function prepareTaxi(budgetMs = Infinity): boolean {
+  const t0 = performance.now();
+  if (!maps4[0].length) maps4.forEach((_, k) => (maps4[k] = new Uint8Array(MAP_W * MAP_H * 4)));
+  const [c, m, g, n] = maps4;
+  for (; painted < MAP_H && performance.now() - t0 < budgetMs; painted++) {
+    const si = ((painted + 0.5) / MAP_H) * (STATIONS.length - 1);
+    for (let i = 0; i < MAP_W; i++) {
+      const u = (i + 0.5) / MAP_W;
       const [x, y, z] = at(si, u);
       const p = paint(x, y, z, u, si);
-      const k = (j * W + i) * 4;
+      const k = (painted * MAP_W + i) * 4;
       c.set([p.c[0], p.c[1], p.c[2], 255], k);
       m.set([0, p.rough * 255, p.metal * 255, 255], k);
       g.set([p.glow[0], p.glow[1], p.glow[2], 255], k);
+      n.set(lining(x, y, z, si), k);
     }
   }
-  const tex = (d: Uint8Array<ArrayBuffer>, srgb: boolean): THREE.DataTexture => {
-    const t = new THREE.DataTexture(d, W, H);
+  return painted === MAP_H;
+}
+function paintMaps(): { map: THREE.DataTexture; mr: THREE.DataTexture; glow: THREE.DataTexture; inner: THREE.DataTexture } {
+  prepareTaxi();
+  const [c, m, g, n] = maps4;
+  const tex = (d: Uint8Array, srgb: boolean): THREE.DataTexture => {
+    const t = new THREE.DataTexture(d as Uint8Array<ArrayBuffer>, MAP_W, MAP_H);
     if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     t.magFilter = THREE.LinearFilter;
     t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -170,7 +216,7 @@ function paintMaps(): { map: THREE.DataTexture; mr: THREE.DataTexture; glow: THR
     t.needsUpdate = true;
     return t;
   };
-  return { map: tex(c, true), mr: tex(m, false), glow: tex(g, true) };
+  return { map: tex(c, true), mr: tex(m, false), glow: tex(g, true), inner: tex(n, true) };
 }
 /** 車身的一片：第 s0～s1 圈、斷面 u0～u1 格；skip 的格子不要（門的洞） */
 function shell(side: 1 | -1, s0: number, s1: number, u0: number, u1: number, skip?: (s: number, u: number) => boolean): { pos: number[]; uv: number[]; idx: number[] } {
@@ -248,8 +294,51 @@ function envMap(): THREE.CubeTexture {
   return t;
 }
 
+/** 坐在車裡，眼睛在哪裡（左邊的位子；往右、往上、往後，公尺） */
+export const CABIN_EYE = [-0.37, 1.15, 0.24] as const;
+/** 直的手機畫面：坐中間前面一點，路看得多、螢幕不被切掉 */
+export const CABIN_EYE_TALL = [-0.16, 1.18, 0.08] as const;
+/** 顏色照每一面朝哪裡先算好明暗（車裡不照外面的太陽，太陽會穿過車頂） */
+function shaded(geo: THREE.BufferGeometry, hex: number, k = 1): THREE.BufferGeometry {
+  const n = geo.getAttribute('normal');
+  const c = new THREE.Color();
+  const out = new Float32Array(n.count * 3);
+  for (let i = 0; i < n.count; i++) {
+    c.setHex(hex).multiplyScalar(k * (0.6 + 0.3 * n.getY(i) - 0.16 * n.getZ(i)));
+    out.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(out, 3));
+  return geo;
+}
+/** 側面的形狀（z, y）往左右拉成 w 寬、邊角圓圓的一塊，中間在 x */
+function slab(pts: Array<[number, number]>, w: number, x: number, round: number): THREE.BufferGeometry {
+  // 角磨圓：每個角換成一小段弧
+  const shape = new THREE.Shape();
+  pts.forEach((p, i) => {
+    const [a, b] = [pts[(i + pts.length - 1) % pts.length], pts[(i + 1) % pts.length]];
+    const toward = (q: [number, number]): [number, number] => {
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const r = Math.min(round, l * 0.45) / l;
+      return [p[0] + (q[0] - p[0]) * r, p[1] + (q[1] - p[1]) * r];
+    };
+    const [s, e] = [toward(a), toward(b)];
+    if (i) shape.lineTo(...s);
+    else shape.moveTo(...s);
+    shape.quadraticCurveTo(p[0], p[1], e[0], e[1]);
+  });
+  const bevel = Math.min(0.035, round * 0.6);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: w - 2 * bevel, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel, bevelOffset: -bevel, bevelSegments: 3, curveSegments: 5 });
+  // 形狀畫在 (z, y)、往 z 拉：轉成往 x 拉
+  geo.translate(0, 0, -(w - 2 * bevel) / 2);
+  geo.rotateY(-Math.PI / 2);
+  geo.translate(x, 0, 0);
+  return geo;
+}
+
 export interface Taxi3d {
   group: THREE.Group;
+  /** 儀表台的螢幕：時速、自動開到哪裡、還有多遠 */
+  screen(kmh: number, to: string, left: string): void;
   /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1，往右邊那一扇）、晚上多暗 */
   pose(at: [number, number], h: number, steer: number, rolled: number, door: number, night: number): void;
   /** 0 看不見～1（開走的時候慢慢不見） */
@@ -260,10 +349,13 @@ export function buildTaxi(): Taxi3d {
   const group = new THREE.Group();
   const maps = paintMaps();
   const env = envMap();
-  const skin = new THREE.MeshStandardMaterial({ map: maps.map, roughnessMap: maps.mr, metalnessMap: maps.mr, roughness: 1, metalness: 1, emissive: 0xffffff, emissiveMap: maps.glow, emissiveIntensity: 0.9, envMap: env, side: THREE.DoubleSide });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.9 });
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0xcbbfa9, roughness: 0.85 });
-  const mats: THREE.Material[] = [skin, dark, seatMat];
+  const skin = new THREE.MeshStandardMaterial({ map: maps.map, roughnessMap: maps.mr, metalnessMap: maps.mr, roughness: 1, metalness: 1, emissive: 0xffffff, emissiveMap: maps.glow, emissiveIntensity: 0.9, envMap: env });
+  // 內裝：從裡面看才有，窗戶挖空
+  const inner = new THREE.MeshBasicMaterial({ map: maps.inner, side: THREE.BackSide, alphaTest: 0.5, alphaToCoverage: true });
+  // 窗戶的邊用抗鋸齒的格子變柔和；畫布本身的透明度不要動（不然邊上會透出網頁的底色）
+  Object.assign(inner, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
+  const cabin = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const mats: THREE.Material[] = [skin, inner, cabin];
   const geos: THREE.BufferGeometry[] = [];
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D = group): THREE.Mesh => {
     geos.push(geo);
@@ -273,13 +365,12 @@ export function buildTaxi(): Taxi3d {
   };
   const last = STATIONS.length - 1;
   const hole = (s: number, u: number): boolean => s >= DOOR.s0 && s < DOOR.s1 && u >= DOOR.u0 && u < DOOR.u1;
-  add(
-    geometry([
-      { side: 1, s0: 0, s1: last, u0: 0, u1: RING, skip: hole },
-      { side: -1, s0: 0, s1: last, u0: 0, u1: RING, skip: hole },
-    ]),
-    skin,
-  );
+  const hull = geometry([
+    { side: 1, s0: 0, s1: last, u0: 0, u1: RING, skip: hole },
+    { side: -1, s0: 0, s1: last, u0: 0, u1: RING, skip: hole },
+  ]);
+  add(hull, skin);
+  group.add(new THREE.Mesh(hull, inner));
   // 門：鉸鏈在前面上面，往外往上掀
   const doors = ([1, -1] as const).map((side) => {
     const hinge = new THREE.Group();
@@ -288,26 +379,77 @@ export function buildTaxi(): Taxi3d {
     const geo = geometry([{ side, ...DOOR }]);
     geo.translate(-hx * side, -hy, -hz);
     add(geo, skin, hinge);
+    hinge.add(new THREE.Mesh(geo, inner));
     group.add(hinge);
     return { side, hinge };
   });
   // 裡面：地板、兩張椅子、儀表台上一塊螢幕（沒有方向盤）
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, rx = 0): void => {
-    const b = add(new THREE.BoxGeometry(w, h, d), m);
-    b.position.set(x, y, z);
-    b.rotation.x = rx;
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, hex: number, k = 1): void => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    add(shaded(g, hex, k), cabin);
   };
-  box(1.6, 0.05, 2.1, 0, 0.27, 0, dark);
-  box(1.5, 0.45, 0.25, 0, 0.55, -0.95, dark);
-  box(1.6, 0.6, 0.06, 0, 0.6, 0.98, dark);
-  box(1.0, 0.9, 0.06, 0, 0.74, 1.0, dark);
+  const part = (pts: Array<[number, number]>, w: number, x: number, round: number, hex: number, k = 1): void => void add(shaded(slab(pts, w, x, round), hex, k), cabin);
+  const [DARK, SEAT] = [0x3a3a3e, 0xd8c9ae];
+  box(1.62, 0.05, 2.1, 0, 0.27, 0, DARK, 0.7);
+  box(1.6, 0.65, 0.06, 0, 0.57, 1.0, DARK, 0.7);
+  box(1.0, 0.95, 0.06, 0, 0.72, 1.0, DARK, 0.7);
+  // 儀表台：上面深灰、面向你的一條米色飾板、下面收進去
+  part([[-1.24, 0.3], [-1.24, 0.83], [-0.74, 0.8], [-0.7, 0.72], [-0.86, 0.56], [-0.92, 0.3]], 1.6, 0, 0.05, DARK);
+  part([[-0.75, 0.765], [-0.66, 0.735], [-0.675, 0.675], [-0.78, 0.64]], 1.56, 0, 0.02, SEAT, 0.95);
+  // 中間的扶手、兩張椅子（椅墊、椅背、頭枕）
+  part([[-0.1, 0.3], [-0.1, 0.56], [0.52, 0.6], [0.6, 0.3]], 0.13, 0, 0.05, DARK, 1.1);
   for (const x of [-0.38, 0.38]) {
-    box(0.6, 0.2, 0.62, x, 0.42, 0.22, seatMat);
-    box(0.58, 0.68, 0.16, x, 0.76, 0.62, seatMat, 0.32);
+    part([[-0.12, 0.36], [-0.1, 0.52], [0.5, 0.47], [0.52, 0.3]], 0.58, x, 0.07, SEAT);
+    part([[0.42, 0.42], [0.62, 1.0], [0.76, 0.97], [0.6, 0.36]], 0.56, x, 0.07, SEAT, 0.96);
+    part([[0.62, 1.0], [0.67, 1.17], [0.78, 1.14], [0.74, 0.98]], 0.3, x, 0.05, SEAT, 0.9);
   }
-  const screen = new THREE.MeshBasicMaterial({ color: 0x5d7f96 });
-  mats.push(screen);
-  box(0.42, 0.25, 0.02, 0, 0.86, -0.78, screen, -0.2);
+  // 螢幕：立在儀表台中間、微微往上仰；字有變才重畫
+  const face = canvasTex(512, 320, () => undefined);
+  const lcd = new THREE.MeshBasicMaterial({ map: face });
+  mats.push(lcd);
+  const stand = new THREE.Group();
+  stand.position.set(0, 0.93, -0.76);
+  stand.rotation.x = -0.16;
+  group.add(stand);
+  add(shaded(new THREE.BoxGeometry(0.47, 0.3, 0.022), 0x1b1c20), cabin, stand).position.z = -0.013;
+  add(new THREE.PlaneGeometry(0.448, 0.28), lcd, stand);
+  let shown = '';
+  const screen = (kmh: number, to: string, left: string): void => {
+    const key = `${kmh}|${to}|${left}`;
+    if (key === shown) return;
+    shown = key;
+    const g = (face.image as HTMLCanvasElement).getContext('2d')!;
+    const font = (px: number, w = 700): string => `${w} ${px}px system-ui, 'Noto Sans TC', sans-serif`;
+    g.fillStyle = '#12161c';
+    g.fillRect(0, 0, 512, 320);
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.fillStyle = '#f4f1ea';
+    g.font = font(150);
+    g.fillText(String(kmh), 256, to ? 158 : 200);
+    g.fillStyle = '#8f99a6';
+    g.font = font(30, 500);
+    g.fillText('km/h', 256, to ? 200 : 246);
+    if (to) {
+      g.fillStyle = '#232a33';
+      g.fillRect(0, 226, 512, 94);
+      g.fillStyle = '#ea611d';
+      g.beginPath();
+      g.arc(42, 273, 11, 0, Math.PI * 2);
+      g.fill();
+      g.textAlign = 'left';
+      g.fillStyle = '#f4f1ea';
+      g.font = font(34);
+      g.fillText(to, 66, 285, 262);
+      g.textAlign = 'right';
+      g.fillStyle = '#b9c1cb';
+      g.font = font(30, 500);
+      g.fillText(left, 490, 284, 150);
+    }
+    face.needsUpdate = true;
+  };
+  screen(0, '', '');
   // 輪子：金色的圓盤、一圈細溝，外面是黑色的胎
   const disc = canvasTex(256, 256, (g) => {
     g.fillStyle = '#1b1b1d';
@@ -386,9 +528,10 @@ export function buildTaxi(): Taxi3d {
   flat(CAR_W + 0.9, CAR_L + 0.9, 0, shade, 2);
   const light = flat(8, 17, -END - 6.2, glow, 3);
   let [spin, a] = [0, 1];
-  const solid = [skin, dark, seatMat, screen, tire, cap];
+  const solid = [skin, inner, cabin, lcd, tire, cap];
   return {
     group,
+    screen,
     pose(p, h, steer, rolled, door, night) {
       group.position.set(p[0], 0, -p[1]);
       group.rotation.y = -h;
@@ -404,7 +547,10 @@ export function buildTaxi(): Taxi3d {
       }
       skin.envMapIntensity = cap.envMapIntensity = 1 - 0.78 * night;
       skin.emissiveIntensity = 0.75 + 0.9 * night;
-      screen.color.setHex(0x5d7f96).multiplyScalar(1 - 0.35 * night);
+      // 晚上車裡只剩螢幕亮
+      inner.color.setScalar(1 - 0.74 * night);
+      cabin.color.setScalar(1 - 0.74 * night);
+      lcd.color.setScalar(1 - 0.25 * night);
       glow.opacity = night * 0.85 * a;
       light.visible = night > 0.05;
     },
@@ -420,7 +566,7 @@ export function buildTaxi(): Taxi3d {
       group.removeFromParent();
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
-      for (const t of [maps.map, maps.mr, maps.glow, disc, blob, beam, env]) t.dispose();
+      for (const t of [maps.map, maps.mr, maps.glow, maps.inner, face, disc, blob, beam, env]) t.dispose();
     },
   };
 }

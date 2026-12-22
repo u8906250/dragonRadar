@@ -579,6 +579,16 @@ export interface Drive extends Pose {
   steer: number;
 }
 /** 最快：平常 50 公里、快一點（Shift、搖桿推到底）70 公里；倒車 */
+/** 開車的時候鏡頭在車子後面多遠：最近、最遠、一開始（公尺） */
+export const RIDE_CAM = [5.5, 20, 8.5] as const;
+/**
+ * 開車時拉近拉遠：v 是滾輪、兩指累積到哪（公尺），d 這次拉多少；回傳新的 v、鏡頭要在車子後面多遠。
+ * 拉到最近再往前拉一點就坐進車裡（cam 是 0），在車裡往外拉一點就出來
+ */
+export function rideZoom(v: number, d: number): { v: number; cam: number } {
+  const n = Math.min(RIDE_CAM[1], Math.max(3.5, v + d));
+  return { v: n, cam: n < 4.5 ? 0 : Math.max(RIDE_CAM[0], n) };
+}
 export const DRIVE_MAX = 14;
 export const DRIVE_FAST = 19.5;
 const REVERSE_MAX = 4;

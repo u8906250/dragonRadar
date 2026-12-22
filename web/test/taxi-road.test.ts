@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
-import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
+import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
 import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
@@ -230,5 +230,24 @@ describe('自己開', () => {
     expect(p[1]).toBeCloseTo(0, 6);
     expect(exitSpot({ at: [4, 0], h: 0 }, off, (q) => q[0] < 0)![0]).toBeLessThan(0);
     expect(exitSpot({ at: [4, 0], h: 0 }, off, never)).toBeNull();
+  });
+});
+
+describe('拉近到車裡（2026-12-22 使用者說「車子有辦法拉近視角到車內嗎」）', () => {
+  it('滾輪一格一格拉近：車子後面 → 車裡，往外一格就出來；最遠 20 公尺', () => {
+    let z = { v: 8.5, cam: 8.5 };
+    const seen: number[] = [];
+    for (let i = 0; i < 5; i++) seen.push((z = rideZoom(z.v, -1.5)).cam);
+    expect(seen).toEqual([7, 5.5, 0, 0, 0]);
+    expect((z = rideZoom(z.v, 1.5)).cam).toBe(5.5);
+    for (let i = 0; i < 20; i++) z = rideZoom(z.v, 1.5);
+    expect(z.cam).toBe(20);
+  });
+  it('兩指慢慢拉：到最近先停住，再拉 1 公尺才進車裡，不會進進出出', () => {
+    let z = { v: 6, cam: 6 };
+    const cams = Array.from({ length: 60 }, () => (z = rideZoom(z.v, -0.05)).cam);
+    expect(Math.min(...cams.filter((c) => c > 0))).toBe(5.5);
+    expect(cams.filter((c, i) => i && (c === 0) !== (cams[i - 1] === 0))).toHaveLength(1);
+    expect(rideZoom(z.v, 0.05).cam).toBe(0);
   });
 });
