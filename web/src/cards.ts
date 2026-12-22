@@ -1,6 +1,6 @@
 /**
  * 收集卡（尋找小法）：卡冊、拿到卡時翻開的畫面；道具欄（選單裡的「道具」，跟卡冊分開，之後會有更多道具）；
- * 回報一則放上雷達給一枚順幣（v1.827 起；v1.579 起每滿 5 則一枚，以前是自己選一包肉乾或一枚順幣，openPick 留著給還沒選完的）；
+ * 回報一則放上雷達給順幣（2026-12-22 起活動雷達的新活動、台派雷達的新店家 5 枚，其他一枚；v1.827 起每一則都給；v1.579 起每滿 5 則一枚，以前是自己選一包肉乾或一枚順幣，openPick 留著給還沒選完的）；
  * 選單的「說明」（使用說明、換裝置的引繼碼）；
  * 許願（v1.569，順幣的用途）：投 10 枚順幣（v1.827 起，以前 5 枚）送一個想法，管理者審核，通過才做；「我的願望」看進度、調整（openWishForm、openMyWishes）。
  * 卡片的內容寫在這裡（照片在 public/cards/），拿到的卡、道具存在伺服器（裝置代碼，worker/src/cards.ts），
@@ -263,7 +263,7 @@ export async function findCard(id: string, place: string, onError: (msg: string)
 /** 道具這次拿到幾個的說法：「一包古錐媽的肉乾」 */
 const itemText = (it: ItemCount): string => {
   const d = ITEM_DEFS.find((x) => x.id === it.item);
-  return d ? `${it.count === 1 ? '一' : it.count}${d.unit}${d.name}` : '';
+  return d ? `${it.count === 1 ? '一' : ` ${it.count} `}${d.unit}${d.name}` : '';
 };
 
 /**
@@ -676,14 +676,17 @@ const TELEPORT_PLACES: Array<{ to: 'woof' | 'earth' | 'kepler22b'; name: string 
   { to: 'kepler22b', name: 'Kepler-22b' },
 ];
 
+/** 回報新的活動、新的台派店家給幾枚順幣（跟伺服器的 NEW_COINS 一樣；2026-12-22 使用者說「新增活動或新的台派店家 改成5枚順幣」） */
+export const NEW_COINS = 5;
 /**
  * 怎麼拿到順幣（2026-12-22 使用者說「按順幣 增加說明如何拿到順幣」）：跟伺服器發順幣的地方一樣（worker/src/cards.ts，一天最多算 CREDITS_PER_DAY 則）
  */
 const COIN_HOW = `<div class="tc-coin-how"><b>怎麼拿到順幣</b><ul>
-  <li>回報 Threads 貼文、放上雷達：一則一枚（一天最多算 20 則）</li>
+  <li>回報新的活動（活動雷達）、新的台派店家（台派雷達）放上雷達：一則 ${NEW_COINS} 枚</li>
+  <li>回報到其他雷達、放上雷達：一則一枚</li>
   <li>台派雷達的補充貼文通過、算進台派分數：一則一枚</li>
   <li>請市政小幫手提的建議、3D 提案被管理員採用：${ADOPT_COINS} 枚</li>
-</ul></div>`;
+</ul><small>回報和補充一天最多算 20 則</small></div>`;
 
 /**
  * 點順幣（v1.816 使用者說點順幣出現兩個選項）：許願（花 WISH_COST 枚，打開許願表單）、瞬間移動（花 TELEPORT_COST 枚，去你不在的另外幾顆）、
@@ -878,7 +881,7 @@ function wishRow(): string {
         <button type="button" class="chip primary" data-open-wish${n < WISH_COST ? ' disabled' : ''}>投 ${WISH_COST} 枚順幣許願</button>
         ${ws.length ? `<button type="button" class="chip${news ? ' has-news' : ''}" data-my-wishes>我的願望（${ws.length}）</button>` : ''}
       </div>
-      ${n < WISH_COST ? `<small>還差 ${WISH_COST - n} 枚順幣。每回報一則活動放上雷達，就拿到一枚順幣。</small>` : ''}
+      ${n < WISH_COST ? `<small>還差 ${WISH_COST - n} 枚順幣。每回報一則新的活動或新的台派店家放上雷達，就拿到 ${NEW_COINS} 枚順幣。</small>` : ''}
     </section>`;
 }
 

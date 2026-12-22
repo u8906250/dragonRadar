@@ -20,9 +20,15 @@ export type ItemId = keyof typeof ITEMS;
 export const PICK = 'pick';
 /** 滿 5 則的獎勵可以選哪些 */
 export const PICKABLE: readonly ItemId[] = ['jerky', 'coin'];
-/** 回報累計幾則拿到肉乾卡；一台一天（台灣時間）最多算幾則（一則一枚順幣，所以一天最多也拿這麼多枚） */
+/** 回報累計幾則拿到肉乾卡；一台一天（台灣時間）最多算幾則 */
 export const REPORTS_PER_JERKY = 5;
 export const CREDITS_PER_DAY = 20;
+/**
+ * 回報放上雷達給幾枚順幣：活動雷達的新活動、台派雷達的新店家一則 5 枚（2026-12-22 使用者說「新增活動或新的台派店家 改成5枚順幣」），
+ * 其他雷達、台派雷達的補充貼文一則 1 枚
+ */
+export const NEW_COINS = 5;
+export const coinsForNew = (module: string): number => (module === 'current' || module === 'taipai' ? NEW_COINS : 1);
 /** 同一個 IP 一小時最多拿幾張（一直清掉瀏覽器資料重拿，「第幾位」會被灌） */
 export const CLAIMS_PER_IP_HOUR = 20;
 
@@ -82,13 +88,13 @@ export interface ReportReward {
 export const taipeiDayStart = (now: number): number => Math.floor((now + 8 * 3600) / 86400) * 86400 - 8 * 3600;
 /**
  * 回報、確認、放上雷達了：記一則（同一則只記一次；這台今天已經記滿 CREDITS_PER_DAY 則就不記），
- * 累計滿 5 則拿到肉乾卡；每一則給一枚順幣（v1.827 使用者說「一個活動就拿到一枚順幣」，以前是每滿 5 則一枚，
- * v1.542–v1.578 是一份獎勵讓他選肉乾或順幣，pickReward 留給舊網頁）。
+ * 累計滿 5 則拿到肉乾卡；每一則給 coins 枚順幣（coinsForNew；一枚一筆，第二枚起原因是 reports:n:2…）。
+ * v1.827 使用者說「一個活動就拿到一枚順幣」起每一則都給，以前是每滿 5 則一枚，v1.542–v1.578 是一份獎勵讓他選肉乾或順幣（pickReward 留給舊網頁）。
  * 原因記累計到第幾則（reports:n），同一個數字只給一次：刪掉再貼回到同一個數字不會再給；改版前的 reports:5、reports:10… 照舊算，
  * 以前沒給的（每 5 則中間那幾則）不補（v1.541 以前直接給肉乾，原因一樣是 reports:n，所以照原因判斷、不管是哪個道具）。
  * 台派雷達的補充貼文算進台派分數也記一則（2026-12-17 使用者說「補充的貼文也可以拿到順幣」）：一則貼文一枚，補充到好幾家店、自己也放上雷達的還是一枚
  */
-export async function creditReport(env: Env, device: string | null, postId: string, now: number): Promise<ReportReward | null> {
+export async function creditReport(env: Env, device: string | null, postId: string, now: number, coins = 1): Promise<ReportReward | null> {
   if (!device) return null;
   const today = await env.DB.prepare('SELECT COUNT(*) AS n FROM report_credits WHERE device_id = ? AND created_at >= ?').bind(device, taipeiDayStart(now)).first<{ n: number }>();
   const total = async (): Promise<number> => (await env.DB.prepare('SELECT COUNT(*) AS n FROM report_credits WHERE device_id = ?').bind(device).first<{ n: number }>())?.n ?? 0;
@@ -99,8 +105,11 @@ export async function creditReport(env: Env, device: string | null, postId: stri
   // 這則已經算過了（同一則補充到另一家店、補充過又放上雷達）：不再給
   if (credits < 1 || !added.meta.changes) return reward;
   const [item, card] = await env.DB.batch([
-    // 獎勵不用選，直接給一枚順幣（v1.579 使用者說「雞肉乾在拿到卡後，獎勵就不用再出現選擇」；以前還沒選的 pick 在 migration 0051 改成順幣）
-    env.DB.prepare("INSERT OR IGNORE INTO item_grants (device_id, item, reason, created_at) SELECT ?, 'coin', ?, ? WHERE NOT EXISTS (SELECT 1 FROM item_grants WHERE device_id = ? AND reason = ?)").bind(device, `reports:${credits}`, now, device, `reports:${credits}`),
+    // 獎勵不用選，直接給順幣（v1.579 使用者說「雞肉乾在拿到卡後，獎勵就不用再出現選擇」；以前還沒選的 pick 在 migration 0051 改成順幣）
+    env.DB.prepare(
+      `WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM n WHERE k < ?1), g(reason) AS (SELECT ?2 || CASE WHEN k = 1 THEN '' ELSE ':' || k END FROM n)
+       INSERT OR IGNORE INTO item_grants (device_id, item, reason, created_at) SELECT ?3, 'coin', g.reason, ?4 FROM g WHERE NOT EXISTS (SELECT 1 FROM item_grants i WHERE i.device_id = ?3 AND i.reason = g.reason)`,
+    ).bind(coins, `reports:${credits}`, device, now),
     ...(credits >= REPORTS_PER_JERKY ? [env.DB.prepare("INSERT OR IGNORE INTO card_claims (card, device_id, place, created_at) VALUES ('jerky', ?, '回報', ?)").bind(device, now)] : []),
   ]);
   if (card?.meta.changes) reward.card = (await env.DB.prepare(`${SELECT} WHERE c.device_id = ? AND c.card = 'jerky'`).bind(device).first<CardClaim>()) ?? undefined;

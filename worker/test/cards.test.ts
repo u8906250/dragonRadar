@@ -4,7 +4,7 @@ import cardsSql from '../migrations/0043_card_claims.sql?raw';
 import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
 import wishesSql from '../migrations/0048_wishes.sql?raw';
 import sticksSql from '../migrations/0077_jerky_sticks.sql?raw';
-import { buyItem, cleanCode, creditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTaxi, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import { buyItem, cleanCode, coinsForNew, creditReport, uncreditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTaxi, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
 import type { Env } from '../src/env';
 
 describe('parseClaim', () => {
@@ -154,6 +154,19 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
     expect((await creditReport(env, 'A', 'link-1.taipai', NOW))?.items).toEqual([{ item: 'coin', count: 1 }]);
     expect((await creditReport(env, 'A', 'link-1.taipai', NOW))?.items).toEqual([]);
     expect(await have('A')).toEqual({ coin: 1 });
+  });
+  it('活動雷達的新活動、台派雷達的新店家一則 5 枚，其他雷達、補充貼文 1 枚（2026-12-22 使用者說的）', async () => {
+    expect(['current', 'taipai', 'books', 'food', 'sights', 'dog', 'party'].map(coinsForNew)).toEqual([5, 5, 1, 1, 1, 1, 1]);
+    expect((await creditReport(env, 'E', 'e-1', NOW, coinsForNew('current')))?.items).toEqual([{ item: 'coin', count: 5 }]);
+    expect((await creditReport(env, 'E', 'e-1', NOW, 5))?.items).toEqual([]);
+    expect((await creditReport(env, 'E', 'e-2.books', NOW, 1))?.items).toEqual([{ item: 'coin', count: 1 }]);
+    expect(await have('E')).toEqual({ coin: 6 });
+    // 刪掉再貼：回到同一個數字，最多補到 5 枚，不會一直拿
+    await uncreditReport(env, 'e-2.books');
+    expect((await creditReport(env, 'E', 'e-3', NOW, 5))?.items).toEqual([{ item: 'coin', count: 4 }]);
+    await uncreditReport(env, 'e-3');
+    expect((await creditReport(env, 'E', 'e-4', NOW, 5))?.items).toEqual([]);
+    expect(await have('E')).toEqual({ coin: 10 });
   });
   it('sells a pack for 5 coins, and never twice for the same coins', async () => {
     await expect(buyItem(env, 'A', { item: 'jerky' }, NOW)).rejects.toThrow('順幣不夠');

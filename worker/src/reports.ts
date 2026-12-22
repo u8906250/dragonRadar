@@ -22,7 +22,7 @@ import { fetchThreadsPost, parseThreadsUrl, resolveThreadsLink, shortcodeToUnix,
 import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
 import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLink } from './sources/youtube';
 import { sha1Hex } from './sources/text';
-import { creditReport, uncreditReport, type ReportReward } from './cards';
+import { coinsForNew, creditReport, uncreditReport, type ReportReward } from './cards';
 import { cleanHours, NOT_TAIPAI } from './taipai';
 import { addSupport, supportOffers, type AddSupportResult, type MergeTags, type SupportOffer, type SupportPost } from './taipaiSupports';
 import { HOURS_TEXT_MAX } from './hours';
@@ -1481,7 +1481,7 @@ export async function confirmLink(env: Env, body: { postId?: unknown; token?: un
  */
 async function afterListed(env: Env, post: PostRow, plan: StoredPlan, outcome: LinkOutcome, device: string | null, now: number): Promise<ReportReward | null> {
   if (outcome !== 'added') return null;
-  const reward = await creditReport(env, device, post.id, now).catch((e) => (console.warn('credit failed', e), null));
+  const reward = await creditReport(env, device, post.id, now, coinsForNew(moduleOf(post.module))).catch((e) => (console.warn('credit failed', e), null));
   if (plan.judgedTags) {
     const module = moduleOf(post.module);
     const final = plan.items.flatMap((it) => (it.plan ? tagsOf(it.plan.extra) : []));
