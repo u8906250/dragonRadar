@@ -289,6 +289,9 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .overlay-tr #park3d-btn[hidden] { display: none; }
 .overlay-tr:has(.find-box.drop) #park3d-btn { visibility: hidden; }
 .mini-compass:not([hidden]) ~ .overlay-tr #park3d-btn { top: calc(100% + 56px); }
+/* 公民雷達的圖例（.election-panel）、總部的控制列原本跟 3D 疊在同一個地方、把 3D 蓋住（2026-12-22 使用者說公民雷達也要看得到 3D）：有 3D 時往下挪一格 */
+.overlay-tr:has(#park3d-btn:not([hidden])) .hq-panel { top: calc(100% + 56px); }
+.mini-compass:not([hidden]) ~ .overlay-tr:has(#park3d-btn:not([hidden])) .hq-panel { top: calc(100% + 104px); }
 .radar.panning { cursor: grabbing; }
 
 /* ========== 雷達 ========== */
@@ -2745,7 +2748,8 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 /* 跟著手機轉（v1.802）：深色底，指針照樣是紅色指北 */
 .p3d-compass.on { background: #15171c; border-color: #f4efe6; }
 .p3d-compass.on .needle-s, .p3d-compass.on .needle-letter { fill: #f4efe6; }
-.p3d-title { margin: 0 auto; padding: 4px 12px; border-radius: 12px; background: rgba(244, 239, 230, 0.85); text-align: center; font-weight: 800; color: #15171c; pointer-events: none; }
+/* 進去之後上面不寫「3D」（2026-12-22 使用者說的）：留著位置排版 */
+.p3d-title { visibility: hidden; margin: 0 auto; padding: 4px 12px; border-radius: 12px; background: rgba(244, 239, 230, 0.85); text-align: center; font-weight: 800; color: #15171c; pointer-events: none; }
 .p3d-mark-toggle[aria-pressed='true'], .p3d-map-toggle[aria-pressed='true'] { background: var(--chip-on-bg); color: var(--chip-on-text); border-color: var(--chip-on-border); }
 /* 汪星 3D 的小地圖（v1.818）：指北針下面的圓，點了放大；大地圖蓋在畫面中間，點一下收起來 */
 .p3d-minimap { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); width: 132px; height: 132px; border-radius: 50%; border: 2px solid #15171c; box-shadow: 2px 2px 0 #15171c; background: #cfe2ae; cursor: pointer; }

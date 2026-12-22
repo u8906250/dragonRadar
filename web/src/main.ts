@@ -1673,7 +1673,8 @@ function updateStreets(): void {
   const earth3d = !woof3d && youOn === 'earth' && !radar.spaceFocused && inTaipeiCity(origin.lat, origin.lng);
   p3d.hidden = woof3d ? youOn !== 'woof' && !trees : !earth3d;
   p3d.textContent = '3D';
-  p3d.title = woof3d ? '走進 3D 的汪星（國館和附近的街道）走走看' : '走進 3D 的國父紀念館（中山公園）走走看';
+  // 地球的提示 2026-12-22 使用者說改成「走進3D的台北」
+  p3d.title = woof3d ? '走進 3D 的汪星（國館和附近的街道）走走看' : '走進 3D 的台北';
   if (!show || flight?.far) {
     if (streetsFor) radar.setStreets(null);
     streetsFor = '';

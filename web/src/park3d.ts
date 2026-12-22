@@ -4643,7 +4643,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigMap.hidden = true;
     if (civic) civic.group.visible = !woof;
     drawMaps(true);
-    // 標題都叫「3D」（汪星 v1.815、地球 2026-12-21 使用者說的）
+    // 標題都叫「3D」（汪星 v1.815、地球 2026-12-21 使用者說的；2026-12-22 起不顯示，styles.css .p3d-title）
     $<HTMLElement>('.p3d-title').textContent = '3D';
     // 天上換成這一邊的月亮（汪星是骨頭月）
     skyCheckedAt = -Infinity;
