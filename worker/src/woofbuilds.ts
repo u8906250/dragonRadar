@@ -74,7 +74,8 @@ export const toBuild = ({ world, issue_id, decision, replaces, ...r }: Row): Woo
   ...r,
   parts: JSON.parse(r.parts) as BuildPart[],
   public: r.public === 1,
-  ...(world === 'earth' ? { issue: issue_id ?? 0, decision: decision === 'adopted' || decision === 'rejected' ? decision : null, replaces: replaces === 1 } : {}),
+  // 市政提案一律取代那裡現在的東西（2026-12-22 使用者說「提案不能畫在旁邊 要直接取代原本的東西」；replaces 欄位是之前可選的，留著不用）
+  ...(world === 'earth' ? { issue: issue_id ?? 0, decision: decision === 'adopted' || decision === 'rejected' ? decision : null, replaces: true } : {}),
 });
 const worldOf = (b: WoofBuild): World => (b.issue !== undefined ? 'earth' : 'woof');
 /** 還在的作品，連誰請小幫手蓋的（只在伺服器裡用，不送出去） */
@@ -152,11 +153,10 @@ function eachMetre(ring: Pt[], look: (p: Pt) => void): void {
   });
 }
 
-/** 市政提案解決哪一則：問題的位置（3D 裡圖示的地方）、要不要換掉那裡現在的東西 */
+/** 市政提案解決哪一則：問題的位置（3D 裡圖示的地方）；提案一律取代那裡現在的東西，可以蓋在它上面 */
 export interface CivicCtx {
   issue: number;
   at: Pt;
-  replaces: boolean;
 }
 /** 市政問題在 3D 裡的位置：有畫模型的照模型，其他照雷達上的位置；找不到（下架、合併、沒位置）是 null */
 export async function issueSpot(env: Env, issue: number): Promise<Pt | null> {
@@ -166,7 +166,7 @@ export async function issueSpot(env: Env, issue: number): Promise<Pt | null> {
 }
 /**
  * 地球的市政提案蓋得下嗎（2026-12-22 使用者說只能是地球做得到的）：不能有生物、不能浮在半空、不能太大太高；佔的地不能在國館裡、走得到的那一塊外面、
- * 真的房子裡，要在問題的位置 CIVIC_LIMITS.reach 公尺內；沒說要換掉現在的東西就不能蓋在它上面；不能蓋到別的問題的提案（同一則的提案是互相替換的方案，可以重疊）
+ * 真的房子裡，要在問題的位置 CIVIC_LIMITS.reach 公尺內；不能蓋到別的問題的提案（同一則的提案是互相替換的方案，可以重疊）；現在那裡的東西看提案時不畫，可以蓋在上面
  */
 export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[], civic: CivicCtx, others: Array<{ id: number; name: string; ring: Pt[] }>, say: (p: Pt) => string = sayLL): string[] {
   if (ring.length < 3) return ['footprint is empty'];
@@ -178,7 +178,6 @@ export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[
   if (far > CIVIC_LIMITS.radius) out.push(`Too big: it reaches ${Math.round(far)} m from its centre, at most ${CIVIC_LIMITS.radius} m.`);
   const top = Math.max(0, ...pieces.map((p) => pieceBox(p)[1][2]));
   if (top > CIVIC_LIMITS.up) out.push(`Too tall: ${Math.round(top)} m, at most ${CIVIC_LIMITS.up} m.`);
-  const now = civic.replaces ? [] : (CIVIC_SITES[civic.issue]?.occupied ?? []);
   const box = boxOf(ring);
   const near = others.filter((o) => {
     const b = boxOf(o.ring);
@@ -194,7 +193,6 @@ export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[
     const k = land.kindAt(p);
     if (k === 'park' || k === 'unknown' || k === 'building') note(k);
     if (Math.hypot(p[0] - civic.at[0], p[1] - civic.at[1]) > CIVIC_LIMITS.reach) note('far');
-    if (now.some((f) => Math.abs(p[0] - f.c[0]) < f.w / 2 + 0.3 && Math.abs(p[1] - f.c[1]) < f.d / 2 + 0.3)) note('now');
     for (const o of near) if (ringDist(p, o.ring) < BUILD_GAP_M) note(`build #${o.id} ${o.name}`);
   });
   const WHY: Record<string, string> = {
@@ -202,7 +200,6 @@ export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[
     unknown: 'outside the part of the 3D world people can walk in (the hall to Taipei 101)',
     building: 'inside a real building',
     far: `more than ${CIVIC_LIMITS.reach} m from the problem's spot [0, 0]`,
-    now: 'on what stands there now for this problem (see "now"); set replaces_current: true only if your proposal takes it away',
   };
   return [...out, ...[...bad].map(([k, v]) => `${WHY[k] ?? `overlaps a proposal for another problem: ${k}`} (about ${v.n} m², e.g. ${say(v.at)})`)];
 }
@@ -218,9 +215,8 @@ export interface SaveMore {
   say?: (p: Pt) => string;
   /** 誰請他蓋的（沒寫是管理者） */
   who?: Who;
-  /** 地球的市政提案（新蓋的要給；改的照原本那一則）、要不要換掉那裡現在的東西（改的時候沒給是照舊） */
+  /** 地球的市政提案（新蓋的要給；改的照原本那一則） */
   issue?: number;
-  replaces?: boolean;
 }
 export type SaveError = { errors: string[] };
 /** 生物的提醒：身上長的東西有沒有離開皮、地盤裡走不走得動 */
@@ -257,7 +253,7 @@ async function check(env: Env, raw: unknown, id: number | null, get: FetchJson, 
 export async function addBuild(env: Env, raw: unknown, now: number, get: FetchJson = fetchWorld, more: SaveMore = {}): Promise<SaveResult | SaveError> {
   const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM woof_builds WHERE removed = 0').first<{ n: number }>();
   if ((n?.n ?? 0) >= BUILD_MAX) return { errors: [`too many builds: max ${BUILD_MAX}`] };
-  const civic = more.issue === undefined ? undefined : await civicOf(env, more.issue, !!more.replaces);
+  const civic = more.issue === undefined ? undefined : await civicOf(env, more.issue);
   if (civic === null) return { errors: [`problem #${more.issue} is not on the radar any more`] };
   const r = await check(env, raw, null, get, more, civic);
   if ('errors' in r) return r;
@@ -265,15 +261,15 @@ export async function addBuild(env: Env, raw: unknown, now: number, get: FetchJs
   const row = await env.DB.prepare(
     `INSERT INTO woof_builds (name, note, lat, lng, heading, parts, recipe, device_id, world, issue_id, replaces, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${COLS}`,
   )
-    .bind(b.name, b.note, b.lat, b.lng, b.heading, JSON.stringify(b.parts), more.recipe ?? null, more.who ?? null, civic ? 'earth' : 'woof', civic?.issue ?? null, civic?.replaces ? 1 : 0, now, now)
+    .bind(b.name, b.note, b.lat, b.lng, b.heading, JSON.stringify(b.parts), more.recipe ?? null, more.who ?? null, civic ? 'earth' : 'woof', civic?.issue ?? null, civic ? 1 : 0, now, now)
     .first<Row>();
   if (!row) return { errors: ['insert failed'] };
   return { build: toBuild(row), report: r.report };
 }
 /** 解決哪一則、問題在哪裡；問題已經不在雷達上是 null */
-async function civicOf(env: Env, issue: number, replaces: boolean): Promise<CivicCtx | null> {
+async function civicOf(env: Env, issue: number): Promise<CivicCtx | null> {
   const at = await issueSpot(env, issue);
-  return at ? { issue, at, replaces } : null;
+  return at ? { issue, at } : null;
 }
 /** 改之前的樣子留一份、換成新的（版本加一）；recipe 是新的配方，undefined 是照舊（零件沒換）；replaces 只有市政提案有 */
 async function swap(env: Env, old: WoofBuild, b: BuildInput, recipe: string | null | undefined, now: number, replaces?: boolean): Promise<WoofBuild | null> {
@@ -305,13 +301,13 @@ export async function updateBuild(env: Env, id: number, raw: unknown, now: numbe
   const old = await getBuild(env, id);
   if (!old) return null;
   const { name, note, lat, lng, heading, parts } = old;
-  const civic = old.issue === undefined ? undefined : await civicOf(env, old.issue, more.replaces ?? !!old.replaces);
+  const civic = old.issue === undefined ? undefined : await civicOf(env, old.issue);
   if (civic === null) return { errors: [`problem #${old.issue} is not on the radar any more`] };
   const r = await check(env, { name, note, lat, lng, heading, parts, ...((raw ?? {}) as object) }, id, get, more, civic);
   if ('errors' in r) return r;
   // 換了零件、沒給配方的：舊的配方對不上了，拿掉
   const newParts = (raw as { parts?: unknown } | null)?.parts !== undefined;
-  const build = await swap(env, old, r.build, more.recipe !== undefined ? more.recipe : newParts ? null : undefined, now, civic?.replaces);
+  const build = await swap(env, old, r.build, more.recipe !== undefined ? more.recipe : newParts ? null : undefined, now, civic ? true : undefined);
   return build ? { build, report: r.report } : { errors: ['someone changed it at the same time, read it again'] };
 }
 /** 有哪幾版可以還原（新的在前） */
@@ -325,8 +321,8 @@ export async function restoreBuild(env: Env, id: number, version: number, now: n
     .bind(id, version)
     .first<Pick<Row, 'name' | 'note' | 'lat' | 'lng' | 'heading' | 'parts' | 'replaces'> & { recipe: string | null }>();
   if (!v) return null;
-  const { recipe, replaces, ...b } = v;
-  return updateBuild(env, id, { ...b, parts: JSON.parse(b.parts) }, now, get, { recipe, who, replaces: replaces === 1 });
+  const { recipe, replaces: _r, ...b } = v;
+  return updateBuild(env, id, { ...b, parts: JSON.parse(b.parts) }, now, get, { recipe, who });
 }
 /** 拆掉（資料留著） */
 export async function removeBuild(env: Env, id: number, now: number): Promise<boolean> {
@@ -434,7 +430,6 @@ export async function earthLandReport(env: Env, c: Pt, radius: number, get: Fetc
       name: nameFor(b, who),
       note: nameFor(b, who) === b.name ? b.note : '',
       sameProblem: b.issue === issue,
-      replacesCurrent: !!b.replaces,
       e: Math.round(p[0] - o[0]),
       n: Math.round(p[1] - o[1]),
       r: Math.ceil(Math.max(0, ...ring.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1])))),

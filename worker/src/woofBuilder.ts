@@ -240,7 +240,7 @@ export const EARTH_SYSTEM = `You are the builder in a web app's walkable 3D worl
 - People must still get through: keep at least 2 m of clear walkway on sidewalks, and keep crossings, building entrances, bus stops, fire lanes and car lanes free unless the proposal is about changing them (a wider sidewalk, a new crossing or a moved bus stop is fine when that is the solution). Ramps are 1:12 or gentler.
 - Keep it modest and buildable: a plain, well-made solution is better than a monument.
 - Limits: everything within ${CIVIC_LIMITS.reach} m of the problem's spot, at most ${CIVIC_LIMITS.radius} m from the proposal's centre and ${CIVIC_LIMITS.up} m high; not inside the hall's park, not inside real buildings, not outside the walkable area, not on proposals for other problems. Proposals for the same problem are alternatives and may overlap each other.
-- What stands there now for this problem (listed as "now") stays unless your proposal replaces it; then set replaces_current: true in put_build and you may build where it stands (it is then hidden while people look at your proposal).
+- Your proposal takes the place of what stands there now for this problem (listed as "now"): people switch between the present state and each proposal, and while they look at yours what stands there now is hidden. So build your solution in its place, where it stands, not next to it (only somewhere else nearby if the solution really needs a different spot); if the solution is to take it away, show what is there instead.
 - Once the admin has decided on a proposal (adopted or not) it cannot be changed.
 
 # Coordinates
@@ -322,7 +322,6 @@ const EARTH_TOOLS: Anthropic.Tool[] = TOOLS.map((t) => {
         properties: {
           ...props,
           at: { ...(props.at as Json), description: "the proposal's centre, [east, north] in metres from the problem's spot" },
-          replaces_current: { type: 'boolean', description: 'true if this proposal takes away what stands there now for this problem' },
         },
       } as Anthropic.Tool.InputSchema,
     };
@@ -535,7 +534,7 @@ function civicLines(issue: Issue, you: Pt, facing: (from: Pt) => string, text: s
     `The problem (市政問題 #${issue.id} on the civic radar): 「${issue.title}」\nPlace: ${issue.place}\nThe citizen's report: 「${[...issue.text.replace(/\s+/g, ' ').trim()].slice(0, 600).join('')}」`,
     issue.updates.length ? `Latest progress reported:\n${issue.updates.map((u) => `- ${day(u.posted_at)} ${u.title}`).join('\n')}` : '',
     site
-      ? `Now in the 3D world for this problem (as of ${site.asOf}): ${site.note}\nnow (what stands there and its ground, centre and east-west by north-south size): ${site.occupied.map((f) => `${rel(f.c)} ${f.w}×${f.d} m`).join('; ')}`
+      ? `Now in the 3D world for this problem (as of ${site.asOf}): ${site.note}\nnow (what stands there and its ground, centre and east-west by north-south size; your proposal takes its place): ${site.occupied.map((f) => `${rel(f.c)} ${f.w}×${f.d} m`).join('; ')}`
       : 'Now in the 3D world for this problem: only its icon at [0, 0].',
     `The person stands at [${me.map((v) => Math.round(v * 10) / 10).join(', ')}] and ${facing(me)}.`,
     target ? `They are looking at this proposal and mean it:\n${target}` : '',
@@ -725,7 +724,7 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
     recipe: JSON.stringify(recipe),
     who: j.device_id,
     say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]`,
-    ...(earth ? { issue: j.issue_id ?? 0, ...(typeof input.replaces_current === 'boolean' ? { replaces: input.replaces_current } : {}) } : {}),
+    ...(earth ? { issue: j.issue_id ?? 0 } : {}),
   };
   const r = id === null ? await addBuild(env, body, now, get, more) : await updateBuild(env, id, body, now, get, more);
   if (!r) return no(`There is no build #${id}.`);
@@ -734,7 +733,7 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   const float = [...new Set(report.floating.map((i) => made.from[i]))];
   return {
     text: [
-      `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.${earth ? ` It ${build.replaces ? 'replaces' : 'keeps'} what stands there now.` : ''}`,
+      `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.${earth ? ' It takes the place of what stands there now.' : ''}`,
       earth ? '' : `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
       ...report.notes.map((n) => `creature: ${n}`),
       float.length ? `Not resting on anything (fine if you meant it): ${float.slice(0, 20).join(', ')}${float.length > 20 ? ` and ${float.length - 20} more` : ''}` : '',

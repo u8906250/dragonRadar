@@ -426,8 +426,10 @@ interface Pin {
 /** 市政提案（2026-12-22，park3d 給）：卡片列出這一則的提案、看哪一個、請小幫手想辦法 */
 export interface CivicProposals {
   of(issue: number): WoofBuild[];
-  /** 3D 裡現在畫的是哪一個 */
+  /** 3D 裡現在畫的是哪一個（null 是現況） */
   shown(issue: number): number | null;
+  /** 換回現況 */
+  current(issue: number): void;
   view(b: WoofBuild): void;
   /** 打開小幫手的面板：mode 問建議（ask）還是請他提案（build，沒給是這個）；text 先填好的 */
   ask(issue: number, mode?: 'ask' | 'build', text?: string): void;
@@ -552,6 +554,9 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
     if (b) {
       close();
       P.view(b);
+    } else if (view?.dataset.view === '0') {
+      close();
+      P.current(pin.ev.id);
     } else if (t.closest('[data-ask]')) {
       close();
       P.ask(pin.ev.id);
@@ -570,6 +575,8 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       const score = b.public ? (b.votes ? `★ ${b.stars}（${b.votes} 人）` : '還沒有人評分') : '';
       return `<li><span>${esc(b.name)}<br><small>${esc(`${score}${tag}`.replace(/^・/, ''))}</small></span>${b.id === now ? '<small>正在看</small>' : `<button type="button" class="chip" data-view="${b.id}">看</button>`}</li>`;
     });
+    // 提案一律取代現在的東西（2026-12-22）：第一個是現況，換回來看
+    if (rows.length) rows.unshift(`<li><span>現況<br><small>${MODELS[id] ? `照 ${esc(MODELS[id].asOf)} 的進度畫的` : '現在的樣子'}</small></span>${now === null ? '<small>正在看</small>' : '<button type="button" class="chip" data-view="0">看</button>'}</li>`);
     return `<div class="p3d-c-props"><b>市民提案${list.length ? `（${list.length}）` : ''}</b>${rows.length ? `<ul>${rows.join('')}</ul>` : '<div class="p3d-c-note">還沒有人提案。可以請小幫手想辦法、在這裡蓋出來，大家評分，最後由管理員決定採不採用。</div>'}<button type="button" class="chip primary" data-ask>請小幫手想辦法</button></div>`;
   }
   function openCard(pin: Pin): void {

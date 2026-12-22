@@ -91,20 +91,19 @@ describe('地球的市政小幫手', { timeout: 30_000 }, () => {
     const s = await builderState(env, T0 + 100);
     expect(s.job).toMatchObject({ world: 'earth', issue: 2514, status: 'done', build: 1 });
     const [p] = await listProposals(env, 'someone', 2514);
-    expect(p).toMatchObject({ id: 1, name: '綠蔭花架', public: true, issue: 2514, decision: null, replaces: false, stars: 0, votes: 0 });
+    expect(p).toMatchObject({ id: 1, name: '綠蔭花架', public: true, issue: 2514, decision: null, replaces: true, stars: 0, votes: 0 });
     expect(await listProposals(env, 'someone', 2513)).toEqual([]);
     expect(await listBuilds(env, true)).toEqual([]);
   });
 
-  it('只能蓋地球做得到的：生物、浮著、太遠、蓋進大樓、蓋在現在的傘上都不行；說要換掉傘就可以', async () => {
+  it('只能蓋地球做得到的：生物、浮著、太遠、蓋進大樓都不行；提案一律取代現在的傘，可以蓋在傘的位置', async () => {
     const tries = [
       { ...shade, sections: { ...shade.sections, cat: [{ ...CREATURE_EXAMPLE, at: [5, 0, 0] }] } },
       { ...shade, sections: { ...shade.sections, cloud: [{ s: 'ball', at: [0, 0, 8], size: [2, 2, 1] }] } },
       { ...shade, at: [80, 0] },
       { ...shade, at: [0, 35] },
-      { ...shade, at: [0, 0] },
     ];
-    const c = fake(...tries.map((t, i) => ({ content: [use('put_build', t, `t${i}`)] })), { content: [use('put_build', { ...shade, at: [0, 0], replaces_current: true }, 'ok')] }, { content: [says('好')] });
+    const c = fake(...tries.map((t, i) => ({ content: [use('put_build', t, `t${i}`)] })), { content: [use('put_build', { ...shade, at: [0, 0] }, 'ok')] }, { content: [says('好')] });
     await askBuilder(env, { text: '把傘換掉', ...HERE }, T0, null, get);
     for (let i = 0; i < tries.length; i++) expect(await step(c.ask)).toBe(0);
     expect(await step(c.ask)).toBe(PHOTO_WAIT);
@@ -113,7 +112,6 @@ describe('地球的市政小幫手', { timeout: 30_000 }, () => {
     expect(why[1]).toContain('cloud[0]');
     expect(why[2]).toContain('more than 60 m');
     expect(why[3]).toContain('inside a real building');
-    expect(why[4]).toContain('replaces_current');
     expect(await step(c.ask, T0 + PHOTO_WAIT)).toBeNull();
     expect((await listProposals(env, null))[0]).toMatchObject({ replaces: true, public: true });
   });

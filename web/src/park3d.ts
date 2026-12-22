@@ -697,6 +697,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     <canvas class="p3d-minimap" hidden role="button" aria-label="小地圖，點一下放大"></canvas>
     <div class="p3d-bigmap" hidden role="dialog" aria-label="大地圖"><canvas></canvas><small>拖曳移動、滾輪或兩指縮放；點一個點瞬間移動過去（1 枚順幣），點旁邊收起來</small></div>
     <div class="p3d-hint"></div>
+    <!-- 現況／提案切換列（2026-12-22 使用者說「建議在圖上顯示切換提案」）：走到有提案的市政問題附近出現 -->
+    <div class="p3d-switch" hidden role="group" aria-label="換著看現況和提案"><button type="button" class="p3d-sw-step" data-sw="-1" aria-label="上一個">‹</button><button type="button" class="p3d-sw-now" data-sw="0"><small></small><b></b></button><button type="button" class="p3d-sw-step" data-sw="1" aria-label="下一個">›</button></div>
     <div class="p3d-cross" hidden></div>
     <div class="p3d-stick" hidden><div class="p3d-knob"></div></div>
     <!-- 小法的按鈕：跟著小法（2026-12-18，點了小法才出現）、餵小法（2026-12-17：有雞肉乾、走到小法旁邊才出現） -->
@@ -994,7 +996,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let proposals: WoofBuild[] = [];
   /** 管理員（token 對的；小幫手問到狀態才知道）：市政小幫手的建議用管理員的 */
   let civicAdmin = false;
-  /** 每一則問題自己換到哪一個提案、現在畫的是哪一個 */
+  /** 每一則問題換到哪一個提案（沒有是看現況）、現在畫的是哪一個 */
   const shownFor = new Map<number, number>();
   const shownNow = new Map<number, number>();
   /** 這一邊的作品、小幫手（汪星：Claude 蓋的作品；地球：市政提案） */
@@ -4821,6 +4823,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       proposals: {
         of: (issue) => proposalsOf(issue),
         shown: (issue) => shownNow.get(issue) ?? null,
+        current: (issue) => showCurrent(issue),
         view: (b) => {
           focusProposal(b.id);
           faceProposal(b.id);
@@ -4938,27 +4941,92 @@ export function openPark3D(o: Park3DOptions): () => void {
   // ---- 地球的市政提案（2026-12-22）
   /** 這一則問題看得到的提案（照提的順序）；不採用的只有請他提的人、管理員看得到（伺服器就只給這些） */
   const proposalsOf = (issue: number): WoofBuild[] => proposals.filter((b) => b.issue === issue);
-  /** 每一則問題畫哪一個：自己換過的；不然是採用的、分數高的、新的（不採用的、別人還沒公開的草稿不自己挑） */
+  /**
+   * 每一則問題畫哪一個：換到的提案；沒換過是現況（3D 照真的進度畫的，提案是想像的，不自己換上去）。
+   * 提案一律取代那裡現在的東西（2026-12-22 使用者說「提案不能畫在旁邊 要直接取代原本的東西」）：看提案時遮陽傘、圍籬拿掉
+   */
   function drawProposals(): void {
     if (!earthBuilds || closed) return;
     shownNow.clear();
     const list: WoofBuild[] = [];
-    const rank = (b: WoofBuild): number => (b.decision === 'adopted' ? 1e7 : 0) + (b.public ? 1e6 : 0) + (b.votes ? Math.round((b.stars ?? 0) * 1000) + Math.min(999, b.votes) : 0);
     for (const issue of new Set(proposals.map((b) => b.issue!))) {
-      const all = proposalsOf(issue);
-      const b = all.find((x) => x.id === shownFor.get(issue)) ?? all.filter((x) => x.decision !== 'rejected' && (x.public || x.mine)).sort((x, y) => rank(y) - rank(x) || y.id - x.id)[0];
+      const b = proposalsOf(issue).find((x) => x.id === shownFor.get(issue));
       if (!b) continue;
       shownNow.set(issue, b.id);
       list.push(b);
     }
     earthBuilds.set(list);
-    // 要換掉現在的東西的：遮陽傘、圍籬拿掉
-    civic?.replace(new Set(list.filter((b) => b.replaces).map((b) => b.issue!)));
+    civic?.replace(new Set(list.map((b) => b.issue!)));
     civic?.refresh();
+    swKey = '';
+    showSwitch();
     feetY = NaN;
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
   }
+  /** 換回現況 */
+  function showCurrent(issue: number): void {
+    if (!shownFor.delete(issue) && !shownNow.has(issue)) return;
+    drawProposals();
+  }
+  // ---- 現況／提案切換列（2026-12-22 使用者說「建議在圖上顯示切換提案」）
+  /** 離問題的圖示、提案多近出現切換列（公尺） */
+  const SWITCH_M = 70;
+  const sw = $<HTMLElement>('.p3d-switch');
+  let swIssue: number | null = null;
+  let swKey = '';
+  let swAt = -Infinity;
+  /** 走到有提案的市政問題附近：上面出現「‹ 現況 ›」，換著看現況和每一個提案（now 有給的話隔一下才看一次） */
+  function showSwitch(now?: number): void {
+    if (now !== undefined) {
+      if (now - swAt < 400) return;
+      swAt = now;
+    }
+    let best: { id: number; title: string; d: number } | null = null;
+    if (world === 'earth' && !flight && civic && earthBuilds)
+      for (const x of civic.issues()) {
+        const list = proposalsOf(x.id);
+        if (!list.length) continue;
+        const d = Math.min(...[x.at, ...list.map((b) => en([b.lat, b.lng]))].map((p) => Math.hypot(p[0] - pos[0], p[1] - pos[1])));
+        if (d < SWITCH_M && (!best || d < best.d)) best = { id: x.id, title: x.title, d };
+      }
+    if (!best) {
+      sw.hidden = true;
+      [swIssue, swKey] = [null, ''];
+      return;
+    }
+    const list = proposalsOf(best.id);
+    const cur = shownNow.get(best.id) ?? null;
+    const key = `${best.id}|${cur}|${list.map((b) => `${b.id}:${b.name}:${b.stars}:${b.votes}:${b.decision}:${b.public}`).join(',')}`;
+    sw.hidden = false;
+    if (key === swKey) return;
+    [swIssue, swKey] = [best.id, key];
+    const k = cur === null ? 0 : list.findIndex((b) => b.id === cur) + 1;
+    const b = k ? list[k - 1] : null;
+    const tag = !b ? '' : b.decision === 'adopted' ? '・已採用' : b.decision === 'rejected' ? '・不採用' : !b.public ? '・草稿' : b.votes ? `・★${b.stars}` : '';
+    sw.querySelector('small')!.textContent = best.title;
+    sw.querySelector('b')!.textContent = b ? `提案 ${k}／${list.length}：${b.name}${tag}` : `現況（${list.length} 個提案，按 › 換著看）`;
+    sw.querySelector<HTMLElement>('.p3d-sw-now')!.title = b ? '看說明、評分' : '看這則市政問題';
+  }
+  sw.addEventListener('click', (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>('[data-sw]');
+    if (!t || swIssue === null) return;
+    const issue = swIssue;
+    const list = proposalsOf(issue);
+    const cur = shownNow.get(issue) ?? null;
+    const k = cur === null ? 0 : list.findIndex((b) => b.id === cur) + 1;
+    const d = Number(t.dataset.sw);
+    if (!d) {
+      // 中間：看提案的打開小幫手的面板（說明、評分、管理員採用），看現況的打開這則問題的卡片
+      const b = k ? list[k - 1] : null;
+      if (b && earthBuilder) earthBuilder.open(b);
+      else civic?.open(issue);
+      return;
+    }
+    const n = (k + d + list.length + 1) % (list.length + 1);
+    if (n) focusProposal(list[n - 1].id);
+    else showCurrent(issue);
+  });
   /** 改成畫這個提案（同一則問題的換掉） */
   function focusProposal(id: number): void {
     const b = proposals.find((x) => x.id === id);
@@ -5808,6 +5876,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       msg('回到地球了，小法回國館了');
     }
     showFeed();
+    showSwitch(now);
     if (now - rememberedAt > 2000) {
       rememberedAt = now;
       remember();
@@ -5880,7 +5949,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         him: () => onScreen(curBuilder()?.spot() ?? null, 0.4),
         build: () => onScreen(curBuilds()?.spots()[0]?.c ?? null, 3.4),
         // 地球的市政提案：讀到哪些、每一則畫哪一個；打開小幫手的面板（看某一個提案、替某一則想辦法）
-        proposals: () => ({ ids: proposals.map((b) => b.id), shown: Object.fromEntries(shownNow), replaced: proposals.filter((b) => b.replaces && shownNow.get(b.issue!) === b.id).map((b) => b.issue) }),
+        proposals: () => ({ ids: proposals.map((b) => b.id), shown: Object.fromEntries(shownNow), replaced: [...shownNow.keys()] }),
         openHelper: (id?: number, issue?: number, mode?: 'ask' | 'build') => curBuilder()?.open(proposals.find((b) => b.id === id), issue, mode),
         himAt: () => curBuilder()?.spot() ?? null,
         issueCard: (id: number) => civic?.open(id) ?? false,
