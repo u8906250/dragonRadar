@@ -443,12 +443,15 @@ export interface Civic3D {
   set(list: EventOut[], box: Box): void;
   /** 施工圍籬擋路 */
   blocks(p: Pt): boolean;
-  /** 點到哪一個（圖示、傘、圍籬）：多遠；top＝遠處浮在最上面的圖示（隔著房子也點得到） */
+  /** 點到哪一個（圖示、傘、圍籬）：多遠；top＝遠處的圖示（250 公尺外也點得到）；被房子擋住的點不到 */
   pick(ray: THREE.Raycaster): { distance: number; open: () => void; top: boolean } | null;
   /** 地圖上標的位置（類型顏色、圖示） */
   spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null }>;
-  /** 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高、隔著房子也看得到 */
-  update(night: number, eye?: THREE.Vector3): void;
+  /**
+   * 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高；sees＝中間沒有房子擋住嗎，擋住的圖示不畫
+   * （2026-12-22 使用者說「市政問題的圖示 隔著房子就不要再出現了」）。圖示出現、不見的時候回傳 true（要重畫）
+   */
+  update(night: number, eye?: THREE.Vector3, sees?: (a: [number, number, number], b: [number, number, number]) => boolean): boolean;
   /** 這幾則問題的提案要換掉現在畫的東西：模型、圍籬拿掉（看別的提案再放回來） */
   replace(ids: ReadonlySet<number>): void;
   /** 放上去的市政問題（市政小幫手找最近的一則） */
@@ -603,9 +606,12 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
     o.onOpen?.();
   }
 
+  /** 上次算擋不擋得到時鏡頭在哪裡 */
+  const sawFrom = new THREE.Vector3(NaN, NaN, NaN);
   return {
     group,
     set(list, box) {
+      sawFrom.setScalar(NaN);
       for (const ev of list) {
         if (pins.has(ev.id)) {
           pins.get(ev.id)!.ev = ev;
@@ -649,30 +655,36 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
     pick(ray) {
       let best: { distance: number; open: () => void; top: boolean } | null = null;
       for (const pin of pins.values()) {
-        const hit = ray.intersectObjects(pin.model?.visible ? [pin.sprite, pin.model] : [pin.sprite], true)[0];
-        if (hit && (!best || hit.distance < best.distance)) best = { distance: hit.distance, open: () => openCard(pin), top: hit.object === pin.sprite && !pin.sprite.material.depthTest };
+        const hit = ray.intersectObjects([...(pin.sprite.visible ? [pin.sprite] : []), ...(pin.model?.visible ? [pin.model] : [])], true)[0];
+        if (hit && (!best || hit.distance < best.distance)) best = { distance: hit.distance, open: () => openCard(pin), top: hit.object === pin.sprite && hit.distance > 90 };
       }
       return best;
     },
     spots: () =>
       [...pins.values()].map((p) => ({ at: p.at, color: typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a', icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null })),
-    update(night, eye) {
-      // 遠的圖示（2026-12-22 使用者說小地圖、3D 都要找得到市政問題）：越遠越大、浮高一點，90 公尺外隔著房子也看得到
+    update(night, eye, sees) {
+      let changed = false;
+      // 有沒有被房子擋住：鏡頭動了半公尺以上才重算
+      const look = !!eye && !!sees && !(eye.distanceTo(sawFrom) < 0.5);
+      if (look) sawFrom.copy(eye);
+      // 遠的圖示（2026-12-22 使用者說小地圖、3D 都要找得到市政問題）：越遠越大、浮高一點
       if (eye) {
         for (const pin of pins.values()) {
           const d = Math.hypot(eye.x - pin.at[0], -eye.z - pin.at[1]);
           const k = Math.min(30, Math.max(1.6, d * 0.045));
           pin.sprite.scale.set(k, k, 1);
           pin.sprite.position.y = pin.y + (k - 1.6) * 0.9;
-          const far = d > 90;
-          pin.sprite.material.depthTest = !far;
-          pin.sprite.renderOrder = far ? 12 : 3;
+          if (!look) continue;
+          const seen = sees([eye.x, -eye.z, eye.y], [pin.at[0], pin.at[1], pin.y]);
+          if (seen !== pin.sprite.visible) changed = true;
+          pin.sprite.visible = seen;
         }
       }
-      if (Math.abs(night - lastNight) < 0.01) return;
+      if (Math.abs(night - lastNight) < 0.01) return changed;
       lastNight = night;
       m.red.emissiveIntensity = 0.2 + night * 0.9;
       for (const u of m.under) u.color.setHex(UNDER_COLOR).multiplyScalar(1 - night * 0.8);
+      return true;
     },
     dispose() {
       card.remove();

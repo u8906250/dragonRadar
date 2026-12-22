@@ -70,6 +70,8 @@ export interface EarthCity {
   roads: ReadonlyArray<TaxiRoad>;
   /** 在房子裡（叫來的車後面的鏡頭不要鑽進去） */
   inBuilding(p: Pt): boolean;
+  /** 從 a 看得到 b 嗎（[東, 北, 高]）：中間沒有房子擋住（b 自己在房子裡的那一棟不算） */
+  sees(a: [number, number, number], b: [number, number, number]): boolean;
   /** 車子開不過去：房子、水、國館裡、走得到的範圍外面 */
   noCar(p: Pt): boolean;
   /** 每一格：還沒蓋的格子近的先蓋一點、晚上窗戶亮；回傳要不要重畫 */
@@ -705,6 +707,8 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   };
   const blds: Bld[] = [];
   const bGrid = new Grid<Bld>(20);
+  /** 擋視線的房子（離地高的分段也算） */
+  const sGrid = new Grid<Bld>(20);
   for (const s of list(D.b)) {
     const i = s.indexOf(':');
     const [h, mh, style, colour] = s.slice(0, i).split(',');
@@ -722,6 +726,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     const area = Math.abs(outer.reduce((a, p, j) => a + p[0] * outer[(j + 1) % outer.length][1] - outer[(j + 1) % outer.length][0] * p[1], 0) / 2);
     const b: Bld = { rings, box: boxOf(outer), c, h: Number(h), mh: Number(mh), style, col, k, area };
     blds.push(b);
+    sGrid.add(b.box, b);
     if (style === 'D') {
       // 市議會的圓筒底下是柱子和大廳：擋路的只有裡面的大廳（往裡縮 3 公尺），柱子蓋的時候加
       const core = scaleRing(outer, c, -3);
@@ -1454,6 +1459,17 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     inReach,
     roads,
     inBuilding,
+    sees(a, b) {
+      const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1.5);
+      const own = new Set(sGrid.at([b[0], b[1]]).filter((x) => inRing([b[0], b[1]], x.rings[0])));
+      for (let i = 1; i < n; i++) {
+        const t = i / n;
+        const p: Pt = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        const z = a[2] + (b[2] - a[2]) * t;
+        for (const x of sGrid.at(p)) if (z < x.h && z > x.mh && !own.has(x) && inBox(p, x.box) && inRing(p, x.rings[0]) && !x.rings.slice(1).some((h) => inRing(p, h))) return false;
+      }
+      return true;
+    },
     noCar: (p) => !inReach(p) || inPark(p) || inBuilding(p) || inWater(p),
     canStand: (p) => inReach(p) && !inPark(p) && !inBuilding(p) && !inWater(p) && !hitPole(p),
     update(you, night) {

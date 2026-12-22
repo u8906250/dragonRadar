@@ -6253,7 +6253,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       dirty = true;
       renderer.shadowMap.needsUpdate = true;
     }
-    civic?.update(nightNow, camera.position);
+    if (civic?.update(nightNow, camera.position, earthCity?.sees)) dirty = true;
     if (updateBuilds()) dirty = true;
     const cb = curBuilds();
     if (cb?.group.visible && cb.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
@@ -6321,6 +6321,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         climbPress: () => climbPress(),
         taxi: () => (taxi ? { mode: taxi.mode, ...taxi.at, s: taxi.s, len: taxi.path.len, door: taxi.door, off: taxiRoads?.off(taxi.at.at), label: taxiShown } : { label: taxiShown }),
         taxiPress: () => taxiPress(),
+        issuePins: () => civic?.group.children.filter((c) => c instanceof THREE.Sprite).map((c) => c.visible),
         taxiSkip: (m: number) => taxi && (taxi.s = Math.max(0, taxi.path.len - m)),
         climbTo: (th: number, z: number) => startClimb({ on: 'wall', th, z }),
         ledgeTo: (i: number, p: Pt) => startClimb({ on: 'ledge', i, p }),
