@@ -31,6 +31,7 @@ import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
+import { FramePace } from './frame-pace';
 import { GrassTiles } from './grass-tiles';
 import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } from './earth-places';
 import { autoSpeed, badness, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
@@ -68,6 +69,9 @@ const SHADOW_FAR = 110;
   }
 }
 
+
+/** 畫得順不順、現在畫多細（frame-pace.ts） */
+const pace = new FramePace();
 
 type Pt = [number, number];
 /** 線上的一點和那裡的寬（公尺） */
@@ -784,7 +788,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     return () => {};
   }
   const touch = matchMedia('(pointer: coarse)').matches;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
+  // 畫得慢就自動畫粗一點（frame-pace.ts）；記在外面，再進 3D 一次不用重新試
+  const finePx = Math.min(devicePixelRatio, touch ? 1.5 : 2);
+  const setFine = (): void => renderer.setPixelRatio(Math.min(finePx, Math.max(0.8, finePx * pace.scale)));
+  setFine();
+  /** 斜著看的地面、路多清楚：手機開到最大，路上每一點要多讀十幾次圖，很慢 */
+  const ANISO = Math.min(renderer.capabilities.getMaxAnisotropy(), touch ? 4 : 8);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -1115,7 +1124,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / 400, 1 / 400);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.anisotropy = ANISO;
     return t;
   };
   // 汪星的（草地）等草地的圖畫好再換（下面的 outside）
@@ -1176,7 +1185,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / GRASS_TILE, 1 / GRASS_TILE);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.anisotropy = ANISO;
     return t;
   })();
   const grass = mat(0xffffff, { map: grassTex });
@@ -1379,7 +1388,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     bar(0.57, 0.47, 0.7, 0.47);
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.anisotropy = ANISO;
     const [deckTop, deckSide] = [mat(0xa6a9ab), mat(0xc9c7c1)];
     // 晚上的燈光（v1.804 使用者給照片：橋面兩邊外緣底下一整條暖橘色的燈條，把橋的側面照亮、水面照出一大片暖光和一條亮亮的倒影；
     // 橋面上欄杆腳邊每一格一段暖黃色的燈）：加上去的發光面（不用真的燈光，不會變慢），天黑才亮
@@ -1550,7 +1559,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.anisotropy = ANISO;
     const wallGeos: THREE.BufferGeometry[] = [];
     const capGeos: THREE.BufferGeometry[] = [];
     const fenceGeos: THREE.BufferGeometry[] = [];
@@ -1750,7 +1759,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(1 / repeat, 1 / repeat);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    t.anisotropy = ANISO;
     return t;
   };
   // 灰色的石板：一塊 0.6 公尺見方，深淺有一點不一樣、細細的縫（一張 2.4 公尺見方）
@@ -5326,13 +5335,13 @@ export function openPark3D(o: Park3DOptions): () => void {
           cellUrl: (key) => `${base}woof3d/c/${key}.json`,
           grass,
           radiusM: WOOF_KM * 1000,
-          anisotropy: renderer.capabilities.getMaxAnisotropy(),
+          anisotropy: ANISO,
           parkMap: parkMapData(),
         });
         city.group.userData.noCut = true;
         scene.add(city.group);
         const c = city;
-        builds = bm.createBuilds({ heightAt: c.heightAt, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+        builds = bm.createBuilds({ heightAt: c.heightAt, anisotropy: ANISO });
         scene.add(builds.group);
         const showBuilds = (list: WoofBuild[]): void => {
           if (closed || !builds) return;
@@ -5371,7 +5380,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     void Promise.all([import('./earth-city3d'), fetch(`${base}earth3d/xinyi.json`).then((r) => (r.ok ? (r.json() as Promise<EarthCityData>) : Promise.reject(new Error(String(r.status))))), import('./civic3d')])
       .then(([m, data, cm]) => {
         if (closed) return;
-        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: renderer.capabilities.getMaxAnisotropy(), parkMap: parkMapData() });
+        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: ANISO, parkMap: parkMapData() });
         earthCity.group.visible = world === 'earth';
         scene.add(earthCity.group);
         loadCivic(cm, earthCity.walk);
@@ -5441,7 +5450,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function loadCivic(cm: typeof import('./civic3d'), walk: Box): void {
     const c = cm.createCivic3d({
       root,
-      anisotropy: renderer.capabilities.getMaxAnisotropy(),
+      anisotropy: ANISO,
       onOpen: () => keys.clear(),
       // 市政提案：卡片列出這一則的提案、點「看」換成畫那一個並打開小幫手的面板（評分）、「請小幫手想辦法」
       proposals: {
@@ -5693,7 +5702,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   async function startProposals(): Promise<void> {
     const bm = await import('./woof-build3d');
     if (closed) return;
-    earthBuilds = bm.createBuilds({ heightAt: () => 0, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+    earthBuilds = bm.createBuilds({ heightAt: () => 0, anisotropy: ANISO });
     earthBuilds.group.visible = world === 'earth';
     scene.add(earthBuilds.group);
     let api: WoofBuilderApi = woofBuilderApi(o.token);
@@ -6456,10 +6465,12 @@ export function openPark3D(o: Park3DOptions): () => void {
   let warmed = false;
   let taxiReady = false;
   let last = performance.now();
+  const openedAt = last;
   let frame = 0;
   const loop = (now: number): void => {
     frame = requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
+    const frameWas = last;
     last = now;
     setWaterTime(now);
     if (flight) {
@@ -6548,7 +6559,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     checkCity();
     // 只有水在動的時候一秒 25 格就好
     if (!dirty && now - drawnAt > 38 && waterInView()) dirty = true;
-    if (!dirty) return;
+    if (!dirty) return pace.rest();
+    // 上一格也有畫才比（中間停著、剛進來街道還在蓋的不算）
+    const settled = world === 'earth' ? taxiReady : now - openedAt > 10_000;
+    if (settled && drawnAt === frameWas ? pace.frame(now - frameWas) : (pace.rest(), false)) setFine();
     drawnAt = now;
     // 眼睛的高度還在跟上：下一格再畫
     dirty = updateCamera(dt);
@@ -6558,10 +6572,33 @@ export function openPark3D(o: Park3DOptions): () => void {
       skyGroup.position.copy(camera.position);
     }
     placeGrass();
+    skipTiny();
     if (bendU.value) bendScene();
     renderer.render(scene, camera);
     drawMaps();
   };
+  /**
+   * 國館裡小東西（燈、椅子、欄杆…）離鏡頭遠到畫出來不到 2 個像素就不畫：開車到信義路那頭，國館還有一百多樣一直在畫。
+   * 用 layers（鏡頭只看第 0 層），不動 visible（別的地方會開開關關）；鏡頭每走 15 公尺看一次
+   */
+  const tinyAt = new THREE.Vector3(Infinity, 0, 0);
+  const tinyBall = new THREE.Sphere();
+  function skipTiny(): void {
+    if (tinyAt.distanceToSquared(camera.position) < 225) return;
+    tinyAt.copy(camera.position);
+    const px = (root.clientHeight * renderer.getPixelRatio()) / Math.tan((camera.fov * Math.PI) / 360);
+    const live = new Set<THREE.Object3D>([skyGroup, dogRoot, body, sun, sun.target, ...(taxi ? [taxi.car.group] : [])]);
+    for (const top of scene.children) {
+      // 有名字的（街道、101、作品、市政問題…）自己管
+      if (top.name || live.has(top) || !top.visible) continue;
+      top.traverseVisible((x) => {
+        if (!(x instanceof THREE.Mesh) || x instanceof THREE.InstancedMesh || !x.frustumCulled) return;
+        if (!x.geometry.boundingSphere) x.geometry.computeBoundingSphere();
+        tinyBall.copy(x.geometry.boundingSphere!).applyMatrix4(x.matrixWorld);
+        x.layers.set(tinyBall.radius * px < 2 * tinyBall.center.distanceTo(camera.position) ? 1 : 0);
+      });
+    }
+  }
   // 本機開發時看作品用（正式網站沒有）：鏡頭放在哪裡 [東, 北, 高, 面向, 仰角]（弧度）、站到某個高度
   let devCam: [number, number, number, number, number] | null = null;
   const onScreen = (p: Pt | null, up: number): Pt | null => {
@@ -6576,7 +6613,14 @@ export function openPark3D(o: Park3DOptions): () => void {
         cam: (c: typeof devCam) => ((devCam = c), (dirty = true)),
         info: () => ({ ...renderer.info.render, works: builds?.group.visible }),
         gl: () => renderer,
+        pace: () => ({ level: pace.level, px: renderer.getPixelRatio() }),
+        tiny: () => {
+          let [n, all] = [0, 0];
+          scene.traverse((x) => x instanceof THREE.Mesh && (all++, x.layers.mask === 2 && n++));
+          return { n, all };
+        },
         scene: () => scene,
+        camera: () => camera,
         ground: (p: Pt) => floorAt(p),
         earth: () => (earthCity ? { pending: earthCity.pending(), walk: earthCity.walk, pos: [...pos] } : null),
         can: (p: Pt) => canStand(p),

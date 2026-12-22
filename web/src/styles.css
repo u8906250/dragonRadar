@@ -2727,6 +2727,12 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 
 /* 3D 的中山公園（park3d.ts，蓋在整個畫面上面） */
 .p3d { position: fixed; inset: 0; z-index: 1000; background: #bcd6ea; touch-action: none; user-select: none; -webkit-user-select: none; font-family: var(--font); }
+/* 3D 打開時底下整個不畫（main.ts cover3D）；提示（「小法回國館了」）照樣出現 */
+.in-3d #app { visibility: hidden; }
+.in-3d #app *, .in-3d #app *::before, .in-3d #app *::after { animation-play-state: paused !important; }
+.in-3d #app .banner { visibility: visible; }
+/* 3D 上面的按鈕不用毛玻璃：3D 每一格都在變，手機每一格都要把按鈕後面重新模糊一次 */
+.p3d .chip { backdrop-filter: none; -webkit-backdrop-filter: none; }
 /* 3D 的畫布撐滿畫面（小地圖、大地圖的 canvas 不算） */
 .p3d > canvas:not(.p3d-minimap) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; }
 .p3d > canvas:not(.p3d-minimap):active { cursor: grabbing; }

@@ -1622,6 +1622,18 @@ function in3DArea(ev: { lat: number; lng: number }): boolean {
 
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
 let opening3D = false;
+let under3D = false;
+/**
+ * 3D 打開的時候底下的雷達整個不畫、不動（2026-12-22 使用者說「坐車的時候 看路上還是卡卡的」：
+ * 掃描線、漣漪、毛玻璃的按鈕在看不到的地方一直重畫，3D 每隔一下就停 0.3 秒）；關掉再補畫
+ */
+function cover3D(on: boolean): void {
+  if (under3D === on) return;
+  under3D = on;
+  document.documentElement.classList.toggle('in-3d', on);
+  radar.setCovered(on);
+  if (!on) render();
+}
 function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: number; lng: number; ask?: boolean }): void {
   if (opening3D) return;
   opening3D = true;
@@ -1631,10 +1643,12 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
   const done = (): void => {
     opening3D = false;
     btn.disabled = false;
+    cover3D(false);
   };
   void import('./park3d')
     .then((m) => {
       p3dMod = m;
+      cover3D(true);
       return m.openPark3D({
         token,
         // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
@@ -4667,6 +4681,7 @@ function setSearch(q: string): void {
 let tickOnly = false;
 let lastTimeSig = '';
 function tick(): void {
+  if (under3D) return;
   tickOnly = true;
   try {
     render();

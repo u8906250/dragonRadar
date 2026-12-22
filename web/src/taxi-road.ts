@@ -558,17 +558,26 @@ export function poseOn(path: TaxiPath, s: number): Pose {
   return { at: on(Math.max(0, Math.min(path.len, s))), h: Math.atan2(b[0] - a[0], b[1] - a[1]) };
 }
 
-/** 自己開（開過來、開走）：這一格開多快。轉彎慢一點；stop：最後要停下來 */
+/** 自己開的時候：最快、煞車多用力、加速多快、轉彎往旁邊多用力（公尺／秒、公尺／秒²） */
+const AUTO = { max: 13, brake: 2.4, gas: 3.2, side: 2.4 };
+/**
+ * 自己開（開過來、開走、自動開）：這一格開多快。彎越急越慢，提早慢慢煞車、慢慢加速（一下煞一下衝看起來像卡住）；
+ * stop：最後要停下來
+ */
 export function autoSpeed(path: TaxiPath, s: number, v: number, dt: number, stop: boolean): number {
-  const MAX = 13;
-  let want = stop ? Math.sqrt(2 * 2.6 * Math.max(0, path.len - s)) : MAX;
-  for (const d of [3, 8, 14]) {
-    if (s + d > path.len) break;
-    const bend = Math.abs(wrap(poseOn(path, s + d).h - poseOn(path, s + d - 3).h)) / 3;
-    if (bend > 0.01) want = Math.min(want, Math.sqrt(2.6 / bend) + d * 0.3);
+  const rest = Math.max(0, path.len - s);
+  let want = Math.min(AUTO.max, stop ? Math.sqrt(2 * 2.6 * rest) : AUTO.max);
+  // 往前看到煞得住的地方：每一個彎能開多快，從現在開始慢慢煞到剛好（看路上固定的點，不跟著車子移，才不會忽快忽慢）
+  const end = Math.min(path.len, s + (v * v) / (2 * AUTO.brake) + 6);
+  let q = Math.floor(s / 2) * 2;
+  let h = poseOn(path, q).h;
+  for (; q + 2 <= end; q += 2) {
+    const h1 = poseOn(path, q + 2).h;
+    const bend = Math.abs(wrap(h1 - h)) / 2;
+    h = h1;
+    if (bend > 0.012) want = Math.min(want, Math.sqrt(Math.max(3, AUTO.side / bend) + 2 * AUTO.brake * Math.max(0, q - s)));
   }
-  want = Math.min(want, MAX);
-  return want < v ? Math.max(want, v - 7 * dt) : Math.min(want, v + 3.2 * dt);
+  return want < v ? Math.max(want, v - 6 * dt) : Math.min(want, v + Math.min(AUTO.gas, 0.4 + (want - v) * 1.6) * dt);
 }
 
 // ---- 你開的時候

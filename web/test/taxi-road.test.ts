@@ -180,6 +180,35 @@ describe('自動開到地圖上選的地方（2026-12-22 使用者說「叫車�
   });
 });
 
+describe('自動開的快慢', () => {
+  it('遇到轉彎提早慢慢煞、慢慢加速，彎裡不會甩（2026-12-22 使用者說「坐車的時候 看路上還是卡卡的」）', () => {
+    const one = new TaxiRoads([
+      { cls: 's', w: 12, two: true, pts: [[0, -300], [0, 0]] },
+      { cls: 's', w: 12, two: true, pts: [[0, 0], [300, 0]] },
+    ]);
+    const path = one.route({ at: [3, -250], h: 0 }, [250, -3], () => true, () => true);
+    if (!path || path === 'here') throw new Error('沒有路');
+    const dt = 1 / 60;
+    let [s, v, hard, spin, top, slow] = [0, 0, 0, 0, 0, 99];
+    while (s < path.len - 0.02) {
+      const was = v;
+      v = autoSpeed(path, s, v, dt, true);
+      const h = poseOn(path, s).h;
+      s = Math.min(path.len, s + Math.max(0.15, v) * dt);
+      const d = poseOn(path, s).h - h;
+      spin = Math.max(spin, Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) / dt);
+      if (path.len - s > 40) hard = Math.max(hard, (was - v) / dt);
+      top = Math.max(top, v);
+      if (s > 150 && s < path.len - 150) slow = Math.min(slow, v);
+    }
+    expect(top).toBeGreaterThan(12.5);
+    expect(slow, '轉彎有慢下來').toBeLessThan(8);
+    expect(slow, '但不會快停住').toBeGreaterThan(1.7);
+    expect(hard, '煞車').toBeLessThan(4.5);
+    expect((spin * 180) / Math.PI, '一秒轉幾度').toBeLessThan(75);
+  });
+});
+
 describe('自己開', () => {
   const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -500], [0, 500]] }]);
   const off = (p: Pt): number => one.off(p);

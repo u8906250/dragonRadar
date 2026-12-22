@@ -1190,6 +1190,8 @@ export class Radar {
   private sweepAnims: Animation[] = [];
   /** 雷達有沒有顯示（切到地圖時沒有）：ResizeObserver 更新，不用每一格量大小（量大小會逼瀏覽器每一格重新排版） */
   private shown = true;
+  /** 整個被 3D 蓋住（setCovered） */
+  private covered = false;
   /** 亮一下的光點本體：分兩段變暗，每一段才改一次樣式，不是每一格都改 */
   private lit: Array<{ el: SVGElement; at: number; ms: number; base: string; blur: string; level: number }> = [];
   /** 進行中的光點閃爍目前在第幾段（-1 是還沒開始） */
@@ -1547,6 +1549,12 @@ export class Radar {
     window.setInterval(this.tickFlash, FLASH_TICK_MS);
   }
 
+  /** 3D 打開、關掉：蓋住的時候掃描、閃光都停（一直動的話手機每一格都要重畫看不到的雷達，3D 就一頓一頓的） */
+  setCovered(on: boolean): void {
+    this.covered = on;
+    for (const a of this.sweepAnims) on ? a.pause() : a.play();
+  }
+
   setStyle(s: RadarStyle): void {
     this.style = s;
     const cls = `radar sweep-${s.sweep} blip-${s.blip}${s.rose ? ' has-rose' : ''}`;
@@ -1712,6 +1720,7 @@ export class Radar {
       this.sweepAnims = [this.sweepBox.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: period, iterations: Infinity })];
     }
     this.sweepClock = this.sweepAnims[0] ?? null;
+    if (this.covered) for (const a of this.sweepAnims) a.pause();
   }
 
   private wireZoom(onZoom: (factor: number, done: boolean) => void): void {
@@ -4536,7 +4545,7 @@ export class Radar {
    */
   private readonly tickFlash = (): void => {
     // 切到地圖、背景分頁時不用閃
-    if (document.hidden || !this.shown || !this.sweepClock) {
+    if (document.hidden || !this.shown || this.covered || !this.sweepClock) {
       this.lastSweepMs = -1;
       return;
     }
