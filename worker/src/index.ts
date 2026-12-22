@@ -21,6 +21,7 @@ import { importNightShops, nightImportDeps, nightVenues, storedNightVenues, stor
 import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
 import { classifyStoreSubs, fillStoreTags } from './storeSubs';
+import { decideProposal, listProposals, rateProposal } from './civicProposals';
 import { addPhotos, askBuilder, builderState, checkText, purgeWoofJobs, startBuilder, stopBuilder } from './woofBuilder';
 import { addBuild, buildVersions, inspectLand, listBuilds, ownBuildAct, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
@@ -222,6 +223,17 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       await startBuilder(env);
       return jsonResponse(r);
     }
+  }
+  // 地球 3D 的市政提案（civicProposals.ts，2026-12-22）：列出（issue 只要那一則）、評分（1～5 顆星，一台裝置一票）
+  if (req.method === 'GET' && path === '/api/civic-proposals') {
+    const issue = Number(url.searchParams.get('issue'));
+    return jsonResponse({ proposals: await listProposals(env, (await deviceId(env, req)) ?? '', Number.isInteger(issue) && issue > 0 ? issue : undefined) });
+  }
+  const rate = req.method === 'POST' ? /^\/api\/civic-proposals\/(\d{1,9})\/rate$/.exec(path) : null;
+  if (rate) {
+    const dev = await deviceId(env, req);
+    if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+    return jsonResponse({ proposal: await rateProposal(env, Number(rate[1]), dev, await readJson<unknown>(req), now) });
   }
   // 自己請他蓋的、還沒公開的：拆掉、還原上一版
   const ownBuild = /^\/api\/woof-builds\/(\d{1,9})(\/undo)?$/.exec(path);
@@ -771,6 +783,16 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     return jsonResponse(r);
   }
   if (path === '/api/admin/woof-builder/stop' && req.method === 'POST') return jsonResponse(await stopBuilder(env, now));
+  // 市政提案（管理員）：全部（連草稿、不採用的）、決定採用或不採用（拆掉用 DELETE /api/admin/woof-builds/:id）
+  if (path === '/api/admin/civic-proposals' && req.method === 'GET') {
+    const issue = Number(url.searchParams.get('issue'));
+    return jsonResponse({ proposals: await listProposals(env, null, Number.isInteger(issue) && issue > 0 ? issue : undefined) });
+  }
+  const decide = req.method === 'POST' ? /^\/api\/admin\/civic-proposals\/(\d{1,9})\/decide$/.exec(path) : null;
+  if (decide) {
+    if (!(await decideProposal(env, Number(decide[1]), await readJson<unknown>(req), now))) throw new HttpError(404, 'not found');
+    return jsonResponse({ ok: true });
+  }
   // 中山公園的標記（路燈、長椅等，管理者在 3D 公園裡標的）：列出、新增、改（POST 到 /:id，整個換掉）、刪除
   if (path === '/api/admin/park-marks') {
     if (req.method === 'GET') return jsonResponse({ marks: await listParkMarks(env) });

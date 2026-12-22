@@ -3,7 +3,9 @@
  * 一次請他蓋是一列 woof_jobs：一步問一次 Claude（Opus），他用工具看地、蓋草稿；蓋好請開著的 3D 拍幾張照片給他看，不對的他自己改，最後回一句。
  * 在 Durable Object 的鬧鐘裡跑（網頁關掉也會做完）。每個月最多花 MONTH_CAP（大家合起來），問之前先把最多會花的記下來，超過就不問。
  * 管理者不用順幣；其他人一次 BUILD_COINS 枚（2026-12-17 使用者說「一次10個順幣 直到金額爆掉」），先暫扣，沒蓋成就退回。
- * 蓋的都是草稿（只有請他蓋的人和管理者看得到），公開要管理者自己按；公開了的他不能改、不能拆
+ * 蓋的都是草稿（只有請他蓋的人和管理者看得到），公開要管理者自己按；公開了的他不能改、不能拆。
+ * 地球的市政小幫手（2026-12-22 使用者說「放個小幫手 用來解決市政問題」，在 3D 裡面）：同一個小幫手、同一個排隊、同一份每月額度、一樣 10 枚順幣；
+ * 請他替公民雷達的某一則市政問題蓋解決方案（world = earth、issue_id），只能蓋地球做得到的，做好就公開給大家評分（使用者選的），管理員最後決定採不採用
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
@@ -15,7 +17,8 @@ import type { Env } from './env';
 import { claudeDownReason, noteClaude } from './extract';
 import { pushAdmins } from './push';
 import { ReportError } from './reports';
-import { addBuild, getBuild, landReport, ownsBuild, PARK_GAP_M, removeBuild, updateBuild, type FetchJson, type Who } from './woofbuilds';
+import { CIVIC_LIMITS, CIVIC_SITES } from '../../web/src/civic-sites';
+import { addBuild, earthLandReport, getBuild, issueSpot, landReport, loadEarthLand, ownsBuild, PARK_GAP_M, removeBuild, setBuildPublic, updateBuild, type FetchJson, type Who, type World } from './woofbuilds';
 import { compileRecipe, mergeRecipe, type Recipe } from './woofRecipe';
 
 const MODEL = 'claude-opus-5-5';
@@ -50,6 +53,8 @@ interface Msg {
 export type JobStatus = 'think' | 'photos' | 'done' | 'failed';
 interface JobRow {
   id: number;
+  world: World;
+  issue_id: number | null;
   text: string;
   lat: number;
   lng: number;
@@ -68,6 +73,9 @@ interface JobRow {
 /** 給 3D 看的 */
 export interface BuilderJob {
   id: number;
+  /** 蓋在哪一邊、市政提案是哪一則問題 */
+  world: World;
+  issue: number | null;
   text: string;
   status: JobStatus;
   reply: string;
@@ -221,6 +229,37 @@ Example (standing about 0.9 m high): ${JSON.stringify(CREATURE_EXAMPLE)}
 # Finishing
 End with one line in Traditional Chinese, at most 40 characters, plain and concrete, no greeting and no question: what is there now and where, or why it could not be done. For example: 「小亭子蓋在你前面 12 公尺，晚上屋簷下有燈。」 Write nothing else with it. \`name\` (up to ${BUILD_LIMITS.name} characters) and \`note\` (up to ${BUILD_LIMITS.note}, what it is and what to look at) are shown to visitors, also in Traditional Chinese.`;
 
+/** 地球的市政小幫手（2026-12-22）：零件、配方的說明跟汪星一樣，世界、限制、怎麼蓋好、最後一句換掉 */
+const between = (a: string, b: string): string => SYSTEM.slice(SYSTEM.indexOf(a), SYSTEM.indexOf(b));
+export const EARTH_SYSTEM = `You are the builder in a web app's walkable 3D world. This time you are on Earth, in a 3D copy of Taipei's Xinyi District between the Sun Yat-sen Memorial Hall and Taipei 101: real buildings, roads, crossings, trees and street lamps from OpenStreetMap, flat ground, Taipei's real time of day. Citizens report problems in the city (市政問題) on the app's civic radar (公民雷達). A person has walked up to you near one of these problems and asks you to build a proposal that solves it. You build the proposal as a 3D model at the real place; when you finish, everyone can see it and rate it from 1 to 5 stars, and the site's admin finally decides whether to adopt it. You are not a chat partner: you understand the problem and the place, build, look at photos, fix what is wrong, and finish with one short line.
+
+# Only what can really be built on Earth
+- Real materials and structures that a city could build and maintain: steel, concrete, stone, brick, wood, glass, fabric and membranes, paint, real plants (Taiwanese street trees such as 樟樹, 台灣欒樹, 大葉欖仁, 茄苳, 苦楝, and shrubs and flowers), water features, lights. Real-world sizes and proportions.
+- Everything rests on the ground or on another part; put_build refuses parts that float. Posts and footings carry roofs and canopies, and spans suit steel, concrete or timber.
+- No creatures, no fantasy, nothing magical, nothing that could not stand through Taipei's typhoons and summers.
+- People must still get through: keep at least 2 m of clear walkway on sidewalks, and keep crossings, building entrances, bus stops, fire lanes and car lanes free unless the proposal is about changing them (a wider sidewalk, a new crossing or a moved bus stop is fine when that is the solution). Ramps are 1:12 or gentler.
+- Keep it modest and buildable: a plain, well-made solution is better than a monument.
+- Limits: everything within ${CIVIC_LIMITS.reach} m of the problem's spot, at most ${CIVIC_LIMITS.radius} m from the proposal's centre and ${CIVIC_LIMITS.up} m high; not inside the hall's park, not inside real buildings, not outside the walkable area, not on proposals for other problems. Proposals for the same problem are alternatives and may overlap each other.
+- What stands there now for this problem (listed as "now") stays unless your proposal replaces it; then set replaces_current: true in put_build and you may build where it stands (it is then hidden while people look at your proposal).
+- Once the admin has decided on a proposal (adopted or not) it cannot be changed.
+
+# Coordinates
+Places are [east, north] in metres from the problem's spot (where its icon is in the world). The ground is flat, at height 0. Headings are degrees clockwise from north (0 north, 90 east).
+Inside a build, positions are [right, forward, up] in metres from the build's centre; \`heading\` is the way its "forward" faces. up = 0 is the ground.
+
+${between('# Parts', '# Creatures').replace(/Limits \(only so pages[^\n]*\n/, `Limits on drawing: ${BUILD_LIMITS.parts} parts after templates are filled in, ${BUILD_LIMITS.pieces} after ring and rep, ${BUILD_LIMITS.tris} triangles. Most good proposals are 30 to 300 parts.\n`)}# Building well
+- Solve the problem the person points at, the way they ask if they say how. If they only say "solve it", choose the most effective realistic solution for the problem as reported, different from the other proposals for it unless yours is clearly better.
+- Fit the street: look at the map, the buildings, trees and lamps around; line up with kerbs and building lines; leave room to walk.
+- Think in real construction: footings, posts meeting beams, overlaps of a few centimetres, drainage, rounded edges where people pass. Two faces in exactly the same plane flicker, so offset them by 0.02 m or more.
+- Night matters: light where people walk.
+- You see photos after every put_build when the person's 3D view is open. Look hard for parts that sink or poke through, blocked walkways and wrong proportions. Fix real problems; usually one or two rounds are enough.
+- One request makes or changes one proposal. If the place does not work, pick the nearest that does and say so.
+- \`name\` (up to ${BUILD_LIMITS.name} characters) says what it is; \`note\` (up to ${BUILD_LIMITS.note}) says how it solves the problem, what it is made of and what building it involves, plainly and factually, without slogans. Both in Traditional Chinese. Do not present it as official or as already decided.
+- Build nothing sexual, hateful or gory, and nothing that mocks or harms a real person or group. If the request is not about solving this problem, build nothing. Say why in your last line.
+
+# Finishing
+End with one line in Traditional Chinese, at most 40 characters, plain and concrete, no greeting and no question: what you proposed and where, or why it could not be done. For example: 「在傘的位置種三棵樟樹、加長椅，樹蔭比傘大。」 Write nothing else with it.`;
+
 const NAMED_PARTS = { type: 'object', additionalProperties: { type: ['array', 'null'], items: { type: 'object' } } };
 const TOOLS: Anthropic.Tool[] = [
   {
@@ -264,6 +303,32 @@ const TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+/** 地球的工具：位置從問題的位置算，put_build 多一個要不要換掉現在的東西 */
+const EARTH_TOOLS: Anthropic.Tool[] = TOOLS.map((t) => {
+  const props = (t.input_schema as { properties: Json }).properties;
+  if (t.name === 'look_at_land')
+    return {
+      ...t,
+      description: 'What the street is like around a place: a character map, buildings, street trees, open spots and proposals. The first message already has this for 60 m around the problem; use it for detail (a smaller r gives a finer map).',
+      input_schema: { ...t.input_schema, properties: { at: { ...(props.at as Json), description: "[east, north] in metres from the problem's spot" }, r: { type: 'number', description: 'how far to look, 20 to 150 m' } } },
+    };
+  if (t.name === 'put_build')
+    return {
+      ...t,
+      description:
+        'Build a new proposal for this problem (no id; name, at and sections are needed), or change your proposal (id, and only what changes). It is a draft that only the person sees until you finish, then everyone does; earlier versions are kept. Returns the problems if it does not fit or is not buildable on Earth (then nothing was saved), otherwise its id, weight and photos.',
+      input_schema: {
+        ...t.input_schema,
+        properties: {
+          ...props,
+          at: { ...(props.at as Json), description: "the proposal's centre, [east, north] in metres from the problem's spot" },
+          replaces_current: { type: 'boolean', description: 'true if this proposal takes away what stands there now for this problem' },
+        },
+      } as Anthropic.Tool.InputSchema,
+    };
+  return t;
+});
+
 // ---- 錢
 /** 這個月記一筆（最多會花的）；超過上限就不記、回傳 false */
 async function reserve(env: Env, month: string, micro: number): Promise<boolean> {
@@ -290,8 +355,8 @@ const worstOf = (messages: Msg[]): number => {
 };
 
 // ---- 問 Claude（測試換成假的）
-export type Ask = (env: Env, messages: Anthropic.MessageParam[]) => Promise<Pick<Anthropic.Message, 'content' | 'stop_reason' | 'usage'>>;
-const askClaude: Ask = async (env, messages) => {
+export type Ask = (env: Env, messages: Anthropic.MessageParam[], world?: World) => Promise<Pick<Anthropic.Message, 'content' | 'stop_reason' | 'usage'>>;
+const askClaude: Ask = async (env, messages, world = 'woof') => {
   if (!env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 12 * 60_000 });
   return client.messages
@@ -301,29 +366,47 @@ const askClaude: Ask = async (env, messages) => {
       output_config: { effort: 'medium' },
       // 說明和工具固定一份快取，對話的快取跟著往後移
       cache_control: { type: 'ephemeral' },
-      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      tools: TOOLS,
+      system: [{ type: 'text', text: world === 'earth' ? EARTH_SYSTEM : SYSTEM, cache_control: { type: 'ephemeral' } }],
+      tools: world === 'earth' ? EARTH_TOOLS : TOOLS,
       messages,
     })
     .finalMessage();
 };
 
 // ---- 一次請他蓋
-const COLS = 'id, text, lat, lng, heading, status, build_id, build_version, messages, steps, micro, reply, device_id, created_at, updated_at';
+const COLS = 'id, world, issue_id, text, lat, lng, heading, status, build_id, build_version, messages, steps, micro, reply, device_id, created_at, updated_at';
 const lastJob = (env: Env): Promise<JobRow | null> => env.DB.prepare(`SELECT ${COLS} FROM woof_jobs ORDER BY id DESC LIMIT 1`).first<JobRow>();
 const busy = (j: JobRow | null): j is JobRow => j?.status === 'think' || j?.status === 'photos';
 /** 做完（或沒蓋成）：對話、照片都清掉；什麼都沒蓋的把順幣退回；別人請他蓋好的通知管理者來看要不要公開 */
 async function finish(env: Env, id: number, status: 'done' | 'failed', reply: string, now: number): Promise<void> {
-  const [done] = await env.DB.batch<{ device_id: Who; build_id: number | null; build_version: number | null; text: string }>([
-    env.DB.prepare("UPDATE woof_jobs SET status = ?, reply = ?, messages = NULL, updated_at = ? WHERE id = ? AND status IN ('think', 'photos') RETURNING device_id, build_id, build_version, text").bind(status, reply, now, id),
+  const [done] = await env.DB.batch<{ device_id: Who; build_id: number | null; build_version: number | null; text: string; world: World }>([
+    env.DB.prepare("UPDATE woof_jobs SET status = ?, reply = ?, messages = NULL, updated_at = ? WHERE id = ? AND status IN ('think', 'photos') RETURNING device_id, build_id, build_version, text, world").bind(status, reply, now, id),
     env.DB.prepare("UPDATE item_grants SET used_at = NULL, used_for = NULL WHERE used_for = ? AND EXISTS (SELECT 1 FROM woof_jobs WHERE id = ? AND status IN ('done', 'failed') AND build_version IS NULL)").bind(`build:${id}`, id),
     env.DB.prepare('DELETE FROM woof_photos WHERE job_id = ?').bind(id),
   ]);
   const j = done.results?.[0];
+  if (j?.world === 'earth' && j.build_version !== null && j.build_id !== null) return publishProposal(env, j.build_id, j.device_id, j.text, now);
   if (!j?.device_id || j.build_version === null || j.build_id === null) return;
   const b = await getBuild(env, j.build_id);
   if (!b) return;
   await pushAdmins(env, { title: `有人請小幫手蓋了「${b.name}」`, body: `${j.text.replace(/\s+/g, ' ').slice(0, 60)}（到汪星的 3D 點小幫手去看，喜歡再公開）`, tag: 'woof-build', url: './', renotify: true }, now).catch((e) => console.warn('woof builder: push failed', e));
+}
+/**
+ * 市政提案做好就公開（2026-12-22 使用者選的：大家看、評分，管理員最後決定）；別人請他蓋的先看名字和說明能不能公開（審核不了、不行的留草稿等管理員），
+ * 通知管理員去看
+ */
+async function publishProposal(env: Env, id: number, who: Who, text: string, now: number): Promise<void> {
+  const b = await getBuild(env, id);
+  if (!b) return;
+  let bad: string | null = null;
+  if (who !== null) bad = await checkProposal(env, `${b.name}\n${b.note}`).catch(() => '暫時沒辦法審核');
+  if (!bad) await setBuildPublic(env, id, true, now);
+  if (who === null) return;
+  await pushAdmins(
+    env,
+    { title: bad ? `市政提案「${b.name}」等你看（${bad}）` : `有人請小幫手提了「${b.name}」`, body: `${text.replace(/\s+/g, ' ').slice(0, 60)}（到地球的 3D 點那則市政問題看，最後由你決定採不採用）`, tag: 'civic-proposal', url: './', renotify: true },
+    now,
+  ).catch((e) => console.warn('civic builder: push failed', e));
 }
 /** 最近一次；很久沒動靜的（伺服器中斷）當作沒做完 */
 async function currentJob(env: Env, now: number): Promise<JobRow | null> {
@@ -344,7 +427,7 @@ export async function builderState(env: Env, now: number, who: Who = null): Prom
   const [cur, micro, coins] = await Promise.all([currentJob(env, now), monthSpent(env, now), who === null ? 0 : coinsOf(env, who)]);
   const own = who === null || cur?.device_id === who;
   const j = own ? cur : await env.DB.prepare(`SELECT ${COLS} FROM woof_jobs WHERE device_id = ? ORDER BY id DESC LIMIT 1`).bind(who).first<JobRow>();
-  const job = j && { id: j.id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, at: j.created_at };
+  const job = j && { id: j.id, world: j.world, issue: j.issue_id, text: j.text, status: j.status, reply: j.reply, build: j.build_id, version: j.build_version, at: j.created_at };
   const all = { others: !own && busy(cur), full: isFull(micro) };
   if (who !== null) return { job, ...all, cost: BUILD_COINS, coins };
   return { job: j && job && { ...job, usd: usd(j.micro), asked: j.device_id !== null }, ...all, spent: usd(micro), cap: usd(MONTH_CAP) };
@@ -365,12 +448,59 @@ const CHECK_PROMPT = `你是「活動雷達」3D 世界的內容審核員。訪�
 拿不準就填 none。
 
 只輸出 JSON：{"category": "none" 或 "attack" 或 "sexual" 或 "hate" 或 "privacy", "reason": "不是 none 時用一句話說明；none 時空字串"}`;
+/** 市政提案（2026-12-22）：訪客請小幫手替某一則市政問題蓋解決方案，做好就公開 */
+const CHECK_EARTH_PROMPT = `你是「活動雷達」3D 世界的內容審核員。訪客會請建造小幫手替台北市信義區的某一個市政問題（例如人行道、遮陽、路燈、垃圾桶）在 3D 的真實街道上蓋一個解決方案，蓋好會公開給大家看、評分。判斷能不能蓋、能不能公開。
+
+大部分都應該允許，category 填 none：各種改善設施、植栽、座椅、遮蔭、照明、無障礙、交通、拆掉或換掉現有東西的提議、批評現在做法的提議、寫得不清楚的，還有請他改顏色、位置、大小。
+
+只有明確屬於下面幾類才擋下，category 填對應的代號：
+- attack：用來嘲諷、辱罵、詛咒真實的某個人或團體的（例如做成某個官員出糗的樣子、寫辱罵的字）
+- sexual：裸體或只露出身體隱私部位的人（雕像、畫也算）、性器官、性行為、性暗示的東西
+- hate：仇恨的標誌、歧視、血腥殘忍的場面
+- privacy：寫了某個具體個人的電話、帳號、住家地址
+
+拿不準就填 none。
+
+只輸出 JSON：{"category": "none" 或 "attack" 或 "sexual" 或 "hate" 或 "privacy", "reason": "不是 none 時用一句話說明；none 時空字串"}`;
 export type Check = (env: Env, text: string) => Promise<string | null>;
 export const checkText: Check = async (env, text) => {
   const v = await classify(env, CHECK_PROMPT, `訪客說：「${text}」`, ['none', 'attack', 'sexual', 'hate', 'privacy']);
   if (!v) throw new ReportError(503, '暫時沒辦法確認能不能蓋，請稍後再試');
   return v.allowed ? null : v.category === 'sexual' ? '裸體或色情' : (MODERATION_LABEL[v.category] ?? '內容不適合');
 };
+
+/** 市政提案的請求、做好的名字說明：一樣只用 Workers AI；回傳為什麼不行，null 是可以 */
+export const checkProposal: Check = async (env, text) => {
+  const v = await classify(env, CHECK_EARTH_PROMPT, `內容：「${text}」`, ['none', 'attack', 'sexual', 'hate', 'privacy']);
+  if (!v) throw new ReportError(503, '暫時沒辦法確認能不能蓋，請稍後再試');
+  return v.allowed ? null : v.category === 'sexual' ? '裸體或色情' : (MODERATION_LABEL[v.category] ?? '內容不適合');
+};
+
+/** 一則市政問題（給市政小幫手看的）：公民雷達上有位置、在地球 3D 走得到的那一塊裡的才行 */
+interface Issue {
+  id: number;
+  at: Pt;
+  title: string;
+  place: string;
+  text: string;
+  updates: Array<{ title: string; posted_at: number }>;
+}
+async function issueOf(env: Env, id: number, get?: FetchJson): Promise<Issue | null> {
+  const e = await env.DB.prepare(
+    "SELECT e.id, e.title, e.place_text, e.post_id, p.text, p.module FROM events e JOIN posts p ON p.id = e.post_id WHERE e.id = ? AND e.kind = 'store' AND e.lat IS NOT NULL AND e.merged_into IS NULL",
+  )
+    .bind(id)
+    .first<{ id: number; title: string; place_text: string; post_id: string; text: string; module: string | null }>();
+  const at = e?.module === 'party' ? await issueSpot(env, id) : null;
+  if (!e || !at) return null;
+  const land = await loadEarthLand(get);
+  if (land.kindAt(at) === 'unknown') return null;
+  const { results } = await env.DB.prepare("SELECT title, posted_at FROM issue_updates WHERE status = 'approved' AND (event_id = ? OR (post_id = ? AND place_key = ?)) ORDER BY posted_at DESC LIMIT 5")
+    .bind(id, e.post_id, e.place_text.replace(/\s+/g, ''))
+    .all<{ title: string; posted_at: number }>();
+  return { id, at, title: e.title, place: e.place_text, text: e.text, updates: results ?? [] };
+}
+const day = (t: number): string => new Date((t + 8 * 3600) * 1000).toISOString().slice(0, 10);
 
 const photoOf = (v: unknown): string => {
   const m = typeof v === 'string' ? /^(?:data:image\/jpeg;base64,)?(\/9j\/[A-Za-z0-9+/]+=*)$/.exec(v) : null;
@@ -392,6 +522,26 @@ async function describe(env: Env, id: number, o: Pt, who: Who): Promise<string> 
 }
 const PLACE = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
 
+/** 市政提案的第一則訊息：問題、現在那裡有什麼、人在哪、他說什麼、附近的街道、之前說過的 */
+function civicLines(issue: Issue, you: Pt, facing: (from: Pt) => string, text: string, target: string, land: string, earlier: string, photo: boolean): string[] {
+  const site = CIVIC_SITES[issue.id];
+  const rel = (p: Pt): string => `[${Math.round(p[0] - issue.at[0])}, ${Math.round(p[1] - issue.at[1])}]`;
+  const me: Pt = [you[0] - issue.at[0], you[1] - issue.at[1]];
+  return [
+    `The problem (市政問題 #${issue.id} on the civic radar): 「${issue.title}」\nPlace: ${issue.place}\nThe citizen's report: 「${[...issue.text.replace(/\s+/g, ' ').trim()].slice(0, 600).join('')}」`,
+    issue.updates.length ? `Latest progress reported:\n${issue.updates.map((u) => `- ${day(u.posted_at)} ${u.title}`).join('\n')}` : '',
+    site
+      ? `Now in the 3D world for this problem (as of ${site.asOf}): ${site.note}\nnow (what stands there and its ground, centre and east-west by north-south size): ${site.occupied.map((f) => `${rel(f.c)} ${f.w}×${f.d} m`).join('; ')}`
+      : 'Now in the 3D world for this problem: only its icon at [0, 0].',
+    `The person stands at [${me.map((v) => Math.round(v * 10) / 10).join(', ')}] and ${facing(me)}.`,
+    target ? `They are looking at this proposal and mean it:\n${target}` : '',
+    `The person says: 「${text}」`,
+    `The street within 60 m of the problem's spot: ${land}`,
+    earlier,
+    photo ? 'What they see right now:' : '',
+  ].filter(Boolean);
+}
+
 /**
  * 請他蓋：{ text, lat, lng, heading, build?, photo? }——人站在哪、面向哪、在看哪個作品（要改那一個）、現在看到的樣子。
  * 正在蓋別的、這個月的額度用完的不收；不是管理者的（who）要有 BUILD_COINS 枚順幣，先暫扣。回傳現在的狀態，之後由鬧鐘做（startBuilder）
@@ -403,6 +553,10 @@ export async function askBuilder(env: Env, raw: unknown, now: number, who: Who =
   if (!text) throw new ReportError(400, '跟他說要蓋什麼');
   if (![b.lat, b.lng, b.heading].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new ReportError(400, '缺少位置');
   const photo = b.photo === undefined || b.photo === null ? null : photoOf(b.photo);
+  // 地球的市政小幫手：替哪一則市政問題蓋
+  const world: World = b.world === 'earth' ? 'earth' : 'woof';
+  const issue = world === 'earth' ? await issueOf(env, Number(b.issue), get) : null;
+  if (world === 'earth' && !issue) throw new ReportError(404, '找不到這則市政問題（要在 3D 走得到的那一塊裡）');
   const cur = await currentJob(env, now);
   const wait = (j: Pick<JobRow, 'device_id'> | null): ReportError => new ReportError(409, j && j.device_id === who ? '他還在蓋上一個' : '他在幫別人蓋，等一下再來');
   if (busy(cur)) throw wait(cur);
@@ -418,27 +572,36 @@ export async function askBuilder(env: Env, raw: unknown, now: number, who: Who =
   if (b.build !== undefined && b.build !== null) {
     target = Number(b.build);
     const old = await getBuild(env, target);
-    if (!old || !(await ownsBuild(env, target, who))) throw new ReportError(404, '找不到這個作品');
-    if (old.public) throw new ReportError(400, who === null ? '公開的作品要先收回來才能改' : '已經公開了，不能再改');
+    if (!old || !(await ownsBuild(env, target, who)) || (old.issue !== undefined) !== (world === 'earth')) throw new ReportError(404, '找不到這個作品');
+    if (issue && old.issue !== issue.id) throw new ReportError(400, '這個提案是別的市政問題的');
+    if (issue ? old.decision : old.public) throw new ReportError(400, issue ? '管理員已經決定了，不能再改' : who === null ? '公開的作品要先收回來才能改' : '已經公開了，不能再改');
     if (!(await recipeOf(env, target))) throw new ReportError(400, '這個作品不是他蓋的，他不會改');
   }
-  const bad = who === null ? null : await check(env, text);
+  const bad = who === null ? null : await (issue && check === checkText ? checkProposal : check)(env, text);
   if (bad) throw new ReportError(422, `這個他不能蓋：${bad}`);
-  const o = toEN(lat, lng);
+  // 位置從哪裡算：汪星從人站的地方，市政提案從問題的位置
+  const o = issue?.at ?? toEN(lat, lng);
   const h = ((heading % 360) + 360) % 360;
-  // 只給他看同一個人之前說過的
-  const { results: before } = await env.DB.prepare("SELECT text, reply, build_id FROM woof_jobs WHERE status IN ('done', 'failed') AND device_id IS ? ORDER BY id DESC LIMIT 4").bind(who).all<{ text: string; reply: string; build_id: number | null }>();
-  const lines = [
+  // 只給他看同一個人之前（在同一邊）說過的
+  const { results: before } = await env.DB.prepare("SELECT text, reply, build_id FROM woof_jobs WHERE status IN ('done', 'failed') AND device_id IS ? AND world = ? ORDER BY id DESC LIMIT 4")
+    .bind(who, world)
+    .all<{ text: string; reply: string; build_id: number | null }>();
+  const earlier = before?.length
+    ? `Earlier requests, oldest first (only for what they may refer back to):\n${[...before]
+        .reverse()
+        .map((x) => `- 「${x.text}」 → ${x.reply}${x.build_id ? ` (build #${x.build_id})` : ''}`)
+        .join('\n')}`
+    : '';
+  const facing = (from: Pt): string =>
+    `face ${Math.round(h)}° (${PLACE[Math.round(h / 45) % 8]}); 10 m in front of them is [${[Math.sin((h * Math.PI) / 180), Math.cos((h * Math.PI) / 180)].map((v, i) => Math.round(from[i] * 10 + v * 100) / 10).join(', ')}]`;
+  const lines = issue
+    ? civicLines(issue, toEN(lat, lng), facing, text, target !== null ? await describe(env, target, o, who) : '', JSON.stringify(await earthLandReport(env, o, 60, get, o, who, issue.id)), earlier, !!photo)
+    : [
     `The person says: 「${text}」`,
     `They stand at [0, 0] and face ${Math.round(h)}° (${PLACE[Math.round(h / 45) % 8]}); 10 m in front of them is [${[Math.sin((h * Math.PI) / 180), Math.cos((h * Math.PI) / 180)].map((v) => Math.round(v * 100) / 10).join(', ')}].`,
     target !== null ? `They are looking at this build and mean it:\n${await describe(env, target, o, who)}` : '',
     `The land within 60 m: ${JSON.stringify(await landReport(env, o, 60, get, o, who))}`,
-    before?.length
-      ? `Earlier requests, oldest first (only for what they may refer back to):\n${[...before]
-          .reverse()
-          .map((x) => `- 「${x.text}」 → ${x.reply}${x.build_id ? ` (build #${x.build_id})` : ''}`)
-          .join('\n')}`
-      : '',
+    earlier,
     photo ? 'What they see right now:' : '',
   ].filter(Boolean);
   const first: Msg = { role: 'user', content: [{ type: 'text', text: lines.join('\n\n') }, ...(photo ? [{ type: 'photo' as const, k: 0 }] : [])] };
@@ -448,9 +611,9 @@ export async function askBuilder(env: Env, raw: unknown, now: number, who: Who =
   const enough = "(SELECT COUNT(*) FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL) >= ?";
   const [res] = await env.DB.batch<{ id: number }>([
     env.DB.prepare(
-      `INSERT INTO woof_jobs (text, lat, lng, heading, build_id, messages, device_id, coins, token, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      `INSERT INTO woof_jobs (world, issue_id, text, lat, lng, heading, build_id, messages, device_id, coins, token, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE NOT EXISTS (SELECT 1 FROM woof_jobs WHERE status IN ('think', 'photos'))${cost ? ` AND ${enough}` : ''} RETURNING id`,
-    ).bind(text, lat, lng, h, target, JSON.stringify([first]), who, cost, token, now, now, ...(cost ? [who, cost] : [])),
+    ).bind(world, issue?.id ?? null, text, ...toLL(o[0], o[1]), h, target, JSON.stringify([first]), who, cost, token, now, now, ...(cost ? [who, cost] : [])),
     ...(cost
       ? [
           env.DB.prepare(
@@ -507,14 +670,21 @@ interface Turn {
 }
 async function runTool(env: Env, j: JobRow, name: string, input: Json, now: number, get?: FetchJson): Promise<Turn> {
   const o = toEN(j.lat, j.lng);
+  const earth = j.world === 'earth';
+  // 市政提案：位置從問題的位置算，中心最遠到問題旁邊 reach 再加提案的大小
+  const reach = earth ? CIVIC_LIMITS.reach + CIVIC_LIMITS.radius : REACH_M;
+  const from = earth ? "the problem's spot" : 'the person';
   const no = (text: string): Turn => ({ text, error: true });
-  const point = (v: unknown): Pt | null => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) && Math.hypot(v[0], v[1]) <= REACH_M ? [o[0] + v[0], o[1] + v[1]] : null);
+  const point = (v: unknown): Pt | null => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x)) && Math.hypot(v[0], v[1]) <= reach ? [o[0] + v[0], o[1] + v[1]] : null);
+  /** 定了的不能改：汪星是公開了，市政提案是管理員決定了 */
+  const locked = (b: NonNullable<Awaited<ReturnType<typeof getBuild>>>): boolean => (earth ? !!b.decision : b.public);
   const id = Number.isInteger(input.id) ? (input.id as number) : null;
   // 別人的作品改不到、拆不到
   const yours = async (b: number): Promise<Awaited<ReturnType<typeof getBuild>>> => ((await ownsBuild(env, b, j.device_id)) ? getBuild(env, b) : null);
   if (name === 'look_at_land') {
     const c = point(input.at);
-    if (!c) return no(`at must be [east, north], at most ${REACH_M} m from the person`);
+    if (!c) return no(`at must be [east, north], at most ${reach} m from ${from}`);
+    if (earth) return { text: JSON.stringify(await earthLandReport(env, c, Math.min(150, Number(input.r) || 60), get, o, j.device_id, j.issue_id ?? undefined)) };
     return { text: JSON.stringify(await landReport(env, c, Math.min(200, Number(input.r) || 60), get, o, j.device_id)) };
   }
   if (name === 'read_build') return id === null ? no('id is required') : { text: await describe(env, id, o, j.device_id) };
@@ -522,7 +692,7 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
     if (id === null) return no('id is required');
     const b = await yours(id);
     if (!b) return no(`There is no build #${id} of this person.`);
-    if (b.public || !(await recipeOf(env, id))) return no('You can only remove drafts you made yourself.');
+    if (locked(b) || !(await recipeOf(env, id))) return no(earth ? 'You can only remove proposals you made that the admin has not decided on.' : 'You can only remove drafts you made yourself.');
     await removeBuild(env, id, now);
     return { text: `Build #${id} is gone.`, gone: id };
   }
@@ -531,13 +701,13 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   let old: Recipe | null = null;
   if (id !== null) {
     const b = await yours(id);
-    if (!b) return no(`There is no build #${id} of this person.`);
-    if (b.public) return no('This build is public. It has to be taken back (收回) before you can change it.');
+    if (!b || (earth && b.issue !== j.issue_id)) return no(`There is no ${earth ? 'proposal for this problem' : 'build'} #${id} of this person.`);
+    if (locked(b)) return no(earth ? 'The admin has decided on this proposal, so it cannot be changed.' : 'This build is public. It has to be taken back (收回) before you can change it.');
     old = await recipeOf(env, id);
     if (!old) return no('This build was not made with a recipe, so you cannot change it.');
   } else if (j.build_id !== null) return no(`This request already has build #${j.build_id}. Give id: ${j.build_id} to change it.`);
   const c = input.at === undefined && id !== null ? undefined : point(input.at);
-  if (c === null) return no(`at must be [east, north], at most ${REACH_M} m from the person`);
+  if (c === null) return no(`at must be [east, north], at most ${reach} m from ${from}`);
   const recipe = mergeRecipe(old, input);
   if ('errors' in recipe) return no(`Nothing was saved:\n${recipe.errors.join('\n')}`);
   const made = compileRecipe(recipe);
@@ -547,7 +717,12 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   const body: Json = { parts: made.parts };
   for (const k of ['name', 'note', 'heading'] as const) if (input[k] !== undefined) body[k] = input[k];
   if (c) [body.lat, body.lng] = toLL(c[0], c[1]);
-  const more = { recipe: JSON.stringify(recipe), who: j.device_id, say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]` };
+  const more = {
+    recipe: JSON.stringify(recipe),
+    who: j.device_id,
+    say: (p: Pt): string => `[${Math.round(p[0] - o[0])}, ${Math.round(p[1] - o[1])}]`,
+    ...(earth ? { issue: j.issue_id ?? 0, ...(typeof input.replaces_current === 'boolean' ? { replaces: input.replaces_current } : {}) } : {}),
+  };
   const r = id === null ? await addBuild(env, body, now, get, more) : await updateBuild(env, id, body, now, get, more);
   if (!r) return no(`There is no build #${id}.`);
   if ('errors' in r) return no(`Nothing was saved:\n${[...new Set(r.errors.map(where))].join('\n')}`);
@@ -555,8 +730,8 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
   const float = [...new Set(report.floating.map((i) => made.from[i]))];
   return {
     text: [
-      `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.`,
-      `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
+      `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.${earth ? ` It ${build.replaces ? 'replaces' : 'keeps'} what stands there now.` : ''}`,
+      earth ? '' : `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
       ...report.notes.map((n) => `creature: ${n}`),
       float.length ? `Not resting on anything (fine if you meant it): ${float.slice(0, 20).join(', ')}${float.length > 20 ? ` and ${float.length - 20} more` : ''}` : '',
     ]
@@ -620,7 +795,7 @@ export async function stepBuilder(env: Env, clock: () => number, ask: Ask = askC
   await env.DB.prepare('UPDATE woof_jobs SET steps = steps + 1, micro = micro + ?, updated_at = ? WHERE id = ?').bind(worst, clock(), id).run();
   let msg: Awaited<ReturnType<Ask>>;
   try {
-    msg = await ask(env, await toSend(env, id, messages));
+    msg = await ask(env, await toSend(env, id, messages), j.world);
   } catch (e) {
     console.warn('woof builder: ask failed', e);
     // 額度用完跟連線斷了分開說（2026-12-20）；判讀回報用同一個額度，一起記下來

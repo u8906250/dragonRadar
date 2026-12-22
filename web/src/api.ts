@@ -543,6 +543,9 @@ export async function deleteParkMark(token: string, id: number): Promise<void> {
  */
 export interface WoofBuilderJob {
   id: number;
+  /** 汪星的作品，還是地球的市政提案（哪一則市政問題）（2026-12-22 起） */
+  world?: 'woof' | 'earth';
+  issue?: number | null;
   text: string;
   status: 'think' | 'photos' | 'done' | 'failed';
   reply: string;
@@ -570,7 +573,7 @@ export interface WoofBuilderApi {
   admin: boolean;
   state(): Promise<WoofBuilderState>;
   /** 請他蓋（build：改看著的那一個；photo：現在看到的樣子，JPEG 的 data:） */
-  ask(q: { text: string; lat: number; lng: number; heading: number; build?: number; photo?: string }): Promise<WoofBuilderState>;
+  ask(q: { text: string; lat: number; lng: number; heading: number; build?: number; photo?: string; world?: 'earth'; issue?: number }): Promise<WoofBuilderState>;
   photos(q: { job: number; version: number | null; photos: Array<{ name: string; data: string }> }): Promise<WoofBuilderState>;
   /** 拆掉、還原成上一版（沒有上一版丟出錯誤） */
   remove(id: number): Promise<unknown>;
@@ -625,6 +628,27 @@ export async function fetchWoofBuilds(token?: string): Promise<WoofBuild[]> {
   if (all) return all.builds ?? [];
   const r = await deviceJson<{ builds?: WoofBuild[] }>('/api/woof-builds');
   return r.ok ? (r.data.builds ?? []) : [];
+}
+
+/**
+ * 地球 3D 的市政提案（2026-12-22 使用者說小幫手替市政問題想辦法、大家評分、管理員決定）：公開的、沒被說不採用的、自己請他提的，
+ * 有管理 token 的全部都有（連草稿、不採用的）。都帶評分。讀不到就當成沒有
+ */
+export async function fetchCivicProposals(token?: string): Promise<WoofBuild[]> {
+  const all = token ? await adminJson<{ proposals: WoofBuild[] }>(token, '/api/admin/civic-proposals').catch(() => null) : null;
+  if (all) return all.proposals ?? [];
+  const r = await deviceJson<{ proposals?: WoofBuild[] }>('/api/civic-proposals');
+  return r.ok ? (r.data.proposals ?? []) : [];
+}
+/** 給市政提案打分數（1～5 顆星，再打一次是改） */
+export async function rateCivicProposal(id: number, stars: number): Promise<WoofBuild> {
+  const r = await deviceJson<{ proposal: WoofBuild }>(`/api/civic-proposals/${id}/rate`, 'POST', { stars });
+  if (!r.ok) throw new Error(r.message);
+  return r.data.proposal;
+}
+/** 管理員決定採不採用（null 改回還沒決定） */
+export async function decideCivicProposal(token: string, id: number, decision: 'adopted' | 'rejected' | null): Promise<void> {
+  await adminJson<{ ok: true }>(token, `/api/admin/civic-proposals/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
 }
 
 // ---- 收集卡（尋找小法）：一樣用裝置代碼認人，不用登入 ----

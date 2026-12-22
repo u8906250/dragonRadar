@@ -277,7 +277,73 @@ export interface LandSite {
 }
 
 /** 載入幾塊以後可以問的汪星土地 */
-export class WoofLand {
+/** 土地共用的：字元地圖、找空地（汪星 WoofLand、地球的信義區 EarthLand 各自回答這一點是什麼、多高） */
+export abstract class LandView {
+  abstract kindAt(p: Pt, m?: number): LandKind;
+  abstract heightAt(p: Pt): number;
+  /**
+   * 一張字元地圖（一個字 step 公尺，上面是北、左邊是西）：# 房子、= 馬路、~ 水、^ 海、P 國館、, 綠地、. 空地、? 沒資料；+ 是中間。
+   * taken 是已經有作品的地方（B）
+   */
+  asciiMap(c: Pt, r: number, step: number, taken: Pt[][] = []): string[] {
+    const CH: Record<LandKind, string> = { park: 'P', sea: '^', water: '~', building: '#', road: '=', green: ',', open: '.', unknown: '?' };
+    const n = Math.round(r / step);
+    const rows: string[] = [];
+    for (let y = n; y >= -n; y--) {
+      let s = '';
+      for (let x = -n; x <= n; x++) {
+        const p: Pt = [c[0] + x * step, c[1] + y * step];
+        s += x === 0 && y === 0 ? '+' : taken.some((t) => inRing(p, t)) ? 'B' : CH[this.kindAt(p)];
+      }
+      rows.push(s);
+    }
+    return rows;
+  }
+  /**
+   * 附近的空地：離 c 不到 r 公尺，裡面（半徑至少 min）沒有房子、馬路、水、國館、別的作品的圓，大的在前、彼此不重疊，最多 max 個
+   */
+  openSites(c: Pt, r: number, min: number, max: number, taken: Pt[][] = []): LandSite[] {
+    const STEP = 3;
+    const n = Math.ceil((r + 30) / STEP);
+    const w = n * 2 + 1;
+    // 每一格離最近的障礙多遠：先標障礙，再兩趟距離轉換（夠準了）
+    const d = new Float32Array(w * w).fill(1e6);
+    for (let j = 0; j < w; j++)
+      for (let i = 0; i < w; i++) {
+        const p: Pt = [c[0] + (i - n) * STEP, c[1] + (j - n) * STEP];
+        const k = this.kindAt(p);
+        if ((k !== 'open' && k !== 'green') || taken.some((t) => inRing(p, t))) d[j * w + i] = 0;
+      }
+    const [a, b] = [STEP, STEP * Math.SQRT2];
+    const relax = (k: number, i: number, j: number, di: number, dj: number, cost: number): void => {
+      const [x, y] = [i + di, j + dj];
+      if (x >= 0 && y >= 0 && x < w && y < w) d[k] = Math.min(d[k], d[y * w + x] + cost);
+    };
+    for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) for (const [di, dj, q] of [[-1, 0, a], [0, -1, a], [-1, -1, b], [1, -1, b]]) relax(j * w + i, i, j, di, dj, q);
+    for (let j = w - 1; j >= 0; j--) for (let i = w - 1; i >= 0; i--) for (const [di, dj, q] of [[1, 0, a], [0, 1, a], [1, 1, b], [-1, 1, b]]) relax(j * w + i, i, j, di, dj, q);
+    const spots: Array<{ p: Pt; r: number }> = [];
+    for (let j = 0; j < w; j++)
+      for (let i = 0; i < w; i++) {
+        const p: Pt = [c[0] + (i - n) * STEP, c[1] + (j - n) * STEP];
+        const free = d[j * w + i] - STEP;
+        if (free >= min && Math.hypot(p[0] - c[0], p[1] - c[1]) <= r) spots.push({ p, r: free });
+      }
+    spots.sort((x, y) => y.r - x.r);
+    const out: LandSite[] = [];
+    const used: Array<{ p: Pt; r: number }> = [];
+    for (const s of spots) {
+      if (out.length >= max) break;
+      if (used.some((u) => Math.hypot(u.p[0] - s.p[0], u.p[1] - s.p[1]) < u.r + s.r)) continue;
+      used.push(s);
+      const hs = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [0.5, 1].map((f) => this.heightAt([s.p[0] + Math.cos((k * Math.PI) / 4) * s.r * f, s.p[1] + Math.sin((k * Math.PI) / 4) * s.r * f])));
+      const [lat, lng] = toLL(s.p[0], s.p[1]);
+      out.push({ lat: +lat.toFixed(6), lng: +lng.toFixed(6), e: Math.round(s.p[0] - c[0]), n: Math.round(s.p[1] - c[1]), r: Math.round(s.r), slope: +(Math.max(...hs) - Math.min(...hs)).toFixed(1) });
+    }
+    return out;
+  }
+}
+
+export class WoofLand extends LandView {
   private readonly terr = new Map<string, Int16Array>();
   private readonly bs: LandBuilding[] = [];
   private readonly bGrid = new Grid<LandBuilding>(20);
@@ -290,6 +356,7 @@ export class WoofLand {
     /** 國館的外框（公尺） */
     private readonly park: Pt[],
   ) {
+    super();
     this.parkBox = boxOf(park);
   }
   /** 一個範圍要載入哪幾塊（有陸地的） */
@@ -374,64 +441,5 @@ export class WoofLand {
       .sort((x, y) => x.d - y.d)
       .map(({ b }) => ({ e: Math.round(b.c[0] - c[0]), n: Math.round(b.c[1] - c[1]), w: Math.round(b.box[2] - b.box[0]), l: Math.round(b.box[3] - b.box[1]), h: Math.round(b.h) }));
   }
-  /**
-   * 一張字元地圖（一個字 step 公尺，上面是北、左邊是西）：# 房子、= 馬路、~ 水、^ 海、P 國館、, 綠地、. 空地、? 沒資料；+ 是中間。
-   * taken 是已經有作品的地方（B）
-   */
-  asciiMap(c: Pt, r: number, step: number, taken: Pt[][] = []): string[] {
-    const CH: Record<LandKind, string> = { park: 'P', sea: '^', water: '~', building: '#', road: '=', green: ',', open: '.', unknown: '?' };
-    const n = Math.round(r / step);
-    const rows: string[] = [];
-    for (let y = n; y >= -n; y--) {
-      let s = '';
-      for (let x = -n; x <= n; x++) {
-        const p: Pt = [c[0] + x * step, c[1] + y * step];
-        s += x === 0 && y === 0 ? '+' : taken.some((t) => inRing(p, t)) ? 'B' : CH[this.kindAt(p)];
-      }
-      rows.push(s);
-    }
-    return rows;
-  }
-  /**
-   * 附近的空地：離 c 不到 r 公尺，裡面（半徑至少 min）沒有房子、馬路、水、國館、別的作品的圓，大的在前、彼此不重疊，最多 max 個
-   */
-  openSites(c: Pt, r: number, min: number, max: number, taken: Pt[][] = []): LandSite[] {
-    const STEP = 3;
-    const n = Math.ceil((r + 30) / STEP);
-    const w = n * 2 + 1;
-    // 每一格離最近的障礙多遠：先標障礙，再兩趟距離轉換（夠準了）
-    const d = new Float32Array(w * w).fill(1e6);
-    for (let j = 0; j < w; j++)
-      for (let i = 0; i < w; i++) {
-        const p: Pt = [c[0] + (i - n) * STEP, c[1] + (j - n) * STEP];
-        const k = this.kindAt(p);
-        if ((k !== 'open' && k !== 'green') || taken.some((t) => inRing(p, t))) d[j * w + i] = 0;
-      }
-    const [a, b] = [STEP, STEP * Math.SQRT2];
-    const relax = (k: number, i: number, j: number, di: number, dj: number, cost: number): void => {
-      const [x, y] = [i + di, j + dj];
-      if (x >= 0 && y >= 0 && x < w && y < w) d[k] = Math.min(d[k], d[y * w + x] + cost);
-    };
-    for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) for (const [di, dj, q] of [[-1, 0, a], [0, -1, a], [-1, -1, b], [1, -1, b]]) relax(j * w + i, i, j, di, dj, q);
-    for (let j = w - 1; j >= 0; j--) for (let i = w - 1; i >= 0; i--) for (const [di, dj, q] of [[1, 0, a], [0, 1, a], [1, 1, b], [-1, 1, b]]) relax(j * w + i, i, j, di, dj, q);
-    const spots: Array<{ p: Pt; r: number }> = [];
-    for (let j = 0; j < w; j++)
-      for (let i = 0; i < w; i++) {
-        const p: Pt = [c[0] + (i - n) * STEP, c[1] + (j - n) * STEP];
-        const free = d[j * w + i] - STEP;
-        if (free >= min && Math.hypot(p[0] - c[0], p[1] - c[1]) <= r) spots.push({ p, r: free });
-      }
-    spots.sort((x, y) => y.r - x.r);
-    const out: LandSite[] = [];
-    const used: Array<{ p: Pt; r: number }> = [];
-    for (const s of spots) {
-      if (out.length >= max) break;
-      if (used.some((u) => Math.hypot(u.p[0] - s.p[0], u.p[1] - s.p[1]) < u.r + s.r)) continue;
-      used.push(s);
-      const hs = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => [0.5, 1].map((f) => this.heightAt([s.p[0] + Math.cos((k * Math.PI) / 4) * s.r * f, s.p[1] + Math.sin((k * Math.PI) / 4) * s.r * f])));
-      const [lat, lng] = toLL(s.p[0], s.p[1]);
-      out.push({ lat: +lat.toFixed(6), lng: +lng.toFixed(6), e: Math.round(s.p[0] - c[0]), n: Math.round(s.p[1] - c[1]), r: Math.round(s.r), slope: +(Math.max(...hs) - Math.min(...hs)).toFixed(1) });
-    }
-    return out;
-  }
+
 }

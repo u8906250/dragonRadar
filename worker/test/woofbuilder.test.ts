@@ -11,6 +11,7 @@ import wishes from '../migrations/0048_wishes.sql?raw';
 import builds from '../migrations/0073_woof_builds.sql?raw';
 import builder from '../migrations/0075_woof_builder.sql?raw';
 import coins from '../migrations/0076_woof_builder_coins.sql?raw';
+import civic from '../migrations/0079_civic_proposals.sql?raw';
 import type { Env } from '../src/env';
 import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, CREATURE_EXAMPLE, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
 import { listBuilds, ownBuildAct, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
@@ -21,7 +22,7 @@ const mf = new Miniflare({ modules: true, script: 'export default { fetch: () =>
 let env: Env;
 beforeAll(async () => {
   const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
-  for (const sql of [items, wishes, builds, builder, coins, 'CREATE TABLE admin_push_subscriptions (endpoint TEXT, p256dh TEXT, auth TEXT)']) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
+  for (const sql of [items, wishes, builds, builder, coins, civic, 'CREATE TABLE admin_push_subscriptions (endpoint TEXT, p256dh TEXT, auth TEXT)']) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
   env = { DB } as Env;
 }, 30_000);
 afterAll(() => mf.dispose());

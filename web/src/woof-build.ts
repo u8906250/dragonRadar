@@ -112,6 +112,17 @@ export interface WoofBuild extends BuildInput {
   mine?: boolean;
   /** 別人用順幣請他蓋的（只給管理者） */
   asked?: boolean;
+  /**
+   * 地球的市政提案（2026-12-22 使用者說在 3D 裡放小幫手解決市政問題）：解決哪一則市政問題（events.id）、管理員的決定（採用、不採用，還沒決定是 null）、
+   * 要換掉那裡現在的東西（看這個提案時現在的不畫）；汪星的作品沒有這幾個
+   */
+  issue?: number;
+  decision?: 'adopted' | 'rejected' | null;
+  replaces?: boolean;
+  /** 大家的評分：平均幾顆星、幾個人評、你給幾顆（沒評是沒有） */
+  stars?: number;
+  votes?: number;
+  myStars?: number;
 }
 
 /**

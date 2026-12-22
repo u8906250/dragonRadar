@@ -12,16 +12,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+import { CIVIC_SITES, type Fence, SUNSHADE_BUILT, SUNSHADE_FENCES, SUNSHADE_PLANNED } from './civic-sites';
 import { ALL_STORE_TYPES, glyphSvg, typeColor } from './topic-icons';
 import type { EventOut, IssueUpdate } from './types';
+import type { WoofBuild } from './woof-build';
 import { hash, inBox, toEN, type Box, type Pt } from './woof-land';
 
-/** 施工圍籬：中心、東西寬、南北深（公尺） */
-interface Fence {
-  c: Pt;
-  w: number;
-  d: number;
-}
 /** 一個市政問題在 3D 裡怎麼畫 */
 interface CivicModel {
   /** 照哪一天的進度畫 */
@@ -386,30 +382,10 @@ function planned(m: Mats, p: Pt): THREE.Mesh {
   return mesh;
 }
 
-// ---- 信義區行人遮陽傘（2514）
-const SUNSHADE_BUILT: Array<{ at: Pt; tone: 0 | 1 }> = [
-  // 遠雄金融中心南側（松高路 1 號前方空地）：2 座，在兩條草皮中間的鋪面上
-  { at: [446, -9.5], tone: 0 },
-  { at: [461, -9.5], tone: 0 },
-  // 對面（基隆路車行地下道上方、市民廣場的東北角）：1 座
-  { at: [381, -46], tone: 1 },
-];
-const SUNSHADE_FENCES: Fence[] = [
-  { c: [453.5, -9.5], w: 26, d: 11 },
-  { c: [381, -46.5], w: 10, d: 10 },
-];
-/** 還沒蓋的：市政大樓東北角、世貿展覽大樓東南角、101 西南角 */
-const SUNSHADE_PLANNED: Pt[] = [
-  [540, -45],
-  [369, -688],
-  [410, -690],
-];
+// ---- 信義區行人遮陽傘（2514）：位置在 civic-sites.ts（worker 的市政小幫手也要知道）
 const MODELS: Record<number, CivicModel> = {
   2514: {
-    asOf: '2026-12-14',
-    note:
-      '市府路、基隆路一段、松高路口的 3 座（遠雄金融中心南側 2 座、對面市民廣場那角 1 座）主結構、傘面立好了，還圍著施工圍籬；其他 3 處（市政大樓東北角、世貿展覽大樓東南角、101 西南角）的 5 座還沒蓋，地上是虛線圈。新工處說這 3 座預計 12 月底完成，其他照契約 2027 年 1 月中旬前完成。位置照 OpenStreetMap 和照片估的。',
-    pin: [453.5, -9.5],
+    ...CIVIC_SITES[2514],
     build(m) {
       const root = new THREE.Group();
       for (const u of SUNSHADE_BUILT) root.add(umbrella(m, u.at, u.tone));
@@ -441,8 +417,19 @@ interface Pin {
   at: Pt;
   sprite: THREE.Sprite;
   model: THREE.Object3D | null;
+  /** 模型的施工圍籬（擋路） */
+  blocks: Fence[];
   /** 圖示近看的高度 */
   y: number;
+}
+
+/** 市政提案（2026-12-22，park3d 給）：卡片列出這一則的提案、看哪一個、請小幫手想辦法 */
+export interface CivicProposals {
+  of(issue: number): WoofBuild[];
+  /** 3D 裡現在畫的是哪一個 */
+  shown(issue: number): number | null;
+  view(b: WoofBuild): void;
+  ask(issue: number): void;
 }
 
 export interface Civic3D {
@@ -457,6 +444,14 @@ export interface Civic3D {
   spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null }>;
   /** 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高、隔著房子也看得到 */
   update(night: number, eye?: THREE.Vector3): void;
+  /** 這幾則問題的提案要換掉現在畫的東西：模型、圍籬拿掉（看別的提案再放回來） */
+  replace(ids: ReadonlySet<number>): void;
+  /** 放上去的市政問題（市政小幫手找最近的一則） */
+  issues(): Array<{ id: number; title: string; at: Pt }>;
+  /** 卡片開著的話照現在的提案重寫 */
+  refresh(): void;
+  /** 打開這一則的卡片（沒放上去回傳 false） */
+  open(id: number): boolean;
   dispose(): void;
 }
 
@@ -502,7 +497,7 @@ function pinSprite(ev: EventOut): THREE.Sprite {
  */
 export const issueView = (id: number, lat: number, lng: number): { at: Pt; y: number } => ({ at: MODELS[id]?.pin ?? toEN(lat, lng), y: MODELS[id] ? 4.5 : 2.4 });
 
-export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void }): Civic3D {
+export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void; proposals?: CivicProposals }): Civic3D {
   const A = o.anisotropy;
   const lam = (p: THREE.MeshLambertMaterialParameters): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial(p);
   const m: Mats = {
@@ -526,6 +521,11 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
   group.name = 'civic';
   const pins = new Map<number, Pin>();
   let fences: Fence[] = [];
+  let replaced: ReadonlySet<number> = new Set();
+  let opened: Pin | null = null;
+  const fencesNow = (): void => {
+    fences = [...pins.entries()].flatMap(([id, p]) => (replaced.has(id) ? [] : p.blocks));
+  };
   let lastNight = -1;
 
   // ---- 卡片
@@ -536,12 +536,39 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
   o.root.append(card);
   const close = (): void => {
     card.hidden = true;
+    opened = null;
   };
   card.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('[data-close]')) close();
+    const t = e.target as HTMLElement;
+    if (t.closest('[data-close]')) return close();
+    const pin = opened;
+    const P = o.proposals;
+    if (!pin || !P) return;
+    const view = t.closest<HTMLElement>('[data-view]');
+    const b = view && P.of(pin.ev.id).find((x) => x.id === Number(view.dataset.view));
+    if (b) {
+      close();
+      P.view(b);
+    } else if (t.closest('[data-ask]')) {
+      close();
+      P.ask(pin.ev.id);
+    }
   });
   card.addEventListener('pointerdown', (e) => e.stopPropagation());
   card.addEventListener('keydown', (e) => e.stopPropagation());
+  /** 市民提案：小幫手替這一則蓋的解決方案，平均幾顆星、管理員採用了沒；點「看」在 3D 裡換成這一個 */
+  function proposalsHtml(id: number): string {
+    const P = o.proposals;
+    if (!P) return '';
+    const list = P.of(id);
+    const now = P.shown(id);
+    const rows = list.map((b) => {
+      const tag = b.decision === 'adopted' ? '・已採用' : b.decision === 'rejected' ? '・不採用' : b.public ? '' : '・草稿';
+      const score = b.public ? (b.votes ? `★ ${b.stars}（${b.votes} 人）` : '還沒有人評分') : '';
+      return `<li><span>${esc(b.name)}<br><small>${esc(`${score}${tag}`.replace(/^・/, ''))}</small></span>${b.id === now ? '<small>正在看</small>' : `<button type="button" class="chip" data-view="${b.id}">看</button>`}</li>`;
+    });
+    return `<div class="p3d-c-props"><b>市民提案${list.length ? `（${list.length}）` : ''}</b>${rows.length ? `<ul>${rows.join('')}</ul>` : '<div class="p3d-c-note">還沒有人提案。可以請小幫手想辦法、在這裡蓋出來，大家評分，最後由管理員決定採不採用。</div>'}<button type="button" class="chip primary" data-ask>請小幫手想辦法</button></div>`;
+  }
   function openCard(pin: Pin): void {
     const ev = pin.ev;
     const model = MODELS[ev.id];
@@ -555,8 +582,10 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       <div class="p3d-c-meta">公民雷達・${esc(type)}</div>
       <div><b>地點</b><ul>${[ev.placeText, ...more].map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
       ${model ? `<div><b>3D 裡畫的進度（${esc(model.asOf)}）</b><div class="p3d-c-note">${esc(model.note)}</div></div>` : ''}
+      ${proposalsHtml(ev.id)}
       ${ups.length ? `<div><b>後續進度</b><ul>${ups.map((u) => `<li>${esc(when(u.postedAt))}　${link(u.permalink, u.title)}${u.username ? `<small>　@${esc(u.username)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="p3d-c-meta">原貼文：${link(ev.post.permalink ?? '', `${ev.post.username ? `@${ev.post.username} ` : ''}${when(ev.post.postedAt)}`)}</div>`;
+    opened = pin;
     card.hidden = false;
     o.onOpen?.();
   }
@@ -578,20 +607,36 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
         sprite.position.set(at[0], y, -at[1]);
         group.add(sprite);
         let root: THREE.Object3D | null = null;
+        let blocks: Fence[] = [];
         if (model) {
           const b = model.build(m);
-          root = b.root;
-          fences = [...fences, ...b.blocks];
+          [root, blocks] = [b.root, b.blocks];
+          root.visible = !replaced.has(ev.id);
           group.add(root);
         }
-        pins.set(ev.id, { ev, at, sprite, model: root, y });
+        pins.set(ev.id, { ev, at, sprite, model: root, blocks, y });
       }
+      fencesNow();
+    },
+    replace(ids) {
+      replaced = ids;
+      for (const [id, p] of pins) if (p.model) p.model.visible = !ids.has(id);
+      fencesNow();
+    },
+    issues: () => [...pins.values()].map((p) => ({ id: p.ev.id, title: p.ev.title, at: p.at })),
+    refresh() {
+      if (opened && !card.hidden) openCard(opened);
+    },
+    open(id) {
+      const pin = pins.get(id);
+      if (pin) openCard(pin);
+      return !!pin;
     },
     blocks: (p) => fences.some((f) => Math.abs(p[0] - f.c[0]) < f.w / 2 + 0.25 && Math.abs(p[1] - f.c[1]) < f.d / 2 + 0.25),
     pick(ray) {
       let best: { distance: number; open: () => void; top: boolean } | null = null;
       for (const pin of pins.values()) {
-        const hit = ray.intersectObjects(pin.model ? [pin.sprite, pin.model] : [pin.sprite], true)[0];
+        const hit = ray.intersectObjects(pin.model?.visible ? [pin.sprite, pin.model] : [pin.sprite], true)[0];
         if (hit && (!best || hit.distance < best.distance)) best = { distance: hit.distance, open: () => openCard(pin), top: hit.object === pin.sprite && !pin.sprite.material.depthTest };
       }
       return best;

@@ -20,7 +20,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
-import { deleteParkMark, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind } from './api';
+import { decideCivicProposal, deleteParkMark, fetchCivicProposals, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, rateCivicProposal, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind, type WoofBuilderApi } from './api';
 import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
 import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
@@ -33,7 +33,7 @@ import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, s
 import { toWoof, WOOF_KM } from './space';
 import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } from './woof-build';
 import type { WoofBuilds } from './woof-build3d';
-import type { Builder, Shot } from './woof-builder3d';
+import type { Builder, BuilderHost, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import type { Box, ParkMap } from './woof-land';
 import type { Civic3D } from './civic3d';
@@ -983,6 +983,20 @@ export function openPark3D(o: Park3DOptions): () => void {
   let earthCover = false;
   /** 公民雷達的市政問題（2026-12-21 使用者說整合進 3D，先做信義區行人遮陽傘；civic3d.ts）：跟地球的街道一起載入 */
   let civic: Civic3D | null = null;
+  /**
+   * 地球的市政提案（2026-12-22 使用者說小幫手替市政問題想辦法、蓋出來、大家評分、管理員決定；woof-build3d.ts 畫）：跟市政問題一起讀。
+   * 同一則問題的提案可以重疊，一次只畫一個（自己換過的、採用的、分數高的、新的）
+   */
+  let earthBuilds: WoofBuilds | null = null;
+  /** 地球的小幫手（市政小幫手，woof-builder3d.ts 的 civic） */
+  let earthBuilder: Builder | null = null;
+  let proposals: WoofBuild[] = [];
+  /** 每一則問題自己換到哪一個提案、現在畫的是哪一個 */
+  const shownFor = new Map<number, number>();
+  const shownNow = new Map<number, number>();
+  /** 這一邊的作品、小幫手（汪星：Claude 蓋的作品；地球：市政提案） */
+  const curBuilds = (): WoofBuilds | null => (world === 'woof' ? builds : earthBuilds);
+  const curBuilder = (): Builder | null => (world === 'woof' ? builder : earthBuilder);
   /**
    * 照汪星的大小彎（使用者選的）：汪星很小（半徑 WOOF_KM），每個東西照離鏡頭的水平距離 d 往下沉 d²/2R，站著看地平線約 150 公尺外，
    * 遠的房子慢慢沉下去。改的是畫到畫面上的位置（頂點著色器），影子、點擊照原本的位置算（80 公尺內差不到半公尺）；
@@ -2390,7 +2404,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   const nearestStand = (p: Pt): Pt | null => {
     // 汪星的作品：水裡、牆和柱子的位置（上面太高的）不算，地板、台階可以
     const ok = (q: Pt): boolean => {
-      const spans = builds && world === 'woof' && !inside(q, outline) ? builds.spansAt(q) : [];
+      const cb = curBuilds();
+      const spans = cb && !inside(q, outline) ? cb.spansAt(q) : [];
       // 河、海、房子上的作品地板也可以（restLevel 從地面往上找）
       if (!canStand(q) && !(spans.length && onBuildFloor(q, restLevel(spans, floorAt(q))))) return false;
       if (!spans.length) return true;
@@ -3722,7 +3737,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     return h;
   };
   // 作品（國館外面的）：地板、台階、橋走得上去，牆、柱子擋路，水走不上去。要知道腳現在多高才分得出在橋上還是橋下
-  const spansAt = (p: Pt): Span[] => (builds && world === 'woof' && !inside(p, outline) ? builds.spansAt(p) : []);
+  // 地球的市政提案也是（2026-12-22）
+  const spansAt = (p: Pt): Span[] => {
+    const cb = curBuilds();
+    return cb && !inside(p, outline) ? cb.spansAt(p) : [];
+  };
   /** 腳下（z）是作品的地板（橋、平台）：底下是河、海、房子也站得住（2026-12-21 起作品可以蓋在馬路、河湖、海、房子上） */
   const onBuildFloor = (p: Pt, z: number): boolean => {
     const f = floorSpan(spansAt(p), z);
@@ -3739,7 +3758,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 走過去會撞到作品的牆、柱子，或踩進作品的水裡（已經卡在裡面的可以走出來） */
   const BODY_R = 0.22;
   const buildBlocks = (from: Pt, to: Pt): boolean => {
-    if (!builds || world !== 'woof') return false;
+    if (!curBuilds()) return false;
     const z = feet() + jumper.h;
     const here = spansAt(to);
     const floor = floorSpan(here, z);
@@ -4154,20 +4173,22 @@ export function openPark3D(o: Park3DOptions): () => void {
     const any = ray.intersectObjects(targets, true).find((h) => !(h.object instanceof THREE.LineSegments));
     const hit = any && any.distance <= 80 ? any : undefined;
     // 椅子、映池邊（比銅像、火箭、小法近的才算）：問要不要坐
-    const work = builds?.group.visible ? builds.pick(ray, pos) : null;
-    const him = world === 'woof' ? (builder?.pick(ray) ?? null) : null;
-    // 地球：點到市政問題（頭上的圖示、遮陽傘、施工圍籬）打開卡片
+    const cb = curBuilds();
+    const work = cb?.group.visible ? cb.pick(ray, pos) : null;
+    const bd = curBuilder();
+    const him = bd?.pick(ray) ?? null;
+    // 地球：點到市政問題（頭上的圖示、遮陽傘、施工圍籬）打開卡片；前面擋著提案的點提案
     const issue = world === 'earth' && civic?.group.visible ? civic.pick(ray) : null;
-    if (issue && (issue.top || issue.distance < Math.min(250, hit?.distance ?? Infinity))) return issue.open();
-    if (builder && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return builder.open();
+    if (issue && (issue.top || issue.distance < Math.min(250, hit?.distance ?? Infinity, work?.distance ?? Infinity))) return issue.open();
+    if (bd && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return bd.open();
     if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
     // 汪星的作品：坐得下的問要不要坐，其他的地方寫作品叫什麼、為什麼蓋
     if (work && work.distance < Math.min(80, hit?.distance ?? Infinity)) {
       const s = work.seat;
       // 點到生物：開心一下
-      if (work.alive) builds?.pet(work.build.id);
-      // 管理者、請他蓋的人：打開面板（請他改、拆掉、公開）
-      if (!s && builder?.owns(work.build)) return builder.open(work.build);
+      if (work.alive) cb?.pet(work.build.id);
+      // 管理者、請他蓋的人：打開面板（請他改、拆掉、公開）；市政提案大家都打開（評分、換著看）
+      if (!s && bd?.owns(work.build)) return bd.open(work.build);
       if (!s) return msg(`${work.build.name}${work.build.public ? '' : '（還沒公開）'}${work.build.note ? `：${work.build.note}` : ''}`, 8000);
       if (Math.hypot(s.at[0] - pos[0], s.at[1] - pos[1]) > SEAT_REACH) return msg('走近一點再點，就可以坐下', 2500);
       if (window.confirm('要坐在這裡嗎？')) sitAt(s.at, s.yaw, s.seat, s.front, s.floor);
@@ -4222,7 +4243,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let buildsWaitTo = 0;
   /** 作品照你在哪做出來（街道後面畫）；有變就重畫影子 */
   const updateBuilds = (): boolean => {
-    if (!builds?.group.visible || !builds.update(pos, nightNow)) return false;
+    const cb = curBuilds();
+    if (!cb?.group.visible || !cb.update(pos, nightNow)) return false;
     renderer.shadowMap.needsUpdate = true;
     return true;
   };
@@ -4307,7 +4329,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   // 地圖上不標作品（2026-12-21 使用者說「3D地圖 不需要標記產生的東西」；原本是橘色小點、大地圖寫名字）
   /** 地圖上標建造小幫手：黃色小點（帽子的顏色）；round：圓的小地圖，太遠的貼在邊上指方向 */
   function drawBuilderSpot(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, round: boolean): void {
-    const at = builder?.spot();
+    const at = curBuilder()?.spot();
     if (!at) return;
     let [x, y] = [(at[0] - c[0]) / mpp, -(at[1] - c[1]) / mpp];
     const edge = S / 2 - 7 * dpr;
@@ -4592,6 +4614,19 @@ export function openPark3D(o: Park3DOptions): () => void {
       window.setTimeout(() => arriveAt(p), 380);
     });
   }
+  /** 地球：站到 p（瞬間移動、看市政提案） */
+  function earthArrive(p: Pt): void {
+    if (closed || world !== 'earth') return;
+    pos = p;
+    pendingFrom = pos;
+    eyeFloor = NaN;
+    grassAt = '';
+    bigMap.hidden = true;
+    earthCity?.prebuild(pos, 450, 300);
+    renderer.shadowMap.needsUpdate = true;
+    dirty = true;
+    remember();
+  }
   /**
    * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、國館到 101 那一塊裡面，花一枚順幣；
    * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
@@ -4608,18 +4643,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       teleporting = false;
       if (!res.ok) return msg(res.message, 5000);
       teleportFlash();
-      window.setTimeout(() => {
-        if (closed || world !== 'earth') return;
-        pos = to;
-        pendingFrom = pos;
-        eyeFloor = NaN;
-        grassAt = '';
-        bigMap.hidden = true;
-        earthCity?.prebuild(pos, 450, 300);
-        renderer.shadowMap.needsUpdate = true;
-        dirty = true;
-        remember();
-      }, 380);
+      window.setTimeout(() => earthArrive(to), 380);
     });
   }
   /** 換到哪一邊（一開始、搭火箭到了）：汪星有荒廢的街道（第一次才載入）、整個畫面彎、霧比較遠、草地；地球照舊 */
@@ -4628,6 +4652,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
     if (builds) builds.group.visible = woof;
+    if (earthBuilds) earthBuilds.group.visible = !woof;
     if (earthCity) earthCity.group.visible = !woof;
     t101.group.visible = !woof;
     fogBase = woof && city ? [300, 1600] : [140, 700];
@@ -4721,6 +4746,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         earthCity.group.visible = world === 'earth';
         scene.add(earthCity.group);
         loadCivic(cm, earthCity.walk);
+        void startProposals();
         earthCity.prebuild(pos, 450, earthCover ? 400 : 40);
         attrib.hidden = world !== 'woof' && !earthCity;
         mapBtn.hidden = !mapOf();
@@ -4784,7 +4810,22 @@ export function openPark3D(o: Park3DOptions): () => void {
    * 圍籬擋路：剛好站在圍籬裡的（上次停在那裡）往外站
    */
   function loadCivic(cm: typeof import('./civic3d'), walk: Box): void {
-    const c = cm.createCivic3d({ root, anisotropy: renderer.capabilities.getMaxAnisotropy(), onOpen: () => keys.clear() });
+    const c = cm.createCivic3d({
+      root,
+      anisotropy: renderer.capabilities.getMaxAnisotropy(),
+      onOpen: () => keys.clear(),
+      // 市政提案：卡片列出這一則的提案、點「看」換成畫那一個並打開小幫手的面板（評分）、「請小幫手想辦法」
+      proposals: {
+        of: (issue) => proposalsOf(issue),
+        shown: (issue) => shownNow.get(issue) ?? null,
+        view: (b) => {
+          focusProposal(b.id);
+          faceProposal(b.id);
+          if (earthBuilder) earthBuilder.open(b);
+        },
+        ask: (issue) => (earthBuilder ? earthBuilder.open(undefined, issue) : msg('小幫手還沒準備好，等一下再試', 3000)),
+      },
+    });
     c.group.visible = world === 'earth';
     scene.add(c.group);
     civic = c;
@@ -4841,19 +4882,28 @@ export function openPark3D(o: Park3DOptions): () => void {
       inHall: (p) => inside(p, outline),
       ok: outOk,
       floor: (p) => restLevel(spansAt(p), floorAt(p)),
-      outsideNear: (p) => {
-        for (let r = 4; r <= 400; r += r < 60 ? 4 : 12)
-          for (let k = 0; k < 32; k++) {
-            const a = (k / 32) * Math.PI * 2;
-            const q: Pt = [p[0] + Math.sin(a) * r, p[1] + Math.cos(a) * r];
-            if (outOk(q)) return q;
-          }
-        return null;
-      },
+      outsideNear: (p) => searchOut(p, outOk),
       ll: (p) => ll(p[0], p[1]),
       frame: (id) => builds?.frame(id) ?? null,
       reload: async () => showBuilds(await fetchWoofBuilds(api.admin ? o.token : undefined)),
       ready: (p) => c.ready(p, 60),
+      ...builderCommon(),
+    });
+    dirty = true;
+  }
+  /** 小幫手站哪：離 p 最近、ok 的地方（一圈圈往外找） */
+  function searchOut(p: Pt, ok: (q: Pt) => boolean): Pt | null {
+    for (let r = 4; r <= 400; r += r < 60 ? 4 : 12)
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2;
+        const q: Pt = [p[0] + Math.sin(a) * r, p[1] + Math.cos(a) * r];
+        if (ok(q)) return q;
+      }
+    return null;
+  }
+  /** 汪星、地球的小幫手都一樣的 */
+  function builderCommon(): Pick<BuilderHost, 'shoot' | 'msg' | 'release' | 'redraw' | 'redrawMaps'> {
+    return {
       shoot,
       msg,
       release: () => {
@@ -4863,6 +4913,137 @@ export function openPark3D(o: Park3DOptions): () => void {
       },
       redraw: () => (dirty = true),
       redrawMaps: () => drawMaps(true),
+    };
+  }
+
+  // ---- 地球的市政提案（2026-12-22）
+  /** 這一則問題看得到的提案（照提的順序）；不採用的只有請他提的人、管理員看得到（伺服器就只給這些） */
+  const proposalsOf = (issue: number): WoofBuild[] => proposals.filter((b) => b.issue === issue);
+  /** 每一則問題畫哪一個：自己換過的；不然是採用的、分數高的、新的（不採用的、別人還沒公開的草稿不自己挑） */
+  function drawProposals(): void {
+    if (!earthBuilds || closed) return;
+    shownNow.clear();
+    const list: WoofBuild[] = [];
+    const rank = (b: WoofBuild): number => (b.decision === 'adopted' ? 1e7 : 0) + (b.public ? 1e6 : 0) + (b.votes ? Math.round((b.stars ?? 0) * 1000) + Math.min(999, b.votes) : 0);
+    for (const issue of new Set(proposals.map((b) => b.issue!))) {
+      const all = proposalsOf(issue);
+      const b = all.find((x) => x.id === shownFor.get(issue)) ?? all.filter((x) => x.decision !== 'rejected' && (x.public || x.mine)).sort((x, y) => rank(y) - rank(x) || y.id - x.id)[0];
+      if (!b) continue;
+      shownNow.set(issue, b.id);
+      list.push(b);
+    }
+    earthBuilds.set(list);
+    // 要換掉現在的東西的：遮陽傘、圍籬拿掉
+    civic?.replace(new Set(list.filter((b) => b.replaces).map((b) => b.issue!)));
+    civic?.refresh();
+    feetY = NaN;
+    renderer.shadowMap.needsUpdate = true;
+    dirty = true;
+  }
+  /** 改成畫這個提案（同一則問題的換掉） */
+  function focusProposal(id: number): void {
+    const b = proposals.find((x) => x.id === id);
+    if (!b?.issue || shownNow.get(b.issue) === id) return;
+    shownFor.set(b.issue, id);
+    drawProposals();
+  }
+  /**
+   * 換著看提案的時候看著它（自己按的）：站在它裡面、太遠的換到 16～34 公尺外看得清楚的地方（跟「在 3D 看」一樣，lookSpot），
+   * 其他的原地轉頭
+   */
+  function faceProposal(id: number): void {
+    const f = earthBuilds?.frame(id);
+    if (!f || teleporting || flight) return;
+    const d = Math.hypot(f.c[0] - pos[0], f.c[1] - pos[1]);
+    const y = f.base + Math.max(1.5, f.hi * 0.45);
+    if (d < f.far + 5 || d > 60) {
+      const v = lookSpot({ at: f.c, y });
+      if (!v) return;
+      teleportFlash();
+      window.setTimeout(() => {
+        [yaw, pitch] = [v[1], v[2]];
+        earthArrive(v[0]);
+      }, 380);
+      return;
+    }
+    [yaw, pitch] = [Math.atan2(f.c[0] - pos[0], f.c[1] - pos[1]), Math.max(-0.35, Math.min(0.35, Math.atan2(y - (feet() + EYE), d)))];
+    dirty = true;
+  }
+  async function reloadProposals(admin: boolean): Promise<void> {
+    proposals = await fetchCivicProposals(admin ? o.token : undefined);
+    drawProposals();
+  }
+  /** 地球的街道載入了：讀提案、畫出來，小幫手出來（讀不到就算了） */
+  async function startProposals(): Promise<void> {
+    const bm = await import('./woof-build3d');
+    if (closed) return;
+    earthBuilds = bm.createBuilds({ heightAt: () => 0, anisotropy: renderer.capabilities.getMaxAnisotropy() });
+    earthBuilds.group.visible = world === 'earth';
+    scene.add(earthBuilds.group);
+    let api: WoofBuilderApi = woofBuilderApi(o.token);
+    let first = await api.state().catch(() => null);
+    if (!first && o.token) first = await (api = woofBuilderApi()).state().catch(() => null);
+    await reloadProposals(!!first && api.admin).catch((e: unknown) => console.warn('civic proposals', e));
+    if (!first || closed || !earthCity) return;
+    const m = await import('./woof-builder3d');
+    const ec = earthCity;
+    if (closed) return;
+    const outOk = (p: Pt): boolean => {
+      if (inside(p, outline) || !ec.canStand(p) || civic?.blocks(p)) return false;
+      const spans = spansAt(p);
+      if (!spans.length) return true;
+      const z = restLevel(spans, floorAt(p));
+      return z - floorAt(p) < 0.7 && !floorSpan(spans, z)?.water;
+    };
+    const admin = api.admin;
+    earthBuilder = m.createBuilder({
+      root,
+      scene,
+      api,
+      first,
+      coins: setCoins,
+      // 管理員：還沒決定的提案、別人請他提還沒公開的
+      waiting: () => (admin ? proposals.filter((b) => (b.public && !b.decision) || (b.asked && !b.public)) : []),
+      goTo: (id) => {
+        focusProposal(id);
+        const f = earthBuilds?.frame(id);
+        if (!f || teleporting || flight) return;
+        const a = (f.build.heading * Math.PI) / 180;
+        const d = Math.max(8, f.far + 6);
+        teleportFlash();
+        window.setTimeout(() => {
+          const at = searchOut([f.c[0] + Math.sin(a) * d, f.c[1] + Math.cos(a) * d], (q) => !inside(q, outline) && ec.canStand(q)) ?? f.c;
+          [yaw, pitch] = [Math.atan2(f.c[0] - at[0], f.c[1] - at[1]), 0];
+          earthArrive(at);
+        }, 380);
+      },
+      active: () => world === 'earth' && !flight && !earthCover && ec.group.visible,
+      you: () => ({ p: pos, yaw }),
+      inHall: (p) => inside(p, outline),
+      ok: outOk,
+      floor: (p) => restLevel(spansAt(p), floorAt(p)),
+      outsideNear: (p) => searchOut(p, outOk),
+      ll: (p) => ll(p[0], p[1]),
+      frame: (id) => earthBuilds?.frame(id) ?? null,
+      reload: () => reloadProposals(admin),
+      ready: (p) => ec.inReach(p),
+      focus: focusProposal,
+      civic: {
+        near: () => {
+          let best: { id: number; d: number } | null = null;
+          for (const x of civic?.issues() ?? []) {
+            const d = Math.hypot(x.at[0] - pos[0], x.at[1] - pos[1]);
+            if (!best || d < best.d) best = { id: x.id, d };
+          }
+          return best?.id ?? null;
+        },
+        title: (id) => civic?.issues().find((x) => x.id === id)?.title ?? '市政問題',
+        siblings: (b) => proposalsOf(b.issue!),
+        show: (b) => (focusProposal(b.id), faceProposal(b.id)),
+        rate: async (id, n) => void (await rateCivicProposal(id, n)),
+        decide: (id, d) => (admin && o.token ? decideCivicProposal(o.token, id, d) : Promise.reject(new Error('只有管理者可以'))),
+      },
+      ...builderCommon(),
     });
     dirty = true;
   }
@@ -4883,8 +5064,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     const [cw, ch] = [el.width / px, el.height / px];
     const w = Math.min(cw, (ch * W) / H, W);
     const h2 = (w * H) / W;
-    const him = scene.getObjectByName('woof-builder');
-    const hide = [him, body, bodyBehind].filter((x): x is THREE.Object3D => !!x).map((x) => ({ x, was: x.visible }));
+    // 小幫手（汪星、地球各一個）不入鏡
+    const hide = [...scene.children.filter((x) => x.name === 'woof-builder'), body, bodyBehind].filter((x): x is THREE.Object3D => !!x).map((x) => ({ x, was: x.visible }));
     for (const { x } of hide) x.visible = false;
     /** 台北今天 hour 點 */
     const hourAt = (hour: number): Date => {
@@ -4909,9 +5090,12 @@ export function openPark3D(o: Park3DOptions): () => void {
         skyTime = s.hour === undefined ? null : hourAt(s.hour);
         updateSky();
         const mid: Pt = shots ? [s.to[0], s.to[1]] : pos;
-        builds?.update(mid, nightNow);
-        if (shots) builds?.animate({ ms: Date.now(), dt: 0, you: mid, eye: s.from[2], night: nightNow, still: s.asleep ? 'sleep' : 'stand' });
-        city?.update(cam.position, pos, performance.now(), nightNow);
+        const cb = curBuilds();
+        cb?.update(mid, nightNow);
+        if (shots) cb?.animate({ ms: Date.now(), dt: 0, you: mid, eye: s.from[2], night: nightNow, still: s.asleep ? 'sleep' : 'stand' });
+        if (world === 'woof') city?.update(cam.position, pos, performance.now(), nightNow);
+        // 地球：拍的地方附近的房子先蓋好
+        else if (shots) earthCity?.prebuild(mid, 150, 250);
         sun.target.position.set(mid[0], floorAt(mid), -mid[1]);
         sun.position.copy(sun.target.position).addScaledVector(lightDir, 150);
         sun.target.updateMatrixWorld();
@@ -5342,10 +5526,10 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 注音、拼音選字按的 Enter 不算送出
       if (e.type !== 'keydown' || e.isComposing) return;
       if (e.target instanceof HTMLTextAreaElement) {
-        if (e.key === 'Escape') builder?.close();
+        if (e.key === 'Escape') curBuilder()?.close();
         else if (e.key === 'Enter' && !e.shiftKey && !touch) {
           e.preventDefault();
-          builder?.send();
+          curBuilder()?.send();
         }
       } else if (e.key === 'Enter') void save();
       return;
@@ -5353,7 +5537,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const k = e.key.toLowerCase();
     if (e.type === 'keydown') {
       if (k === 'escape' && !bigMap.hidden) bigMap.hidden = true;
-      else if (k === 'escape' && builder?.close()) return;
+      else if (k === 'escape' && curBuilder()?.close()) return;
       else if (k === 'escape' && draft) {
         draft = null;
         drawMarks();
@@ -5610,8 +5794,10 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     civic?.update(nightNow, camera.position);
     if (updateBuilds()) dirty = true;
-    if (builds?.group.visible && builds.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
+    const cb = curBuilds();
+    if (cb?.group.visible && cb.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
     if (builder?.update(now, dt)) dirty = true;
+    if (earthBuilder?.update(now, dt)) dirty = true;
     checkCity();
     // 只有水在動的時候一秒 25 格就好
     if (!dirty && now - drawnAt > 38 && waterInView()) dirty = true;
@@ -5664,8 +5850,12 @@ export function openPark3D(o: Park3DOptions): () => void {
         dog: () => ({ ...dogNow(performance.now()), you: [...pos], trailing, vel: [...vel] }),
         works: (on: boolean) => (builds && (builds.group.visible = on), (dirty = true)),
         // 小幫手、第一個作品在畫面上的哪裡（像素）
-        him: () => onScreen(builder?.spot() ?? null, 0.4),
-        build: () => onScreen(builds?.spots()[0]?.c ?? null, 3.4),
+        him: () => onScreen(curBuilder()?.spot() ?? null, 0.4),
+        build: () => onScreen(curBuilds()?.spots()[0]?.c ?? null, 3.4),
+        // 地球的市政提案：讀到哪些、每一則畫哪一個；打開小幫手的面板（看某一個提案、替某一則想辦法）
+        proposals: () => ({ ids: proposals.map((b) => b.id), shown: Object.fromEntries(shownNow), replaced: proposals.filter((b) => b.replaces && shownNow.get(b.issue!) === b.id).map((b) => b.issue) }),
+        openHelper: (id?: number, issue?: number) => curBuilder()?.open(proposals.find((b) => b.id === id), issue),
+        issueCard: (id: number) => civic?.open(id) ?? false,
         stand: (p: Pt, z: number, y: number, pt = 0) => ((pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },
     });
@@ -5684,6 +5874,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     savePalSeen();
     if (pal) o.onDogHome?.();
     builder?.dispose();
+    earthBuilder?.dispose();
     cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
     stopFollow();
