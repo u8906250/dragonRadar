@@ -2791,6 +2791,10 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-jump { width: 68px; height: 68px; font-size: 18px; }
 .p3d-crouch { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
 .p3d-crouch[aria-pressed='true'] { background: #ea611d; color: #fff; }
+/* 爬 101（2026-12-22）：靠著 101 的牆、平台外緣才出現；貼在牆上時跳、蹲下收起來，「放手」「抓住」變大、橘色 */
+.p3d-climb { width: 56px; height: 56px; font-size: 13px; margin-bottom: 40px; }
+.p3d-climb[hidden], .p3d.p3d-climbing .p3d-crouch, .p3d.p3d-climbing .p3d-jump { display: none; }
+.p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }
 /* 搖桿推到底在快走：圓鈕變橘色 */

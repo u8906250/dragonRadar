@@ -30,6 +30,7 @@ import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTe
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
+import { climbStep, grab, groundBelow, LEDGES, place as holdAt, tangent, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
 import { toWoof, WOOF_KM } from './space';
 import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } from './woof-build';
@@ -708,6 +709,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     </div>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
+      <!-- 爬 101（2026-12-22）：走到 101 的牆邊、平台的牆邊或外緣才出現；爬的時候是「放手」，滑下去的時候是「抓住」 -->
+      <button type="button" class="p3d-act p3d-climb" hidden>爬</button>
       <button type="button" class="p3d-act p3d-crouch" aria-pressed="false">蹲下</button>
       <button type="button" class="p3d-act p3d-jump">跳</button>
     </div>
@@ -3204,6 +3207,17 @@ export function openPark3D(o: Park3DOptions): () => void {
     feedBtn.hidden = !n;
     if (n) feedBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">餵小法一根雞肉乾<small>還有 ${n} 根</small>`;
   }
+  /** 爬 101 的按鈕：現在能做什麼就寫什麼（不能就收起來） */
+  const climbBtn = $<HTMLButtonElement>('.p3d-climb');
+  let climbShown = '';
+  function showClimb(): void {
+    const label = climbWhat()?.label ?? '';
+    if (label === climbShown) return;
+    climbShown = label;
+    climbBtn.hidden = !label;
+    climbBtn.textContent = label;
+    climbBtn.title = label ? `${label}${touch ? '' : '（E）'}` : '';
+  }
   function feedDog(): void {
     if (!canFeed()) return;
     feeding = true;
@@ -3587,10 +3601,12 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   let saved = '';
   const remember = (): void => {
-    const key = `${world},${pos[0].toFixed(2)},${pos[1].toFixed(2)},${yaw.toFixed(2)},${pitch.toFixed(2)}`;
+    // 在 101 上：記 101 底下那一面牆外面的地上（下次從那裡開始）
+    const at = hold ? groundBelow(hold) : pos;
+    const key = `${world},${at[0].toFixed(2)},${at[1].toFixed(2)},${yaw.toFixed(2)},${pitch.toFixed(2)}`;
     if (key === saved) return;
     saved = key;
-    saveSpot(world, ll(pos[0], pos[1]), yaw, pitch);
+    saveSpot(world, ll(at[0], at[1]), yaw, pitch);
   };
   let rememberedAt = 0;
   const keys = new Set<string>();
@@ -3607,6 +3623,13 @@ export function openPark3D(o: Park3DOptions): () => void {
   let eyeFloor = NaN;
   /** 跳（離地多高是 jumper.h） */
   const jumper = new Jumper();
+  /**
+   * 爬 101（2026-12-22 使用者說「除了跑跳跟蹲下有沒有辦法新增攀爬的技能 可以先從101做」）：貼在牆上、放手滑下去、站在平台上（tower101.ts）；
+   * null 是平常在地上。holdFace：面向牆的方向（轉角那裡牆的方向一下子變了，慢慢轉過去）；climbed：爬了多遠（擺手腳用）
+   */
+  let hold: Hold | null = null;
+  let holdFace = NaN;
+  let climbed = 0;
   /** 現在往哪走多快（公尺／秒）：跳起來照這個往前飛 */
   let vel: Pt = [0, 0];
   /** 蹲著的時候最後一次走動是什麼時候：還在走就是用爬的 */
@@ -3649,7 +3672,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 跳：先微蹲再跳起來（跑著也可以跳）；快落地時按的落地再跳；蹲著、坐著按跳是站起來 */
   function jump(): void {
-    if (flight) return;
+    if (flight || (hold && hold.on !== 'ledge')) return;
     if ((crouching || seat) && !airborne()) standUp();
     else if (!crouching) {
       jumper.press(running());
@@ -3660,7 +3683,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 蹲下、站起來（在空中不行；坐著按是站起來） */
   function toggleCrouch(): void {
-    if (flight || airborne()) return;
+    if (flight || airborne() || (hold && hold.on !== 'ledge')) return;
     if (seat || crouching) return standUp();
     crouching = true;
     poseKind = 'crouch';
@@ -3755,6 +3778,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 腳底現在多高（不算跳起來的；NaN：剛到這裡，照站得住的地方重算） */
   let feetY = NaN;
   const feet = (): number => {
+    if (hold) return holdAt(hold).z;
     if (!Number.isFinite(eyeFloor) || !Number.isFinite(feetY)) feetY = restLevel(spansAt(pos), Math.max(floorAt(pos), platformAt(pos)));
     return feetY;
   };
@@ -3894,6 +3918,9 @@ export function openPark3D(o: Park3DOptions): () => void {
   let airK = 0;
   let leap = 0;
   let lead: 1 | -1 = 1;
+  /** 爬牆的姿勢（0～1） */
+  let climbK = 0;
+  const toward0 = (v: number, to: number, dt: number, rate: number): number => (Math.abs(to - v) < 0.01 ? to : v + (to - v) * Math.min(1, dt * rate));
   let lastBodyAt: Pt = [NaN, NaN];
   /** 人跟著站的地方、面向、蹲下坐下跳起來、走路擺手腳；回傳還在擺（要重畫） */
   function updateBody(dt: number): boolean {
@@ -3911,7 +3938,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     const crawl = poseKind === 'crouch' ? Math.max(0, Math.min(1, (CROUCH_EYE - eyeH) / (CROUCH_EYE - CRAWL_EYE))) : 0;
     // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
     const speed = Math.hypot(vel[0], vel[1]);
-    const walking = moved > 0.0005 && !jumper.airborne && !seat && moved < 2;
+    // 貼在 101 的牆上：照爬了多遠擺手腳、面向牆
+    const onWall = !!hold && hold.on !== 'ledge';
+    climbK = toward0(climbK, onWall ? 1 : 0, dt, 10);
+    if (onWall && climbed > 0) walkPhase += (climbed / 0.55) * Math.PI;
+    climbed = 0;
+    const walking = !onWall && moved > 0.0005 && !jumper.airborne && !seat && moved < 2;
     const toward = (v: number, to: number, rate: number): number => (Math.abs(to - v) < 0.01 ? to : v + (to - v) * Math.min(1, dt * rate));
     runK = toward(runK, walking ? Math.max(0, Math.min(1, (speed / WALK - 1) / (FAST - 1))) : jumper.airborne ? runK : 0, 8);
     if (walking) walkPhase += (moved / (STRIDE_M * (1 + 0.7 * runK) + (CRAWL_STRIDE_M - STRIDE_M) * crawl)) * Math.PI;
@@ -3921,8 +3953,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       lead = Math.sin(walkPhase) > 0 ? -1 : 1;
     }
     airK = toward(airK, jumper.airborne ? Math.min(1, jumper.h / 0.12) : 0, 16);
-    const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead };
-    const key = `${poseKind}|${lead}|${[k, crawl, walkSwing && walkPhase, walkSwing, runK, m.bend, airK, leap].map((v) => v.toFixed(3)).join()}`;
+    const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead, climb: climbK };
+    const key = `${poseKind}|${lead}|${[k, crawl, (walkSwing || climbK) && walkPhase, walkSwing, runK, m.bend, airK, leap, climbK].map((v) => v.toFixed(3)).join()}`;
     if (key !== bodyKey) {
       bodyKey = key;
       bodyGeo.setPositions(bodySegments(m));
@@ -3931,12 +3963,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 坐在椅子上：人畫在座位那裡（照座面高度往上挪，姿勢是照 0.45 公尺的座面畫的）
     const lift = poseKind === 'chair' && seat ? (seat.seat - 0.45) * k : 0;
     body.position.set(pos[0], (Number.isFinite(eyeFloor) ? eyeFloor : standFloor(pos)) + jumper.h + lift, -pos[1]);
-    body.rotation.set(0, -yaw, 0);
-    return walkSwing > 0 || runK > 0 || airK > 0;
+    body.rotation.set(0, -(climbK > 0.5 && Number.isFinite(holdFace) ? holdFace : yaw), 0);
+    return walkSwing > 0 || runK > 0 || airK > 0 || (climbK > 0 && climbK < 1);
   }
   function updateCamera(dt = 1): boolean {
     // 坐著的時候腳在地上（座位的高度算在眼睛裡）；站在椅子、映池邊上照頂面
-    const floor = seat ? (seat.floor ?? floorAt(pos)) : standFloor(pos);
+    const floor = hold ? holdAt(hold).z : seat ? (seat.floor ?? floorAt(pos)) : standFloor(pos);
     eyeFloor = Number.isFinite(eyeFloor) && Math.abs(floor - eyeFloor) > 0.005 ? eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 9) : floor;
     // 膝蓋彎下去眼睛跟著低（蹲著、爬的時候少一點）
     const eyeUp = eyeH + jumper.h - jumper.dip * (crouching ? 0.35 : 1);
@@ -4104,6 +4136,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     stickHeld = full && !crouching ? stickHeld + (jumper.airborne ? 0 : dt) : 0;
     const boost = 1 + (FAST - 1) * Math.min(1, Math.max(0, (stickHeld - STICK_RUN_S) / 0.6));
     knob.classList.toggle('run', boost > 1.05);
+    if (hold) return climbMove(dt, f, s, keys.has('shift') || boost > 1.05) || !!turn;
     const go = l >= 0.05;
     if (go) {
       if (seatMove) return true;
@@ -4165,6 +4198,123 @@ export function openPark3D(o: Park3DOptions): () => void {
     return true;
   }
   let edgeMsgAt = -Infinity;
+
+  // ---- 爬 101（2026-12-22）
+  const angDiff = (a: number, b: number): number => ((((a - b + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+  /** 越高霧越遠、看得越遠（跟搭火箭一樣；下來了換回原本的） */
+  let fogZ = 0;
+  function altFog(z: number): void {
+    if (Math.abs(z - fogZ) < 2 && !(z === 0 && fogZ !== 0)) return;
+    fogZ = z;
+    fog.near = fogBase[0] + z * 1.5;
+    fog.far = fogBase[1] + z * 4;
+    camera.far = (world === 'woof' ? 2500 : 1500) + z * 3;
+    camera.updateProjectionMatrix();
+  }
+  /** 人照 hold 站好：位置、腳的高度；貼在牆上的話面向牆（轉角那裡慢慢轉，看的方向跟著轉一樣多） */
+  function placeHold(dt: number): void {
+    if (!hold) return;
+    const pl = holdAt(hold);
+    pos = pl.at;
+    feetY = pl.z;
+    if (pl.face !== null) {
+      if (!Number.isFinite(holdFace)) holdFace = pl.face;
+      const d = angDiff(pl.face, holdFace);
+      const turnBy = dt > 0 ? d * Math.min(1, dt * 8) : d;
+      holdFace += turnBy;
+      yaw += turnBy;
+    } else holdFace = NaN;
+    altFog(pl.z);
+    root.classList.toggle('p3d-climbing', hold.on !== 'ledge');
+  }
+  /** 下來了（到地面、瞬間移動、換星球、搭火箭） */
+  function dropHold(): void {
+    if (!hold) return;
+    hold = null;
+    holdFace = NaN;
+    root.classList.remove('p3d-climbing');
+    altFog(0);
+  }
+  /** 開始爬：面向牆，不蹲、不跟著小法、不跟著手機轉 */
+  function startClimb(h: Hold): void {
+    if (seat) standUp();
+    crouching = false;
+    syncCrouch();
+    stopFollow();
+    toNorth = null;
+    if (trailing) stopTrail();
+    vel = [0, 0];
+    hold = h;
+    holdFace = NaN;
+    const pl = holdAt(h);
+    if (pl.face !== null) yaw = holdFace = pl.face;
+    placeHold(0);
+    dirty = true;
+  }
+  /** 按「爬」（E）會做什麼：牆上是放手、滑下去是抓住，地上、平台上靠著 101 的牆是爬、在平台外緣是往下爬；不能爬是 null */
+  function climbWhat(): { label: string; go: () => void } | null {
+    if (world !== 'earth' || flight || !earthCity) return null;
+    const h = hold;
+    if (h && h.on !== 'ledge')
+      return h.on === 'wall' ? { label: '放手', go: () => (hold = { ...h, on: 'slide' }) } : { label: '抓住', go: () => (hold = { ...h, on: 'wall' }) };
+    if (seat || airborne()) return null;
+    const g = grab(pos, h ? holdAt(h).z : feet(), h?.on === 'ledge' ? h.i : null);
+    return g ? { label: g.dir === 'up' ? '爬' : '往下爬', go: () => startClimb(g.hold) } : null;
+  }
+  function climbPress(): void {
+    const a = climbWhat();
+    if (!a) return;
+    a.go();
+    dirty = true;
+  }
+  /**
+   * 在 101 上的這一格：f 往上下（牆上）／往前後（平台上）、s 往左右，fast 快一點。
+   * 牆上往左右是照畫面的左右沿著牆走（看著牆的時候往右就是往右）；平台上跟平常一樣走，不會走出外緣、不會穿過牆
+   */
+  function climbMove(dt: number, f: number, s: number, fast: boolean): boolean {
+    const h = hold!;
+    if (h.on === 'ledge') {
+      const l = Math.hypot(f, s);
+      if (l < 0.05) {
+        vel = [0, 0];
+        return false;
+      }
+      const v = (Math.min(1, l) / l) * (crouching ? CRAWL : WALK * (fast ? FAST : 1));
+      const [fx, fy] = [Math.sin(yaw), Math.cos(yaw)];
+      vel = [(fx * f + fy * s) * v, (fy * f - fx * s) * v];
+      hold = walkLedge(h, [vel[0] * dt, vel[1] * dt]);
+      placeHold(dt);
+      return true;
+    }
+    let side = 0;
+    if (Math.abs(s) >= 0.05) {
+      const { t } = tangent(h.th, h.z);
+      const dot = Math.cos(yaw) * t[0] - Math.sin(yaw) * t[1];
+      side = s * (Math.abs(dot) < 0.3 ? 1 : Math.sign(dot));
+    }
+    const up = Math.abs(f) >= 0.05 ? f : 0;
+    if (h.on === 'wall' && !up && !side) return false;
+    const before = holdAt(h);
+    const r = climbStep(h, up, side, dt, fast);
+    if (!r.hold) {
+      // 下到地面：站在牆外面（站不住就站旁邊）
+      dropHold();
+      const g = r.ground!;
+      pos = canStand(g) ? g : (nearestStand(g) ?? g);
+      feetY = NaN;
+      dirty = true;
+      return true;
+    }
+    hold = r.hold;
+    placeHold(dt);
+    const after = holdAt(hold);
+    climbed += Math.abs(after.z - before.z) + Math.hypot(after.at[0] - before.at[0], after.at[1] - before.at[1]);
+    if (r.landed !== undefined) {
+      const l = LEDGES[r.landed];
+      msg(l.inner ? `站上${l.name}（${Math.round(l.z)} 公尺）` : `爬到${l.name}了！${Math.round(l.z)} 公尺`, 4000);
+    }
+    return true;
+  }
 
   // ---- 點一下：標記模式下點地面放、點標記改
   const ray = new THREE.Raycaster();
@@ -4622,6 +4772,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 地球：站到 p（瞬間移動、看市政提案） */
   function earthArrive(p: Pt): void {
     if (closed || world !== 'earth') return;
+    dropHold();
     pos = p;
     pendingFrom = pos;
     eyeFloor = NaN;
@@ -4653,6 +4804,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 換到哪一邊（一開始、搭火箭到了）：汪星有荒廢的街道（第一次才載入）、整個畫面彎、霧比較遠、草地；地球照舊 */
   function applyWorld(): void {
+    dropHold();
     const woof = world === 'woof';
     bendU.value = woof ? 1 / (2 * WOOF_KM * 1000) : 0;
     if (city) city.group.visible = woof;
@@ -5249,6 +5401,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     });
   const parkAt = (w: World): [number, number] => (w === 'woof' ? toWoof(HATCH_CENTER) : HATCH_CENTER);
   function startFlight(): void {
+    dropHold();
     const to: World = world === 'earth' ? 'woof' : 'earth';
     flight = { t0: performance.now(), to, space: spaceScene(world, parkAt(world), parkAt(to)), clouds: cloudLayer(bedC[0], -bedC[1], 850, 1250), departed: false, switched: false };
     scene.add(flight.clouds);
@@ -5646,6 +5799,11 @@ export function openPark3D(o: Park3DOptions): () => void {
         keys.add(k);
         e.preventDefault();
       }
+      // E 爬 101、放手、抓住（2026-12-22）
+      if (k === 'e') {
+        e.preventDefault();
+        if (!e.repeat) climbPress();
+      }
       // 空白鍵跳、C 蹲下／站起來（2026-12-14）
       if (k === ' ' || k === 'c') {
         e.preventDefault();
@@ -5673,6 +5831,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   for (const [cls, act] of [
     ['.p3d-jump', jump],
     ['.p3d-crouch', toggleCrouch],
+    ['.p3d-climb', climbPress],
   ] as const)
   {
     const b = $<HTMLButtonElement>(cls);
@@ -5880,6 +6039,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       msg('回到地球了，小法回國館了');
     }
     showFeed();
+    showClimb();
     showSwitch(now);
     if (now - rememberedAt > 2000) {
       rememberedAt = now;
@@ -5956,8 +6116,13 @@ export function openPark3D(o: Park3DOptions): () => void {
         proposals: () => ({ ids: proposals.map((b) => b.id), shown: Object.fromEntries(shownNow), replaced: [...shownNow.keys()] }),
         openHelper: (id?: number, issue?: number, mode?: 'ask' | 'build') => curBuilder()?.open(proposals.find((b) => b.id === id), issue, mode),
         himAt: () => curBuilder()?.spot() ?? null,
+        climb: () => (hold ? { ...hold, ...holdAt(hold), label: climbShown } : { label: climbShown }),
+        climbPress: () => climbPress(),
+        climbTo: (th: number, z: number) => startClimb({ on: 'wall', th, z }),
+        ledgeTo: (i: number, p: Pt) => startClimb({ on: 'ledge', i, p }),
+        face: (y: number, pt: number) => ((yaw = y), (pitch = pt), (dirty = true)),
         issueCard: (id: number) => civic?.open(id) ?? false,
-        stand: (p: Pt, z: number, y: number, pt = 0) => ((pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
+        stand: (p: Pt, z: number, y: number, pt = 0) => (dropHold(), (pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },
     });
   applyWorld();

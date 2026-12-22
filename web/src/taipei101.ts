@@ -13,35 +13,11 @@
  */
 import * as THREE from 'three';
 
-type Pt = [number, number];
-/** 中心（公尺，往東、往北，跟 park3d 同一個原點） */
-const CENTER: Pt = [525.4, -633.8];
-/** 整棟轉了幾度（往東、往北的平面上逆時針為正） */
-const TURN = (-1.46 * Math.PI) / 180;
-/** 一層樓幾公尺、一節幾層、幾節 */
-const FLOOR = 4.2;
-const SEG_FLOORS = 8;
-const SEG_N = 8;
-const SEG_H = SEG_FLOORS * FLOOR;
-/** 八節的最上面（OSM 主體的高度）、最下面（底座的頂） */
-const SEG_TOP = 386;
-const BASE_TOP = SEG_TOP - SEG_N * SEG_H;
-/** 半寬（公尺）：地面（OSM 主體外框）、每節上面（照 386 公尺的平台）、每節底下（往外斜 7 度） */
-const HALF_GROUND = 27;
-const HALF_SEG_TOP = 25;
-const HALF_SEG_BOTTOM = HALF_SEG_TOP - SEG_H * Math.tan((7 * Math.PI) / 180);
-/** 平台、頂部、上面那節：[底, 頂, 半寬] */
-const DECK: [number, number, number] = [SEG_TOP, 391, 24.5];
-const CROWN: [number, number, number] = [391, 439, 10.75];
-const CAP: [number, number, number] = [439, 448, 7];
+// 形狀的數字（中心、轉向、各段高度、半寬、缺角）在 tower101.ts（爬 101 也用）
+import { BASE_TOP, CAP, CORNER_IN, CORNER_MID, CROWN, CENTER, DECK, HALF_GROUND, HALF_SEG_BOTTOM, HALF_SEG_TOP, SEG_FLOORS, SEG_H, SEG_N, SPIRE, TURN, type Pt } from './tower101';
 /** 霧從離鏡頭多遠開始蒙、多遠蒙滿（公尺，水平距離；國館中間離 101 約 830 公尺） */
 const HAZE_NEAR = 120;
 const HAZE_FAR = 650;
-/** 尖塔：底、頂、底下和上面的半徑 */
-const SPIRE: [number, number, number, number] = [448, 508, 1.6, 0.45];
-/** 轉角兩階缺角（半寬的比例）：第一階往內到 CORNER_IN、第二階到 CORNER_MID（OSM 外框：21.2、23.6 公尺／27 公尺） */
-const CORNER_IN = 0.79;
-const CORNER_MID = 0.875;
 
 /** 外框的一段：正面（四邊）或轉角（缺角的四小段），u 從這一段的頭到尾 0～1 */
 type Run = { pts: Pt[]; corner: boolean };
