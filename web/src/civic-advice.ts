@@ -70,7 +70,7 @@ export function mountAdvice(box: HTMLElement, o: AdviceOpts): AdviceBox {
       admin && a.status === 'done'
         ? `<div class="ca-admin"><button type="button" class="chip" data-ca-decide="${a.id}:adopted">${a.decision === 'adopted' ? '取消採用' : '採用'}</button><button type="button" class="chip" data-ca-decide="${a.id}:rejected">${
             a.decision === 'rejected' ? '取消不採用' : '不採用'
-          }</button><button type="button" class="chip" data-ca-del="${a.id}">刪除</button><small>${a.asked ? '別人用順幣問的' : '管理員問的'}${a.usd !== undefined ? `・US$${a.usd.toFixed(2)}` : ''}</small></div>`
+          }</button><button type="button" class="chip" data-ca-del="${a.id}">刪除</button><small>${a.asked ? '別人用順幣問的' : '管理員問的'}</small></div>`
         : '';
     return `<li class="ca-one${a.decision === 'adopted' ? ' adopted' : ''}"><p class="ca-q">「${esc(a.question)}」${tag}</p>${
       a.status === 'think' ? '<p class="ca-think">小幫手在想…</p>' : ''

@@ -443,7 +443,7 @@ export function createBuilder(h: BuilderHost): Builder {
     const { cost = 0, coins = 0, full, others } = state;
     const why = b && (b.public ? (admin ? '公開的要先收回，他才能改' : '已經公開了，大家都看得到，不能再改') : b.mine ? '' : '這個不是他蓋的，他不會改');
     // 現在不能請他蓋的原因
-    const wait = why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的${admin ? ` US$${state.cap} ` : '額度'}用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他蓋一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
+    const wait = why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的額度用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他蓋一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
     $('.p3d-b-say').hidden = busy() || !!wait;
     // 可以請他蓋什麼（2026-12-17 起有會動的生物，使用者說要更新說明）
     note.textContent = b ? b.note : busy() || wait ? '' : '房子、橋、花草樹木都可以，也可以是會動的動物或想像的生物：牠會自己走路、睡覺，走近會看你。';
@@ -451,10 +451,10 @@ export function createBuilder(h: BuilderHost): Builder {
     const alive = b?.parts.some((p) => p.s === 'creature');
     text.placeholder = b ? `要他改什麼？例如：${alive ? '尾巴長一點、背上多長幾朵花' : '屋頂換成紅色、旁邊多種幾棵樹'}` : '想蓋什麼、蓋在哪裡？例如：在我前面蓋一座小木橋，旁邊種花；或是養一隻尾巴像蕨葉的小狐狸';
     $('[data-act=send]').textContent = `${b ? '請他改' : '請他蓋'}${cost ? `（${cost} 枚順幣）` : ''}`;
-    $('.p3d-b-say small').textContent = admin ? `這個月用了 US$${state.spent!.toFixed(2)}，最多 US$${state.cap}` : `你有 ${coins} 枚。蓋好先只有你看得到，管理者看過才公開`;
+    $('.p3d-b-say small').textContent = admin ? left() : `你有 ${coins} 枚。蓋好先只有你看得到，管理者看過才公開`;
     const doing = j?.status === 'photos' ? '蓋好了，他在看照片檢查…' : j?.version ? '他在修…' : '他在想怎麼蓋…要幾分鐘，可以先去逛逛，蓋好會跟你說';
     const said = j ? `「${j.text.length > 16 ? `${j.text.slice(0, 16)}…` : j.text}」` : '';
-    const last = !b && j ? `上一次${said}：${j.reply}${admin ? `（US$${j.usd!.toFixed(2)}）` : back(j)}` : '';
+    const last = !b && j ? `上一次${said}：${j.reply}${admin ? '' : back(j)}` : '';
     $('.p3d-b-state span').textContent = error || (busy() ? `${j?.asked ? `有人請他蓋${said}。` : ''}${doing}` : wait || last);
     $('[data-act=stop]').hidden = !admin || !busy();
     $('.p3d-b-state').hidden = !$('.p3d-b-state span').textContent;
@@ -477,10 +477,15 @@ export function createBuilder(h: BuilderHost): Builder {
       box.append(row);
     }
   }
+  /** 管理員看這個月的額度還剩幾成（2026-12-22 使用者說「把用了多少錢拿掉 只顯示剩幾%額度」，不寫金額） */
+  function left(): string {
+    const { spent = 0, cap = 0 } = state;
+    return `這個月的額度還剩 ${cap > 0 ? Math.max(0, Math.floor((1 - spent / cap) * 100)) : 0}%`;
+  }
   /** 現在不能請他蓋的原因（市政提案）：why 是看著的提案不能改的原因 */
   function waitWhy(why: string): string {
     const { cost = 0, coins = 0, full, others } = state;
-    return why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的${admin ? ` US$${state.cap} ` : '額度'}用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他提案一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
+    return why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的額度用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他提案一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
   }
   /** 地球的市政小幫手的面板：替哪一則想辦法、提案換著看、評分、管理員採用不採用 */
   function drawCivic(b: WoofBuild | null): void {
@@ -531,10 +536,10 @@ export function createBuilder(h: BuilderHost): Builder {
     const { cost = 0, coins = 0 } = state;
     text.placeholder = b ? '要他改什麼？例如：樹再多種兩棵、椅子換成木頭的' : '想怎麼解決？例如：把傘換成幾棵大樹和長椅';
     $('[data-act=send]').textContent = `${b ? '請他改' : '請他提案'}${cost ? `（${cost} 枚順幣）` : ''}`;
-    $('.p3d-b-say small').textContent = admin ? `這個月用了 US$${(state.spent ?? 0).toFixed(2)}，最多 US$${state.cap}` : `你有 ${coins} 枚。蓋好大家都看得到、可以評分`;
+    $('.p3d-b-say small').textContent = admin ? left() : `你有 ${coins} 枚。蓋好大家都看得到、可以評分`;
     const doing = j?.status === 'photos' ? '蓋好了，他在看照片檢查…' : j?.version ? '他在修…' : '他在想怎麼解決…要幾分鐘，可以先去逛逛，蓋好會跟你說';
     const said = j ? `「${j.text.length > 16 ? `${j.text.slice(0, 16)}…` : j.text}」` : '';
-    const last = !b && j ? `上一次${said}：${j.reply}${admin ? `（US$${(j.usd ?? 0).toFixed(2)}）` : back(j)}` : '';
+    const last = !b && j ? `上一次${said}：${j.reply}${admin ? '' : back(j)}` : '';
     $('.p3d-b-state span').textContent = error || (busy() ? `${j?.asked ? `有人請他${j.world === 'earth' ? '提案' : '蓋'}${said}。` : ''}${doing}` : wait || last);
     $('[data-act=stop]').hidden = !admin || !busy();
     $('.p3d-b-state').hidden = !$('.p3d-b-state span').textContent;
@@ -568,7 +573,7 @@ export function createBuilder(h: BuilderHost): Builder {
     note.hidden = !note.textContent;
     text.placeholder = '想問什麼？例如：傘太貴了，有別的辦法嗎？';
     $('[data-act=send]').textContent = `問他${admin ? '' : `（${ADVICE_COINS} 枚順幣）`}`;
-    $('.p3d-b-say small').textContent = admin ? '管理員不用順幣' : `你有 ${coins} 枚。沒回答會退回`;
+    $('.p3d-b-say small').textContent = admin ? `管理員不用順幣・${left()}` : `你有 ${coins} 枚。沒回答會退回`;
     $('.p3d-b-state span').textContent = error || (advising ? '小幫手在想…（大約半分鐘）' : wait);
     $('[data-act=stop]').hidden = true;
     $('.p3d-b-state').hidden = !$('.p3d-b-state span').textContent;
