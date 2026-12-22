@@ -108,8 +108,15 @@ interface Sec {
   w1: number;
   shape: Shape;
 }
+/**
+ * 塔的四周被購物中心的裙樓整圈圍住（OSM，25 公尺高、外牆離中心 32.35 公尺），從街上碰不到塔的牆（2026-12-22 使用者說
+ * 「101牆邊沒有出現爬 或是沒有地方可以靠近」）：從裙樓的外牆爬起，站上屋頂再走到塔邊往上爬
+ */
+export const PODIUM_TOP = 25;
+export const HALF_PODIUM = 32.35;
 export const SECS: Sec[] = [
-  { z0: 0, z1: BASE_TOP, w0: HALF_GROUND, w1: HALF_SEG_BOTTOM, shape: 'notch' },
+  { z0: 0, z1: PODIUM_TOP, w0: HALF_PODIUM, w1: HALF_PODIUM, shape: 'square' },
+  { z0: PODIUM_TOP, z1: BASE_TOP, w0: HALF_GROUND + ((HALF_SEG_BOTTOM - HALF_GROUND) * PODIUM_TOP) / BASE_TOP, w1: HALF_SEG_BOTTOM, shape: 'notch' },
   ...Array.from({ length: SEG_N }, (_, k): Sec => ({ z0: BASE_TOP + k * SEG_H, z1: BASE_TOP + (k + 1) * SEG_H, w0: HALF_SEG_BOTTOM, w1: HALF_SEG_TOP, shape: 'notch' })),
   { z0: DECK[0], z1: DECK[1], w0: DECK[2], w1: DECK[2], shape: 'notch' },
   { z0: CROWN[0], z1: CROWN[1], w0: CROWN[2], w1: CROWN[2], shape: 'square' },
@@ -129,7 +136,7 @@ export const LEDGES: Ledge[] = [
   ...SECS.slice(0, -1).flatMap((s, i): Ledge[] => {
     const up = SECS[i + 1];
     if (s.w1 - up.w0 < 1.5) return [];
-    const name = i >= 1 && i <= SEG_N ? `第 ${i} 節頂上的平台` : s.z1 === DECK[1] ? '91 樓的平台' : s.z1 === CROWN[1] ? '頂部方塊上面' : '尖塔底下';
+    const name = i === 0 ? '購物中心的屋頂' : i >= 2 && i <= SEG_N + 1 ? `第 ${i - 1} 節頂上的平台` : s.z1 === DECK[1] ? '91 樓的平台' : s.z1 === CROWN[1] ? '頂部方塊上面' : '尖塔底下';
     return [{ z: s.z1, outer: { w: s.w1, shape: s.shape }, inner: { w: up.w0, shape: up.shape }, name }];
   }),
   { z: TOP, outer: { w: SPIRE[3], shape: 'round' }, inner: null, name: '101 的最頂端' },
@@ -151,6 +158,35 @@ export function wallPoint(th: number, z: number): { q: Pt; n: Pt } {
   const { r, n } = ray(shape, th);
   return { q: [Math.cos(th) * r * w, Math.sin(th) * r * w], n };
 }
+// ---- 爬不得的地方：旁邊接著別的房子（OSM 的位置，local 座標）
+/** [到多高為止, 從多高, 從哪個方向, 逆時針到哪個方向] */
+const NO_WALL: Array<[number, number, number, number]> = [
+  // 裙樓：西北邊整片連著購物中心的其他棟；南邊中間的門廳；東邊的雨遮下面
+  [PODIUM_TOP, 0, Math.atan2(HALF_PODIUM, 15.4), Math.atan2(-HALF_PODIUM, -31.5)],
+  [PODIUM_TOP, 0, Math.atan2(-HALF_PODIUM, -10.2), Math.atan2(-HALF_PODIUM, 10.2)],
+  [4, 0, Math.atan2(-6.6, HALF_PODIUM), Math.atan2(6.6, HALF_PODIUM)],
+  // 塔的西北角：貼著 66 公尺高的圓頂那幾棟
+  [68, PODIUM_TOP, (113 * Math.PI) / 180, (158 * Math.PI) / 180],
+];
+const TAU = 2 * Math.PI;
+const mod = (a: number): number => ((a % TAU) + TAU) % TAU;
+/** 牆上 th、z 這裡被別的房子擋住：離哪一邊的出口近、差多少弧度（正的是逆時針）；沒擋住是 0 */
+export function wayOut(th: number, z: number): number {
+  for (const [z1, z0, a, b] of NO_WALL) {
+    if (z >= z1 || z < z0) continue;
+    const [k, w] = [mod(th - a), mod(b - a)];
+    if (k < w) return k < w / 2 ? -k - 1e-3 : w - k + 1e-3;
+  }
+  return 0;
+}
+/** 離 th 最近、從地上爬得到的方向（相鄰的兩塊都要避開，多算幾次） */
+function freeTh(th: number): number {
+  for (let i = 0; i < 4; i++) th += wayOut(th, 0);
+  return th;
+}
+/** 裙樓屋頂上站不得的地方：西北邊比較高的那幾棟、南邊的門廳 */
+const roofBlocked = (q: Pt): boolean => (q[1] > 11.5 && q[0] < -12) || (Math.abs(q[0]) < 6.4 && q[1] < -29.6);
+
 const ledgeAt = (z: number): number => LEDGES.findIndex((l) => Math.abs(l.z - z) < 1e-6);
 
 // ---- 人在 101 上：貼在牆上、滑下去、站在平台上
@@ -195,6 +231,7 @@ function ledgeGap(l: Ledge, q: Pt): { out: number; wall: number } {
 /** 平台上站得住 */
 function ledgeOk(l: Ledge, q: Pt): boolean {
   if (!l.inner) return Math.hypot(q[0], q[1]) < 0.2;
+  if (l.z === PODIUM_TOP && roofBlocked(q)) return false;
   const { out, wall } = ledgeGap(l, q);
   return out >= EDGE_M && wall >= EDGE_M;
 }
@@ -219,12 +256,13 @@ export function grab(p: Pt, feet: number, ledge: number | null): { hold: Hold; d
     if (!l.inner) return { hold: { on: 'wall', th, z: l.z - HANG_M }, dir: 'down' };
     const { out, wall } = ledgeGap(l, q);
     if (wall <= REACH_M) return { hold: { on: 'wall', th, z: l.z }, dir: 'up' };
-    if (out <= REACH_M) return { hold: { on: 'wall', th, z: l.z - HANG_M }, dir: 'down' };
+    if (out <= REACH_M && !wayOut(th, l.z - HANG_M)) return { hold: { on: 'wall', th, z: l.z - HANG_M }, dir: 'down' };
     return null;
   }
   if (feet > 0.6) return null;
-  const g = Math.hypot(q[0], q[1]) - HALF_GROUND * ray('notch', th).r;
-  return g > -0.3 && g <= REACH_M + OFF ? { hold: { on: 'wall', th, z: 0 }, dir: 'up' } : null;
+  if (wayOut(th, 0)) return null;
+  const g = Math.hypot(q[0], q[1]) - HALF_PODIUM * ray('square', th).r;
+  return g > -0.5 && g <= REACH_M + OFF ? { hold: { on: 'wall', th, z: 0 }, dir: 'up' } : null;
 }
 
 export interface StepOut {
@@ -251,6 +289,15 @@ export function climbStep(h: Hold, up: number, side: number, dt: number, fast = 
     if (side) th += (Math.max(-1, Math.min(1, side)) * SIDE_V * k * dt) / tangent(th, h.z).len;
   }
   th = Math.atan2(Math.sin(th), Math.cos(th));
+  // 旁邊接著別的房子：往左右走不過去；往下碰到就先沿著牆往旁邊挪開
+  if (wayOut(th, z)) {
+    if (!wayOut(h.th, z)) th = h.th;
+    else {
+      const d = wayOut(h.th, z);
+      z = h.z;
+      th = h.th + Math.sign(d) * Math.min(Math.abs(d), (SLIDE_V * dt) / tangent(h.th, z).len);
+    }
+  }
   // 往上：到了這一段的頂，上面是平台就踏上去（尖塔頂端也是）
   if (z >= s0.z1 - 1e-9 && h.on === 'wall') {
     const li = ledgeAt(s0.z1);
@@ -283,6 +330,6 @@ export function walkLedge(h: Hold & { on: 'ledge' }, d: Pt): Hold {
 /** 記住站哪用的：101 底下、這一面牆外面的地上 */
 export function groundBelow(h: Hold): Pt {
   const th = h.on === 'ledge' ? Math.atan2(h.p[1], h.p[0]) : h.th;
-  const { q, n } = wallPoint(th, 0);
+  const { q, n } = wallPoint(freeTh(th), 0);
   return toWorld([q[0] + n[0] * 1.5, q[1] + n[1] * 1.5]);
 }
