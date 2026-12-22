@@ -23,7 +23,7 @@ import { compileRecipe, mergeRecipe, type Recipe } from './woofRecipe';
 
 const MODEL = 'claude-opus-5-5';
 /** 百萬分之一美元／token（https://claude.com/pricing，2026-12：輸入 $4、快取寫入 $5、快取讀取 $0.2、輸出 $20） */
-const PRICE = { input: 4, write: 5, read: 0.2, output: 20 };
+export const PRICE = { input: 4, write: 5, read: 0.2, output: 20 };
 const MAX_TOKENS = 32_000;
 /** 每個月、每一次請他蓋最多花多少（百萬分之一美元） */
 export const MONTH_CAP = 10_000_000;
@@ -330,11 +330,15 @@ const EARTH_TOOLS: Anthropic.Tool[] = TOOLS.map((t) => {
 });
 
 // ---- 錢
-/** 這個月記一筆（最多會花的）；超過上限就不記、回傳 false */
-async function reserve(env: Env, month: string, micro: number): Promise<boolean> {
+/** 這個月記一筆（最多會花的）；超過上限就不記、回傳 false（市政小幫手的建議也用，civicAdvice.ts） */
+export async function reserve(env: Env, month: string, micro: number): Promise<boolean> {
   await env.DB.prepare('INSERT OR IGNORE INTO woof_spend (month, micro) VALUES (?, 0)').bind(month).run();
   const r = await env.DB.prepare('UPDATE woof_spend SET micro = micro + ?1 WHERE month = ?2 AND micro + ?1 <= ?3').bind(micro, month, MONTH_CAP).run();
   return (r.meta?.changes ?? 0) > 0;
+}
+/** 這個月的花費加減（市政小幫手的建議：先記的改成實際花的） */
+export async function spend(env: Env, month: string, delta: number): Promise<void> {
+  if (delta) await env.DB.prepare('UPDATE woof_spend SET micro = MAX(0, micro + ?) WHERE month = ?').bind(delta, month).run();
 }
 /** 問完：先記的改成實際花的（這一次、這個月一起改） */
 async function settle(env: Env, job: number, month: string, reserved: number, actual: number): Promise<void> {

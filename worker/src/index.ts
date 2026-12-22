@@ -22,6 +22,7 @@ import { importListStores, listImportDeps } from './storeList';
 import { copyStore } from './copyStore';
 import { classifyStoreSubs, fillStoreTags } from './storeSubs';
 import { decideProposal, listProposals, rateProposal } from './civicProposals';
+import { askAdvice, decideAdvice, listAdvice, rateAdvice, removeAdvice } from './civicAdvice';
 import { addPhotos, askBuilder, builderState, checkText, purgeWoofJobs, startBuilder, stopBuilder } from './woofBuilder';
 import { addBuild, buildVersions, inspectLand, listBuilds, ownBuildAct, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
@@ -234,6 +235,25 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const dev = await deviceId(env, req);
     if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
     return jsonResponse({ proposal: await rateProposal(env, Number(rate[1]), dev, await readJson<unknown>(req), now) });
+  }
+  // 市政小幫手的建議（civicAdvice.ts）：列出（issue 那一則的）、問（一次 1 枚順幣，等他回答完；網頁關掉也做完）、評分
+  if (path === '/api/civic-advice') {
+    if (req.method === 'GET') {
+      const issue = Number(url.searchParams.get('issue'));
+      return jsonResponse({ advice: await listAdvice(env, (await deviceId(env, req)) ?? '', Number.isInteger(issue) && issue > 0 ? issue : undefined, now) });
+    }
+    if (req.method === 'POST') {
+      const dev = await deviceId(env, req);
+      if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+      const body = await readJson<unknown>(req);
+      return jsonResponse({ advice: await finishEvenIfGone(ctx, askAdvice(env, body, now, dev)) });
+    }
+  }
+  const rateAdv = req.method === 'POST' ? /^\/api\/civic-advice\/(\d{1,9})\/rate$/.exec(path) : null;
+  if (rateAdv) {
+    const dev = await deviceId(env, req);
+    if (!dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+    return jsonResponse({ advice: await rateAdvice(env, Number(rateAdv[1]), dev, await readJson<unknown>(req), now) });
   }
   // 自己請他蓋的、還沒公開的：拆掉、還原上一版
   const ownBuild = /^\/api\/woof-builds\/(\d{1,9})(\/undo)?$/.exec(path);
@@ -790,8 +810,30 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
   }
   const decide = req.method === 'POST' ? /^\/api\/admin\/civic-proposals\/(\d{1,9})\/decide$/.exec(path) : null;
   if (decide) {
-    if (!(await decideProposal(env, Number(decide[1]), await readJson<unknown>(req), now))) throw new HttpError(404, 'not found');
-    return jsonResponse({ ok: true });
+    const r = await decideProposal(env, Number(decide[1]), await readJson<unknown>(req), now);
+    if (!r) throw new HttpError(404, 'not found');
+    return jsonResponse({ ok: true, ...r });
+  }
+  // 市政小幫手的建議（管理員）：全部、問（不用順幣）、決定採用或不採用（採用別人問的給 100 枚順幣）、刪掉
+  if (path === '/api/admin/civic-advice') {
+    if (req.method === 'GET') {
+      const issue = Number(url.searchParams.get('issue'));
+      return jsonResponse({ advice: await listAdvice(env, null, Number.isInteger(issue) && issue > 0 ? issue : undefined, now) });
+    }
+    if (req.method === 'POST') {
+      const body = await readJson<unknown>(req);
+      return jsonResponse({ advice: await finishEvenIfGone(ctx, askAdvice(env, body, now, null)) });
+    }
+  }
+  const adv = /^\/api\/admin\/civic-advice\/(\d{1,9})(\/decide)?$/.exec(path);
+  if (adv && req.method === (adv[2] ? 'POST' : 'DELETE')) {
+    if (!adv[2]) {
+      if (!(await removeAdvice(env, Number(adv[1]), now))) throw new HttpError(404, 'not found');
+      return jsonResponse({ ok: true });
+    }
+    const r = await decideAdvice(env, Number(adv[1]), await readJson<unknown>(req), now);
+    if (!r) throw new HttpError(404, 'not found');
+    return jsonResponse({ ok: true, ...r });
   }
   // 中山公園的標記（路燈、長椅等，管理者在 3D 公園裡標的）：列出、新增、改（POST 到 /:id，整個換掉）、刪除
   if (path === '/api/admin/park-marks') {

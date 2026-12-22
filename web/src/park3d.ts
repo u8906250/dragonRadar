@@ -20,13 +20,14 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
-import { decideCivicProposal, deleteParkMark, fetchCivicProposals, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, rateCivicProposal, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind, type WoofBuilderApi } from './api';
+import { askCivicAdvice, decideCivicProposal, deleteParkMark, fetchCivicProposals, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, rateCivicProposal, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind, type WoofBuilderApi } from './api';
 import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
 import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
+import { coinsNow, feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTeleportCoin, teleportFlash } from './cards';
+import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, type SkyStar, starEnu, sunEnu } from './sky';
@@ -991,6 +992,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 地球的小幫手（市政小幫手，woof-builder3d.ts 的 civic） */
   let earthBuilder: Builder | null = null;
   let proposals: WoofBuild[] = [];
+  /** 管理員（token 對的；小幫手問到狀態才知道）：市政小幫手的建議用管理員的 */
+  let civicAdmin = false;
   /** 每一則問題自己換到哪一個提案、現在畫的是哪一個 */
   const shownFor = new Map<number, number>();
   const shownNow = new Map<number, number>();
@@ -4823,7 +4826,25 @@ export function openPark3D(o: Park3DOptions): () => void {
           faceProposal(b.id);
           if (earthBuilder) earthBuilder.open(b);
         },
-        ask: (issue) => (earthBuilder ? earthBuilder.open(undefined, issue) : msg('小幫手還沒準備好，等一下再試', 3000)),
+        ask: (issue, m, t) => (earthBuilder ? earthBuilder.open(undefined, issue, m, t) : msg('小幫手還沒準備好，等一下再試', 3000)),
+        // 市政小幫手的建議（2026-12-22）：卡片列出大家問過的、評分；「問小幫手」打開面板問，蓋得出來的「照這個蓋」（沒寫地點的不蓋）
+        advice: (box, ev, close) => {
+          const go = (m: 'ask' | 'build', t?: string): void => {
+            close();
+            if (earthBuilder) earthBuilder.open(undefined, ev.id, m, t);
+            else msg('小幫手還沒準備好，等一下再試', 3000);
+          };
+          mountAdvice(box, {
+            issue: ev.id,
+            token: civicAdmin ? o.token : undefined,
+            closed: typeof ev.extra?.closed_at === 'number',
+            onAsk: () => go('ask'),
+            ...(ev.extra?.no_place === true ? {} : { onBuild: (t: string) => go('build', t) }),
+            coins: coinsNow,
+            setCoins,
+            msg: (t) => msg(t, 5000),
+          });
+        },
       },
     });
     c.group.visible = world === 'earth';
@@ -4996,6 +5017,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       return z - floorAt(p) < 0.7 && !floorSpan(spans, z)?.water;
     };
     const admin = api.admin;
+    civicAdmin = admin;
     earthBuilder = m.createBuilder({
       root,
       scene,
@@ -5042,6 +5064,11 @@ export function openPark3D(o: Park3DOptions): () => void {
         show: (b) => (focusProposal(b.id), faceProposal(b.id)),
         rate: async (id, n) => void (await rateCivicProposal(id, n)),
         decide: (id, d) => (admin && o.token ? decideCivicProposal(o.token, id, d) : Promise.reject(new Error('只有管理者可以'))),
+        advise: async (issue, q) => {
+          const a = await askCivicAdvice(issue, q, admin ? o.token : undefined);
+          civic?.refresh();
+          return a;
+        },
       },
       ...builderCommon(),
     });

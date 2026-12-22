@@ -646,9 +646,66 @@ export async function rateCivicProposal(id: number, stars: number): Promise<Woof
   if (!r.ok) throw new Error(r.message);
   return r.data.proposal;
 }
-/** 管理員決定採不採用（null 改回還沒決定） */
-export async function decideCivicProposal(token: string, id: number, decision: 'adopted' | 'rejected' | null): Promise<void> {
-  await adminJson<{ ok: true }>(token, `/api/admin/civic-proposals/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
+/** 管理員決定採不採用（null 改回還沒決定）；回傳這次給了請他提的人幾枚順幣（第一次採用別人請他提的給 100 枚） */
+export async function decideCivicProposal(token: string, id: number, decision: 'adopted' | 'rejected' | null): Promise<number> {
+  return (await adminJson<{ ok: true; reward?: number }>(token, `/api/admin/civic-proposals/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) })).reward ?? 0;
+}
+
+// ---- 市政小幫手的建議（2026-12-22，worker/src/civicAdvice.ts）：打字問一則市政問題有什麼建議，文字回答，大家評分，管理員決定 ----
+export interface CivicAdviceItem {
+  title: string;
+  detail: string;
+  /** 能在 3D 街道上蓋出來看的（可以接著請小幫手蓋提案） */
+  build: boolean;
+}
+export interface CivicAdvice {
+  id: number;
+  issue: number;
+  question: string;
+  /** think：他還在想 */
+  status: 'think' | 'done';
+  items: CivicAdviceItem[];
+  note: string;
+  public: boolean;
+  decision: 'adopted' | 'rejected' | null;
+  stars: number;
+  votes: number;
+  myStars?: number;
+  /** 自己問的（管理員：管理員問的） */
+  mine?: true;
+  /** 只有管理員：別人用順幣問的、花了多少美元 */
+  asked?: true;
+  usd?: number;
+  at: number;
+}
+/** 問一次幾枚順幣、採用給幾枚（跟伺服器的 ADVICE_COINS、ADOPT_COINS 一樣） */
+export const ADVICE_COINS = 1;
+export const ADOPT_COINS = 100;
+/** 一則市政問題的建議（新的在前）：管理員全部都有，其他人是公開的和自己問的 */
+export async function fetchCivicAdvice(issue: number, token?: string): Promise<CivicAdvice[]> {
+  const all = token ? await adminJson<{ advice: CivicAdvice[] }>(token, `/api/admin/civic-advice?issue=${issue}`).catch(() => null) : null;
+  if (all) return all.advice ?? [];
+  const r = await deviceJson<{ advice?: CivicAdvice[] }>(`/api/civic-advice?issue=${issue}`);
+  return r.ok ? (r.data.advice ?? []) : [];
+}
+/** 問市政小幫手（管理員不用順幣）：等他回答完（大約半分鐘），失敗丟出伺服器說的原因 */
+export async function askCivicAdvice(issue: number, question: string, token?: string): Promise<CivicAdvice> {
+  if (token) return (await adminJson<{ advice: CivicAdvice }>(token, '/api/admin/civic-advice', { method: 'POST', body: JSON.stringify({ issue, question }) })).advice;
+  const r = await deviceJson<{ advice: CivicAdvice }>('/api/civic-advice', 'POST', { issue, question });
+  if (!r.ok) throw new Error(r.message);
+  return r.data.advice;
+}
+export async function rateCivicAdvice(id: number, stars: number): Promise<CivicAdvice> {
+  const r = await deviceJson<{ advice: CivicAdvice }>(`/api/civic-advice/${id}/rate`, 'POST', { stars });
+  if (!r.ok) throw new Error(r.message);
+  return r.data.advice;
+}
+/** 管理員決定採不採用；回傳這次給了問的人幾枚順幣 */
+export async function decideCivicAdvice(token: string, id: number, decision: 'adopted' | 'rejected' | null): Promise<number> {
+  return (await adminJson<{ ok: true; reward?: number }>(token, `/api/admin/civic-advice/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) })).reward ?? 0;
+}
+export async function removeCivicAdvice(token: string, id: number): Promise<void> {
+  await adminJson<{ ok: true }>(token, `/api/admin/civic-advice/${id}`, { method: 'DELETE' });
 }
 
 // ---- 收集卡（尋找小法）：一樣用裝置代碼認人，不用登入 ----

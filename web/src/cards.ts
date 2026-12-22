@@ -6,7 +6,7 @@
  * 卡片的內容寫在這裡（照片在 public/cards/），拿到的卡、道具存在伺服器（裝置代碼，worker/src/cards.ts），
  * 這個瀏覽器另外記一份（dr.cards、dr.items、dr.picks）：點小法時拿過的就不再問伺服器
  */
-import { accountToken, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
+import { accountToken, ADOPT_COINS, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
 
 export interface CardDef {
   /** 跟伺服器的 CARDS 一樣 */
@@ -674,6 +674,7 @@ const TELEPORT_PLACES: Array<{ to: 'woof' | 'earth' | 'kepler22b'; name: string 
 const COIN_HOW = `<div class="tc-coin-how"><b>怎麼拿到順幣</b><ul>
   <li>回報 Threads 貼文、放上雷達：一則一枚（一天最多算 20 則）</li>
   <li>台派雷達的補充貼文通過、算進台派分數：一則一枚</li>
+  <li>請市政小幫手提的建議、3D 提案被管理員採用：${ADOPT_COINS} 枚</li>
 </ul></div>`;
 
 /**
@@ -853,7 +854,8 @@ export function setCoins(n: number): void {
 
 /** 還有幾根雞肉乾 */
 export const jerkyCount = (): number => myItems().find((x) => x.item === 'jerky')?.count ?? 0;
-const coinsNow = (): number => myItems().find((x) => x.item === 'coin')?.count ?? 0;
+/** 這台有幾枚順幣（本機的副本；市政小幫手的建議也用，civic-advice.ts） */
+export const coinsNow = (): number => myItems().find((x) => x.item === 'coin')?.count ?? 0;
 
 /** 「願望」裡的許願區：有幾枚順幣、順幣夠才能按；許過的有「我的願望」（有新進度亮小紅點） */
 function wishRow(): string {

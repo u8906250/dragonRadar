@@ -429,7 +429,10 @@ export interface CivicProposals {
   /** 3D 裡現在畫的是哪一個 */
   shown(issue: number): number | null;
   view(b: WoofBuild): void;
-  ask(issue: number): void;
+  /** 打開小幫手的面板：mode 問建議（ask）還是請他提案（build，沒給是這個）；text 先填好的 */
+  ask(issue: number, mode?: 'ask' | 'build', text?: string): void;
+  /** 市政小幫手的建議（2026-12-22）：在卡片的 box 裡列出、評分（civic-advice.ts）；close 關掉卡片 */
+  advice?(box: HTMLElement, ev: EventOut, close: () => void): void;
 }
 
 export interface Civic3D {
@@ -583,9 +586,12 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       <div><b>地點</b><ul>${[ev.placeText, ...more].map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
       ${model ? `<div><b>3D 裡畫的進度（${esc(model.asOf)}）</b><div class="p3d-c-note">${esc(model.note)}</div></div>` : ''}
       ${proposalsHtml(ev.id)}
+      ${o.proposals?.advice ? '<div class="p3d-c-advice"></div>' : ''}
       ${ups.length ? `<div><b>後續進度</b><ul>${ups.map((u) => `<li>${esc(when(u.postedAt))}　${link(u.permalink, u.title)}${u.username ? `<small>　@${esc(u.username)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="p3d-c-meta">原貼文：${link(ev.post.permalink ?? '', `${ev.post.username ? `@${ev.post.username} ` : ''}${when(ev.post.postedAt)}`)}</div>`;
     opened = pin;
+    const ab = card.querySelector<HTMLElement>('.p3d-c-advice');
+    if (ab) o.proposals?.advice?.(ab, ev, close);
     card.hidden = false;
     o.onOpen?.();
   }

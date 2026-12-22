@@ -15,7 +15,8 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { mountAdvice } from './civic-advice';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
@@ -6935,6 +6936,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
+      ${mod.issues && ev.kind === 'store' ? '<div class="civic-advice-box"></div>' : ''}
       ${taipaiScoreHtml(ev)}
       <div class="sheet-actions">
         ${
@@ -7018,6 +7020,10 @@ function renderDetail(items: Item[], now: number): void {
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
   detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng }));
+  // 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」）：列出大家問過的、評分，在這裡打字問（civic-advice.ts）
+  const adviceBox = detailEl.querySelector<HTMLElement>('.civic-advice-box');
+  if (adviceBox)
+    mountAdvice(adviceBox, { issue: ev.id, token: lsGet(LS_ADMIN_TOKEN) ?? undefined, closed: issueClosedAt(ev) !== null, inline: true, coins: coinsNow, setCoins, msg: (t) => showBanner(bannerEl, t, 4000) });
   detailEl.querySelector('[data-act="route"]')?.addEventListener('click', () => {
     const r = routeOf(ev);
     if (r) selectRoute(r.id);

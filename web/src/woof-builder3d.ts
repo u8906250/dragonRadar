@@ -4,10 +4,12 @@
  * 在國館外面跟著你（不進國館）；點他打開面板說要蓋什麼、蓋在哪裡，伺服器請 Claude 蓋成草稿（worker/src/woofBuilder.ts），
  * 蓋好在這裡拍幾張照片給他看、他自己修，最後回一句。點作品可以請他改、還原、拆掉；公開、收回只有管理者能按。
  * 地球的市政小幫手（2026-12-22 使用者說「放個小幫手 用來解決市政問題 使用可以詢問 並 實作解決 在地圖上可檢視並評分 最後由管理員決定」，在 3D 裡面）：
- * 同一個小幫手（host 給 civic），請他替公民雷達的市政問題蓋解決方案；蓋好大家都看得到、可以給 1～5 顆星，管理員最後按採用、不採用
+ * 同一個小幫手（host 給 civic），請他替公民雷達的市政問題蓋解決方案；蓋好大家都看得到、可以給 1～5 顆星，管理員最後按採用、不採用。
+ * 也可以打字問他建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」，選了在面板打字問、一次 1 枚順幣）：面板切到「問建議」，
+ * 他用文字回答（worker/src/civicAdvice.ts），回答列在市政問題的卡片，大家評分；蓋得出來的建議可以「照這個蓋」切回請他提案
  */
 import * as THREE from 'three';
-import type { WoofBuilderApi, WoofBuilderState } from './api';
+import { ADOPT_COINS, ADVICE_COINS, type CivicAdvice, type WoofBuilderApi, type WoofBuilderState } from './api';
 import type { WoofBuild } from './woof-build';
 import type { BuildFrame } from './woof-build3d';
 import type { Pt } from './woof-land';
@@ -30,8 +32,10 @@ export interface CivicHost {
   /** 3D 裡這一則問題改看這個提案（同一則問題一次只畫一個，提案可以重疊） */
   show(b: WoofBuild): void;
   rate(id: number, stars: number): Promise<void>;
-  /** 只有管理者 */
-  decide(id: number, d: 'adopted' | 'rejected' | null): Promise<void>;
+  /** 只有管理者；回傳給了請他提的人幾枚順幣 */
+  decide(id: number, d: 'adopted' | 'rejected' | null): Promise<number>;
+  /** 打字問建議（等他回答完） */
+  advise(issue: number, question: string): Promise<CivicAdvice>;
 }
 export interface BuilderHost {
   root: HTMLElement;
@@ -76,8 +80,8 @@ export interface Builder {
   update(now: number, dt: number): boolean;
   /** 點到他的話多遠 */
   pick(r: THREE.Raycaster): number | null;
-  /** issue：從市政問題的卡片按「請小幫手想辦法」（地球） */
-  open(build?: WoofBuild, issue?: number): void;
+  /** issue：從市政問題的卡片按「請小幫手想辦法」（地球）；mode：問建議（ask）還是請他提案（build）；text：先填好的（「照這個蓋」） */
+  open(build?: WoofBuild, issue?: number, mode?: 'ask' | 'build', text?: string): void;
   /** 點這個作品要打開面板：管理者每一個都可以，其他人只有自己請他蓋的（市政提案大家都可以：評分、換著看） */
   owns(b: WoofBuild): boolean;
   /** 面板開著的話關掉，回傳有沒有關 */
@@ -302,7 +306,9 @@ export function createBuilder(h: BuilderHost): Builder {
   el.innerHTML = `
     <div class="p3d-b-head"><b></b><button type="button" class="chip p3d-b-close" aria-label="關閉">✕</button></div>
     <div class="p3d-b-issue" hidden><span></span><button type="button" class="chip" data-act="prev" aria-label="上一個提案">◀</button><button type="button" class="chip" data-act="next" aria-label="下一個提案">▶</button></div>
+    <div class="p3d-row p3d-b-mode" hidden><button type="button" class="chip" data-mode="ask">問建議</button><button type="button" class="chip" data-mode="build">請他提案</button></div>
     <div class="p3d-b-note"></div>
+    <div class="p3d-b-answer" hidden></div>
     <div class="p3d-b-rate" hidden><span class="p3d-b-stars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" aria-label="${n} 顆星">★</button>`).join('')}</span><small></small></div>
     <div class="p3d-row p3d-b-acts"><button type="button" class="chip" data-act="adopt"></button><button type="button" class="chip" data-act="reject"></button><button type="button" class="chip" data-act="public"></button><button type="button" class="chip" data-act="undo">還原上一版</button><button type="button" class="chip" data-act="remove">拆掉</button></div>
     <div class="p3d-b-say"><textarea rows="3" maxlength="500"></textarea><div class="p3d-row"><button type="button" class="chip primary" data-act="send"></button><small></small></div></div>
@@ -315,6 +321,10 @@ export function createBuilder(h: BuilderHost): Builder {
   const civic = h.civic;
   /** 從市政問題的卡片打開的：替這一則想辦法 */
   let forIssue: number | null = null;
+  /** 市政小幫手：問建議還是請他提案；剛問到的回答；正在問 */
+  let mode: 'ask' | 'build' = 'build';
+  let answer: CivicAdvice | null = null;
+  let advising = false;
   /** 請他提案的時候是哪一則市政問題 */
   const issueNow = (): number | null => picked?.issue ?? forIssue ?? civic?.near() ?? null;
   let acting = false;
@@ -390,6 +400,12 @@ export function createBuilder(h: BuilderHost): Builder {
     $('.p3d-b-issue').hidden = iss === null;
     $('.p3d-b-issue span').textContent = iss === null ? '' : b ? `「${c.title(iss)}」的提案${sib.length > 1 ? ` ${k + 1}／${sib.length}` : ''}` : `替「${c.title(iss)}」想辦法`;
     for (const x of ['prev', 'next']) $(`[data-act=${x}]`).hidden = sib.length < 2;
+    // 問建議／請他提案（沒在看提案的時候）
+    const asking = !b && mode === 'ask';
+    $('.p3d-b-mode').hidden = !!b || iss === null;
+    for (const x of el.querySelectorAll<HTMLButtonElement>('[data-mode]')) x.setAttribute('aria-pressed', String(x.dataset.mode === mode));
+    drawAnswer(asking ? iss : null);
+    if (asking) return drawAsk(iss);
     // 評分：公開、沒被說不採用的；自己請他提的只看分數
     const rate = $('.p3d-b-rate');
     rate.hidden = !b || !b.public || b.decision === 'rejected';
@@ -446,11 +462,65 @@ export function createBuilder(h: BuilderHost): Builder {
       box.append(row);
     }
   }
+  /** 問建議的面板：打字問、他在想、剛問到的回答在 .p3d-b-answer（drawAnswer） */
+  function drawAsk(iss: number | null): void {
+    const { coins = 0, full } = state;
+    for (const k of ['.p3d-b-rate', '.p3d-b-acts', '.p3d-b-wait']) $(k).hidden = true;
+    const wait = iss === null ? '這附近沒有市政問題' : full ? '這個月的額度用完了，下個月再問' : !admin && coins < ADVICE_COINS ? `問一次要 ${ADVICE_COINS} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '';
+    $('.p3d-b-say').hidden = advising || !!wait;
+    const note = $('.p3d-b-note');
+    note.textContent = advising || answer ? '' : `打字問他有什麼辦法，他會讀過這則問題、原貼文和後續進度，用文字回答 2～3 個建議。回答大家都看得到、可以評分，被管理員採用的話你會拿到 ${ADOPT_COINS} 枚順幣。`;
+    note.hidden = !note.textContent;
+    text.placeholder = '想問什麼？例如：傘太貴了，有別的辦法嗎？';
+    $('[data-act=send]').textContent = `問他${admin ? '' : `（${ADVICE_COINS} 枚順幣）`}`;
+    $('.p3d-b-say small').textContent = admin ? '管理員不用順幣' : `你有 ${coins} 枚。沒回答會退回`;
+    $('.p3d-b-state span').textContent = error || (advising ? '小幫手在想…（大約半分鐘）' : wait);
+    $('[data-act=stop]').hidden = true;
+    $('.p3d-b-state').hidden = !$('.p3d-b-state span').textContent;
+    for (const x of el.querySelectorAll<HTMLButtonElement>('button[data-act], button[data-mode], button[data-from]')) x.disabled = acting || advising;
+  }
+  /** 剛問到的回答（這一則的）：建議、蓋得出來的可以「照這個蓋」 */
+  function drawAnswer(iss: number | null): void {
+    const box = $('.p3d-b-answer');
+    const a = iss !== null && answer?.issue === iss ? answer : null;
+    box.hidden = !a;
+    box.replaceChildren();
+    if (!a) return;
+    const q = document.createElement('p');
+    q.className = 'p3d-b-q';
+    q.textContent = `你問：「${a.question}」`;
+    box.append(q);
+    if (a.items.length) {
+      const ol = document.createElement('ol');
+      a.items.forEach((it, k) => {
+        const li = document.createElement('li');
+        const t = document.createElement('b');
+        t.textContent = it.title;
+        const d = document.createElement('span');
+        d.textContent = it.detail;
+        li.append(t, d);
+        if (it.build) {
+          const go = document.createElement('button');
+          [go.type, go.className, go.textContent] = ['button', 'chip', '照這個蓋'];
+          go.dataset.from = String(k);
+          li.append(go);
+        }
+        ol.append(li);
+      });
+      box.append(ol);
+    }
+    const n = document.createElement('small');
+    n.textContent = a.items.length ? `${a.note ? `${a.note}。` : ''}大家都看得到，在這則市政問題的卡片評分。` : a.note || '他沒有建議';
+    box.append(n);
+  }
   /** 沒蓋成的：順幣退回了 */
   const back = (j: NonNullable<WoofBuilderState['job']>): string => (admin || j.version !== null ? '' : '（順幣退回了）');
-  function open(build?: WoofBuild, issue?: number): void {
+  function open(build?: WoofBuild, issue?: number, m?: 'ask' | 'build', say?: string): void {
     picked = build ?? null;
+    if ((issue ?? null) !== forIssue) answer = null;
     forIssue = issue ?? null;
+    if (m) mode = m;
+    if (say !== undefined) text.value = say;
     error = '';
     h.release();
     el.hidden = false;
@@ -479,6 +549,7 @@ export function createBuilder(h: BuilderHost): Builder {
   }
   const send = (): void => {
     const say = text.value.trim();
+    if (civic && mode === 'ask' && !picked) return advise(say);
     if (!say || busy()) return;
     const issue = civic ? issueNow() : null;
     if (civic && issue === null) return;
@@ -493,6 +564,31 @@ export function createBuilder(h: BuilderHost): Builder {
       schedule();
     });
   };
+  /** 問建議：等他回答完（大約半分鐘），回答畫在面板上，卡片也會列出來 */
+  function advise(say: string): void {
+    const issue = issueNow();
+    if (!civic || issue === null || advising || say.length < 2) return;
+    if (!admin && !window.confirm(`花 ${ADVICE_COINS} 枚順幣問市政小幫手？沒回答會退回。`)) return;
+    [advising, error, answer] = [true, '', null];
+    draw();
+    civic.advise(issue, say).then(
+      (a) => {
+        answer = a;
+        if (!closed && text.value.trim() === say) text.value = '';
+        if (!admin) {
+          state = { ...state, coins: Math.max(0, (state.coins ?? 0) - ADVICE_COINS) };
+          h.coins(state.coins ?? 0);
+        }
+      },
+      (e: Error) => {
+        error = e.message;
+      },
+    ).finally(() => {
+      advising = false;
+      if (!closed && !el.hidden) draw();
+      else if (answer) h.msg(answer.items.length ? '市政小幫手回答了，在那則市政問題的卡片看' : answer.note || '市政小幫手沒有建議', 6000);
+    });
+  }
   const ACTS: Record<string, () => void> = {
     send,
     stop: () => void act(async () => (got(await h.api.stop()), await h.reload())),
@@ -536,8 +632,12 @@ export function createBuilder(h: BuilderHost): Builder {
     const b = picked;
     if (!b || !civic) return;
     const to = b.decision === d ? null : d;
-    if (to && !window.confirm(`${to === 'adopted' ? '採用' : '不採用'}「${b.name}」？${to === 'rejected' ? '不採用的只剩請他提的人和管理員看得到。' : ''}`)) return;
-    void act(async () => (await civic.decide(b.id, to), await h.reload()));
+    if (to && !window.confirm(`${to === 'adopted' ? '採用' : '不採用'}「${b.name}」？${to === 'rejected' ? '不採用的只剩請他提的人和管理員看得到。' : b.asked ? `請他提的人會拿到 ${ADOPT_COINS} 枚順幣（只給一次，取消採用不會收回）。` : ''}`)) return;
+    void act(async () => {
+      const got = await civic.decide(b.id, to);
+      await h.reload();
+      if (got) h.msg(`採用了，給請他提的人 ${got} 枚順幣`);
+    });
   }
   function rate(n: number): void {
     const b = picked;
@@ -547,7 +647,20 @@ export function createBuilder(h: BuilderHost): Builder {
   el.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('button');
     if (b?.dataset.star) rate(Number(b.dataset.star));
-    else if (b?.dataset.act) ACTS[b.dataset.act]();
+    else if (b?.dataset.mode) {
+      mode = b.dataset.mode === 'ask' ? 'ask' : 'build';
+      error = '';
+      draw();
+    } else if (b?.dataset.from) {
+      // 照這個建議請他蓋：切回請他提案、先填好
+      const it = answer?.items[Number(b.dataset.from)];
+      if (!it) return;
+      mode = 'build';
+      text.value = `${it.title}：${it.detail}`;
+      error = '';
+      draw();
+      text.focus();
+    } else if (b?.dataset.act) ACTS[b.dataset.act]();
     else if (b?.dataset.go) {
       close();
       h.goTo(Number(b.dataset.go));

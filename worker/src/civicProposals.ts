@@ -53,10 +53,31 @@ export async function rateProposal(env: Env, id: number, who: string, raw: unkno
   return p;
 }
 
-/** 管理員決定：採用、不採用，null 是改回還沒決定；找不到回傳 false */
-export async function decideProposal(env: Env, id: number, raw: unknown, now: number): Promise<boolean> {
+/** 被管理員採用的解決方法給請小幫手提的人幾枚順幣（2026-12-22 使用者說「被管理員選擇的解決方法 可以提供獎勵 例如100枚順幣」；3D 提案、文字建議都是） */
+export const ADOPT_COINS = 100;
+/**
+ * 採用的獎勵：給 device ADOPT_COINS 枚順幣（一枚一筆 item_grants，reason 是 adopt:<key>:1～100）。
+ * 同一個只給一次：取消採用不收回、再採用也不會再給。回傳這次給了幾枚
+ */
+export async function grantAdopted(env: Env, device: string, key: string, now: number): Promise<number> {
+  const r = await env.DB.prepare(
+    "WITH RECURSIVE n(k) AS (SELECT 1 UNION ALL SELECT k + 1 FROM n WHERE k < ?1) INSERT OR IGNORE INTO item_grants (device_id, item, reason, created_at) SELECT ?2, 'coin', ?3 || ':' || k, ?4 FROM n",
+  )
+    .bind(ADOPT_COINS, device, `adopt:${key}`, now)
+    .run();
+  return r.meta?.changes ?? 0;
+}
+
+export const parseDecision = (raw: unknown): Decision | null => {
   const d = (raw as { decision?: unknown } | null)?.decision;
   if (d !== null && d !== 'adopted' && d !== 'rejected') throw new ReportError(400, 'decision 是 adopted、rejected 或 null');
-  const r = await env.DB.prepare("UPDATE woof_builds SET decision = ?, updated_at = ? WHERE id = ? AND removed = 0 AND world = 'earth'").bind(d, now, id).run();
-  return (r.meta?.changes ?? 0) > 0;
+  return d;
+};
+
+/** 管理員決定：採用、不採用，null 是改回還沒決定；找不到回傳 null。採用別人請他提的，給那個人 ADOPT_COINS 枚順幣（reward 是這次給了幾枚） */
+export async function decideProposal(env: Env, id: number, raw: unknown, now: number): Promise<{ reward: number } | null> {
+  const d = parseDecision(raw);
+  const r = await env.DB.prepare("UPDATE woof_builds SET decision = ?, updated_at = ? WHERE id = ? AND removed = 0 AND world = 'earth' RETURNING device_id").bind(d, now, id).first<{ device_id: Who }>();
+  if (!r) return null;
+  return { reward: d === 'adopted' && r.device_id ? await grantAdopted(env, r.device_id, `build:${id}`, now) : 0 };
 }

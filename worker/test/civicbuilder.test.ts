@@ -137,15 +137,23 @@ describe('地球的市政小幫手', { timeout: 30_000 }, () => {
     await rateProposal(env, 1, 'bob', { stars: 4 }, T0);
     expect(await rateProposal(env, 1, 'cat', { stars: 5 }, T0)).toMatchObject({ stars: 4.5, votes: 2, myStars: 5 });
     expect((await listProposals(env, 'bob'))[0]).toMatchObject({ stars: 4.5, votes: 2, myStars: 4 });
-    expect(await decideProposal(env, 1, { decision: 'rejected' }, T0)).toBe(true);
+    expect(await decideProposal(env, 1, { decision: 'rejected' }, T0)).toEqual({ reward: 0 });
+    expect(await decideProposal(env, 99, { decision: 'rejected' }, T0)).toBeNull();
     expect(await listProposals(env, 'bob')).toEqual([]);
     expect((await listProposals(env, 'amy'))[0]).toMatchObject({ decision: 'rejected' });
     expect((await listProposals(env, null))[0]).toMatchObject({ decision: 'rejected', asked: true });
     expect(await ownBuildAct(env, 1, 'remove', 'amy', T0, get)).toBe('管理員已經決定了，不能再改');
     await give('amy', 10);
     await expect(askBuilder(env, { text: '改一下', ...HERE, build: 1 }, T0 + 200, 'amy', get, ok)).rejects.toThrow('管理員已經決定了');
-    await decideProposal(env, 1, { decision: 'adopted' }, T0);
+    // 採用：給請他提的人 100 枚順幣，只給一次（取消再採用不會再給、也不收回）
+    const coins = async (): Promise<number> => (await env.DB.prepare("SELECT COUNT(*) AS n FROM item_grants WHERE device_id = 'amy' AND used_at IS NULL").first<{ n: number }>())!.n;
+    const had = await coins();
+    expect(await decideProposal(env, 1, { decision: 'adopted' }, T0)).toEqual({ reward: 100 });
     expect((await listProposals(env, 'bob'))[0]).toMatchObject({ decision: 'adopted' });
+    expect(await coins()).toBe(had + 100);
+    await decideProposal(env, 1, { decision: null }, T0);
+    expect(await decideProposal(env, 1, { decision: 'adopted' }, T0)).toEqual({ reward: 0 });
+    expect(await coins()).toBe(had + 100);
   });
 
   it('名字、說明沒通過審核：留草稿等管理員', async () => {
