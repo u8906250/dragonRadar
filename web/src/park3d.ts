@@ -928,7 +928,24 @@ export function openPark3D(o: Park3DOptions): () => void {
     new THREE.SphereGeometry(SKY_D * Math.tan((DISC_DEG / 2) * (Math.PI / 180)), 48, 32),
     new THREE.ShaderMaterial({
       uniforms: { sunDir: { value: new THREE.Vector3(0, 1, 0) }, day: { value: 0 }, ashen: { value: 0 }, map: { value: moonMap } },
-      vertexShader: 'varying vec3 vN;\nvarying vec3 vO;\nvoid main() {\n  vO = normal;\n  vN = normalize(mat3(modelMatrix) * normal);\n  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n}',
+      // 不管在畫面哪裡都是正圓、一樣大（2026-12-23 使用者說「看月亮視角往下移的時候 形狀會越來越橢圓」：廣角鏡頭會把畫面邊邊的球拉長）：
+      // 整顆轉到像正對著看的樣子，再照它在畫面上的中心擺上去；月相、月面朝哪不變
+      vertexShader: [
+        'varying vec3 vN;',
+        'varying vec3 vO;',
+        'void main() {',
+        '  vO = normal;',
+        '  vN = normalize(mat3(modelMatrix) * normal);',
+        '  vec4 c = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
+        '  vec3 d = normalize(c.xyz);',
+        '  vec3 p = mat3(modelViewMatrix) * position;',
+        // 把 d 轉到正前方（0, 0, -1）的旋轉
+        '  vec3 v = cross(d, vec3(0.0, 0.0, -1.0));',
+        '  p += cross(v, p) + cross(v, cross(v, p)) / max(0.001, 1.0 - d.z);',
+        '  gl_Position = projectionMatrix * c;',
+        '  gl_Position.xy += p.xy * vec2(projectionMatrix[0][0], projectionMatrix[1][1]) / length(c.xyz) * gl_Position.w;',
+        '}',
+      ].join('\n'),
       fragmentShader: [
         'uniform vec3 sunDir;',
         'uniform float day;',
