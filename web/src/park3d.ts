@@ -506,6 +506,11 @@ export interface Park3DOptions {
    * 道具裡的瞬間移動 main.ts 那邊拿掉（cards.ts lockTravel），大地圖上點一點在汪星裡移動照舊
    */
   stay?: boolean;
+  /**
+   * 公民雷達的市政問題卡片點「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）：進地球的 3D，不管上次停在哪，
+   * 站到那則問題前面看得到它的地方、面向它（lookSpot）
+   */
+  look?: { id: number; lat: number; lng: number };
 }
 
 /**
@@ -3535,6 +3540,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     const front = stairsFront();
     if (canStand(front)) [pos, yaw, pitch] = [front, Math.atan2(-out[0], -out[1]), 0];
   }
+  if (o.look && world === 'earth') {
+    // 「在 3D 看」市政問題：先站在那裡、畫面暗著，街道載入了再找看得到它的地方（loadEarth 的 lookSpot）
+    pos = en([o.look.lat, o.look.lng]);
+    earthCover = true;
+  }
   /** 一開始站的地方（還沒走過：pos 還是這一個） */
   const startPos = pos;
   /** 指北針的指針（面向東時北在左邊：轉 -面向的角度）；畫過的角度（差不到半度不重設） */
@@ -4716,6 +4726,9 @@ export function openPark3D(o: Park3DOptions): () => void {
         mapBtn.hidden = !mapOf();
         drawMaps(true);
         if (earthCover) {
+          // 「在 3D 看」市政問題：站到看得到它的地方、面向它
+          const v = o.look ? lookSpot(cm.issueView(o.look.id, o.look.lat, o.look.lng)) : null;
+          if (v) [pos, yaw, pitch] = v;
           // 上次停的地方站不住（房子、範圍外）：站旁邊，找不到就回國館的起點
           if (!canStand(pos)) pos = nearestStand(pos) ?? en(START);
           eyeFloor = NaN;
@@ -4736,6 +4749,35 @@ export function openPark3D(o: Park3DOptions): () => void {
         msg('國館外面的街道載入失敗，先回到國館', 5000);
       })
       .finally(() => (earthLoading = false));
+  }
+  /**
+   * 「在 3D 看」市政問題（o.look）站哪裡：離它 16～34 公尺、站得住、中間沒有房子和樹擋著（眼睛到 t.y 高的那一點）的地方，
+   * 先找從國館那邊走過去的方向；都擋著就挑第一個站得住的。回傳 [位置, 面向, 抬頭多少]
+   */
+  function lookSpot(t: { at: Pt; y: number }): [Pt, number, number] | null {
+    if (!earthCity) return null;
+    earthCity.group.updateMatrixWorld(true);
+    const from = en(START);
+    const pref = Math.atan2(from[0] - t.at[0], from[1] - t.at[1]);
+    const rc = new THREE.Raycaster();
+    let first: [Pt, number, number] | null = null;
+    // 每個方向射一次線（整塊合起來的房子，最多 40 次，不讓打開卡住）
+    let tries = 40;
+    for (const r of [22, 16, 28, 34])
+      for (let k = 0; k < 24; k++) {
+        const a = pref + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
+        const p: Pt = [t.at[0] + Math.sin(a) * r, t.at[1] + Math.cos(a) * r];
+        if (!earthCity.inReach(p) || !canStand(p)) continue;
+        const face: [Pt, number, number] = [p, Math.atan2(t.at[0] - p[0], t.at[1] - p[1]), Math.atan2(t.y - EYE, r)];
+        first ??= face;
+        if (tries-- <= 0) return first;
+        const eye = new THREE.Vector3(p[0], EYE, -p[1]);
+        const dir = new THREE.Vector3(t.at[0], t.y, -t.at[1]).sub(eye);
+        rc.set(eye, dir.clone().normalize());
+        rc.far = dir.length() - 4;
+        if (!rc.intersectObject(earthCity.group, true).some((h) => h.object instanceof THREE.Mesh)) return face;
+      }
+    return first;
   }
   /**
    * 公民雷達的市政問題（civic3d.ts）：讀國館外面那一塊附近的（跟雷達同一份），走得到的範圍裡的放上去；讀不到就算了（街道照樣走）。

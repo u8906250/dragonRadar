@@ -497,6 +497,11 @@ function pinSprite(ev: EventOut): THREE.Sprite {
   return s;
 }
 
+/**
+ * 這則市政問題在 3D 的哪裡、要看多高（park3d 的「在 3D 看」站到它前面看）：有畫模型的照模型（遮陽傘看傘面），其他的看頭上的圖示
+ */
+export const issueView = (id: number, lat: number, lng: number): { at: Pt; y: number } => ({ at: MODELS[id]?.pin ?? toEN(lat, lng), y: MODELS[id] ? 4.5 : 2.4 });
+
 export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void }): Civic3D {
   const A = o.anisotropy;
   const lam = (p: THREE.MeshLambertMaterialParameters): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial(p);

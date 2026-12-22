@@ -1608,9 +1608,20 @@ function stayIn3D(): boolean {
   }
 }
 
+/**
+ * 地球的 3D 走得到的那一塊（國館到 101，web/public/earth3d/xinyi.json 的 walk：公尺 [西, 南, 東, 北]，原點跟 woof-land.ts WOOF_O 一樣）：
+ * 公民雷達的市政問題在這裡面的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）
+ */
+const EARTH3D_WALK = [-215, -730, 640, 215];
+function in3DArea(ev: { lat: number; lng: number }): boolean {
+  const e = (ev.lng - 121.5596) * 111_320 * Math.cos((25.0394 * Math.PI) / 180);
+  const n = (ev.lat - 25.0394) * 110_574;
+  return e >= EARTH3D_WALK[0] && n >= EARTH3D_WALK[1] && e <= EARTH3D_WALK[2] && n <= EARTH3D_WALK[3];
+}
+
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
 let opening3D = false;
-function open3D(to?: 'woof' | 'earth', stay = false): void {
+function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: number; lng: number }): void {
   if (opening3D) return;
   opening3D = true;
   const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
@@ -1628,6 +1639,7 @@ function open3D(to?: 'woof' | 'earth', stay = false): void {
         // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
         world: to ?? (youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth'),
         stay,
+        look,
         onExit: (at, w) => {
           done();
           // 汪星：雷達上的汪星轉到你在 3D 裡走到的地方（v1.812 可以走出國館）
@@ -6933,6 +6945,7 @@ function renderDetail(items: Item[], now: number): void {
         ${ev.kind === 'store' && sourceLinkHref(ev) !== storeMapsHref(ev) ? `<a class="btn" href="${esc(storeMapsHref(ev))}" target="_blank" rel="noopener">在 Google 地圖查看</a>` : ''}
         ${myReportIds.has(ev.post.id) && !routeOf(ev) ? '<button type="button" class="btn" data-act="withdraw">刪除我的回報</button>' : ''}
         <button type="button" class="btn" data-act="share">分享</button>
+        ${mod.issues && ev.kind === 'store' && in3DArea(ev) ? '<button type="button" class="btn" data-act="view-3d">在 3D 看</button>' : ''}
         ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
         ${mod.issues && ev.kind === 'store' && lsGet(LS_ADMIN_TOKEN) ? `<button type="button" class="btn" data-act="close-issue">${issueClosedAt(ev) ? '重新開啟' : '結案'}</button>` : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>
@@ -7002,6 +7015,7 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector<HTMLButtonElement>('[data-act="add-update"]')?.addEventListener('click', (e) => toggleUpdatePanel(ev, e.currentTarget as HTMLButtonElement));
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
+  detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng }));
   detailEl.querySelector('[data-act="route"]')?.addEventListener('click', () => {
     const r = routeOf(ev);
     if (r) selectRoute(r.id);
