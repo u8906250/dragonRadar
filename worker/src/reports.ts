@@ -1260,7 +1260,7 @@ export function sessionActivities(ev: PageSession, now: number): PageActivity[] 
   const pin = ev.lat !== undefined && ev.lng !== undefined ? { lat: ev.lat, lng: ev.lng } : { lat: null, lng: null };
   const one = (startAt: number, endAt: number | null): PageActivity => ({ title, startAt, endAt, place, ...pin, venue: ev.venue });
   const endAt = Number.isFinite(end) && end > start ? end : null;
-  if (endAt === null || endAt - start <= MAX_EDIT_SPAN_SEC) return [one(start, endAt)];
+  if (endAt === null || endAt - start <= PAGE_ONE_SPAN_SEC) return [one(start, endAt)];
   const tod = (t: number): number => (((t + 8 * 3600) % 86400) + 86400) % 86400;
   const [s0, e0] = [tod(start), tod(endAt)];
   const out: PageActivity[] = [];
@@ -1527,8 +1527,10 @@ export async function supplementLink(env: Env, body: { postId?: unknown; token?:
 const EDITS_PER_POST = 10;
 // 車掃的站最多 20 個（跟判讀一樣）
 const MAX_EDIT_ITEMS = 20;
-/** 一場活動最長多久（開始到結束）：v1.567 使用者說「活動持續三天以內」都要收（原本 24 小時，兩天的市集填不進去） */
-export const MAX_EDIT_SPAN_SEC = 3 * 86400;
+/** 一場活動最長多久（開始到結束）：v1.567 使用者說「活動持續三天以內」都要收（原本 24 小時，兩天的市集填不進去）；2026-12-22 使用者說改成 1 個月 */
+export const MAX_EDIT_SPAN_SEC = 31 * 86400;
+/** 活動頁的一場多長以內當成一場，更長的拆成每天一場（晚上休息的時候雷達才不會寫進行中） */
+const PAGE_ONE_SPAN_SEC = 3 * 86400;
 
 /**
  * 判讀出來的時間沒改的那一場不檢查最長幾天（2026-12-02 使用者說拖位置時跳出「第一場活動最長 3 天」：AI 判讀沒有限制一場多長，
@@ -1592,7 +1594,7 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     const endAt = o.endAt === null || o.endAt === undefined ? null : Number.isSafeInteger(o.endAt) ? (o.endAt as number) : NaN;
     const asJudged = endAt !== null && Number.isSafeInteger(endAt) && endAt > startAt && sameJudgedSpan(startAt, endAt, judged);
     if (workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
-    if (!workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 3 天內`);
+    if (!workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 1 個月內`);
     return { title, topic: cleanTopic(text(o.topic, 12)), ...tags, startAt, endAt, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, ...own };
   });
 }

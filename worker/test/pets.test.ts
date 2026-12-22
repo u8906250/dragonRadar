@@ -248,7 +248,7 @@ describe('寵物友善的修改表單（每一筆照自己的種類）', () => {
       { title: '毛孩動物醫院', place: '永康街', storeType: 'groom', hours: '週一公休', ref: 0 },
       // 協尋不用填時間，標的位置不收
       { title: '大安區走失柴犬', place: '大安區', lat: 25.04, lng: 121.55, ref: 1 },
-      // 活動照活動的時間（3 天內）
+      // 活動照活動的時間（1 個月內）
       { title: '寵物市集', place: '華山', startAt: at('2026-12-12T10:00:00'), endAt: at('2026-12-12T17:00:00'), ref: 2 },
       { title: '徵遛狗', place: '大安區', startAt: at('2026-12-05T00:00:00'), endAt: at('2026-12-10T00:00:00'), ref: 3 },
       { title: '撿到橘貓', place: '信義區', kind: 'notice' },
@@ -259,9 +259,9 @@ describe('寵物友善的修改表單（每一筆照自己的種類）', () => {
     expect([a.kind, a.startAt]).toEqual(['activity', at('2026-12-12T10:00:00')]);
     expect(j.kind).toBe('job');
     expect(added.kind).toBe('notice');
-    // 照顧寵物最多連續 7 天，活動 3 天內
+    // 照顧寵物最多連續 7 天，活動 1 個月內
     expect(() => parseEditItems([{ ...rows[3], endAt: at('2026-12-13T00:00:00') }], 'dog', false, form)).toThrow('最多連續 7 天');
-    expect(() => parseEditItems([{ ...rows[2], endAt: at('2026-12-16T00:00:00') }], 'dog', false, form)).toThrow('3 天內');
+    expect(() => parseEditItems([{ ...rows[2], endAt: at('2027-01-13T00:00:00') }], 'dog', false, form)).toThrow('1 個月內');
     // 沒有判讀結果、也沒說種類：照顧寵物（舊版網頁）
     expect(parseEditItems([{ title: '遛狗', place: '大安區', startAt: at('2026-12-05T00:00:00') }], 'dog')[0].kind).toBe('job');
   });

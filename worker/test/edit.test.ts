@@ -52,7 +52,7 @@ describe('其他雷達的補充資料比照洋流（v1.715）', () => {
     const base = { title: '遛狗', place: '大安區', startAt: at('2026-11-20T00:00:00') };
     expect(parseEditItems([{ ...base, endAt: at('2026-11-26T00:00:00'), ref: 2 }], 'dog')[0].ref).toBe(2);
     expect(() => parseEditItems([{ ...base, endAt: at('2026-11-27T00:00:00') }], 'dog')).toThrow('最多連續 7 天');
-    expect(() => parseEditItems([{ ...base, endAt: at('2026-11-26T00:00:00') }], 'badminton')).toThrow('3 天內');
+    expect(() => parseEditItems([{ ...base, endAt: at('2026-12-22T00:00:00') }], 'badminton')).toThrow('1 個月內');
     expect(parseEditItems([{ ...base, ref: -1 }], 'work')[0].ref).toBeUndefined();
   });
 

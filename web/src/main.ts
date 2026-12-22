@@ -11308,8 +11308,10 @@ function tpeUnix(date: string, time: string): number | null {
 
 // 車掃的站最多 20 個（跟判讀一樣）
 const MAX_EDIT_ITEMS = 20;
-/** 一場活動最長多久（跟 worker 的 MAX_EDIT_SPAN_SEC 一樣，v1.567 起 3 天） */
-const MAX_EDIT_SPAN_SEC = 3 * 86400;
+/** 一場活動最長多久（跟 worker 的 MAX_EDIT_SPAN_SEC 一樣，2026-12-22 起 1 個月） */
+const MAX_EDIT_SPAN_SEC = 31 * 86400;
+/** 不知道幾點開始的，表單先填上午 8 點到下午 5 點（2026-12-22 使用者說的） */
+const EDIT_DEFAULT_TIME = ['08:00', '17:00'] as const;
 
 /** 補充資料表單的一場：判讀出來的位置、回報的人標的位置、小地圖 */
 interface EditPin {
@@ -11398,7 +11400,9 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
   const tz = it ? localTz(it) : null;
   const start = it?.startAt ? wallInput(it.startAt, tz) : null;
   const endWall = it?.endAt ? wallInput(it.endAt, tz) : null;
-  const end = endWall?.time ?? '';
+  // 不知道幾點開始：先填預設的時間（有寫幾點結束的留著）；知道幾點開始、沒寫結束的照舊留空
+  const noTime = !start || !!it?.dateOnly;
+  const end = endWall?.time ?? (noTime ? EDIT_DEFAULT_TIME[1] : '');
   // 跨天的（兩天的市集、跨夜到隔天早上的）結束日期跟開始不同才填；同一天、只跨過午夜到隔天清晨的留空（照舊自動算隔天）
   const overnight = !!(it?.startAt && it.endAt && it.endAt - it.startAt < 86400 && endWall && start && endWall.time <= start.time);
   const endDate = endWall && start && endWall.date !== start.date && !overnight ? endWall.date : '';
@@ -11419,9 +11423,9 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
       </div>`
     : `<div class="edit-row">
         <label>日期<input type="date" name="date" value="${start?.date ?? ''}"></label>
-        <label>開始<input type="time" name="start" value="${it?.dateOnly ? '' : (start?.time ?? '')}"></label>
+        <label>開始<input type="time" name="start" value="${noTime ? EDIT_DEFAULT_TIME[0] : start.time}"${noTime ? ' data-guess' : ''}></label>
         <label>結束<input type="time" name="end" value="${end}"></label>
-        <label class="edit-enddate">結束日期<small>（跨好幾天才填，最多 3 天）</small><input type="date" name="enddate" value="${endDate}"></label>
+        <label class="edit-enddate">結束日期<small>（跨好幾天才填，最多 1 個月）</small><input type="date" name="enddate" value="${endDate}"></label>
       </div>
       <small class="muted">結束可以不填：只寫幾點開始，雷達上顯示到開始後兩小時。國外的${mod.current ? '活動' : ''}填當地時間。</small>`;
   return `<fieldset class="edit-item" data-mode="${mode}"${it?.ref !== undefined ? ` data-ref="${it.ref}"` : ''}>
@@ -11700,7 +11704,7 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
       endAt = val('end') ? tpeUnix(endDate || val('date'), val('end')) : null;
       if (endAt !== null && !endDate && endAt <= startAt) endAt += 86400;
       if (endAt !== null && endAt <= startAt) return `${at}結束要在開始之後`;
-      if (endAt !== null && endAt - startAt > MAX_EDIT_SPAN_SEC && !asJudged(card, startAt, endAt)) return `${at}一場活動最長 3 天，再長的請分成幾場`;
+      if (endAt !== null && endAt - startAt > MAX_EDIT_SPAN_SEC && !asJudged(card, startAt, endAt)) return `${at}一場活動最長 1 個月，再長的請分成幾場`;
     }
     // 位置：標的，沒標的帶現在查到的（地點沒改、不是約略位置），伺服器就不會照地點文字重查、跑到別的地方
     //（2026-12-02 使用者說判讀出兩筆活動時第二筆移不動：拖了一筆，其他筆照文字重查會跳走、甚至疊到同一點）
@@ -11933,7 +11937,10 @@ function openForGaps(r: SubmitResult, hours: boolean): boolean {
     };
     blank('title');
     blank('date');
-    blank('start');
+    const st = field('start');
+    // 幾點沒寫的已經先填了預設的時間：照樣標出來，看一下對不對
+    if (st?.dataset.guess !== undefined && st.value) gaps.push({ el: st, note: '沒寫幾點，先填 8 點到 17 點，不對請改' });
+    else blank('start');
     if (hours) {
       const href = mapsSearchHref(field('title')?.value ?? '', field('place')?.value ?? '');
       blank('hours', `貼文沒寫：可以到 <a href="${esc(href)}" target="_blank" rel="noopener">Google 地圖</a> 找這家店，整段複製貼上`);
