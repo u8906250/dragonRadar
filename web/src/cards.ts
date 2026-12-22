@@ -669,6 +669,14 @@ const TELEPORT_PLACES: Array<{ to: 'woof' | 'earth' | 'kepler22b'; name: string 
 ];
 
 /**
+ * 怎麼拿到順幣（2026-12-22 使用者說「按順幣 增加說明如何拿到順幣」）：跟伺服器發順幣的地方一樣（worker/src/cards.ts，一天最多算 CREDITS_PER_DAY 則）
+ */
+const COIN_HOW = `<div class="tc-coin-how"><b>怎麼拿到順幣</b><ul>
+  <li>回報 Threads 貼文、放上雷達：一則一枚（一天最多算 20 則）</li>
+  <li>台派雷達的補充貼文通過、算進台派分數：一則一枚</li>
+</ul></div>`;
+
+/**
  * 點順幣（v1.816 使用者說點順幣出現兩個選項）：許願（花 WISH_COST 枚，打開許願表單）、瞬間移動（花 TELEPORT_COST 枚，去你不在的另外幾顆）、
  * 買雞肉乾（花 JERKY_COST 枚，一次一包，放進道具）
  */
@@ -680,6 +688,7 @@ function openCoin(onDone?: () => void): void {
     const short = (cost: number): string => (n < cost ? `<span class="tc-coin-short">（還差 ${cost - n} 枚）</span>` : '');
     return `<div class="tc-head"><h2>順幣</h2><button type="button" class="chip" data-close>關閉</button></div>
       <p class="tc-wish-coins">你有 <b>${n}</b> 枚順幣</p>
+      ${COIN_HOW}
       <div class="tc-coin-opt">
         <div class="tc-coin-what"><b>許願</b><small>花 ${WISH_COST} 枚：寫下你希望留下什麼在活動雷達${short(WISH_COST)}</small></div>
         <button type="button" class="chip primary" data-coin-wish ${n < WISH_COST ? 'disabled' : ''}>許願</button>

@@ -2933,6 +2933,8 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-coin-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tc-coin-what small { color: #5b574f; line-height: 1.4; }
 .tc-coin-places { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.tc-coin-how { margin: 6px 0 4px; font-size: 13px; line-height: 1.5; opacity: 0.92; }
+.tc-coin-how ul { margin: 2px 0 0; padding-left: 1.3em; }
 .tc-coin-msg { min-height: 1.2em; margin: 4px 0 0; color: #ffb4a2; font-size: 13px; font-weight: 700; }
 .tc-coin-short { display: inline-block; white-space: nowrap; }
 .tc-coin-opt button:disabled { opacity: 0.4; cursor: default; }
