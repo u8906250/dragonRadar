@@ -315,7 +315,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
                 .map(
                   (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-main" role="button" tabindex="0" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
                     s.what ? `<span>${esc(s.what)}</span>` : ''
-                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></div>${s.id === picked ? '<button type="button" class="chip small ps-copyname" data-act="copyname">複製名稱</button>' : ''}${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
+                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></div>${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
                 )
                 .join('')}</ol>`
         }`;
@@ -702,7 +702,6 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       });
     },
     copytitle: () => void copy(plan()?.title ?? ''),
-    copyname: (id) => void copy(plan()?.stops.find((x) => x.id === id)?.name ?? ''),
     go: (id) => {
       const s = plan()?.stops.find((x) => x.id === id);
       if (!s) return;
