@@ -13294,7 +13294,7 @@ function wirePanelDrag(): void {
     // 卡片的標題那一列也拖得動（按鈕、連結不算）
     if (cards.includes(e.currentTarget as HTMLElement)) {
       const t = e.target instanceof Element ? e.target : null;
-      if (e.currentTarget !== card || !t?.closest('.sheet-head') || t.closest('button, a, input, select, textarea, label, .can-select')) return;
+      if (e.currentTarget !== card || !t?.closest('.sheet-head') || t.closest('button, a, input, select, textarea, label')) return;
     }
     dragging = true;
     moved = false;

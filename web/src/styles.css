@@ -3510,12 +3510,8 @@ path.map-canal-flow { --p: 14px; }
 .ps-leg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 0 14px; padding: 4px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ps-by { display: flex; gap: 6px; }
 .ps-by .chip { min-height: 36px; }
-/* 標題、站名選得起來，標題旁邊可以複製 */
-.ps-title { display: flex; align-items: center; gap: 2px; }
-.can-select, .ps-main[role='button'] { user-select: text; -webkit-user-select: text; }
-.sheet-head .can-select { cursor: text; touch-action: auto; }
-.ps-copy { flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin: -8px 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
-.ps-copy:hover, .ps-copy:focus-visible { color: var(--text); background: rgba(127, 127, 127, 0.14); }
+/* 站名選得起來 */
+.ps-main[role='button'] { user-select: text; -webkit-user-select: text; }
 /* 幾點到趕不上（plan-clock.ts）；空的不佔位置 */
 .ps-late { margin: 0 8px 6px 40px !important; padding: 6px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); color: var(--text); font-size: 13px !important; font-weight: 600; line-height: 1.5; }
 .ps-late:empty { display: none; }

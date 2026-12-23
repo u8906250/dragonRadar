@@ -293,8 +293,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       ? `<label>第 ${d} 天的備註（選填）<textarea data-daynote="${d}" rows="2" maxlength="${DAY_NOTE_MAX}" placeholder="例如：早點出門、穿長褲進寺廟">${esc(dayNote(p, d))}</textarea></label>`
       : '';
 
-  const COPY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6V13A2.5 2.5 0 0 0 6 15.5H8.5"/></svg>';
-  /** 標題、站名都選得起來（2026-12-23 使用者說點選行程也可以選擇並複製標題）：站名那一列不用 button，button 裡的字選不起來 */
+  /** 站名選得起來：那一列不用 button，button 裡的字選不起來（複製標題、複製名稱的按鈕 2026-12-23 使用者說不需要） */
   function viewHtml(p: PlanBody): string {
     const all = clocks(p);
     const today = todayOf(p, new Date());
@@ -323,7 +322,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .join('');
     const saved = preview ? null : view;
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
-    return `<div class="sheet-head"><div class="sheet-title"><span class="ps-title"><strong class="can-select">${esc(p.title || '（還沒取名稱）')}</strong>${p.title ? `<button type="button" class="ps-copy" data-act="copytitle" aria-label="複製標題" title="複製標題">${COPY_ICON}</button>` : ''}</span><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
+    return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
       ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
@@ -657,15 +656,6 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 事件 ----
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      h.banner(`已複製「${text}」`, 2500);
-    } catch {
-      h.banner('這個瀏覽器不給複製，請長按文字選起來複製', 4000);
-    }
-  }
-
   const stopId = (t: Element): string | null => t.closest<HTMLElement>('.ps-stop')?.dataset.id ?? null;
   const ACTS: Record<string, (id: string | null, el: HTMLElement) => void> = {
     close,
@@ -703,7 +693,6 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         void nameNear(at).then(({ name, kind }) => add({ name, kind, place: '', ...at }));
       });
     },
-    copytitle: () => void copy(plan()?.title ?? ''),
     go: (id) => {
       const s = plan()?.stops.find((x) => x.id === id);
       if (!s) return;
