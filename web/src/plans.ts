@@ -8,6 +8,7 @@ export const PLAN_DAYS_MAX = 7;
 export const PLAN_DAY_STOPS = 10;
 export const STOP_PHOTOS_MAX = 3;
 export const PLAN_NOTE_MAX = 500;
+export const DAY_NOTE_MAX = 300;
 
 export interface PlanStop {
   id: string;
@@ -34,6 +35,8 @@ export interface PlanBody {
   startDate: string | null;
   /** 整個行程的備註；以前存的草稿沒有 */
   note?: string | null;
+  /** 每一天的備註（第 1 天在最前面）；以前存的草稿沒有 */
+  dayNotes?: Array<string | null>;
   public: boolean;
   stops: PlanStop[];
 }
@@ -96,6 +99,14 @@ export function setDays(stops: PlanStop[], days: number): PlanStop[] | null {
   return stopsOfDay(out, days).length > PLAN_DAY_STOPS ? null : out;
 }
 
+/** 天數改少：後面幾天的備註接到最後一天的下面；太長是 null（跟站一樣不能改） */
+export function mergeDayNotes(notes: Array<string | null> | undefined, days: number): Array<string | null> | null {
+  const list = notes ?? [];
+  if (list.length <= days) return list;
+  const last = list.slice(days - 1).filter((n) => n?.trim()).join('\n');
+  return [...last].length > DAY_NOTE_MAX ? null : [...list.slice(0, days - 1), last || null];
+}
+
 /** 裝置的今天（在清邁就是清邁的日期）YYYY-MM-DD */
 export const localDate = (now: Date): string => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const dayNo = (iso: string): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
@@ -151,7 +162,7 @@ export const newStopId = (): string => {
   return [...b].map((x) => (x % 36).toString(36)).join('');
 };
 
-export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, public: false, stops: [] });
+export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], public: false, stops: [] });
 
 /** 還沒存的規劃（只留在這個瀏覽器）：base 是在改哪一個（新的是 null） */
 export interface PlanDraft {
@@ -176,4 +187,4 @@ export function writeDraft(d: PlanDraft | null): void {
   }
 }
 /** 空白的（沒寫名稱、沒有站）不用留 */
-export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || p.stops.length > 0;
+export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || p.stops.length > 0;

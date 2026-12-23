@@ -602,6 +602,8 @@ interface PlanStopInfo {
   photos: string[];
   /** 整個行程的備註（只在第一站） */
   about: string | null;
+  /** 這一天的備註（只在那天的第一站） */
+  dayNote: string | null;
 }
 function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | null {
   if (!mod.sights) return null;
@@ -609,7 +611,7 @@ function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | 
   if (!p || typeof p.title !== 'string' || typeof p.n !== 'number') return null;
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
   const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], about: text(p.about) };
+  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], about: text(p.about), dayNote: text(p.dayNote) };
 }
 /** 雷達、卡片上這一站的編號：自己排的好幾天的寫「2-1」（第 2 天第 1 站），其他照順序 */
 const planMark = (p: PlanStopInfo): string => (p.day !== null && p.i !== null ? dayMark(p.day, p.i, p.days) : String(p.n));
@@ -640,9 +642,10 @@ function planBoxHtml(ev: EventOut, items: Item[]): string {
   if (!me) return '';
   const stops = planGroups(items).find((g) => g.postId === (me.of ?? ev.post.id))?.stops ?? [];
   const about = stops.map((x) => planOf(x.ev)?.about).find(Boolean);
+  const dayNote = stops.map((x) => planOf(x.ev)).find((x) => x?.day === me.day && x?.dayNote)?.dayNote;
   // 後續貼文（2026-12-08 使用者說後續還有貼文可以加進去）：同一個帳號發的誰都可以加
   const user = stops.find((s) => s.ev.post.id === (me.of ?? ev.post.id))?.ev.post.username ?? ev.post.username;
-  return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・${me.day !== null && me.days > 1 ? `第 ${me.day} 天第 ${me.i} 站（${me.days} 天 ${stops.length} 站）` : `第 ${me.n} 站（${stops.length} 站）`}</p>${about ? `<p class="ps-about">${esc(about)}</p>` : ''}${
+  return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・${me.day !== null && me.days > 1 ? `第 ${me.day} 天第 ${me.i} 站（${me.days} 天 ${stops.length} 站）` : `第 ${me.n} 站（${stops.length} 站）`}</p>${about ? `<p class="ps-about">${esc(about)}</p>` : ''}${dayNote ? `<p class="ps-about">${me.days > 1 ? `第 ${me.day} 天：` : ''}${esc(dayNote)}</p>` : ''}${
     me.time || me.what || me.note ? `<p class="plan-mine">${[me.time ? `<time>${esc(me.time)}</time>` : '', me.what ? `<b>${esc(me.what)}</b>` : ''].filter(Boolean).join(' ')}${me.note ? `<span>${esc(me.note)}</span>` : ''}</p>` : ''
   }${
     me.photos.length > 0 ? `<div class="ps-photos">${me.photos.map((id, i) => `<span class="ps-photo"><button type="button" data-plan-photo aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(titleOf(ev))}的照片" loading="lazy"></button></span>`).join('')}</div>` : ''

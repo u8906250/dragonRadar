@@ -107,9 +107,23 @@ describe('規劃的照片', () => {
     expect(made.plan.note).toBe('換泰銖\n買網卡');
     const about = (await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 })).sort((a, b) => a.id - b.id).map((e) => (e.extra as { plan: { about?: string } }).plan.about);
     expect(about).toEqual(['換泰銖\n買網卡', undefined]);
-    expect(publicText({ title: 'T', note: '換泰銖', stops: [] })).toBe('T\n換泰銖');
+    expect(publicText({ title: 'T', note: '換泰銖', dayNotes: [null, '穿長褲'], stops: [] })).toBe('T\n換泰銖\n第 2 天：穿長褲');
     expect((await updatePlan(env, made.plan.id, body([[]], { note: ' ' }), 'me', false, T0 + 60)).plan.note).toBeNull();
     expect(await status(save(body([[]], { note: '字'.repeat(501) })))).toBe(400);
+  });
+  it('每天的備註：照天數存，公開時放在那天的第一站，太長不收', async () => {
+    const b = body([[], [], []], { days: 2, public: true, dayNotes: ['穿長褲 ', '', '沒有第 3 天'] });
+    b.stops[2].day = 2;
+    const made = await createPlan(env, b, 'ip', 'me', false, T0);
+    expect(made.plan.dayNotes).toEqual(['穿長褲', null]);
+    const notes = async () => (await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 })).sort((x, y) => x.id - y.id).map((e) => (e.extra as { plan: { dayNote?: string } }).plan.dayNote);
+    expect(await notes()).toEqual(['穿長褲', undefined, undefined]);
+    const next = await updatePlan(env, made.plan.id, { ...b, dayNotes: [null, '早點起床'] }, 'me', false, T0 + 60);
+    expect(next.plan.dayNotes).toEqual([null, '早點起床']);
+    expect(await notes()).toEqual([undefined, undefined, '早點起床']);
+    // 沒送（舊的網頁）就是沒寫
+    expect((await save(body([[]]))).dayNotes).toEqual([null]);
+    expect(await status(save(body([[]], { dayNotes: ['字'.repeat(301)] })))).toBe(400);
   });
   it('從上一站怎麼來：只有走路要記', async () => {
     const b = body([[], [], []]);

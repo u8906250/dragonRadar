@@ -29,6 +29,8 @@ export const STOP_WHAT_MAX = 40;
 export const STOP_NOTE_MAX = 200;
 /** 整個行程的備註 */
 export const PLAN_NOTE_MAX = 500;
+/** 每一天的備註 */
+export const DAY_NOTE_MAX = 300;
 /** 一個人最多留幾個規劃 */
 export const PLANS_MAX = 30;
 /** 同一個網路一小時最多新增幾個；一個規劃一天最多存幾次 */
@@ -65,6 +67,8 @@ export interface PlanInput {
   startDate: string | null;
   /** 整個行程的備註 */
   note: string | null;
+  /** 每一天的備註（第 1 天在最前面，跟天數一樣多） */
+  dayNotes: Array<string | null>;
   public: boolean;
   stops: PlanStop[];
 }
@@ -96,6 +100,7 @@ interface PlanRow {
   days: number;
   start_date: string | null;
   note: string | null;
+  day_notes: string | null;
   stops: string;
   public: number;
   checked: string | null;
@@ -152,6 +157,8 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
     if (!startDate) throw new ReportError(400, '出發日期看不懂，請再選一次');
   }
   const note = lines(b.note, PLAN_NOTE_MAX, '行程的備註') || null;
+  const dn: unknown[] = Array.isArray(b.dayNotes) ? b.dayNotes : [];
+  const dayNotes = Array.from({ length: days }, (_, i) => lines(dn[i], DAY_NOTE_MAX, `第 ${i + 1} 天的備註`) || null);
   const raw = Array.isArray(b.stops) ? b.stops : [];
   if (raw.length === 0) throw new ReportError(400, '至少要加一站');
   if (raw.length > PLAN_DAYS_MAX * PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站`);
@@ -190,7 +197,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
   });
   for (let d = 1; d <= days; d++) if (stops.filter((s) => s.day === d).length > PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站（第 ${d} 天超過了）`);
   stops.sort((a, c) => a.day - c.day);
-  return { title, days, startDate, note, public: b.public === true, stops };
+  return { title, days, startDate, note, dayNotes, public: b.public === true, stops };
 }
 
 async function readBody(env: Env, body: unknown): Promise<PlanInput> {
@@ -204,7 +211,7 @@ async function readBody(env: Env, body: unknown): Promise<PlanInput> {
 const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as PlanStop[]).map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [] }));
 const photosOf = (stops: PlanStop[]): string[] => stops.flatMap((s) => s.photos);
 function outOf(r: PlanRow, mine: boolean): PlanOut {
-  return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
+  return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, dayNotes: dayNotesOf(r), public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
 }
 
 /** 我建的規劃，最近改的在前 */
@@ -236,9 +243,15 @@ export async function getPlan(env: Env, id: string, device: string | null, admin
 
 // ---- 公開：放到雷達上（events） ----
 
-/** 公開出去的文字：規劃名稱、行程的備註和每一站寫的（審核、貼文內容都是這個） */
-export function publicText(p: Pick<PlanInput, 'title' | 'note' | 'stops'>): string {
-  return [p.title, ...(p.note ? [p.note] : []), ...p.stops.map((s, i) => `${i + 1}. ${s.name}${s.what ? `：${s.what}` : ''}${s.note ? `（${s.note.replace(/\n+/g, ' ')}）` : ''}`)].join('\n');
+const dayNotesText = (p: PlanInput): string | null => (p.dayNotes.some(Boolean) ? JSON.stringify(p.dayNotes) : null);
+function dayNotesOf(r: Pick<PlanRow, 'days' | 'day_notes'>): Array<string | null> {
+  const list = JSON.parse(r.day_notes ?? '[]') as Array<string | null>;
+  return Array.from({ length: r.days }, (_, i) => list[i] ?? null);
+}
+
+/** 公開出去的文字：規劃名稱、行程和每天的備註、每一站寫的（審核、貼文內容都是這個） */
+export function publicText(p: Pick<PlanInput, 'title' | 'note' | 'dayNotes' | 'stops'>): string {
+  return [p.title, ...(p.note ? [p.note] : []), ...p.dayNotes.flatMap((n, i) => (n ? [`第 ${i + 1} 天：${n}`] : [])), ...p.stops.map((s, i) => `${i + 1}. ${s.name}${s.what ? `：${s.what}` : ''}${s.note ? `（${s.note.replace(/\n+/g, ' ')}）` : ''}`)].join('\n');
 }
 async function hashOf(s: string): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -310,6 +323,8 @@ async function publish(env: Env, row: Pick<PlanRow, 'id' | 'pub_id'>, p: PlanInp
   const updates: D1PreparedStatement[] = [];
   const used = new Set<number>();
   const inDay = new Map<number, number>();
+  /** 哪幾天的備註放過了 */
+  const noted = new Set<number>();
   let shown = 0;
   let blocked = 0;
   // 管理者下架、大家回報拿掉的不放回去；放滿一年過期的可以
@@ -325,9 +340,10 @@ async function publish(env: Env, row: Pick<PlanRow, 'id' | 'pub_id'>, p: PlanInp
     const photos = s.photos.flatMap((x) => pics.get(x) ?? []);
     const extra = JSON.stringify({
       ...storeExtra(s.type, null, sightTypes()),
-      // 行程的備註只放在第一站（每一站都放會重複很多次）。不放出發日期（使用者確認過的：公開的不顯示哪天出發）
-      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}) },
+      // 行程的備註只放在第一站、每天的備註放在那天的第一站（每一站都放會重複很多次）。不放出發日期（使用者確認過的：公開的不顯示哪天出發）
+      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}), ...(p.dayNotes[s.day - 1] && !noted.has(s.day) ? { dayNote: p.dayNotes[s.day - 1] } : {}) },
     });
+    noted.add(s.day);
     if (e) {
       used.add(e.id);
       updates.push(
@@ -427,10 +443,10 @@ export async function createPlan(env: Env, body: unknown, ip: string, device: st
   if (!admin && (await count(env, 'SELECT COUNT(*) AS n FROM sight_plans WHERE ip_hash = ? AND created_at > ?', [ip, now - 3600])) >= NEW_PER_HOUR) throw new ReportError(429, '這一個小時新增太多規劃了，等一下再存（內容還留在這個瀏覽器）');
   p.stops = await ownPhotos(env, p.stops, device, null);
   const row = await env.DB.prepare(
-    `INSERT INTO sight_plans (id, pub_id, device_id, ip_hash, title, days, start_date, note, stops, public, saves, saves_day, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?) RETURNING *`,
+    `INSERT INTO sight_plans (id, pub_id, device_id, ip_hash, title, days, start_date, note, day_notes, stops, public, saves, saves_day, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?) RETURNING *`,
   )
-    .bind(randomText(16, `${LOWER}ABCDEFGHIJKLMNOPQRSTUVWXYZ`), randomText(10, LOWER), device, ip, p.title, p.days, p.startDate, p.note, JSON.stringify(p.stops), dayOf(now), now, now)
+    .bind(randomText(16, `${LOWER}ABCDEFGHIJKLMNOPQRSTUVWXYZ`), randomText(10, LOWER), device, ip, p.title, p.days, p.startDate, p.note, dayNotesText(p), JSON.stringify(p.stops), dayOf(now), now, now)
     .first<PlanRow>();
   if (!row) throw new Error('sight_plans insert returned nothing');
   await linkPhotos(env, row.id, device, photosOf(p.stops));
@@ -449,9 +465,9 @@ export async function updatePlan(env: Env, id: string, body: unknown, device: st
   if (!admin && r.saves_day === day && r.saves >= SAVES_PER_DAY) throw new ReportError(429, '今天存太多次了，明天再改（內容還留在這個瀏覽器）');
   p.stops = await ownPhotos(env, p.stops, device, r.id);
   const row = await env.DB.prepare(
-    `UPDATE sight_plans SET title = ?, days = ?, start_date = ?, note = ?, stops = ?, saves = CASE WHEN saves_day = ? THEN saves + 1 ELSE 1 END, saves_day = ?, updated_at = ? WHERE id = ? RETURNING *`,
+    `UPDATE sight_plans SET title = ?, days = ?, start_date = ?, note = ?, day_notes = ?, stops = ?, saves = CASE WHEN saves_day = ? THEN saves + 1 ELSE 1 END, saves_day = ?, updated_at = ? WHERE id = ? RETURNING *`,
   )
-    .bind(p.title, p.days, own ? p.startDate : r.start_date, p.note, JSON.stringify(p.stops), day, day, now, r.id)
+    .bind(p.title, p.days, own ? p.startDate : r.start_date, p.note, dayNotesText(p), JSON.stringify(p.stops), day, day, now, r.id)
     .first<PlanRow>();
   if (!row) throw new ReportError(404, GONE);
   await linkPhotos(env, r.id, r.device_id, photosOf(p.stops));

@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { dateOfDay, dayMark, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
+import { dateOfDay, dayMark, mergeDayNotes, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, what: null, note: null, by: null, photos: [] });
@@ -28,6 +28,11 @@ describe('排順序', () => {
   it('換到別天接在最後；天數改少時後面的併到最後一天，超過就不能改', () => {
     expect(ids(toDay(base, 'a', 2))).toBe('1b 2c 2a 3d');
     expect(ids(sorted(setDays(base, 2)!))).toBe('1a 1b 2c 2d');
+    // 每天的備註跟著併，不會不見；太長跟站一樣不能改
+    expect(mergeDayNotes(['a', null, 'c', 'd'], 2)).toEqual(['a', 'c\nd']);
+    expect(mergeDayNotes(['a', null], 1)).toEqual(['a']);
+    expect(mergeDayNotes(undefined, 3)).toEqual([]);
+    expect(mergeDayNotes(['字'.repeat(200), '字'.repeat(200)], 1)).toBeNull();
     expect(setDays([...Array.from({ length: 6 }, (_, i) => s(`x${i}`, 1)), ...Array.from({ length: 6 }, (_, i) => s(`y${i}`, 2))], 1)).toBeNull();
   });
 });

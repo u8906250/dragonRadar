@@ -16,6 +16,7 @@ import {
   dayColor,
   draftWorth,
   emptyPlan,
+  mergeDayNotes,
   moveStop,
   newStopId,
   PLAN_DAY_STOPS,
@@ -30,6 +31,7 @@ import {
   STOP_PHOTOS_MAX,
   sorted,
   dayMark,
+  DAY_NOTE_MAX,
   stopsOfDay,
   todayOf,
   toDay,
@@ -220,6 +222,13 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       : '';
   const num = (p: PlanBody, s: PlanStop, i: number): string => `<span class="plan-n" style="background:${dayColor(s.day)};color:#fff">${dayMark(s.day, i + 1, 1)}</span>`;
 
+  /** 這一天的備註：只有一天的跟整個行程的備註一樣，不另外問（併成一天、原本寫了的照樣給改） */
+  const dayNote = (p: PlanBody, d: number): string => p.dayNotes?.[d - 1] ?? '';
+  const dayNoteForm = (p: PlanBody, d: number): string =>
+    p.days > 1 || dayNote(p, d)
+      ? `<label>第 ${d} 天的備註（選填）<textarea data-daynote="${d}" rows="2" maxlength="${DAY_NOTE_MAX}" placeholder="例如：早點出門、穿長褲進寺廟">${esc(dayNote(p, d))}</textarea></label>`
+      : '';
+
   function viewHtml(p: PlanBody): string {
     const today = todayOf(p, new Date());
     const tabs =
@@ -232,7 +241,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .filter((d) => day === 0 || d === day)
       .map((d) => {
         const stops = stopsOfDay(p.stops, d);
-        return `${dayHead(p, d, today)}${
+        return `${dayHead(p, d, today)}${dayNote(p, d).trim() ? `<p class="ps-about">${esc(dayNote(p, d).trim())}</p>` : ''}${
           stops.length === 0
             ? '<p class="muted ps-none">這天還沒排</p>'
             : `<ol class="ps-list">${stops
@@ -278,7 +287,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         const stops = stopsOfDay(p.stops, d);
         const first = p.stops[0]?.id;
         const last = p.stops[p.stops.length - 1]?.id;
-        return `${dayHead(p, d, null)}${
+        return `${dayHead(p, d, null)}${dayNoteForm(p, d)}${
           stops.length === 0
             ? '<p class="muted ps-none">還沒有站</p>'
             : `<ol class="ps-list">${stops
@@ -540,9 +549,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     edit: () => {
       if (!view || !mayDiscard(view.id)) return;
       const d = readDraft();
-      const { title, days, startDate, note, stops } = view;
+      const { title, days, startDate, note, dayNotes, stops } = view;
       if (d?.base === view.id) startEdit(d, true);
-      else startEdit({ base: view.id, plan: { title, days, startDate, note, public: view.public, stops } }, false);
+      else startEdit({ base: view.id, plan: { title, days, startDate, note, dayNotes, public: view.public, stops } }, false);
     },
     preview: () => {
       preview = true;
@@ -644,6 +653,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const t = e.target as HTMLInputElement;
     if (!draft) return;
     if (t.dataset.f === 'title') draft.plan.title = t.value;
+    else if (t.dataset.daynote) draft.plan.dayNotes = Array.from({ length: draft.plan.days }, (_, i) => (i + 1 === Number(t.dataset.daynote) ? t.value || null : (draft!.plan.dayNotes?.[i] ?? null)));
     else if (t.dataset.f === 'note') draft.plan.note = t.value || null;
     else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {
       const id = stopId(t);
@@ -669,8 +679,14 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         render('[data-f="days"]');
         return;
       }
+      const dayNotes = mergeDayNotes(p.dayNotes, days);
+      if (!dayNotes) {
+        h.banner(`後面幾天的備註併進第 ${days} 天會太長，先刪短一點再改`, 4000);
+        render('[data-f="days"]');
+        return;
+      }
       day = Math.min(day, days);
-      edit({ days, stops }, '[data-f="days"]');
+      edit({ days, stops, dayNotes }, '[data-f="days"]');
     } else if (f === 'startDate') edit({ startDate: t.value || null }, '[data-f="startDate"]');
     else if (f === 'addDay') day = Number(t.value);
     else if (f === 'public') edit({ public: t.checked }, '[data-f="public"]');
