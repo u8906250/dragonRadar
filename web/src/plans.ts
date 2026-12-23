@@ -25,8 +25,8 @@ export interface PlanStop {
   stay: number | null;
   what: string | null;
   note: string | null;
-  /** 從同一天的上一站怎麼來：walk 走路，null 搭車 */
-  by: 'walk' | null;
+  /** 從同一天的上一站怎麼來：手動選的；null 是沒選過（走路 15 分鐘以內走路，不然搭車，legs.ts legBy） */
+  by: 'car' | 'walk' | null;
   /** 照片的代碼（api.ts planPhotoUrl） */
   photos: string[];
 }

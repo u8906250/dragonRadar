@@ -59,7 +59,7 @@ export interface PlanStop {
   what: string | null;
   note: string | null;
   /** 從同一天的上一站怎麼來：walk 走路，null 搭車（2026-12-23 使用者說可手動選搭車或走路） */
-  by: 'walk' | null;
+  by: 'car' | 'walk' | null;
   /** 照片的代碼（planPhotos.ts），照放的順序 */
   photos: string[];
 }
@@ -196,7 +196,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
       stay,
       what: line(s.what, STOP_WHAT_MAX, '「做什麼」') || null,
       note: lines(s.note, STOP_NOTE_MAX, '備註') || null,
-      by: s.by === 'walk' ? 'walk' : null,
+      by: s.by === 'walk' || s.by === 'car' ? s.by : null,
       photos,
     };
   });

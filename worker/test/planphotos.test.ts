@@ -136,10 +136,11 @@ describe('規劃的照片', () => {
       expect(await status(save(b))).toBe(400);
     }
   });
-  it('從上一站怎麼來：只有走路要記', async () => {
-    const b = body([[], [], []]);
+  it('從上一站怎麼來：手動選的才記，沒選過的是 null', async () => {
+    const b = body([[], [], [], []]);
     Object.assign(b.stops[1], { by: 'walk' });
     Object.assign(b.stops[2], { by: 'plane' });
-    expect((await save(b)).stops.map((s) => s.by)).toEqual([null, 'walk', null]);
+    Object.assign(b.stops[3], { by: 'car' });
+    expect((await save(b)).stops.map((s) => s.by)).toEqual([null, 'walk', null, 'car']);
   });
 });

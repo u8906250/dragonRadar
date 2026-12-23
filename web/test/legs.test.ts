@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { haversineKm, type LatLng } from '../src/geo';
-import { createLegs, legInfo, legLines, type LegState, type LegStop, legText, minText, pathInView, type RoadPath } from '../src/legs';
+import { createLegs, legBy, legInfo, legLines, type LegState, type LegStop, legText, minText, pathInView, type RoadPath } from '../src/legs';
 import { decodeLine, encodeLine, type LegBy, type LegReply, simplifyLine } from '../src/road-leg';
 
 /** 規劃兩站之間的搭車時間、沿著馬路的線（2026-12-23） */
-const at = (lat: number, lng: number, type = 'other', by: 'walk' | null = null): LegStop => ({ lat, lng, type, by });
+const at = (lat: number, lng: number, type = 'other', by: LegBy | null = null): LegStop => ({ lat, lng, type, by });
 const CNX = at(18.7685, 98.9687, 'airport');
 const GATE = at(18.78777, 98.99317);
 const TPE = at(25.07931, 121.23459, 'airport');
@@ -58,6 +58,15 @@ describe('兩站之間寫的字', () => {
     expect(legText(say(CNX, GATE, road(543, 5.16)))).toBe('搭車約 10 分・5.2 km');
     expect(say(CNX, GATE, road(543, 5.16)).picks[1]).toEqual({ by: 'walk', label: '走路', time: '', on: false });
     expect(legText(say(CNX, GATE, road(12000, 179, [CNX, GATE], 6.8)))).toBe('搭車約 3 小時 20 分・179 km，另外約 6.8 km 沒有路');
+  });
+  it('沒選過的：走路 15 分鐘以內走路、超過搭車；手動選的照選的', () => {
+    const NEAR = at(18.78857, 98.98625);
+    const by = (b: LegStop, walk: LegState) => legBy(GATE, b, { get: (k: LegBy) => (k === 'car' ? road(100, 0.9) : walk) });
+    expect([by(NEAR, road(900, 1)), by(NEAR, road(901, 1))]).toEqual(['walk', 'car']);
+    expect(legText(say(GATE, NEAR, road(100, 0.9), road(900, 1)))).toBe('走路約 15 分・1.0 km（搭車約 2 分）');
+    // 還在查：很近的先當走路，遠的一定超過 15 分；走不到、查不到的搭車
+    expect([by(NEAR, 'wait'), by(NEAR, 'fail'), by(NEAR, { no: 'road' }), by(CNX, 'wait')]).toEqual(['walk', 'car', 'car', 'car']);
+    expect([by({ ...NEAR, by: 'car' }, road(300, 0.4)), by({ ...WAT, by: 'walk' }, road(1140, 1.4))]).toEqual(['car', 'walk']);
   });
   it('兩個機場搭飛機；走不到的遠地方只有搭車', () => {
     expect(say(TPE, CNX, { no: 'far' })).toMatchObject({ picks: [], detail: expect.stringMatching(/^搭飛機・直線 \d+ km$/) });

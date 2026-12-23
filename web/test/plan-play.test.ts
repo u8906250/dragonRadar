@@ -53,7 +53,7 @@ describe('幾點到、趕不趕得上', () => {
 });
 
 describe('這一段怎麼走', () => {
-  const at = (lat: number, lng: number, type = 'other', by: 'walk' | null = null): LegStop => ({ lat, lng, type, by });
+  const at = (lat: number, lng: number, type = 'other', by: 'car' | 'walk' | null = null): LegStop => ({ lat, lng, type, by });
   const go = (a: LegStop, b: LegStop, l: LegState) => legGo(a, b, { get: () => l });
   const [A, B] = [at(18.78776, 98.99327), at(18.78857, 98.98125)];
   const road: LegState = { sec: 1140, km: 1.42, levels: [[{ lat: 18.788, lng: 98.99 }, { lat: 18.788, lng: 98.985 }] as LatLng[]] };

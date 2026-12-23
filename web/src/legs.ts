@@ -1,6 +1,6 @@
 /**
  * 規劃兩站之間搭車、走路多久和沿路的線（2026-12-23）：跟伺服器要（連續幾站一次問）、記在記憶體，寫成一行字、切出雷達上看得到的那一段。
- * 每一段可以手動選搭車或走路（記在到達的那一站 by）。不碰畫面；plan-sheet.ts 用
+ * 每一段可以手動選搭車或走路（記在到達的那一站 by）；沒選過的，走路 15 分鐘以內預設走路、其他搭車（2026-12-23 使用者說的）。不碰畫面；plan-sheet.ts 用
  */
 import { formatKm, haversineKm, type LatLng } from './geo';
 import { spanText } from './plans';
@@ -15,9 +15,20 @@ export interface RoadPath {
 }
 /** wait 還在查；fail 查不到（連不上、查太多次） */
 export type LegState = RoadPath | NoLeg | 'wait' | 'fail';
-/** 規劃的一站（by 是從上一站怎麼來） */
-export type LegStop = LatLng & { type: string; by: 'walk' | null };
-export const byOf = (b: { by: 'walk' | null }): LegBy => (b.by === 'walk' ? 'walk' : 'car');
+/** 規劃的一站（by 是從上一站怎麼來，null 是沒選過） */
+export type LegStop = LatLng & { type: string; by: LegBy | null };
+/** 沒選過怎麼去的：走路這麼久以內就走路 */
+export const AUTO_WALK_SEC = 15 * 60;
+/** 直線超過這麼遠，走路一定超過 15 分鐘（步行路線最快算 1 小時 5 公里） */
+const AUTO_WALK_KM = 1.25;
+/** 這一段怎麼去：手動選的優先；沒選過的照走路要多久（很近的還在查時先當走路，才不會先寫搭車又換掉） */
+export function legBy(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegBy {
+  if (tooFar(a, b, 'walk')) return 'car';
+  if (b.by) return b.by;
+  if (haversineKm(a, b) > AUTO_WALK_KM) return 'car';
+  const w = legs.get('walk', a, b);
+  return w === 'wait' || (hasRoad(w) && w.sec <= AUTO_WALK_SEC) ? 'walk' : 'car';
+}
 
 const RETRY_MS = 60_000;
 /** 直線這麼近的，沒選走路也先查走路多久（寫在旁邊讓人比） */
@@ -114,7 +125,7 @@ export function legInfo(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegInf
   if (flies(a, b, car)) return { picks: [], detail: `搭飛機・${line}` };
   if (tooFar(a, b)) return { picks: [], detail: line };
   const canWalk = !tooFar(a, b, 'walk');
-  const by = canWalk ? byOf(b) : 'car';
+  const by = legBy(a, b, legs);
   const walk = canWalk ? legs.get('walk', a, b) : null;
   const picks: LegInfo['picks'] = [{ by: 'car', label: '搭車', time: hasRoad(car) ? minText(car.sec) : '', on: by === 'car' }];
   if (walk) picks.push({ by: 'walk', label: '走路', time: hasRoad(walk) ? minText(walk.sec) : '', on: by === 'walk' });
@@ -149,7 +160,7 @@ export interface LegGo {
   waiting: boolean;
 }
 export function legGo(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegGo {
-  const by = tooFar(a, b, 'walk') ? 'car' : byOf(b);
+  const by = legBy(a, b, legs);
   const l = legs.get(by, a, b);
   const info = legInfo(a, b, legs);
   const on = info.picks.find((p) => p.on);

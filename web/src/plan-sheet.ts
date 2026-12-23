@@ -10,8 +10,9 @@
 import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
-import { byOf, createLegs, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
+import { createLegs, legBy, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
+import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
 import { createPlayer, type Mover, type Player } from './plan-play';
 import {
@@ -209,6 +210,25 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 照片（2026-12-23 使用者說支援照片） ----
 
+  /** 手機沒有地方可以按貼上，要用按鈕讀剪貼簿（2026-12-23 使用者問照片可不可以用複製的貼上）；電腦也可以直接 Ctrl+V */
+  const canPaste = typeof navigator.clipboard?.read === 'function';
+  async function pastePhoto(id: string): Promise<void> {
+    let files: File[];
+    try {
+      const items = await navigator.clipboard.read();
+      files = await Promise.all(
+        items.flatMap((it) => {
+          const type = it.types.find((t) => t.startsWith('image/'));
+          return type ? [it.getType(type).then((b) => new File([b], 'paste', { type }))] : [];
+        }),
+      );
+    } catch {
+      h.banner('沒有讀到複製的照片：瀏覽器問要不要允許貼上時請按允許', 4500);
+      return;
+    }
+    if (files.length === 0) h.banner('還沒有複製照片，先到相簿或網頁複製一張再按', 4000);
+    else await addPhotos(id, files);
+  }
   /** 哪幾站正在上傳幾張 */
   const uploading = new Map<string, number>();
   function photosHtml(s: PlanStop, edit: boolean): string {
@@ -221,7 +241,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
           }</span>`,
       )
       .join('');
-    const more = edit && s.photos.length + wait < STOP_PHOTOS_MAX ? '<button type="button" class="chip" data-act="addphoto">＋加照片</button><input type="file" accept="image/*" multiple hidden>' : '';
+    const more = edit && s.photos.length + wait < STOP_PHOTOS_MAX ? '<button type="button" class="chip" data-act="addphoto">＋加照片</button><input type="file" accept="image/*" multiple hidden>' + (canPaste ? '<button type="button" class="chip" data-act="pastephoto">貼上照片</button>' : '') : '';
     return `${pics}${'<span class="ps-photo wait" role="status">上傳中…</span>'.repeat(wait)}${more}`;
   }
   /** 只換那一站的照片：正在打的備註不會跑掉 */
@@ -273,6 +293,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       ? `<label>第 ${d} 天的備註（選填）<textarea data-daynote="${d}" rows="2" maxlength="${DAY_NOTE_MAX}" placeholder="例如：早點出門、穿長褲進寺廟">${esc(dayNote(p, d))}</textarea></label>`
       : '';
 
+  const COPY_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6V13A2.5 2.5 0 0 0 6 15.5H8.5"/></svg>';
+  /** 標題、站名都選得起來（2026-12-23 使用者說點選行程也可以選擇並複製標題）：站名那一列不用 button，button 裡的字選不起來 */
   function viewHtml(p: PlanBody): string {
     const all = clocks(p);
     const today = todayOf(p, new Date());
@@ -291,9 +313,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
             ? '<p class="muted ps-none">這天還沒排</p>'
             : `<ol class="ps-list">${stops
                 .map(
-                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><button type="button" class="ps-main" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
+                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-main" role="button" tabindex="0" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
                     s.what ? `<span>${esc(s.what)}</span>` : ''
-                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></button>${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
+                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></div>${s.id === picked ? '<button type="button" class="chip small ps-copyname" data-act="copyname">複製名稱</button>' : ''}${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
                 )
                 .join('')}</ol>`
         }`;
@@ -301,7 +323,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .join('');
     const saved = preview ? null : view;
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
-    return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
+    return `<div class="sheet-head"><div class="sheet-title"><span class="ps-title"><strong class="can-select">${esc(p.title || '（還沒取名稱）')}</strong>${p.title ? `<button type="button" class="ps-copy" data-act="copytitle" aria-label="複製標題" title="複製標題">${COPY_ICON}</button>` : ''}</span><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
       ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
@@ -633,6 +655,15 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 事件 ----
 
+  async function copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      h.banner(`已複製「${text}」`, 2500);
+    } catch {
+      h.banner('這個瀏覽器不給複製，請長按文字選起來複製', 4000);
+    }
+  }
+
   const stopId = (t: Element): string | null => t.closest<HTMLElement>('.ps-stop')?.dataset.id ?? null;
   const ACTS: Record<string, (id: string | null, el: HTMLElement) => void> = {
     close,
@@ -670,6 +701,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         void nameNear(at).then(({ name, kind }) => add({ name, kind, place: '', ...at }));
       });
     },
+    copytitle: () => void copy(plan()?.title ?? ''),
+    copyname: (id) => void copy(plan()?.stops.find((x) => x.id === id)?.name ?? ''),
     go: (id) => {
       const s = plan()?.stops.find((x) => x.id === id);
       if (!s) return;
@@ -699,7 +732,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const from = el.closest<HTMLElement>('[data-leg]')?.dataset.leg;
       const stops = draft?.plan.stops ?? [];
       const to = stops[stops.findIndex((s) => s.id === from) + 1];
-      if (to) edit({ stops: stops.map((s) => (s === to ? { ...s, by: el.dataset.by === 'walk' ? 'walk' : null } : s)) }, `[data-leg="${from}"] [data-by="${el.dataset.by}"]`);
+      if (to) edit({ stops: stops.map((s) => (s === to ? { ...s, by: el.dataset.by as LegBy } : s)) }, `[data-leg="${from}"] [data-by="${el.dataset.by}"]`);
     },
     photo: (_id, el) => {
       const img = el.querySelector('img');
@@ -718,6 +751,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       h.changed();
       fit();
     },
+    pastephoto: (id) => id && void pastePhoto(id),
     addphoto: (_id, el) => (el.nextElementSibling as HTMLInputElement).click(),
     unphoto: (id, el) => id && setPhotos(id, (list) => list.filter((x) => x !== el.dataset.photo)),
     move: (id) => {
@@ -741,7 +775,15 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       return;
     }
     const el = t.closest<HTMLElement>('[data-act]');
+    // 剛剛是在選站名的字，不是要移過去
+    if (el?.dataset.act === 'go' && !(getSelection()?.isCollapsed ?? true) && el.contains(getSelection()!.anchorNode)) return;
     if (el) ACTS[el.dataset.act!]?.(stopId(t), el);
+  });
+  sheet.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement;
+    if (t.dataset.act !== 'go' || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    ACTS.go(stopId(t), t);
   });
   // 照片打不開（草稿放太久，伺服器上的已經刪掉）：寫出來，不要留一個破圖
   sheet.addEventListener('error', (e) => (e.target as Element).closest('.ps-photo')?.classList.add('gone'), true);
@@ -858,7 +900,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       });
       const lines = list.flatMap((s, i) => {
         const next = list[i + 1];
-        return next?.day === s.day ? legLines(`${s.id}-${next.id}`, s, next, legs.get(byOf(next), s, next), byOf(next), at, km).map((l) => ({ ...l, color: dayColor(s.day) })) : [];
+        if (next?.day !== s.day) return [];
+        const by = legBy(s, next, legs);
+        return legLines(`${s.id}-${next.id}`, s, next, legs.get(by, s, next), by, at, km).map((l) => ({ ...l, color: dayColor(s.day) }));
       });
       return { stops, lines, others: editing() };
     },
