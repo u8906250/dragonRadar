@@ -519,7 +519,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 67：台派、書店、美食、景點、寵物友善的判讀說明寫清楚國外的也收（Claude 把巴黎的店判成不收，2026-12-20）
 // 68：台派雷達的選物雜貨分細類（SHOP_SUBS：花藝、眼鏡鐘錶、文具…，2026-12-21 使用者說的）
 // 69：沒寫地點的市政問題也收，放在台北市政府大樓裡面（2026-12-22 使用者說的）
-export const PLAN_VERSION = 69;
+// 70：台派雷達只寫「本店」的當成沒寫地點、內文沒寫地點時用貼文的地點標記（2026-12-23 使用者說的，跟活動雷達一樣）
+export const PLAN_VERSION = 70;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

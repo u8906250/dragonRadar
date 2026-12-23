@@ -7,7 +7,7 @@ import { SESSION_SPEC } from './badminton';
 import { FOOD_SHOP_SPEC, FOOD_SPEC } from './food';
 import { jobRisks, WORK_SPEC } from './jobs';
 import { PET_PROFILE_SPEC, PET_SPEC } from './pets';
-import { NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
+import { dropSelfStorePlace, NOT_TAIPAI, STORE_DAYS, storeExtra, TAIPAI_SPEC, taipaiSpec } from './taipai';
 import { allTaipaiWords, taipaiWordLists } from './taipaiWords';
 import { formatHours, parseHours } from './hours';
 import { BOOKS_SPEC } from './books';
@@ -945,7 +945,10 @@ async function planPostWith(env: Env, post: PostRow, now: number, profileHint: s
         ex.extra = { ...(ex.extra ?? {}), no_place: true };
         return { point: fix.point ?? cityHallSpot(`${post.id}#${i}`), approxArea: null };
       }
-      return fix.point ? { point: fix.point, approxArea: null } : undefined;
+      if (fix.point) return { point: fix.point, approxArea: null };
+      // 台派雷達：只寫「本店」的當成沒寫地點（2026-12-23）
+      if (module === 'taipai') dropSelfStorePlace(ex);
+      return undefined;
     });
     const items = await planStores(env, extraction.events, now, 0, located);
     // 是店家但看不出是台派：店家資料照樣排好、定位，回報的人可以送給管理者判斷

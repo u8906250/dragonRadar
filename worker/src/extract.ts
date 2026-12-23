@@ -1339,7 +1339,7 @@ export async function extractFromPost(
 /** 沒寫店名的自稱（「本店」「店裡」）：拿去查地圖只會對到同名的別的地方 */
 const SELF_PLACE_RE = /^(?:本店|本館|本處|本公司|本工作室|店內|店裡|店面|店門口|門口|門市|現場|小店|敝店|我們(?:的)?(?:店|店裡|這裡)?|這裡|我家|老地方|服務處)$/;
 
-function isSelfPlace(s: string | null): boolean {
+export function isSelfPlace(s: string | null): boolean {
   return SELF_PLACE_RE.test((s ?? '').replace(/(台北|臺北|新北|桃園|台中|臺中|台南|臺南|高雄|基隆|新竹|嘉義)[市縣]/g, '').replace(/[\s，,、。.!！📍]/g, ''));
 }
 

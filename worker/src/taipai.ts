@@ -5,8 +5,9 @@
  * 是店家但看不出是台派的（v1.771 使用者說「如果無法判斷為台派店家，可回報給管理員判斷」）：照樣讀出店家資料，
  * 回報的人可以送給管理者判斷（NOT_TAIPAI），通過才放上雷達。
  */
-import { ABROAD_RULE, aiTags, conf, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
+import { ABROAD_RULE, aiTags, conf, isSelfPlace, parseLoose, str, TAGS_SCHEMA, type ExtractedEvent, type Extraction, type ExtractSpec } from './extract';
 import { customTypeOptions, withCustomTypes } from './customTypes';
+import { isAdminOnly } from './geocode';
 import { joinDayLines, parseHours } from './hours';
 import type { ModuleId } from './modules';
 import { BEAUTY_SUBS, CUISINE_SUBS, isSubOf, SHOP_SUBS, subPromptList, subSchema } from './subtypes';
@@ -86,7 +87,7 @@ events 每筆的欄位：
   - beauty：${subPromptList(BEAUTY_SUBS)}
   - shop（主要賣什麼）：${subPromptList(SHOP_SUBS)}
 - hours: 營業時間，照貼文（或店家帳號的簡介）寫的整理成一行，例如「週二至週日 11:00–20:00，週一公休」「平日 09:30–20:30，假日 10:00–18:00」；沒寫則 null，不要自己猜
-- place_text: 貼文原文中的店址、地點
+- place_text: 貼文原文中的店址、地點。只寫「本店」「店裡」「門市」「現場」這種不算地點，place_text、place_query 都給 null（不要只填縣市）
 - place_query: 給地圖搜尋用：有門牌就用門牌；貼文寫了縣市才加縣市，例如「台北市大安區復興南路一段 100 號」；沒寫門牌時用店名加路名或地標（例如「慢工咖啡 師大路」），不要只填路名；只寫店名就只填店名，不要自己猜縣市；沒寫則 null
 - from_profile: 這一家哪些資料是從【帳號簡介】讀的（貼文沒寫、簡介寫了）："taipai"（是台派）、"name"（店名）、"hours"（營業時間）、"place"（地點）；都是貼文寫的則空陣列
 - confidence: 0 到 1 的信心分數
@@ -98,6 +99,7 @@ ${ABROAD_RULE}
 - 沒有實體店面的（網拍、外送、線上課程）不收；市集擺攤、別人辦的活動、在別的地方辦的活動不收。店家自己的帳號說在自己店裡辦的活動收的是這家店（照上面）。
 - 攤車、行動咖啡、常跑市集的店家，有寫固定的落腳地點（例如「暫時落腳於…」「駐點在…」「固定在…」某條街、巷弄、地址）和營業時間或店休日的，算實體店家（is_event 為 true），地點用那個固定地點；只有跑市集、出攤看公告、沒有固定地點的照舊不收。
 - 沒寫店名也沒寫地點的那一家不要列；只有店名的也可以列，confidence 低一點。
+- 內文沒寫這家店的地點、但最後有「📍 貼文的地點標記：XX」時（發文時選的地點），用標記的地點：place_text、place_query 都填「XX」。有【帳號簡介】而且那是這家店自己的帳號、簡介寫了地址的，用簡介的地址。標記只有縣市、鄉鎮區（例如「台北市」「Taipei, Taiwan」），或貼文介紹好幾家店、看不出標記是哪一家的，不要用。
 - 不要編造貼文裡沒有的店名、地點、營業時間。
 - 貼文最後如果有「【帳號簡介】」，那是發文帳號、貼文標記的帳號的名稱和簡介。帳號是這家店自己的（帳號名稱或簡介跟店名對得上）時：
   - 簡介寫了這家店是台派、挺台灣${ribbon ? '，或寫了店裡發飄帶' : ''}，也算台派；
@@ -204,6 +206,25 @@ export function storeEvents(
       },
     ];
   });
+}
+
+/**
+ * 店家的地點只寫「本店」「店裡」（2026-12-23 使用者說活動雷達的這個檢查台派雷達也要）：當成沒寫地點，不拿「本店」去查地圖。
+ * 有店名的跟只寫店名的一樣拿店名去查（AI 給的縣市、鄉鎮區留在前面）；店名也沒寫（或店名就填「本店」）的留空：
+ * 會去讀帳號簡介，再沒有就請回報的人補。查詢有寫店名、地址的照用
+ */
+export function dropSelfStorePlace(ex: ExtractedEvent): boolean {
+  const words = (ex.place_query ?? '').split(/\s+/).filter(Boolean);
+  const rest = words.filter((w) => !isSelfPlace(w));
+  const area = rest.join(' ');
+  const textSelf = isSelfPlace(ex.place_text);
+  if ((area && !isAdminOnly(area)) || (!textSelf && rest.length === words.length)) return false;
+  const name = ex.extra?.no_name === true || isSelfPlace(ex.title) ? null : ex.title;
+  const place = textSelf ? name : (ex.place_text ?? name);
+  if (!name) ex.title = place ?? '';
+  ex.place_text = place;
+  ex.place_query = place && area ? `${area} ${place}` : place;
+  return true;
 }
 
 /** AI 抓的可能是台派的說法：整理成短詞、去掉重複和管理者決定不算的 */
