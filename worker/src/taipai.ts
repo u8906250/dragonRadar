@@ -80,7 +80,7 @@ export function taipaiPrompt(words: TaipaiWordLists): string {
 }
 
 events 每筆的欄位：
-- name: 店名，照貼文寫的（不要加地點）。貼文沒寫店名、要用【帳號簡介】或個人頁的時候：先用那個帳號的「名稱」（帳號取的顯示名稱，多半就是店名），去掉表情符號和「｜」後面的介紹；名稱看不出是店名（只是人名、口號；只有一個英文名字或暱稱、看不出是哪種店的，例如「Amy」「阿明」，也算人名）或跟 @ 後面的帳號一樣時，才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
+- name: 店名，照貼文寫的（不要加地點）。貼文沒寫店名、但「📍 貼文的地點標記」是一家店的名稱時，用標記的店名（介紹的就是那家店，信心不用因此降低）。「台派咖啡店」「我們店」「本店」「未知」這種泛稱不是店名，真的不知道就填 null。貼文沒寫店名、要用【帳號簡介】或個人頁的時候：先用那個帳號的「名稱」（帳號取的顯示名稱，多半就是店名），去掉表情符號和「｜」後面的介紹；名稱看不出是店名（只是人名、口號；只有一個英文名字或暱稱、看不出是哪種店的，例如「Amy」「阿明」，也算人名）或跟 @ 後面的帳號一樣時，才用簡介裡寫的店名；都沒有最後才用帳號（@ 後面的英文）
 - type: 店家類型，只能選一個：eat（餐廳、小吃、便當、早餐店、早午餐、冰品）、cafe（咖啡廳、甜點、豆花、麵包）、drink（手搖飲、果汁、茶飲）、bar（酒吧、居酒屋、精釀啤酒）、book（書店、獨立書店）、shop（服飾、雜貨、文創、選物、花店、超市等賣東西的店）、beauty（美髮、美甲、美容、按摩）、stay（民宿、旅館、背包客棧）、clinic（診所、牙醫、藥局、動物醫院）、fitness（健身房、瑜伽、皮拉提斯、拳擊、運動教室）、game（桌遊店、桌遊休閒館、桌遊咖啡）、arts（藝文展演：藝廊、展覽空間、劇場、戲院、livehouse、表演場地）、venue（場地租借：場租空間、活動空間、會議室、攝影棚、派對空間）${customTypeOptions('taipai')}、other（其他）
 - sub: 細類，只有 type 是 eat、beauty 或 shop 才填，其他類型填 null；照店名、貼文、簡介看得出來的選一個，看不出來填 null，不要猜：
   - eat 的料理：${subPromptList(CUISINE_SUBS)}
@@ -98,8 +98,8 @@ ${ABROAD_RULE}
 - 抵制、黑名單、批評某家店（「不要去 xx」「xx 是紅色店家」）不收，is_event 為 false。
 - 沒有實體店面的（網拍、外送、線上課程）不收；市集擺攤、別人辦的活動、在別的地方辦的活動不收。店家自己的帳號說在自己店裡辦的活動收的是這家店（照上面）。
 - 攤車、行動咖啡、常跑市集的店家，有寫固定的落腳地點（例如「暫時落腳於…」「駐點在…」「固定在…」某條街、巷弄、地址）和營業時間或店休日的，算實體店家（is_event 為 true），地點用那個固定地點；只有跑市集、出攤看公告、沒有固定地點的照舊不收。
-- 沒寫店名也沒寫地點的那一家不要列；只有店名的也可以列，confidence 低一點。
-- 內文沒寫這家店的地點、但最後有「📍 貼文的地點標記：XX」時（發文時選的地點），用標記的地點：place_text、place_query 都填「XX」。有【帳號簡介】而且那是這家店自己的帳號、簡介寫了地址的，用簡介的地址。標記只有縣市、鄉鎮區（例如「台北市」「Taipei, Taiwan」），或貼文介紹好幾家店、看不出標記是哪一家的，不要用。
+- 介紹好幾家店時，沒寫店名也沒寫地點的那一家不要列；整則只有一家的照樣列，不知道的 name、place_text、place_query 給 null，回報的人會補；只有店名的也可以列，confidence 低一點。
+- 內文沒寫這家店的地點、但最後有「📍 貼文的地點標記：XX」時（發文時選的地點），用標記的地點：place_text、place_query 都填「XX」。有【帳號簡介】而且那是這家店自己的帳號、簡介寫了地址的，用簡介的地址。標記只有縣市、鄉鎮區（例如「台北市」「Taipei, Taiwan」）的不是店址，place_text 不要填它；貼文介紹好幾家店、看不出標記是哪一家的，也不要用。
 - 不要編造貼文裡沒有的店名、地點、營業時間。
 - 貼文最後如果有「【帳號簡介】」，那是發文帳號、貼文標記的帳號的名稱和簡介。帳號是這家店自己的（帳號名稱或簡介跟店名對得上）時：
   - 簡介寫了這家店是台派、挺台灣${ribbon ? '，或寫了店裡發飄帶' : ''}，也算台派；
@@ -124,7 +124,8 @@ const taipaiSchema = (): Record<string, unknown> => ({
       items: {
         type: 'object',
         properties: {
-          name: { type: 'string' },
+          // 不知道店名可以留空（2026-12-23：只能填字的時候 AI 會填「未知」「台派咖啡店」）
+          name: { type: ['string', 'null'] },
           type: { type: 'string', enum: Object.keys(storeTypes()) },
           // 2026-12-03 使用者說餐廳、美容分細類（subtypes.ts）
           sub: subSchema([...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS), ...Object.keys(SHOP_SUBS)]),
@@ -167,6 +168,9 @@ export function profileFields(v: unknown): { from_profile?: string[] } {
   return list.length > 0 ? { from_profile: list } : {};
 }
 
+/** AI 不知道店名時填的泛稱（2026-12-23）：「未知」「台派咖啡店」「這家店」，拿去查地圖會對到不相干的店 */
+const GENERIC_NAME_RE = /^(?:未知|不明|不詳|未提供|沒寫|無|(?:未知|無名|台派|臺派|挺台|本土|這家|這間|一家|一間|某家|某間|我們|我們家)的?(?:店名|店家|小店|店|(?:咖啡|書|早餐|飲料|小吃|麵包|甜點)店|咖啡廳|咖啡館|餐廳|酒吧|民宿|工作室))$/;
+
 /**
  * 判讀結果的每一家店（台派雷達、書店雷達共用）：沒寫店名也沒寫地點的不列，只有店名的拿店名去查；
  * types 是這個雷達的店家類型，fallback 是沒寫店名時的名稱，fromProfile 是這一家哪些資料是從帳號簡介讀的；
@@ -183,15 +187,17 @@ export function storeEvents(
 ): ExtractedEvent[] {
   const list = Array.isArray(raw) ? raw.filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && !Array.isArray(e)).slice(0, MAX_STORES) : [];
   return list.flatMap((e): ExtractedEvent[] => {
-    const name = str(e.name);
+    const name = module === 'taipai' && GENERIC_NAME_RE.test(str(e.name) ?? '') ? null : str(e.name);
     const placeText = str(e.place_text);
     const placeQuery = str(e.place_query);
-    if (!name && !placeText && !placeQuery) return [];
+    const blank = !name && !placeText && !placeQuery;
+    // 台派雷達整則只有這一家的留著（2026-12-23）：會去讀帳號簡介，再沒有就請回報的人補店名、地點
+    if (blank && !(module === 'taipai' && list.length === 1)) return [];
     const type = (str(e.type) ?? '').toLowerCase();
     return [
       {
         kind: 'store',
-        title: [...(name ?? placeText ?? fallback)].slice(0, 40).join(''),
+        title: blank ? '' : [...(name ?? placeText ?? fallback)].slice(0, 40).join(''),
         item: null,
         start_at: null,
         end_at: null,

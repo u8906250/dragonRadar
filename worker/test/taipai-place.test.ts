@@ -34,6 +34,21 @@ describe('dropSelfStorePlace', () => {
   });
 });
 
+describe('不知道店名', () => {
+  const list = (events: Array<Record<string, unknown>>) =>
+    normalizeTaipai({ is_event: true, taipai: true, reason: null, tags: [], events: events.map((e) => ({ type: 'cafe', hours: '11:00-20:00', place_text: null, place_query: null, from_profile: [], confidence: 0.8, ...e })) })!.events;
+  it('does not treat a generic word as the store name', () => {
+    for (const name of ['未知', '台派咖啡店', '這家店', null]) expect(list([{ name }])).toMatchObject([{ title: '', place_text: null, place_query: null, extra: { no_name: true, hours: '11:00-20:00' } }]);
+    // 地點標記照樣拿去查
+    expect(list([{ name: '未知', place_text: '浮光書店' }])).toMatchObject([{ title: '浮光書店', place_text: '浮光書店' }]);
+    // 真的店名不動
+    for (const name of ['台派咖啡', '我們的咖啡店 Ours', '無名子', '好小店']) expect(list([{ name }])[0].title).toBe(name);
+  });
+  it('drops a nameless store only from a list of several', () => {
+    expect(list([{ name: null }, { name: '慢工咖啡' }]).map((e) => e.title)).toEqual(['慢工咖啡']);
+  });
+});
+
 describe('台派雷達的地點規則', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('tells the AI about 本店 and the location tag', () => {
