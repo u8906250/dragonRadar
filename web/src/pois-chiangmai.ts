@@ -183,7 +183,7 @@ export const CHIANG_MAI_POIS: Array<[string, number, number, string, number]> = 
   ['Wat Pong Noi', 18.77085, 98.94489, 'temple', 0],
   ['Wat Padhammachart', 18.77061, 98.88173, 'temple', 0],
   ['Central 清邁機場', 18.76894, 98.97534, 'attraction', 10],
-  ['清邁機場', 18.76691, 98.96402, 'airport', 200],
+  ['清邁機場', 18.7685, 98.9687, 'airport', 200],
   ['Wat San Klang Tai', 18.76339, 99.05536, 'temple', 0],
   ['Wat Pa Phrao Nok', 18.76304, 98.99691, 'temple', 0],
   ['Wat Mai Huay Sai', 18.76252, 98.94255, 'temple', 0],

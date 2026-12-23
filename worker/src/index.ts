@@ -40,6 +40,7 @@ import { addUserKeyword, listActiveKeywords, listAllKeywords, MAX_ACTIVE_KEYWORD
 import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
+import { routeLegs } from './route-time';
 import { createPlan, deletePlan, getPlan, myPlans, purgePlans, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
@@ -558,6 +559,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/sights/spots') {
     assertReportsOpen(env, 'sights');
     return jsonResponse(await addFoodShop(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now, 'sights'), 201);
+  }
+  // 規劃兩站之間搭車多久、走哪條路：{ points: [[lat, lng], …] }，只有位置（POST：位置不會留在網址的紀錄裡）
+  if (path === '/api/route-legs' && req.method === 'POST') {
+    return jsonResponse({ legs: await routeLegs(env, await readJson(req), await ipHash(env, req), now) }, 200, { 'cache-control': 'no-store' });
   }
   // 自己排的規劃（plans.ts）：不公開的只有拿到連結的人看得到，一律不要快取
   if (path === '/api/plans' && req.method === 'GET') {

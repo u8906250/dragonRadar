@@ -1,5 +1,6 @@
 import type { Plan, PlanBody, PlanSummary } from './plans';
 import type { LatLng } from './geo';
+import type { LegReply } from './road-leg';
 import type { CustomType } from './topic-icons';
 import type { WoofBuild } from './woof-build';
 import type { BottleOut, BottleProof, EditInput, EventOut, IssueUpdate, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
@@ -334,6 +335,15 @@ async function planReq<T>(path: string, method: string, body: unknown, adminToke
     return { ok: true, data: j };
   } catch {
     return { ok: false, message: '連線失敗，請稍後再試' };
+  }
+}
+/** 照順序的幾站 → 每兩站之間搭車多久、沿路的線；查不到是 null */
+export async function fetchLegs(pts: LatLng[]): Promise<LegReply[] | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/route-legs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ points: pts.map((p) => [p.lat, p.lng]) }) });
+    return r.ok ? ((await r.json()) as { legs: LegReply[] }).legs : null;
+  } catch {
+    return null;
   }
 }
 export const fetchMyPlans = (): Promise<Result<{ plans: PlanSummary[] }>> => planReq('', 'GET', null);

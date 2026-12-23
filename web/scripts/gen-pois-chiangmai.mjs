@@ -57,7 +57,6 @@ const PICK = [
   ['Central Plaza Chiang Mai Airport', 'Central 清邁機場', 'attraction', 10],
   ['Baan Kang Wat Artist Village', 'Baan Kang Wat 藝術村', 'attraction', 10],
   ['Doi Suthep', '素帖山', 'attraction', 10],
-  ['Chiang Mai International Airport', '清邁機場', 'airport', 200],
   ['Chiang Mai Arcade Bus Terminal 3', '清邁巴士總站（Arcade 3）', 'attraction', 10],
   ['Chiang Mai Arcade Bus Terminal 2', '清邁巴士總站（Arcade 2）', 'attraction', 10],
   ['Chang Phuak Bus Station', 'Chang Phuak 巴士站', 'attraction', 1],
@@ -74,6 +73,8 @@ const PICK = [
 ];
 /** 圖磚的 poi 裡沒有的（Nominatim） */
 const EXTRA = [
+  // 航廈（圖磚的點在跑道中間，算搭車時間會接到另一邊的路）
+  ['清邁機場', 18.7685, 98.9687, 'airport', 200],
   ['清邁門', 18.78136, 98.98898, 'historic', 10],
   ['Suan Dok Gate', 18.78884, 98.97819, 'historic', 1],
   ['鐵橋', 18.78402, 99.00458, 'attraction', 1],

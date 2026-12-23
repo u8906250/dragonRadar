@@ -1,8 +1,8 @@
 /**
  * 景點雷達自己排的規劃（2026-12-23 使用者說景點雷達新增手動增加、想手動新增清邁的活動規劃，可以決定要不要公開）：
- * 這裡是不碰畫面的部分（型別、每天的顏色、排順序、直線距離、草稿）；編輯、檢視畫面在 plan-sheet.ts，伺服器在 worker/src/plans.ts
+ * 這裡是不碰畫面的部分（型別、每天的顏色、排順序、草稿）；編輯、檢視畫面在 plan-sheet.ts，伺服器在 worker/src/plans.ts
  */
-import { haversineKm, type LatLng } from './geo';
+import type { LatLng } from './geo';
 
 /** 跟伺服器一樣的上限（worker/src/plans.ts） */
 export const PLAN_DAYS_MAX = 7;
@@ -87,13 +87,6 @@ export function toDay(stops: PlanStop[], id: string, day: number, at: 'first' | 
 export function setDays(stops: PlanStop[], days: number): PlanStop[] | null {
   const out = stops.map((s) => (s.day > days ? { ...s, day: days } : s));
   return stopsOfDay(out, days).length > PLAN_DAY_STOPS ? null : out;
-}
-
-/** 同一天的下一站直線多遠（公里）；那天的最後一站是 null */
-export function legKm(stops: PlanStop[], i: number): number | null {
-  const a = stops[i];
-  const b = stops[i + 1];
-  return a && b && a.day === b.day ? haversineKm(a, b) : null;
 }
 
 /** 裝置的今天（在清邁就是清邁的日期）YYYY-MM-DD */

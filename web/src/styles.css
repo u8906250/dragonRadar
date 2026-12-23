@@ -343,6 +343,9 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .radar .me { fill: var(--radar-me); filter: drop-shadow(0 0 4px var(--radar-me)); }
 /* 車掃路線：還沒出發是虛線，車掃中是實線 */
 .radar .route { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; pointer-events: none; }
+/* 規劃兩站之間沿著馬路的路線（2026-12-23）：粗細照螢幕像素，手機的小雷達上才看得清楚 */
+.radar .route-road { stroke-width: 4.5px; opacity: 0.95; vector-effect: non-scaling-stroke; }
+.radar .route-road-edge { fill: none; stroke: #fff; stroke-width: 8px; vector-effect: non-scaling-stroke; stroke-opacity: 0.85; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 /* 遊行的彩虹路線：六條由粗到細疊起來（紅在最外、紫在中間），還沒出發（點開才畫）淡一點 */
 .radar .route-rainbow path { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 /*
@@ -3462,7 +3465,8 @@ path.map-canal-flow { --p: 14px; }
 .ps-text em { color: var(--muted); font-style: normal; font-weight: 500; }
 .ps-stop .ps-note { margin: 0 8px 4px 40px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ps-map { display: inline-block; margin: 0 8px 8px 40px; padding: 4px 0; font-size: 13px; color: var(--accent); }
-.ps-leg { margin: 0 0 0 12px; padding: 2px 0; font-size: 12px; color: var(--muted); }
+.ps-leg { margin: 0 0 0 14px; padding: 3px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.plan-sheet .sheet-note a { color: var(--accent); }
 .ps-edit label, .ps-form label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
 .ps-edit input:not([type='checkbox']), .ps-edit select, .ps-edit textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; color-scheme: inherit; }
 .ps-two { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }

@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { dateOfDay, dayMark, legKm, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
+import { dateOfDay, dayMark, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, what: null, note: null });
@@ -33,13 +33,6 @@ describe('排順序', () => {
 });
 
 describe('距離、日期、類型', () => {
-  it('兩站之間的直線距離，換天不算', () => {
-    const l = [s('a', 1, 18.7885, 98.9822), s('b', 1, 18.805, 98.9217), s('c', 2)];
-    expect(legKm(l, 0)).toBeGreaterThan(6);
-    expect(legKm(l, 0)).toBeLessThan(7);
-    expect(legKm(l, 1)).toBeNull();
-    expect(legKm(l, 2)).toBeNull();
-  });
   it('今天是第幾天：照裝置的日期，跨年也算得對', () => {
     const p = { startDate: '2026-12-31', days: 3 };
     expect(todayOf(p, new Date(2026, 11, 30, 23))).toBeNull();

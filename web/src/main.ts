@@ -4875,11 +4875,11 @@ function render(): void {
   // 文化網（點 —— 線 —— 面）或政策圖層的「點 —— 面」，一次只有一個
   const hqNetNow = hqVoyageAt === null ? null : hqNetAt !== null ? hqNetwork(hqNetAt) : hqLayerNetwork();
   // 景點規劃：每一站照順序用虛線連起來（2026-12-08，跟還沒出發的車掃一樣的虛線）
-  // 自己排的規劃（2026-12-23）每天一條、每天一個顏色；打開某個規劃時（plan-sheet.ts）只畫那個規劃
-  const planView = planUi?.radarView() ?? null;
+  // 自己排的規劃（2026-12-23）每天一條、每天一個顏色；打開某個規劃時（plan-sheet.ts）只畫那個規劃，兩站之間沿著馬路畫實線（legs.ts）
+  const planView = planUi?.radarView(origin, scaleKm) ?? null;
   const planLine = (id: string, pts: LatLng[], color?: string): RadarRoute => ({ id, state: 'planned', points: pts.map((p) => toRadarAt([p.lat, p.lng])), ...(color ? { color } : {}) });
   const planRoutes: RadarRoute[] = planView
-    ? planView.lines.map((l) => planLine(`plan-open-${l.day}`, l.points, l.color))
+    ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: true } : {}) }))
     : planGroups(drawn).flatMap((g) => {
         const days = new Map<number, Item[]>();
         for (const s of g.stops) {

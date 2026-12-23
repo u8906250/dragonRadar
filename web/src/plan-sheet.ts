@@ -1,20 +1,21 @@
 /**
  * 景點雷達自己排規劃的畫面（2026-12-23 使用者照我提的步驟確認、可以決定要不要公開）：
  * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
- * 檢視：每天一段，兩站之間寫直線距離，出發後先打開今天的；每一站可以到 Google 地圖查看。
+ * 兩站之間寫搭車多久、雷達上沿著馬路畫（legs.ts，2026-12-23 使用者說的）。
+ * 檢視：每天一段，出發後先打開今天的；每一站可以到 Google 地圖查看。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
  */
-import { deletePlan, fetchPlan, savePlan } from './api';
+import { deletePlan, fetchLegs, fetchPlan, savePlan } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
+import { createLegs, legLines, legText, type PlanLine } from './legs';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import {
   dateOfDay,
   dayColor,
   draftWorth,
   emptyPlan,
-  legKm,
   moveStop,
   newStopId,
   PLAN_DAY_STOPS,
@@ -64,7 +65,7 @@ export interface PlanSheetHooks {
 /** 雷達要畫的 */
 export interface PlanRadarView {
   stops: Array<{ stop: PlanStop; mark: string; color: string; selected: boolean }>;
-  lines: Array<{ day: number; color: string; points: LatLng[] }>;
+  lines: Array<PlanLine & { color: string }>;
   /** 編輯時雷達上原本的景點照樣畫（點了可以加進來）；檢視時只畫這個規劃 */
   others: boolean;
 }
@@ -79,7 +80,8 @@ export interface PlanSheet {
   openNew: () => void;
   open: (id: string) => Promise<boolean>;
   close: () => void;
-  radarView: () => PlanRadarView | null;
+  /** at 是雷達正中間、km 是外圈：沿路的線只給畫面附近的 */
+  radarView: (at: LatLng, km: number) => PlanRadarView | null;
   /** 點了雷達上規劃的第幾站（radarView 的順序） */
   tapStop: (i: number) => void;
   /** 點了雷達上原本的景點：編輯時問要不要加 */
@@ -131,10 +133,23 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     p.days > 1 || p.startDate
       ? `<h4 class="ps-day"><i style="background:${dayColor(d)}"></i>第 ${d} 天${p.startDate ? `<small>${dateOfDay(p.startDate, d)}</small>` : ''}${today === d ? '<b class="ps-today">今天</b>' : ''}</h4>`
       : '';
-  const leg = (stops: PlanStop[], i: number): string => {
-    const km = legKm(stops, i);
-    return km === null ? '' : `<li class="ps-leg" aria-label="到下一站直線 ${h.km(km)}">↓ 直線 ${h.km(km)}</li>`;
-  };
+  const legs = createLegs(fetchLegs, () => {
+    if (!active()) return;
+    // 只換那幾行字：整個重畫的話正在打的字、搜尋結果會不見
+    for (const el of sheet.querySelectorAll<HTMLElement>('[data-leg]')) {
+      const p = plan()!;
+      const at = p.stops.findIndex((s) => s.id === el.dataset.leg);
+      if (at >= 0 && p.stops[at + 1]) el.textContent = legLine(p.stops[at], p.stops[at + 1]);
+    }
+    h.changed();
+  });
+  const legLine = (a: PlanStop, b: PlanStop): string => `↓ ${legText(a, b, legs.get(a, b))}`;
+  const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] ? `<li class="ps-leg" data-leg="${stops[i].id}">${esc(legLine(stops[i], stops[i + 1]))}</li>` : '');
+  /** 有兩站以上才寫（OpenStreetMap 的資料要寫出處） */
+  const legNote = (p: PlanBody): string =>
+    p.stops.some((s, i) => p.stops[i + 1]?.day === s.day)
+      ? '<p class="muted sheet-note small">搭車的時間和路線照 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> 的馬路算，沒有算塞車和等車，尖峰時間要多抓一點。</p>'
+      : '';
   const num = (p: PlanBody, s: PlanStop, i: number): string => `<span class="plan-n" style="background:${dayColor(s.day)};color:#fff">${dayMark(s.day, i + 1, 1)}</span>`;
 
   function viewHtml(p: PlanBody): string {
@@ -166,7 +181,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${tabs}${list}
+      ${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -219,7 +234,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         <ul class="place-hits" hidden></ul>
         <button type="button" class="chip" data-act="spot">在雷達上點位置</button><small class="muted">也可以直接點雷達上的景點加進來</small>
       </div>
-      ${list}
+      ${list}${legNote(p)}
       <label class="ps-public"><input type="checkbox" data-f="public"${p.public ? ' checked' : ''}><span><b>公開</b><small>${p.public ? '大家在景點雷達上看得到，不會顯示出發日期' : '現在不公開，只有拿到連結的人看得到'}</small></span></label>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad.text)}</p>` : ''}
       <div class="sheet-actions"><button type="button" class="btn primary" data-act="save"${busy ? ' disabled' : ''}>${busy ? '儲存中…' : '儲存'}</button><button type="button" class="btn" data-act="preview">預覽</button></div>
@@ -234,6 +249,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const top = sheet.scrollTop;
     const search = sheet.querySelector<HTMLInputElement>('.ps-search')?.value ?? '';
     sheet.innerHTML = editing() ? editHtml(p) : viewHtml(p);
+    // 正在看的那一天先查
+    const order = Array.from({ length: p.days }, (_, i) => i + 1).sort((a, b) => Number(b === day) - Number(a === day));
+    legs.want(order.map((d) => stopsOfDay(p.stops, d)));
     const input = sheet.querySelector<HTMLInputElement>('.ps-search');
     if (input) {
       input.value = search;
@@ -598,7 +616,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       return true;
     },
     close,
-    radarView: () => {
+    radarView: (at, km) => {
       const p = plan();
       if (!p) return null;
       const list = shown(p);
@@ -608,7 +626,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         inDay.set(s.day, i);
         return { stop: s, mark: dayMark(s.day, i, p.days), color: dayColor(s.day), selected: s.id === picked };
       });
-      const lines = [...inDay.keys()].map((d) => ({ day: d, color: dayColor(d), points: stopsOfDay(list, d) as LatLng[] })).filter((l) => l.points.length > 1);
+      const lines = list.flatMap((s, i) => {
+        const next = list[i + 1];
+        return next?.day === s.day ? legLines(`${s.id}-${next.id}`, s, next, legs.get(s, next), at, km).map((l) => ({ ...l, color: dayColor(s.day) })) : [];
+      });
       return { stops, lines, others: editing() };
     },
     tapStop: (i) => {
