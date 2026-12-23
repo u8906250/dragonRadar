@@ -3531,9 +3531,15 @@ path.map-canal-flow { --p: 14px; }
 .pp-bar i { display: block; width: 0; height: 100%; background: var(--accent); }
 .pp-when { color: var(--muted); font-weight: 600; }
 .pp-now { height: 165px; overflow-y: auto; }
-.pp-now.notes { height: clamp(165px, 27dvh, 300px); }
-.pp-now .ps-about { margin: 8px 0 0; }
-.pp-now .ps-about small { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+/* 播放時的備註：在上面、預設收起來 */
+.pp-notes { margin: 0 0 8px; }
+.pp-notes summary { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; list-style: none; }
+.pp-notes summary::-webkit-details-marker { display: none; }
+.pp-notes summary::after { content: '▾'; }
+.pp-notes[open] summary::after { content: '▴'; }
+.pp-notes > div { max-height: 26dvh; overflow-y: auto; }
+.pp-notes .ps-about { margin: 0 0 8px; }
+.pp-notes .ps-about small { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .pp-now p { margin: 0 0 6px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 .pp-now .pp-name { display: flex; align-items: center; gap: 8px; font-size: 18px; }
 .pp-now .pp-note { white-space: pre-wrap; }
