@@ -87,3 +87,52 @@ describe('判讀說明寫清楚國外的也收（2026-12-20 Claude 把巴黎的�
     for (const m of ['taipai', 'books', 'food', 'sights', 'dog'] as const) expect(moduleSpec(m).system, m).toContain(ABROAD_RULE);
   });
 });
+
+describe('畫面在國外時查店名（2026-12-23 景點雷達排清邁的規劃）', () => {
+  /** Nominatim 2026-12-23 真的回的 */
+  const KHAO_SOI = { lat: '18.79533', lon: '98.98329', name: 'Khao Soi Khun Yai', category: 'amenity', type: 'restaurant', address: { country_code: 'th', city: 'Chiang Mai City Municipality', county: 'Mueang Chiang Mai District' } };
+  /** photon、nominatim：回什麼；丟錯誤是連不上 */
+  function mockBoth(photon: () => Response, nominatim: (u: URL) => Response): URL[] {
+    const asked: URL[] = [];
+    vi.stubGlobal('fetch', async (u: string) => {
+      const url = new URL(u);
+      asked.push(url);
+      return url.hostname.startsWith('photon') ? photon() : nominatim(url);
+    });
+    return asked;
+  }
+  /** 記有沒有存進快取 */
+  function envSaving(): { env: never; saved: string[] } {
+    const saved: string[] = [];
+    const DB = {
+      prepare: (sql: string) => {
+        const st = { bind: () => st, first: async () => null, run: async () => (sql.startsWith('INSERT INTO geo_search ') && saved.push(sql), {}) };
+        return st;
+      },
+      batch: async () => [{ results: [{ n: 1 }] }, { results: [{ n: 1 }] }],
+    };
+    return { env: { DB, NOMINATIM_USER_AGENT: 'test' } as never, saved };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('Photon 連不上：改用 Nominatim 只找那附近，寫英文名稱和國名', async () => {
+    const asked = mockBoth(() => new Response('', { status: 429 }), () => Response.json([KHAO_SOI]));
+    const { env, saved } = envSaving();
+    expect(await searchPlaces(env, 'Khao Soi Khun Yai', 18.79, 98.98, 'ip', 1_798_000_000)).toEqual([
+      { name: 'Khao Soi Khun Yai', area: '泰國 Chiang Mai', kind: '餐廳', lat: 18.79533, lng: 98.98329, km: 0.3 },
+    ]);
+    expect(asked).toHaveLength(2);
+    expect(asked[1].searchParams.get('bounded')).toBe('1');
+    expect(asked[1].searchParams.get('countrycodes')).toBeNull();
+    expect(asked[1].searchParams.get('accept-language')).toBe('en');
+    const [w, n, e, s] = asked[1].searchParams.get('viewbox')!.split(',').map(Number);
+    expect(w < 98.98 && e > 98.98 && s < 18.79 && n > 18.79).toBe(true);
+    expect(saved).toHaveLength(1);
+  });
+  it('那附近兩個都連不上：說暫時連不上，不把「沒有」存起來', async () => {
+    mockBoth(() => new Response('', { status: 429 }), (u) => (u.searchParams.has('viewbox') ? new Response('', { status: 503 }) : Response.json([])));
+    const { env, saved } = envSaving();
+    await expect(searchPlaces(env, 'Graph Cafe', 18.79, 98.98, 'ip', 1_798_000_000)).rejects.toMatchObject({ status: 503 });
+    expect(saved).toHaveLength(0);
+  }, 15_000);
+});

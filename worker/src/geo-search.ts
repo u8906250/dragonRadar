@@ -34,7 +34,7 @@ export const MAX_HITS = 6;
 /** 國外的完整地址比較長，切掉最後的國名就認不出來 */
 export const QUERY_MAX = 120;
 /** 快取鍵的版本：門牌查得到的變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的；v3：Photon 查不到改問 Nominatim 的門牌；v4：國外的地址） */
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 /** 查到的快取 7 天，查不到的 1 天 */
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
@@ -208,7 +208,7 @@ interface NominatimRow {
   address?: Record<string, string>;
 }
 
-export function nominatimHits(rows: NominatimRow[]): PlaceHit[] {
+export function nominatimHits(rows: NominatimRow[], abroad = false): PlaceHit[] {
   const out: PlaceHit[] = [];
   for (const r of rows) {
     const lat = Number(r.lat);
@@ -220,7 +220,9 @@ export function nominatimHits(rows: NominatimRow[]): PlaceHit[] {
     const name = r.name || (r.display_name ?? '').split(',')[0].trim();
     if (!name) continue;
     const a = r.address ?? {};
-    const area = areaOf([a.county, a.city, a.town, a.city_district, a.suburb]);
+    const area = abroad
+      ? abroadArea({ countrycode: a.country_code, city: (a.city ?? a.town)?.replace(/ (City )?Municipality$/, ''), county: a.county ?? a.state })
+      : areaOf([a.county, a.city, a.town, a.city_district, a.suburb]);
     const bb = r.boundingbox?.map(Number);
     const km = bb && bb.every(Number.isFinite) ? clampKm(spanKm([bb[2], bb[1], bb[3], bb[0]]), key === 'highway' ? STREET_MIN_KM : SPOT_KM) : SPOT_KM;
     out.push({ name, area: area === name ? '' : area, kind: key === 'highway' ? '路' : kindOf(key, value), lat, lng, km });
@@ -246,7 +248,7 @@ export function abroadCell(near: { lat: number; lng: number } | null): boolean {
 /** 泰國：當地的名稱是泰文，查英文的（雷達的路名也是寫英文） */
 const inThailand = (p: { lat: number; lng: number }): boolean => p.lat > 5.5 && p.lat < 20.6 && p.lng > 97.2 && p.lng < 105.8;
 /** 國外的地區：「泰國 Chiang Mai」；放進規劃、新增景點時看得出是哪一國（worker 用國名判斷時區） */
-function abroadArea(p: NonNullable<PhotonFeature['properties']>): string {
+function abroadArea(p: { countrycode?: string; city?: string; county?: string }): string {
   const country = p.countrycode ? countryZh(p.countrycode.toUpperCase()) : '';
   return [country, p.city ?? p.county ?? ''].filter(Boolean).join(' ');
 }
@@ -266,18 +268,22 @@ async function photon(env: Env, q: string, near: { lat: number; lng: number } | 
   return photonHits(((await res.json()) as { features?: PhotonFeature[] }).features ?? [], abroad);
 }
 
-async function nominatim(env: Env, q: string): Promise<PlaceHit[]> {
+/** 國外只找畫面附近（跟 Photon 一樣的範圍）：Photon 常常擋 Cloudflare 的共用 IP，國外也要有備援（2026-12-23） */
+async function nominatim(env: Env, q: string, abroad: { lat: number; lng: number } | null = null): Promise<PlaceHit[]> {
   await politeDelay();
   const u = new URL('https://nominatim.openstreetmap.org/search');
   u.searchParams.set('format', 'jsonv2');
   u.searchParams.set('limit', String(MAX_HITS));
-  u.searchParams.set('countrycodes', 'tw');
-  u.searchParams.set('accept-language', 'zh-TW');
+  if (abroad) {
+    u.searchParams.set('viewbox', [abroad.lng - ABROAD_DEG, abroad.lat + ABROAD_DEG, abroad.lng + ABROAD_DEG, abroad.lat - ABROAD_DEG].join(','));
+    u.searchParams.set('bounded', '1');
+  } else u.searchParams.set('countrycodes', 'tw');
+  u.searchParams.set('accept-language', !abroad ? 'zh-TW' : inThailand(abroad) ? 'en' : 'zh-TW,en');
   u.searchParams.set('addressdetails', '1');
   u.searchParams.set('q', q);
   const res = await fetch(u.toString(), { signal: AbortSignal.timeout(6000), headers: { 'user-agent': env.NOMINATIM_USER_AGENT, accept: 'application/json' } });
   if (!res.ok) throw new Error(`nominatim ${res.status}`);
-  return nominatimHits((await res.json()) as NominatimRow[]);
+  return nominatimHits((await res.json()) as NominatimRow[], abroad !== null);
 }
 
 /** 真的去查（沒快取）：算次數，超過就擋 */
@@ -336,7 +342,19 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
   }
   const text = addr ? `${addr.street} ${addr.city ?? addr.district ?? ''}`.trim() : q;
   // 畫面在國外：先查那附近；那附近沒有再照平常查台灣
-  if (!addr && abroadCell(near)) hits.push(...(await photon(env, text, near, true).catch(() => [])));
+  let nearFailed = false;
+  if (!addr && near && abroadCell(near)) {
+    const warn = (e: unknown): PlaceHit[] => {
+      console.warn('geo-search abroad', e instanceof Error ? e.message : String(e));
+      nearFailed = true;
+      return [];
+    };
+    hits.push(...(await photon(env, text, near, true).catch(warn)));
+    if (hits.length === 0) {
+      nearFailed = false;
+      hits.push(...(await nominatim(env, text, near).catch(warn)));
+    }
+  }
   if (hits.length === 0 || addr) {
     try {
       hits.push(...(await photon(env, text, near)));
@@ -356,8 +374,9 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
   }
   const out = dedupe(hits).slice(0, MAX_HITS);
   // 兩個都連不上：不快取（之後還會再查），告訴使用者暫時查不到
-  if (out.length === 0 && failed) throw new ReportError(503, '地址搜尋暫時連不上，請稍後再試');
-  await saveSearch(env, key, out, now);
+  if (out.length === 0 && (failed || nearFailed)) throw new ReportError(503, '地址搜尋暫時連不上，請稍後再試');
+  // 畫面在國外、那附近沒查成（拿到的是台灣的）：不快取，下次再查那附近
+  if (!nearFailed) await saveSearch(env, key, out, now);
   return out;
 }
 
