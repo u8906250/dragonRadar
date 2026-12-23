@@ -138,9 +138,9 @@ export async function pickReward(env: Env, device: string | null, body: unknown)
 
 /**
  * 瞬間移動（v1.816 使用者說點順幣可以選許願或瞬間移動）：花 TELEPORT_COST 枚順幣，地球、汪星、Kepler-22b（v1.817）之間都可以去（之後可以再加）。
- * 伺服器只扣順幣（記 used_for = teleport:地方），換到哪一顆是瀏覽器自己記的
+ * 伺服器只扣順幣（記 used_for = teleport:地方），換到哪一顆是瀏覽器自己記的。2026-12-23 使用者說「瞬間移動改成5枚順幣」（原本 1 枚）
  */
-export const TELEPORT_COST = 1;
+export const TELEPORT_COST = 5;
 export const TELEPORT_TO = ['woof', 'earth', 'kepler22b'] as const;
 export type TeleportTo = (typeof TELEPORT_TO)[number];
 export function parseTeleport(body: unknown): TeleportTo | string {
@@ -151,9 +151,12 @@ export async function spendTeleport(env: Env, device: string | null, body: unkno
   if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
   const to = parseTeleport(body);
   if (!(TELEPORT_TO as readonly string[]).includes(to)) throw new ReportError(400, to);
-  // 一次扣一枚（一個 UPDATE，兩邊同時送不會扣到同一枚）
-  const r = await env.DB.prepare("UPDATE item_grants SET used_at = ?, used_for = ? WHERE id = (SELECT id FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL ORDER BY id LIMIT 1) AND used_at IS NULL")
-    .bind(now, `teleport:${to}`, device)
+  // 網頁送來畫面上寫的價錢；不一樣（改價錢之前就開著的舊網頁寫 1 枚）先不扣，請他重新整理
+  if ((body as { cost?: unknown }).cost !== TELEPORT_COST) throw new ReportError(400, `瞬間移動現在要 ${TELEPORT_COST} 枚順幣，請重新整理頁面再試一次`);
+  // 夠 TELEPORT_COST 枚才扣，不夠一枚都不扣（一個 UPDATE，兩邊同時送不會扣到同一枚）
+  const coins = "FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL";
+  const r = await env.DB.prepare(`UPDATE item_grants SET used_at = ?, used_for = ? WHERE id IN (SELECT id ${coins} ORDER BY id LIMIT ?) AND used_at IS NULL AND (SELECT COUNT(*) ${coins}) >= ?`)
+    .bind(now, `teleport:${to}`, device, TELEPORT_COST, device, TELEPORT_COST)
     .run();
   if (!r.meta.changes) throw new ReportError(400, `順幣不夠：瞬間移動要 ${TELEPORT_COST} 枚`);
   return { to: to as TeleportTo, items: (await myCards(env, device)).items };

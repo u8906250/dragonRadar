@@ -638,15 +638,15 @@ let travelLocked = false;
 export function lockTravel(on: boolean): void {
   travelLocked = on;
 }
-/** 瞬間移動要幾枚順幣（跟伺服器的 TELEPORT_COST 一樣）、可以去哪裡（之後可以再加；不能去自己在的那一顆） */
-export const TELEPORT_COST = 1;
+/** 瞬間移動要幾枚順幣（跟伺服器的 TELEPORT_COST 一樣）、可以去哪裡（之後可以再加；不能去自己在的那一顆）。2026-12-23 使用者說「瞬間移動改成5枚順幣」（原本 1 枚） */
+export const TELEPORT_COST = 5;
 
 /** 一包雞肉乾要幾枚順幣（跟伺服器的 SHOP 一樣；2026-12-17 使用者說「順幣加入買雞肉乾的功能 一包5枚」） */
 export const JERKY_COST = 5;
 
-/** 花一枚順幣瞬間移動（道具欄、3D 的大地圖、雷達上選一點都用這個）：伺服器扣好了才回 ok，這台的道具跟著更新 */
+/** 花 TELEPORT_COST 枚順幣瞬間移動（道具欄、3D 的大地圖、雷達上選一點都用這個）：伺服器扣好了才回 ok，這台的道具跟著更新 */
 export async function spendTeleportCoin(to: 'woof' | 'earth' | 'kepler22b'): Promise<{ ok: true } | { ok: false; message: string }> {
-  const r = await spendTeleport(to);
+  const r = await spendTeleport(to, TELEPORT_COST);
   if (!r.ok) return { ok: false, message: r.message };
   saveItems(r.data.items);
   return { ok: true };

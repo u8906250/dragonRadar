@@ -745,9 +745,9 @@ export function pickReward(item: string): Promise<Result<{ item: string; items: 
   return deviceJson('/api/cards/pick', 'POST', { item });
 }
 
-/** 瞬間移動（v1.816）：花一枚順幣，回傳去哪裡、這台現在的道具（換到哪一顆是瀏覽器自己記的） */
-export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b'): Promise<Result<{ to: string; items: ItemCount[] }>> {
-  return deviceJson('/api/cards/teleport', 'POST', { to });
+/** 瞬間移動（v1.816）：花 cost 枚順幣（畫面上寫的價錢，跟伺服器的不一樣就不扣），回傳去哪裡、這台現在的道具（換到哪一顆是瀏覽器自己記的） */
+export function spendTeleport(to: 'woof' | 'earth' | 'kepler22b', cost: number): Promise<Result<{ to: string; items: ItemCount[] }>> {
+  return deviceJson('/api/cards/teleport', 'POST', { to, cost });
 }
 
 /** 地球的 3D 在馬路邊叫車（2026-12-22）：花一枚順幣，回傳這台現在的道具 */

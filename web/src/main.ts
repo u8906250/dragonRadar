@@ -17,7 +17,7 @@ import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
@@ -3019,7 +3019,7 @@ async function landIn3D(to: 'earth' | 'woof'): Promise<void> {
 }
 
 /**
- * 瞬間移動（v1.816 使用者說點順幣可以花 1 枚瞬間移動；伺服器已經扣好順幣）：白光一閃、飛出小星星，換到那一顆，
+ * 瞬間移動（v1.816 使用者說點順幣可以瞬間移動，2026-12-23 起 5 枚；伺服器已經扣好順幣）：白光一閃、飛出小星星，換到那一顆，
  * 落點跟「定位」一樣（汪星：上次在 3D 離開的地方，沒進過是發射口；地球：你現在的位置）；國館的火箭留在原地（使用者選的）。
  * 自己按的，減少動態照樣播
  */
@@ -3058,7 +3058,7 @@ async function teleport(to: YouOn): Promise<void> {
 
 /**
  * 在雷達上的汪星選一點瞬間移動（v1.819 使用者說瞬間移動也可以點地圖上任一個點，雷達、3D 的大地圖都要）：你在汪星才有。
- * 點汪星的陸地放一根針（v1.825 起整顆汪星都可以，以前只有國館附近 2 公里；點到海不算），按「移到這裡」花一枚順幣，
+ * 點汪星的陸地放一根針（v1.825 起整顆汪星都可以，以前只有國館附近 2 公里；點到海不算），按「移到這裡」花 TELEPORT_COST 枚順幣，
  * 你在汪星的位置（3D 的位置）換到那裡；點到房子、水裡的，進 3D 時站在旁邊站得住的地方
  */
 interface WoofPick {
@@ -3080,7 +3080,7 @@ async function startWoofPick(): Promise<void> {
   bar.className = 'bottle-pick';
   bar.setAttribute('role', 'dialog');
   bar.setAttribute('aria-label', '選瞬間移動的地方');
-  bar.innerHTML = `<p>點汪星陸地上的一個地方（可以拖、縮放雷達找），瞬間移動過去。<small>花 1 枚順幣；點到房子、水裡的，會站在旁邊。</small></p>
+  bar.innerHTML = `<p>點汪星陸地上的一個地方（可以拖、縮放雷達找），瞬間移動過去。<small>花 ${TELEPORT_COST} 枚順幣；點到房子、水裡的，會站在旁邊。</small></p>
     <div class="sheet-actions"><button type="button" class="chip" data-act="cancel">取消</button><button type="button" class="chip primary" data-act="ok" disabled>移到這裡</button></div>`;
   document.body.append(bar);
   woofPick = { at: null, mid: pk.PARK_MID, bar, busy: false };

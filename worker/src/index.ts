@@ -427,13 +427,13 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/cards/claim') return jsonResponse(await claimCard(env, await deviceId(env, req), await ipHash(env, req), await readJson<unknown>(req), now));
   // 回報滿 5 則的獎勵：選一包肉乾或一枚順幣（v1.579 起不用選了，留給舊網頁）
   if (req.method === 'POST' && path === '/api/cards/pick') return jsonResponse(await pickReward(env, await deviceId(env, req), await readJson<unknown>(req)));
-  // 瞬間移動：花一枚順幣（換到哪一顆是瀏覽器記的）
   // 用順幣買道具（2026-12-17）：{ item: 'jerky' }，一包雞肉乾 5 枚
   if (req.method === 'POST' && path === '/api/cards/buy') return jsonResponse(await buyItem(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 餵小法一包雞肉乾（2026-12-17）
   if (req.method === 'POST' && path === '/api/cards/feed') return jsonResponse(await feedDog(env, await deviceId(env, req), now));
   // 地球的 3D 叫車：一枚順幣（2026-12-22）
   if (req.method === 'POST' && path === '/api/cards/taxi') return jsonResponse(await spendTaxi(env, await deviceId(env, req), now));
+  // 瞬間移動：{ to, cost }，花 TELEPORT_COST 枚順幣（換到哪一顆是瀏覽器記的）
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 搬家（2026-12-21 雷達首頁改成 current.taipeiopen.com）：舊網址放進加密的設定、新網址拿一次（siteMove.ts）
   if (req.method === 'POST' && path === '/api/site-move') return jsonResponse(await putMove(env, await ipHash(env, req), await readJson<unknown>(req), now));

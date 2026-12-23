@@ -71,9 +71,9 @@ describe('選獎勵（肉乾或順幣）', () => {
   });
 });
 
-describe('瞬間移動（花一枚順幣）', () => {
+describe('瞬間移動（花五枚順幣）', () => {
   it('goes to 汪星, 地球 or Kepler-22b only', () => {
-    expect(TELEPORT_COST).toBe(1);
+    expect(TELEPORT_COST).toBe(5);
     expect(parseTeleport({ to: 'woof' })).toBe('woof');
     expect(parseTeleport({ to: 'earth' })).toBe('earth');
     expect(parseTeleport({ to: 'kepler22b' })).toBe('kepler22b');
@@ -92,16 +92,24 @@ describe('瞬間移動（花一枚順幣）', () => {
     });
     return { sql, env: { DB: { prepare: stmt, batch: async () => [{ results: [] }, { results: [{ item: 'coin', count: 2 }] }] } } as never };
   };
-  it('spends one coin and says where to', async () => {
+  it('spends five coins and says where to', async () => {
     const db = fakeDb(1);
-    const r = await spendTeleport(db.env, 'dev', { to: 'woof' }, 100);
+    const r = await spendTeleport(db.env, 'dev', { to: 'woof', cost: 5 }, 100);
     expect(r.to).toBe('woof');
     expect(r.items).toEqual([{ item: 'coin', count: 2 }]);
-    expect(db.sql[0].q).toContain("item = 'coin' AND used_at IS NULL ORDER BY id LIMIT 1");
-    expect(db.sql[0].binds).toEqual([100, 'teleport:woof', 'dev']);
+    // 不夠五枚一枚都不扣
+    expect(db.sql[0].q).toMatch(/ORDER BY id LIMIT \?\).*COUNT\(\*\).*>= \?$/);
+    expect(db.sql[0].binds).toEqual([100, 'teleport:woof', 'dev', 5, 'dev', 5]);
+  });
+  it('改價錢之前就開著的網頁（畫面寫 1 枚）：不扣，請他重新整理', async () => {
+    for (const body of [{ to: 'woof' }, { to: 'woof', cost: 1 }]) {
+      const db = fakeDb(5);
+      await expect(spendTeleport(db.env, 'dev', body, 100)).rejects.toThrow('重新整理');
+      expect(db.sql).toEqual([]);
+    }
   });
   it('refuses without coins, a device or a known place', async () => {
-    await expect(spendTeleport(fakeDb(0).env, 'dev', { to: 'woof' }, 100)).rejects.toThrow('順幣不夠');
+    await expect(spendTeleport(fakeDb(0).env, 'dev', { to: 'woof', cost: 5 }, 100)).rejects.toThrow('順幣不夠');
     await expect(spendTeleport(fakeDb(1).env, null, { to: 'woof' }, 100)).rejects.toThrow('裝置代碼');
     await expect(spendTeleport(fakeDb(1).env, 'dev', { to: 'mars' }, 100)).rejects.toThrow('不能瞬間移動');
   });

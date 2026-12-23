@@ -26,7 +26,7 @@ import { DogPal, palPose, type PalCritter } from './dog-pal';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTaxiCoin, spendTeleportCoin, teleportFlash } from './cards';
+import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTaxiCoin, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
@@ -5230,7 +5230,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     drawMaps(true);
   });
   miniMap.addEventListener('click', () => void openBigMap());
-  // 大地圖：點地圖上的點瞬間移動過去（v1.819，花一枚順幣），點旁邊收起來
+  // 大地圖：點地圖上的點瞬間移動過去（v1.819，花 TELEPORT_COST 枚順幣），點旁邊收起來
   let teleporting = false;
   // 道具（v1.820 使用者說 3D 裡也放道具，才能用順幣）：跟選單的「道具」一樣，點順幣許願、瞬間移動
   $('.p3d-items').addEventListener('click', () => {
@@ -5290,7 +5290,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     bigMap.hidden = false;
     // 開車的時候點地圖是選目的地；待在 3D 的（從 taipeiopen.com 連進來）不能瞬間移動，走路的時候地圖只看
-    const tap = picking ? '點地圖或「常去的地方」，車子自動開過去；' : o.stay ? '' : '點一個點瞬間移動過去（1 枚順幣）；';
+    const tap = picking ? '點地圖或「常去的地方」，車子自動開過去；' : o.stay ? '' : `點一個點瞬間移動過去（${TELEPORT_COST} 枚順幣）；`;
     bigMap.querySelector('small')!.textContent = `${tap}拖曳移動、滾輪或兩指縮放，點旁邊收起來`;
     drawMaps(true);
     return true;
@@ -5372,14 +5372,14 @@ export function openPark3D(o: Park3DOptions): () => void {
     },
     { passive: false },
   );
-  /** 點大地圖上一點：瞬間移動過去（v1.819，花一枚順幣；v1.825 起整顆汪星的陸地都可以） */
+  /** 點大地圖上一點：瞬間移動過去（v1.819，花 TELEPORT_COST 枚順幣；v1.825 起整顆汪星的陸地都可以） */
   function tapBig(x: number, y: number): void {
     if (teleporting || flight) return;
     const p = bigAt(x, y);
     if (world === 'earth') return tapEarth(p, placeAt(bigMarks, x, y));
     if (!city) return;
     if (city.isSea(p)) return msg('那裡是海，換一個地方');
-    if (!window.confirm('花 1 枚順幣瞬間移動到這裡？')) return;
+    if (!window.confirm(`花 ${TELEPORT_COST} 枚順幣瞬間移動到這裡？`)) return;
     teleporting = true;
     void spendTeleportCoin('woof').then((res) => {
       teleporting = false;
@@ -5406,7 +5406,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     remember();
   }
   /**
-   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、大安區和信義區裡面，花一枚順幣；
+   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、大安區和信義區裡面，花 TELEPORT_COST 枚順幣；
    * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
    */
   function tapEarth(tap: Pt, place: EarthPlace | null): void {
@@ -5419,7 +5419,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 還沒讀到那裡：先過去，讀到了再找旁邊站得住的地方（checkEarth）
     const to = canStand(p) || !earthCity.ready(p, 45) ? p : nearestStand(p);
     if (!to) return msg('那裡站不住，換一個地方');
-    if (!window.confirm(`花 1 枚順幣瞬間移動到${place?.name ?? '這裡'}？`)) return;
+    if (!window.confirm(`花 ${TELEPORT_COST} 枚順幣瞬間移動到${place?.name ?? '這裡'}？`)) return;
     teleporting = true;
     void spendTeleportCoin('earth').then((res) => {
       teleporting = false;
