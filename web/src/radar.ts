@@ -83,8 +83,8 @@ export interface RadarRoute {
   rainbow?: boolean;
   /** 線的顏色（自己排的規劃每天一個顏色，2026-12-23）；沒給照主題色 */
   color?: string;
-  /** 沿著馬路的路線（規劃兩站之間）：下面墊一條淺色的邊，跟地圖上的路分得開 */
-  road?: boolean;
+  /** 沿著路的路線（規劃兩站之間）：下面墊一條淺色的邊，跟地圖上的路分得開；搭車是實線、走路是圓點 */
+  road?: 'car' | 'walk';
   points: Array<{ bearing: number; distanceKm: number }>;
   /** 分開畫的幾段（遊行的北、南兩條路線同時走，各自從出發流到終點）；沒有就整條 points 一段 */
   parts?: Array<Array<{ bearing: number; distanceKm: number }>>;
@@ -3876,9 +3876,9 @@ export class Radar {
         this.drawVoyageExtras(r);
       }
       else if (r.ocean) this.routeLayer.appendChild(el('path', { class: 'route-water', d }));
-      if (r.road) this.routeLayer.appendChild(el('path', { class: 'route-road-edge', d }));
+      if (r.road) this.routeLayer.appendChild(el('path', { class: `route-road-edge${r.road === 'walk' ? ' walk' : ''}`, d }));
       if (!r.river) {
-        const line = el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}${r.road ? ' route-road' : ''}`, d });
+        const line = el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}${r.road ? ` route-road ${r.road}` : ''}`, d });
         if (r.color) line.style.stroke = r.color;
         this.routeLayer.appendChild(line);
       }

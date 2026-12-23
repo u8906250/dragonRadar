@@ -1,10 +1,10 @@
 /**
- * 規劃兩站之間的開車路線（2026-12-23 使用者說加第二站時估從上一站搭車到這一站的時間、把路線畫出來不要直接兩點連起來）：
+ * 規劃兩站之間的搭車、走路路線（2026-12-23 使用者說加第二站時估從上一站搭車到這一站的時間、把路線畫出來不要直接兩點連起來）：
  * 網頁和伺服器（worker/src/route-time.ts）共用的型別、線的壓縮和簡化。不碰畫面、DOM，worker 直接 import
  */
 import { haversineKm, type LatLng } from './geo';
 
-/** 找得到路的：開車幾秒、幾公里、沿路的線（encodeLine）；off 是上車或下車的地方離馬路幾公里（1 公里以上才有） */
+/** 找得到路的：搭車或走路幾秒、幾公里、沿路的線（encodeLine）；off 是上車或下車的地方離馬路幾公里（1 公里以上才有） */
 export interface RoadLeg {
   sec: number;
   km: number;
@@ -17,8 +17,10 @@ export interface NoLeg {
 }
 export type LegReply = RoadLeg | NoLeg;
 
-/** 直線超過這麼遠就不查（不會開車去，查起來也很大） */
-export const FAR_KM = 800;
+/** 怎麼去下一站（2026-12-23 使用者說可手動選搭車或走路） */
+export type LegBy = 'car' | 'walk';
+/** 直線超過這麼遠就不查（不會開車、走路去，查起來也很大） */
+export const FAR_KM: Record<LegBy, number> = { car: 800, walk: 40 };
 
 /** [緯度, 經度] 的線 → Google polyline（小數 5 位，約 1 公尺） */
 export function encodeLine(pts: LatLng[]): string {
@@ -94,4 +96,4 @@ export function simplifyLine(pts: LatLng[], tolKm: number): LatLng[] {
   return pts.filter((_, i) => keep[i] === 1);
 }
 
-export const tooFar = (a: LatLng, b: LatLng): boolean => haversineKm(a, b) > FAR_KM;
+export const tooFar = (a: LatLng, b: LatLng, by: LegBy = 'car'): boolean => haversineKm(a, b) > FAR_KM[by];

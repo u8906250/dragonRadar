@@ -231,11 +231,11 @@ const photoCategories = (poll: boolean): string[] => ['none', 'sexual', 'violenc
 
 /**
  * AI 看圖審核：類別只能從 PHOTO_CATEGORIES 選（schema 限定，模型不能自己編理由）；讀不出來再試一次，都不行就不收（寧可不收）。
- * 回傳是否通過、給使用者看的原因、模型寫的原因（記在紀錄裡）
+ * 回傳是否通過、給使用者看的原因、模型寫的原因（記在紀錄裡）。prompt 是別的地方用的審核說明（規劃的照片 planPhotos.ts），類別一樣
  */
-export async function moderatePhoto(env: Env, dataUrl: string, now = Math.floor(Date.now() / 1000)): Promise<{ allowed: boolean; category: string; reason: string; note: string }> {
+export async function moderatePhoto(env: Env, dataUrl: string, now = Math.floor(Date.now() / 1000), prompt?: string): Promise<{ allowed: boolean; category: string; reason: string; note: string }> {
   const ai = env.AI as unknown as { run(model: string, inputs: unknown): Promise<unknown> };
-  const poll = inPollBan(now);
+  const poll = !prompt && inPollBan(now);
   const categories = photoCategories(poll);
   const schema = {
     type: 'object',
@@ -245,7 +245,7 @@ export async function moderatePhoto(env: Env, dataUrl: string, now = Math.floor(
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await ai.run(PHOTO_MODEL, {
-        messages: [{ role: 'user', content: [{ type: 'text', text: photoPrompt(poll) }, { type: 'image_url', image_url: { url: dataUrl } }] }],
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt ?? photoPrompt(poll) }, { type: 'image_url', image_url: { url: dataUrl } }] }],
         response_format: { type: 'json_schema', json_schema: schema },
         max_tokens: 200,
         temperature: 0,

@@ -3,7 +3,7 @@ import type { PlanRadarView, PlanSheet } from './plan-sheet';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import { dateOfDay, dayColor, type PlanDraft, type PlanSummary, readDraft, dayMark, todayOf, typeOfKind } from './plans';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
+import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport, planPhotoUrl, sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { inEarth3D } from './earth-area';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
@@ -598,6 +598,8 @@ interface PlanStopInfo {
   time: string | null;
   what: string | null;
   note: string | null;
+  /** 公開的照片代碼 */
+  photos: string[];
 }
 function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | null {
   if (!mod.sights) return null;
@@ -605,7 +607,7 @@ function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | 
   if (!p || typeof p.title !== 'string' || typeof p.n !== 'number') return null;
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
   const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), what: text(p.what), note: text(p.note) };
+  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [] };
 }
 /** 雷達、卡片上這一站的編號：自己排的好幾天的寫「2-1」（第 2 天第 1 站），其他照順序 */
 const planMark = (p: PlanStopInfo): string => (p.day !== null && p.i !== null ? dayMark(p.day, p.i, p.days) : String(p.n));
@@ -639,6 +641,8 @@ function planBoxHtml(ev: EventOut, items: Item[]): string {
   const user = stops.find((s) => s.ev.post.id === (me.of ?? ev.post.id))?.ev.post.username ?? ev.post.username;
   return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・${me.day !== null && me.days > 1 ? `第 ${me.day} 天第 ${me.i} 站（${me.days} 天 ${stops.length} 站）` : `第 ${me.n} 站（${stops.length} 站）`}</p>${
     me.time || me.what || me.note ? `<p class="plan-mine">${[me.time ? `<time>${esc(me.time)}</time>` : '', me.what ? `<b>${esc(me.what)}</b>` : ''].filter(Boolean).join(' ')}${me.note ? `<span>${esc(me.note)}</span>` : ''}</p>` : ''
+  }${
+    me.photos.length > 0 ? `<div class="ps-photos">${me.photos.map((id, i) => `<span class="ps-photo"><button type="button" data-plan-photo aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(titleOf(ev))}的照片" loading="lazy"></button></span>`).join('')}</div>` : ''
   }<ol class="plan-stops">${stops
     .map((s) => {
       const on = s.ev.id === ev.id;
@@ -4875,11 +4879,11 @@ function render(): void {
   // 文化網（點 —— 線 —— 面）或政策圖層的「點 —— 面」，一次只有一個
   const hqNetNow = hqVoyageAt === null ? null : hqNetAt !== null ? hqNetwork(hqNetAt) : hqLayerNetwork();
   // 景點規劃：每一站照順序用虛線連起來（2026-12-08，跟還沒出發的車掃一樣的虛線）
-  // 自己排的規劃（2026-12-23）每天一條、每天一個顏色；打開某個規劃時（plan-sheet.ts）只畫那個規劃，兩站之間沿著馬路畫實線（legs.ts）
+  // 自己排的規劃（2026-12-23）每天一條、每天一個顏色；打開某個規劃時（plan-sheet.ts）只畫那個規劃，兩站之間沿著路畫，搭車是實線、走路是圓點（legs.ts）
   const planView = planUi?.radarView(origin, scaleKm) ?? null;
   const planLine = (id: string, pts: LatLng[], color?: string): RadarRoute => ({ id, state: 'planned', points: pts.map((p) => toRadarAt([p.lat, p.lng])), ...(color ? { color } : {}) });
   const planRoutes: RadarRoute[] = planView
-    ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: true } : {}) }))
+    ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: l.road } : {}) }))
     : planGroups(drawn).flatMap((g) => {
         const days = new Map<number, Item[]>();
         for (const s of g.stops) {
@@ -5421,6 +5425,8 @@ async function loadPlanUi(): Promise<PlanSheet> {
     url: (id) => history.replaceState(null, '', id ? `${location.pathname}?module=sights&plan=${id}` : location.pathname),
     admin: () => lsGet(LS_ADMIN_TOKEN) ?? undefined,
     share: (title, id) => void sharePlan(title, id),
+    shrink: shrinkPhoto,
+    showPhoto: (src) => showPhoto(src, '規劃的照片'),
   });
   return planUi;
 }
@@ -6012,8 +6018,8 @@ function fillPhotos(root: Element, here?: BottleHere): void {
 }
 
 /** 點了照片：放大看 */
-function showPhoto(src: string): void {
-  overlay('tc-photo', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="瓶子裡的照片" /><button type="button" class="chip" data-close>關閉</button></div>`);
+function showPhoto(src: string, alt = '瓶子裡的照片'): void {
+  overlay('tc-photo', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="${esc(alt)}" /><button type="button" class="chip" data-close>關閉</button></div>`);
 }
 
 /** 選好的照片在瀏覽器裡縮到長邊 1280、重新存成 JPEG（GPS、相機等資訊就沒了），太大再降品質；讀不出來丟錯誤 */
@@ -6535,6 +6541,9 @@ function wireBottleScene(): void {
   document.addEventListener('click', (e) => {
     const img = (e.target as Element).closest<HTMLImageElement>('.kraft-note .taped-photo img[src], .letter-paper .taped-photo img[src]');
     if (img) showPhoto(img.src);
+    // 公開的規劃：卡片上這一站的照片
+    const plan = (e.target as Element).closest('[data-plan-photo]')?.querySelector('img');
+    if (plan?.naturalWidth) showPhoto(plan.src, plan.alt);
   });
 }
 

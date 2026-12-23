@@ -2,11 +2,11 @@
  * 景點雷達自己排的規劃（2026-12-23 使用者說景點雷達新增手動增加、想手動新增清邁的活動規劃，可以決定要不要公開）：
  * 這裡是不碰畫面的部分（型別、每天的顏色、排順序、草稿）；編輯、檢視畫面在 plan-sheet.ts，伺服器在 worker/src/plans.ts
  */
-import type { LatLng } from './geo';
 
 /** 跟伺服器一樣的上限（worker/src/plans.ts） */
 export const PLAN_DAYS_MAX = 7;
 export const PLAN_DAY_STOPS = 10;
+export const STOP_PHOTOS_MAX = 3;
 
 export interface PlanStop {
   id: string;
@@ -21,6 +21,10 @@ export interface PlanStop {
   time: string | null;
   what: string | null;
   note: string | null;
+  /** 從同一天的上一站怎麼來：walk 走路，null 搭車 */
+  by: 'walk' | null;
+  /** 照片的代碼（api.ts planPhotoUrl） */
+  photos: string[];
 }
 export interface PlanBody {
   title: string;
@@ -57,8 +61,8 @@ export const dayMark = (day: number, i: number, days: number): string => (days >
 
 export const stopsOfDay = (stops: PlanStop[], day: number): PlanStop[] => stops.filter((s) => s.day === day);
 
-/** 照第幾天排好（同一天照原本的順序） */
-export const sorted = (stops: PlanStop[]): PlanStop[] => [...stops].sort((a, b) => a.day - b.day);
+/** 照第幾天排好（同一天照原本的順序）；以前存的草稿沒有 by、photos，補上 */
+export const sorted = (stops: PlanStop[]): PlanStop[] => stops.map((s) => (s.photos ? s : { ...s, by: null, photos: [] })).sort((a, b) => a.day - b.day);
 
 /** 往上、往下移一格：到那天的頭尾再移就換到前一天的最後、後一天的最前面（那天滿了就不動） */
 export function moveStop(stops: PlanStop[], id: string, dir: -1 | 1, days: number): PlanStop[] {
@@ -104,9 +108,6 @@ export function dateOfDay(startDate: string | null, day: number): string {
   const at = new Date((dayNo(startDate) + day - 1) * 86_400_000);
   return `${at.getUTCMonth() + 1}/${at.getUTCDate()}（週${'日一二三四五六'[at.getUTCDay()]}）`;
 }
-
-/** 在 Google 地圖查看這一點 */
-export const stopMapsHref = (s: LatLng): string => `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}`;
 
 /** 搜尋結果的種類（find.ts、worker geo-search.ts 的中文） → 景點類型；猜不出來是其他 */
 const KIND_TYPE: Record<string, string> = {

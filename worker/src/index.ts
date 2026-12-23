@@ -41,6 +41,7 @@ import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { routeLegs } from './route-time';
+import { addPlanPhoto, planPhoto, purgePlanPhotos } from './planPhotos';
 import { createPlan, deletePlan, getPlan, myPlans, purgePlans, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
@@ -560,7 +561,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     assertReportsOpen(env, 'sights');
     return jsonResponse(await addFoodShop(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now, 'sights'), 201);
   }
-  // 規劃兩站之間搭車多久、走哪條路：{ points: [[lat, lng], …] }，只有位置（POST：位置不會留在網址的紀錄裡）
+  // 規劃兩站之間搭車（by: 'walk' 是走路）多久、走哪條路：{ points: [[lat, lng], …], by }，只有位置（POST：位置不會留在網址的紀錄裡）
   if (path === '/api/route-legs' && req.method === 'POST') {
     return jsonResponse({ legs: await routeLegs(env, await readJson(req), await ipHash(env, req), now) }, 200, { 'cache-control': 'no-store' });
   }
@@ -573,6 +574,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (body?.public === true) assertReportsOpen(env, 'sights');
     return jsonResponse(await createPlan(env, body, await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
   }
+  // 規劃每一站的照片（planPhotos.ts）：上傳一張拿一個代碼，存規劃時放進那一站
+  if (path === '/api/plan-photos' && req.method === 'POST') {
+    return jsonResponse(await addPlanPhoto(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
+  }
+  const photoMatch = /^\/api\/plan-photo\/([a-z0-9]{20,24})$/.exec(path);
+  if (photoMatch && req.method === 'GET') return planPhoto(env, photoMatch[1]);
   const planMatch = /^\/api\/plans\/([A-Za-z0-9]{10,16})$/.exec(path);
   if (planMatch && req.method === 'GET') {
     return jsonResponse(await getPlan(env, planMatch[1], await deviceId(env, req), isAdmin(req, env)), 200, { 'cache-control': 'no-store' });
@@ -1395,7 +1402,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgePlans(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgePlans(env, now, cutoff)) + (await purgePlanPhotos(env, now, cutoff).catch((e) => (console.warn('plan photo purge failed', e), 0))) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {

@@ -6,7 +6,7 @@ import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
 import { dateOfDay, dayMark, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
-const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, what: null, note: null });
+const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, what: null, note: null, by: null, photos: [] });
 const ids = (l: PlanStop[]): string => l.map((x) => `${x.day}${x.id}`).join(' ');
 const base = [s('a', 1), s('b', 1), s('c', 2), s('d', 3)];
 

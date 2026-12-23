@@ -13,6 +13,7 @@ import { classify, MODERATION_LABEL } from './bottles';
 import { loadCustomTypes } from './customTypes';
 import type { Env } from './env';
 import { insertPlanned, storePost } from './events';
+import { deletePlanPhotos, hidePhotos, linkPhotos, ownPhotos, PHOTO_ID_RE, publicPhotos, STOP_PHOTOS_MAX } from './planPhotos';
 import { ReportError } from './reports';
 import { abroadOf } from './shops';
 import { sightTypes } from './sights';
@@ -51,6 +52,10 @@ export interface PlanStop {
   /** 做什麼（「逛夜市」「上料理課」） */
   what: string | null;
   note: string | null;
+  /** 從同一天的上一站怎麼來：walk 走路，null 搭車（2026-12-23 使用者說可手動選搭車或走路） */
+  by: 'walk' | null;
+  /** 照片的代碼（planPhotos.ts），照放的順序 */
+  photos: string[];
 }
 export interface PlanInput {
   title: string;
@@ -145,6 +150,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
   if (raw.length === 0) throw new ReportError(400, '至少要加一站');
   if (raw.length > PLAN_DAYS_MAX * PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站`);
   const ids = new Set<string>();
+  const seen = new Set<string>();
   const stops = raw.map((x, i): PlanStop => {
     const s = (x ?? {}) as Record<string, unknown>;
     const name = line(s.name, STOP_NAME_MAX, '每一站的名稱');
@@ -158,6 +164,9 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
     let id = typeof s.id === 'string' && /^[a-z0-9]{4,12}$/.test(s.id) ? s.id : '';
     if (!id || ids.has(id)) id = randomText(8, LOWER);
     ids.add(id);
+    // 同一張只放在一站
+    const photos = (Array.isArray(s.photos) ? s.photos : []).filter((x): x is string => typeof x === 'string' && PHOTO_ID_RE.test(x) && !seen.has(x) && !!seen.add(x));
+    if (photos.length > STOP_PHOTOS_MAX) throw new ReportError(400, `一站最多 ${STOP_PHOTOS_MAX} 張照片`);
     return {
       id,
       day,
@@ -169,6 +178,8 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
       time,
       what: line(s.what, STOP_WHAT_MAX, '「做什麼」') || null,
       note: lines(s.note, STOP_NOTE_MAX, '備註') || null,
+      by: s.by === 'walk' ? 'walk' : null,
+      photos,
     };
   });
   for (let d = 1; d <= days; d++) if (stops.filter((s) => s.day === d).length > PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站（第 ${d} 天超過了）`);
@@ -183,7 +194,9 @@ async function readBody(env: Env, body: unknown): Promise<PlanInput> {
   return readPlan(body, (t) => isStoreTypeOf('sights', t));
 }
 
-const stopsOf = (r: { stops: string }): PlanStop[] => JSON.parse(r.stops) as PlanStop[];
+/** 之前存的沒有 by、photos */
+const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as PlanStop[]).map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [] }));
+const photosOf = (stops: PlanStop[]): string[] => stops.flatMap((s) => s.photos);
 function outOf(r: PlanRow, mine: boolean): PlanOut {
   return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
 }
@@ -273,7 +286,8 @@ function placeTexts(stops: PlanStop[]): string[] {
 }
 
 /** 每一站放上雷達（或更新、拿掉）：照 extra.plan.sid 對，改了名稱、順序還是同一筆（分享出去的連結不會斷）。回傳有幾站因為被下架過沒放上去 */
-async function publish(env: Env, row: Pick<PlanRow, 'pub_id'>, p: PlanInput, now: number): Promise<{ shown: number; blocked: number }> {
+async function publish(env: Env, row: Pick<PlanRow, 'id' | 'pub_id'>, p: PlanInput, now: number): Promise<{ shown: number; blocked: number; hidden: number }> {
+  const pics = await publicPhotos(env, row.id, photosOf(p.stops));
   const postId = postIdOf(row.pub_id);
   const text = publicText(p);
   await storePost(env, { id: postId, username: null, text, permalink: null, posted_at: now, keyword: null, source: 'plan', module: 'sights' }, now);
@@ -302,10 +316,11 @@ async function publish(env: Env, row: Pick<PlanRow, 'pub_id'>, p: PlanInput, now
       continue;
     }
     const abroad = abroadOf(s.place);
+    const photos = s.photos.flatMap((x) => pics.get(x) ?? []);
     const extra = JSON.stringify({
       ...storeExtra(s.type, null, sightTypes()),
       // 不放出發日期（使用者確認過的：公開的不顯示哪天出發）
-      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}) },
+      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}) },
     });
     if (e) {
       used.add(e.id);
@@ -349,7 +364,7 @@ async function publish(env: Env, row: Pick<PlanRow, 'pub_id'>, p: PlanInput, now
     if (!used.has(e.id) && LIVE.has(e.status)) updates.push(env.DB.prepare('DELETE FROM events WHERE id = ?').bind(e.id));
   }
   if (updates.length > 0) await env.DB.batch(updates);
-  return { shown, blocked };
+  return { shown, blocked, hidden: photosOf(p.stops).length - pics.size };
 }
 
 /** 改成不公開：公開過的那份（每一站、內文）直接刪掉，不留在資料庫；被下架過的那幾站留著記號，再公開時不放回去 */
@@ -357,6 +372,7 @@ const unpublish = (env: Env, r: PlanRow): D1PreparedStatement[] => [
   env.DB.prepare("DELETE FROM events WHERE post_id = ? AND (status IN ('upcoming', 'active', 'unlocated') OR ended_reason = 'expired')").bind(postIdOf(r.pub_id)),
   env.DB.prepare("UPDATE posts SET text = '' WHERE id = ?").bind(postIdOf(r.pub_id)),
   env.DB.prepare('UPDATE sight_plans SET public = 0 WHERE id = ?').bind(r.id),
+  hidePhotos(env, r.id),
 ];
 
 /** 存好的規劃照「公開」開關放上雷達或拿掉；note 是要跟使用者說的（沒放上去的原因） */
@@ -380,9 +396,13 @@ async function applyPublic(env: Env, r: PlanRow, p: PlanInput, now: number): Pro
       return { row: { ...r, public: 0 }, note: `規劃存好了，但沒有公開：${bad}。改掉後可以再打開「公開」` };
     }
   }
-  const { shown, blocked } = await publish(env, r, p, now);
+  const { shown, blocked, hidden } = await publish(env, r, p, now);
   await env.DB.prepare('UPDATE sight_plans SET public = ?, checked = ? WHERE id = ?').bind(shown > 0 ? 1 : 0, h, r.id).run();
-  const note = blocked === 0 ? null : shown === 0 ? '規劃存好了，但這個規劃被下架過，不能再公開；用連結還是看得到' : `有 ${blocked} 站被下架過，雷達上不會顯示`;
+  const notes = [
+    ...(blocked > 0 ? [`有 ${blocked} 站被下架過，雷達上不會顯示`] : []),
+    ...(hidden > 0 ? [`有 ${hidden} 張照片看得到個資或不適合公開，只有拿到連結的人看得到`] : []),
+  ];
+  const note = shown === 0 && blocked > 0 ? '規劃存好了，但這個規劃被下架過，不能再公開；用連結還是看得到' : notes.length > 0 ? `存好了。${notes.join('；')}` : null;
   return { row: { ...r, public: shown > 0 ? 1 : 0, checked: h }, note };
 }
 
@@ -399,6 +419,7 @@ export async function createPlan(env: Env, body: unknown, ip: string, device: st
   const p = await readBody(env, body);
   if ((await count(env, 'SELECT COUNT(*) AS n FROM sight_plans WHERE device_id = ?', [device])) >= PLANS_MAX) throw new ReportError(429, `一個人最多 ${PLANS_MAX} 個規劃，先刪掉不要的再新增`);
   if (!admin && (await count(env, 'SELECT COUNT(*) AS n FROM sight_plans WHERE ip_hash = ? AND created_at > ?', [ip, now - 3600])) >= NEW_PER_HOUR) throw new ReportError(429, '這一個小時新增太多規劃了，等一下再存（內容還留在這個瀏覽器）');
+  p.stops = await ownPhotos(env, p.stops, device, null);
   const row = await env.DB.prepare(
     `INSERT INTO sight_plans (id, pub_id, device_id, ip_hash, title, days, start_date, stops, public, saves, saves_day, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?) RETURNING *`,
@@ -406,6 +427,7 @@ export async function createPlan(env: Env, body: unknown, ip: string, device: st
     .bind(randomText(16, `${LOWER}ABCDEFGHIJKLMNOPQRSTUVWXYZ`), randomText(10, LOWER), device, ip, p.title, p.days, p.startDate, JSON.stringify(p.stops), dayOf(now), now, now)
     .first<PlanRow>();
   if (!row) throw new Error('sight_plans insert returned nothing');
+  await linkPhotos(env, row.id, device, photosOf(p.stops));
   const r = await applyPublic(env, row, p, now);
   return { plan: outOf(r.row, true), note: r.note };
 }
@@ -419,21 +441,23 @@ export async function updatePlan(env: Env, id: string, body: unknown, device: st
   const p = await readBody(env, body);
   const day = dayOf(now);
   if (!admin && r.saves_day === day && r.saves >= SAVES_PER_DAY) throw new ReportError(429, '今天存太多次了，明天再改（內容還留在這個瀏覽器）');
+  p.stops = await ownPhotos(env, p.stops, device, r.id);
   const row = await env.DB.prepare(
     `UPDATE sight_plans SET title = ?, days = ?, start_date = ?, stops = ?, saves = CASE WHEN saves_day = ? THEN saves + 1 ELSE 1 END, saves_day = ?, updated_at = ? WHERE id = ? RETURNING *`,
   )
     .bind(p.title, p.days, own ? p.startDate : r.start_date, JSON.stringify(p.stops), day, day, now, r.id)
     .first<PlanRow>();
   if (!row) throw new ReportError(404, GONE);
+  await linkPhotos(env, r.id, r.device_id, photosOf(p.stops));
   const done = await applyPublic(env, row, p, now);
   return { plan: outOf(done.row, true), note: done.note };
 }
 
-/** 刪掉規劃：雷達上的一起拿掉 */
-/** 刪掉規劃：公開過的那份也一起刪 */
+/** 刪掉規劃：公開過的那份、照片也一起刪 */
 export async function deletePlan(env: Env, id: string, device: string | null, admin: boolean): Promise<{ ok: true }> {
   const r = await rowOf(env, id, admin);
   if (!admin && r.device_id !== device) throw new ReportError(403, '只有建立的人可以刪這個規劃');
+  await deletePlanPhotos(env, r.id);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM events WHERE post_id = ?').bind(postIdOf(r.pub_id)),
     env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(postIdOf(r.pub_id)),

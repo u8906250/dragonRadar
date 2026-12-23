@@ -1,9 +1,9 @@
 /**
- * 規劃兩站之間搭車多久、沿路的線（2026-12-23）：跟伺服器要（一次一天）、記在記憶體，寫成一行字、切出雷達上看得到的那一段。
- * 不碰畫面；plan-sheet.ts 用
+ * 規劃兩站之間搭車、走路多久和沿路的線（2026-12-23）：跟伺服器要（連續幾站一次問）、記在記憶體，寫成一行字、切出雷達上看得到的那一段。
+ * 每一段可以手動選搭車或走路（記在到達的那一站 by）。不碰畫面；plan-sheet.ts 用
  */
 import { formatKm, haversineKm, type LatLng } from './geo';
-import { decodeLine, type LegReply, type NoLeg, simplifyLine, tooFar } from './road-leg';
+import { decodeLine, type LegBy, type LegReply, type NoLeg, simplifyLine, tooFar } from './road-leg';
 
 export interface RoadPath {
   sec: number;
@@ -14,39 +14,61 @@ export interface RoadPath {
 }
 /** wait 還在查；fail 查不到（連不上、查太多次） */
 export type LegState = RoadPath | NoLeg | 'wait' | 'fail';
+/** 規劃的一站（by 是從上一站怎麼來） */
+export type LegStop = LatLng & { type: string; by: 'walk' | null };
+export const byOf = (b: { by: 'walk' | null }): LegBy => (b.by === 'walk' ? 'walk' : 'car');
 
 const RETRY_MS = 60_000;
-const keyOf = (a: LatLng, b: LatLng): string => [a.lat, a.lng, b.lat, b.lng].map((n) => n.toFixed(5)).join(',');
+/** 直線這麼近的，沒選走路也先查走路多久（寫在旁邊讓人比） */
+const WALK_SHOW_KM = 3;
+const BOTH: LegBy[] = ['car', 'walk'];
+const keyOf = (by: LegBy, a: LatLng, b: LatLng): string => `${by},${[a.lat, a.lng, b.lat, b.lng].map((n) => n.toFixed(5)).join(',')}`;
 
 export interface Legs {
   /** 目前畫面上每一天的站：還沒查過的去查，查到了叫 changed */
-  want: (days: LatLng[][]) => void;
-  get: (a: LatLng, b: LatLng) => LegState;
+  want: (days: LegStop[][]) => void;
+  get: (by: LegBy, a: LatLng, b: LatLng) => LegState;
 }
-export function createLegs(load: (pts: LatLng[]) => Promise<LegReply[] | null>, changed: () => void, delay = 300): Legs {
+export function createLegs(load: (pts: LatLng[], by: LegBy) => Promise<LegReply[] | null>, changed: () => void, delay = 300): Legs {
   const known = new Map<string, RoadPath | NoLeg>();
   const failed = new Map<string, number>();
-  let days: LatLng[][] = [];
+  let days: LegStop[][] = [];
   let timer = 0;
   let running = false;
-  const pairs = (d: LatLng[]): Array<[LatLng, LatLng]> => d.slice(1).map((b, i) => [d[i], b]);
-  const missing = ([a, b]: [LatLng, LatLng]): boolean => !tooFar(a, b) && !known.has(keyOf(a, b)) && !(Date.now() - (failed.get(keyOf(a, b)) ?? -Infinity) < RETRY_MS);
+  const tried = (k: string): boolean => Date.now() - (failed.get(k) ?? -Infinity) < RETRY_MS;
+  /** 這一天從第 i 站到下一站要不要去查 */
+  const missing = (d: LegStop[], i: number, by: LegBy): boolean => {
+    const [a, b] = [d[i], d[i + 1]];
+    if (!a || !b || tooFar(a, b, by) || (by === 'walk' && b.by !== 'walk' && haversineKm(a, b) > WALK_SHOW_KM)) return false;
+    const k = keyOf(by, a, b);
+    return !known.has(k) && !tried(k);
+  };
+  /** 下一個要問的：同一天連續幾段沒查過的 */
+  function next(): { pts: LegStop[]; by: LegBy } | null {
+    for (const d of days)
+      for (const by of BOTH) {
+        const i = d.findIndex((_, k) => missing(d, k, by));
+        if (i < 0) continue;
+        let end = i + 1;
+        while (missing(d, end, by)) end++;
+        return { pts: d.slice(i, end + 1), by };
+      }
+    return null;
+  }
   async function run(): Promise<void> {
     if (running) return;
     running = true;
     try {
       // 查的時候又加了一站、換了順序：接著查新的
-      for (;;) {
-        const day = days.find((d) => pairs(d).some(missing));
-        if (!day) break;
-        const list = pairs(day);
-        const r = await load(day);
-        list.forEach(([a, b], i) => {
+      for (let q = next(); q; q = next()) {
+        const { pts, by } = q;
+        const r = await load(pts, by);
+        pts.slice(1).forEach((b, i) => {
           const l = r?.[i];
-          if (l) known.set(keyOf(a, b), 'no' in l ? l : { sec: l.sec, km: l.km, off: l.off, levels: [decodeLine(l.path)] });
+          if (l) known.set(keyOf(by, pts[i], b), 'no' in l ? l : { sec: l.sec, km: l.km, off: l.off, levels: [decodeLine(l.path)] });
         });
         // 連不上：其他天也先不查，過一分鐘再試
-        for (const p of r ? list : days.flatMap(pairs)) if (missing(p)) failed.set(keyOf(...p), Date.now());
+        for (const d of r ? [pts] : days) d.forEach((_, i) => missing(d, i, by) && failed.set(keyOf(by, d[i], d[i + 1]), Date.now()));
         changed();
       }
     } finally {
@@ -57,11 +79,13 @@ export function createLegs(load: (pts: LatLng[]) => Promise<LegReply[] | null>, 
     want: (d) => {
       days = d;
       clearTimeout(timer);
-      if (d.some((x) => pairs(x).some(missing))) timer = setTimeout(() => void run(), delay) as unknown as number;
+      if (next()) timer = setTimeout(() => void run(), delay) as unknown as number;
     },
-    get: (a, b) => (tooFar(a, b) ? { no: 'far' } : (known.get(keyOf(a, b)) ?? (failed.has(keyOf(a, b)) && !missing([a, b]) ? 'fail' : 'wait'))),
+    get: (by, a, b) => (tooFar(a, b, by) ? { no: 'far' } : (known.get(keyOf(by, a, b)) ?? (tried(keyOf(by, a, b)) ? 'fail' : 'wait'))),
   };
 }
+
+const hasRoad = (l: LegState): l is RoadPath => typeof l === 'object' && !('no' in l);
 
 /** 「17 分」「45 分」「1 小時 20 分」：路上沒算塞車，超過 20 分的往上湊到 5 分 */
 export function minText(sec: number): string {
@@ -71,23 +95,43 @@ export function minText(sec: number): string {
   return `${Math.floor(t / 60)} 小時${t % 60 ? ` ${t % 60} 分` : ''}`;
 }
 
-/** 走路的時間（直線的 1.3 倍、時速 4.5 公里）：15 分鐘走得到的才寫 */
-function walkText(straight: number, road: number): string {
-  const min = Math.max(1, Math.ceil((Math.min(road, straight * 1.3) / 4.5) * 60));
-  return min <= 15 ? `（走路約 ${min} 分）` : '';
-}
 /** 兩個機場離這麼遠就是搭飛機 */
 const FLY_KM = 300;
-
-/** 兩站之間寫的那一行 */
-export function legText(a: LatLng & { type: string }, b: LatLng & { type: string }, l: LegState): string {
+export interface LegInfo {
+  /** 可以選的（搭飛機、太遠走不到的不給選）：time 是「3 分」，還不知道是空字串 */
+  picks: Array<{ by: LegBy; label: string; time: string; on: boolean }>;
+  /** 選的那一種後面寫的：幾公里、查詢中、要搭船… */
+  detail: string;
+}
+/** 兩站之間：搭車、走路各多久，選了哪一種 */
+export function legInfo(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegInfo {
   const straight = haversineKm(a, b);
   const line = `直線 ${formatKm(straight)}`;
-  if (a.type === 'airport' && b.type === 'airport' && (straight >= FLY_KM || (typeof l === 'object' && 'no' in l))) return `搭飛機・${line}`;
-  if (l === 'wait') return '搭車時間查詢中…';
-  if (l === 'fail') return `${line}（搭車時間暫時查不到）`;
-  if ('no' in l) return l.no === 'ferry' ? `中間要搭船・${line}` : l.no === 'road' ? `沒有路可以開車到・${line}` : line;
-  return `搭車約 ${minText(l.sec)}${walkText(straight, l.km)}・${formatKm(l.km)}${l.off ? `，另外約 ${formatKm(l.off)} 沒有馬路` : ''}`;
+  const car = legs.get('car', a, b);
+  const flying = a.type === 'airport' && b.type === 'airport' && (straight >= FLY_KM || (typeof car === 'object' && 'no' in car));
+  if (flying) return { picks: [], detail: `搭飛機・${line}` };
+  if (tooFar(a, b)) return { picks: [], detail: line };
+  const canWalk = !tooFar(a, b, 'walk');
+  const by = canWalk ? byOf(b) : 'car';
+  const walk = canWalk ? legs.get('walk', a, b) : null;
+  const picks: LegInfo['picks'] = [{ by: 'car', label: '搭車', time: hasRoad(car) ? minText(car.sec) : '', on: by === 'car' }];
+  if (walk) picks.push({ by: 'walk', label: '走路', time: hasRoad(walk) ? minText(walk.sec) : '', on: by === 'walk' });
+  const l = by === 'walk' ? walk! : car;
+  const detail =
+    l === 'wait'
+      ? '時間查詢中…'
+      : l === 'fail'
+        ? `${line}（時間暫時查不到）`
+        : 'no' in l
+          ? `${l.no === 'ferry' ? '中間要搭船・' : l.no === 'road' ? `沒有路可以${by === 'walk' ? '走' : '開車'}到・` : ''}${line}`
+          : `${formatKm(l.km)}${l.off ? `，另外約 ${formatKm(l.off)} 沒有路` : ''}`;
+  return { picks, detail };
+}
+/** 看規劃時寫的那一行：「搭車約 3 分・1.3 km（走路約 17 分）」 */
+export function legText(x: LegInfo): string {
+  const on = x.picks.find((p) => p.on);
+  const other = x.picks.find((p) => !p.on && p.time);
+  return [on && `${on.label}${on.time ? `約 ${on.time}` : ''}`, x.detail].filter(Boolean).join('・') + (other ? `（${other.label}約 ${other.time}）` : '');
 }
 
 /** 每一種簡化差多少公里（第一種是伺服器給的） */
@@ -115,18 +159,18 @@ export function pathInView(p: RoadPath, at: LatLng, km: number): LatLng[][] {
 export interface PlanLine {
   id: string;
   points: LatLng[];
-  /** 沿著馬路（實線）；沒有是直線（虛線） */
-  road: boolean;
+  /** 沿著路：搭車是實線、走路是圓點；null 是直線（虛線） */
+  road: LegBy | null;
 }
 /** 站離路線的頭尾這麼近就直接接上 */
 const JOIN_KM = 0.03;
-/** 兩站之間要畫的線：有路線就沿著馬路，站離馬路有一段的用虛線接；還沒查到、到不了的是一條直的虛線 */
-export function legLines(id: string, a: LatLng, b: LatLng, l: LegState, at: LatLng, km: number): PlanLine[] {
-  const path = typeof l === 'object' && !('no' in l) ? l.levels[0] : [];
-  if (typeof l !== 'object' || 'no' in l || path.length < 2) return [{ id, points: [a, b], road: false }];
-  const out: PlanLine[] = pathInView(l, at, km).map((points, i) => ({ id: `${id}-r${i}`, points, road: true }));
+/** 兩站之間要畫的線：有路線就沿著路，站離路有一段的用虛線接；還沒查到、到不了的是一條直的虛線 */
+export function legLines(id: string, a: LatLng, b: LatLng, l: LegState, by: LegBy, at: LatLng, km: number): PlanLine[] {
+  const path = hasRoad(l) ? l.levels[0] : [];
+  if (!hasRoad(l) || path.length < 2) return [{ id, points: [a, b], road: null }];
+  const out: PlanLine[] = pathInView(l, at, km).map((points, i) => ({ id: `${id}-r${i}`, points, road: by }));
   const [head, tail] = [path[0], path[path.length - 1]];
-  if (haversineKm(a, head) > JOIN_KM) out.push({ id: `${id}-a`, points: [a, head], road: false });
-  if (haversineKm(tail, b) > JOIN_KM) out.push({ id: `${id}-b`, points: [tail, b], road: false });
+  if (haversineKm(a, head) > JOIN_KM) out.push({ id: `${id}-a`, points: [a, head], road: null });
+  if (haversineKm(tail, b) > JOIN_KM) out.push({ id: `${id}-b`, points: [tail, b], road: null });
   return out;
 }

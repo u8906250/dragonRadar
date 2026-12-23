@@ -1,15 +1,15 @@
 /**
  * 景點雷達自己排規劃的畫面（2026-12-23 使用者照我提的步驟確認、可以決定要不要公開）：
  * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
- * 兩站之間寫搭車多久、雷達上沿著馬路畫（legs.ts，2026-12-23 使用者說的）。
- * 檢視：每天一段，出發後先打開今天的；每一站可以到 Google 地圖查看。
+ * 兩站之間寫搭車、走路多久，可以手動選哪一種，雷達上沿著路畫（legs.ts，2026-12-23 使用者說的）；每一站最多 3 張照片。
+ * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
  */
-import { deletePlan, fetchLegs, fetchPlan, savePlan } from './api';
+import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
-import { createLegs, legLines, legText, type PlanLine } from './legs';
+import { byOf, createLegs, legInfo, legLines, legText, type PlanLine } from './legs';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import {
   dateOfDay,
@@ -26,8 +26,8 @@ import {
   type PlanStop,
   readDraft,
   setDays,
+  STOP_PHOTOS_MAX,
   sorted,
-  stopMapsHref,
   dayMark,
   stopsOfDay,
   todayOf,
@@ -60,6 +60,10 @@ export interface PlanSheetHooks {
   url: (id: string | null) => void;
   admin: () => string | undefined;
   share: (title: string, id: string) => void;
+  /** 照片縮小、拿掉拍攝地點，變成 data URL；讀不出來丟錯誤 */
+  shrink: (file: File) => Promise<string>;
+  /** 放大看照片 */
+  showPhoto: (src: string) => void;
 }
 
 /** 雷達要畫的 */
@@ -135,20 +139,83 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       : '';
   const legs = createLegs(fetchLegs, () => {
     if (!active()) return;
-    // 只換那幾行字：整個重畫的話正在打的字、搜尋結果會不見
+    // 只換那幾行：整個重畫的話正在打的字、搜尋結果會不見
     for (const el of sheet.querySelectorAll<HTMLElement>('[data-leg]')) {
-      const p = plan()!;
-      const at = p.stops.findIndex((s) => s.id === el.dataset.leg);
-      if (at >= 0 && p.stops[at + 1]) el.textContent = legLine(p.stops[at], p.stops[at + 1]);
+      const stops = plan()!.stops;
+      const at = stops.findIndex((s) => s.id === el.dataset.leg);
+      if (at < 0 || !stops[at + 1]) continue;
+      const focus = el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.by : undefined;
+      el.innerHTML = legHtml(stops[at], stops[at + 1]);
+      if (focus) el.querySelector<HTMLElement>(`[data-by="${focus}"]`)?.focus({ preventScroll: true });
     }
     h.changed();
   });
-  const legLine = (a: PlanStop, b: PlanStop): string => `↓ ${legText(a, b, legs.get(a, b))}`;
-  const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] ? `<li class="ps-leg" data-leg="${stops[i].id}">${esc(legLine(stops[i], stops[i + 1]))}</li>` : '');
+  /** 兩站之間那一行：編輯時搭車、走路是兩個按鈕（使用者說可手動選），看的時候寫成一句 */
+  function legHtml(a: PlanStop, b: PlanStop): string {
+    const x = legInfo(a, b, legs);
+    if (!editing() || x.picks.length < 2) return `↓ ${esc(legText(x))}`;
+    return `↓ <span class="ps-by" role="group" aria-label="到${esc(b.name) || '下一站'}怎麼去">${x.picks
+      .map((p) => `<button type="button" class="chip small${p.on ? ' on' : ''}" data-act="by" data-by="${p.by}" aria-pressed="${p.on}">${p.label}${p.time ? ` ${p.time}` : ''}</button>`)
+      .join('')}</span><span>${esc(x.detail)}</span>`;
+  }
+  const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] ? `<li class="ps-leg" data-leg="${stops[i].id}">${legHtml(stops[i], stops[i + 1])}</li>` : '');
+
+  // ---- 照片（2026-12-23 使用者說支援照片） ----
+
+  /** 哪幾站正在上傳幾張 */
+  const uploading = new Map<string, number>();
+  function photosHtml(s: PlanStop, edit: boolean): string {
+    const wait = edit ? (uploading.get(s.id) ?? 0) : 0;
+    const pics = s.photos
+      .map(
+        (id, i) =>
+          `<span class="ps-photo"><button type="button" data-act="photo" aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(s.name)}的照片" loading="lazy"></button>${
+            edit ? `<button type="button" class="ps-photo-x" data-act="unphoto" data-photo="${id}" aria-label="拿掉第 ${i + 1} 張照片">✕</button>` : ''
+          }</span>`,
+      )
+      .join('');
+    const more = edit && s.photos.length + wait < STOP_PHOTOS_MAX ? '<button type="button" class="chip" data-act="addphoto">＋加照片</button><input type="file" accept="image/*" multiple hidden>' : '';
+    return `${pics}${'<span class="ps-photo wait" role="status">上傳中…</span>'.repeat(wait)}${more}`;
+  }
+  /** 只換那一站的照片：正在打的備註不會跑掉 */
+  function paintPhotos(id: string): void {
+    const s = draft?.plan.stops.find((x) => x.id === id);
+    const el = sheet.querySelector<HTMLElement>(`.ps-photos[data-photos="${id}"]`);
+    if (s && el) el.innerHTML = photosHtml(s, true);
+  }
+  function setPhotos(id: string, change: (photos: string[]) => string[]): void {
+    if (!draft) return;
+    draft.plan.stops = draft.plan.stops.map((s) => (s.id === id ? { ...s, photos: change(s.photos) } : s));
+    keep();
+    paintPhotos(id);
+  }
+  async function addPhotos(id: string, files: File[]): Promise<void> {
+    const s = draft?.plan.stops.find((x) => x.id === id);
+    if (!s || files.length === 0) return;
+    const room = STOP_PHOTOS_MAX - s.photos.length - (uploading.get(id) ?? 0);
+    const some = files.slice(0, Math.max(0, room));
+    if (some.length < files.length) h.banner(`一站最多 ${STOP_PHOTOS_MAX} 張照片`, 3500);
+    if (some.length === 0) return;
+    const d = draft;
+    uploading.set(id, (uploading.get(id) ?? 0) + some.length);
+    paintPhotos(id);
+    for (const f of some) {
+      const url = await h.shrink(f).catch(() => null);
+      const r = url ? await uploadPlanPhoto(url) : null;
+      const left = (uploading.get(id) ?? 1) - 1;
+      if (left > 0) uploading.set(id, left);
+      else uploading.delete(id);
+      if (!r) h.banner('這張照片讀不出來，換一張試試', 4000);
+      else if (!r.ok) h.banner(r.message, 5000);
+      // 上傳時換成別的規劃了：不要放錯
+      if (r?.ok && draft === d) setPhotos(id, (list) => [...list, r.data.id]);
+      else paintPhotos(id);
+    }
+  }
   /** 有兩站以上才寫（OpenStreetMap 的資料要寫出處） */
   const legNote = (p: PlanBody): string =>
     p.stops.some((s, i) => p.stops[i + 1]?.day === s.day)
-      ? '<p class="muted sheet-note small">搭車的時間和路線照 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> 的馬路算，沒有算塞車和等車，尖峰時間要多抓一點。</p>'
+      ? '<p class="muted sheet-note small">時間和路線照 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> 的路算；搭車沒有算塞車和等車，尖峰時間要多抓一點。</p>'
       : '';
   const num = (p: PlanBody, s: PlanStop, i: number): string => `<span class="plan-n" style="background:${dayColor(s.day)};color:#fff">${dayMark(s.day, i + 1, 1)}</span>`;
 
@@ -171,7 +238,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
                 .map(
                   (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><button type="button" class="ps-main" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${s.time ? `<time>${s.time}</time>` : ''}${esc(s.name)}</b>${
                     s.what ? `<span>${esc(s.what)}</span>` : ''
-                  }${s.place ? `<small>${esc(s.place)}</small>` : ''}</span></button>${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}<a class="ps-map" href="${stopMapsHref(s)}" target="_blank" rel="noopener noreferrer">在 Google 地圖查看</a></li>${leg(stops, i)}`,
+                  }${s.place ? `<small>${esc(s.place)}</small>` : ''}</span></button>${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
                 )
                 .join('')}</ol>`
         }`;
@@ -198,6 +265,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       <label>類型<select data-s="type">${h.types().map((t) => opt(t.key, t.label, t.key === s.type)).join('')}</select></label></div>
       <label>做什麼（選填）<input type="text" data-s="what" maxlength="40" value="${esc(s.what ?? '')}" placeholder="例如：逛夜市、上料理課"></label>
       <label>備註（選填）<textarea data-s="note" rows="2" maxlength="200" placeholder="例如：帶現金、要先訂位">${esc(s.note ?? '')}</textarea></label>
+      <p class="ps-label">照片（選填，最多 ${STOP_PHOTOS_MAX} 張）</p><div class="ps-photos" data-photos="${s.id}">${photosHtml(s, true)}</div>
       ${p.days > 1 ? `<label>排在<select data-s="day">${Array.from({ length: p.days }, (_, i) => opt(i + 1, `第 ${i + 1} 天${p.startDate ? ` ${dateOfDay(p.startDate, i + 1)}` : ''}`, i + 1 === s.day)).join('')}</select></label>` : ''}
       <div class="sheet-actions"><button type="button" class="chip" data-act="move">改位置</button><button type="button" class="chip" data-act="remove">拿掉這一站</button><button type="button" class="chip on" data-act="done">好了</button></div>
     </div>`;
@@ -214,9 +282,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
             ? '<p class="muted ps-none">還沒有站</p>'
             : `<ol class="ps-list">${stops
                 .map((s, i) => {
-                  const sub = [s.time, s.what, s.place].filter(Boolean).join('・');
+                  const sub = [s.time, s.what, s.place, s.photos.length > 0 ? `照片 ${s.photos.length} 張` : ''].filter(Boolean).join('・');
                   const on = s.id === openStop;
-                  return `<li class="ps-stop${on || s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><button type="button" class="ps-main" data-act="toggle" aria-expanded="${on}">${num(p, s, i)}<span class="ps-text"><b>${esc(s.name) || '<em>還沒寫名稱</em>'}</b><small>${esc(sub) || '寫時間、備註'}</small></span></button><button type="button" class="chip small" data-act="up" aria-label="${esc(s.name)} 往前移"${s.id === first && d === 1 ? ' disabled' : ''}>▲</button><button type="button" class="chip small" data-act="down" aria-label="${esc(s.name)} 往後移"${s.id === last && d === p.days ? ' disabled' : ''}>▼</button></div>${on ? stopForm(p, s) : ''}</li>${leg(stops, i)}`;
+                  return `<li class="ps-stop${on || s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><button type="button" class="ps-main" data-act="toggle" aria-expanded="${on}">${num(p, s, i)}<span class="ps-text"><b>${esc(s.name) || '<em>還沒寫名稱</em>'}</b><small>${esc(sub) || '寫時間、備註、放照片'}</small></span></button><button type="button" class="chip small" data-act="up" aria-label="${esc(s.name)} 往前移"${s.id === first && d === 1 ? ' disabled' : ''}>▲</button><button type="button" class="chip small" data-act="down" aria-label="${esc(s.name)} 往後移"${s.id === last && d === p.days ? ' disabled' : ''}>▼</button></div>${on ? stopForm(p, s) : ''}</li>${leg(stops, i)}`;
                 })
                 .join('')}</ol>`
         }`;
@@ -304,6 +372,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       time: null,
       what: null,
       note: null,
+      by: null,
+      photos: [],
     };
     const input = sheet.querySelector<HTMLInputElement>('.ps-search');
     if (input) input.value = '';
@@ -357,6 +427,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   async function save(): Promise<void> {
     if (!draft || busy) return;
+    if (uploading.size > 0) {
+      h.banner('照片還在上傳，等一下再按儲存', 3000);
+      return;
+    }
     const d = draft;
     const wrong = problem(d.plan);
     if (wrong) {
@@ -456,7 +530,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   // ---- 事件 ----
 
   const stopId = (t: Element): string | null => t.closest<HTMLElement>('.ps-stop')?.dataset.id ?? null;
-  const ACTS: Record<string, (id: string | null) => void> = {
+  const ACTS: Record<string, (id: string | null, el: HTMLElement) => void> = {
     close,
     share: () => view && h.share(view.title, view.id),
     delete: () => void remove(),
@@ -517,6 +591,18 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       openStop = null;
       edit({ stops: draft.plan.stops.filter((s) => s.id !== id) }, '.ps-search');
     },
+    by: (_id, el) => {
+      const from = el.closest<HTMLElement>('[data-leg]')?.dataset.leg;
+      const stops = draft?.plan.stops ?? [];
+      const to = stops[stops.findIndex((s) => s.id === from) + 1];
+      if (to) edit({ stops: stops.map((s) => (s === to ? { ...s, by: el.dataset.by === 'walk' ? 'walk' : null } : s)) }, `[data-leg="${from}"] [data-by="${el.dataset.by}"]`);
+    },
+    photo: (_id, el) => {
+      const img = el.querySelector('img');
+      if (img?.naturalWidth) h.showPhoto(img.src);
+    },
+    addphoto: (_id, el) => (el.nextElementSibling as HTMLInputElement).click(),
+    unphoto: (id, el) => id && setPhotos(id, (list) => list.filter((x) => x !== el.dataset.photo)),
     move: (id) => {
       const s = draft?.plan.stops.find((x) => x.id === id);
       if (!s) return;
@@ -537,8 +623,19 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       fit();
       return;
     }
-    const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
-    if (act) ACTS[act]?.(stopId(t));
+    const el = t.closest<HTMLElement>('[data-act]');
+    if (el) ACTS[el.dataset.act!]?.(stopId(t), el);
+  });
+  // 照片打不開（草稿放太久，伺服器上的已經刪掉）：寫出來，不要留一個破圖
+  sheet.addEventListener('error', (e) => (e.target as Element).closest('.ps-photo')?.classList.add('gone'), true);
+  // 打開一站時貼上複製的圖片（跟漂流瓶一樣；剪貼簿裡也有文字的照樣貼字）
+  sheet.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    if (!editing() || !openStop || !cd || cd.getData('text/plain').trim()) return;
+    const files = [...cd.items].filter((it) => it.kind === 'file' && it.type.startsWith('image/')).flatMap((it) => it.getAsFile() ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void addPhotos(openStop, files);
   });
   // 打字：只記下來、不重畫（游標才不會跑掉）
   sheet.addEventListener('input', (e) => {
@@ -555,6 +652,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   sheet.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
     if (!draft) return;
+    if (t.type === 'file') {
+      void addPhotos(stopId(t)!, [...(t.files ?? [])]);
+      return;
+    }
     const p = draft.plan;
     const f = t.dataset.f;
     if (f === 'days') {
@@ -628,7 +729,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       });
       const lines = list.flatMap((s, i) => {
         const next = list[i + 1];
-        return next?.day === s.day ? legLines(`${s.id}-${next.id}`, s, next, legs.get(s, next), at, km).map((l) => ({ ...l, color: dayColor(s.day) })) : [];
+        return next?.day === s.day ? legLines(`${s.id}-${next.id}`, s, next, legs.get(byOf(next), s, next), byOf(next), at, km).map((l) => ({ ...l, color: dayColor(s.day) })) : [];
       });
       return { stops, lines, others: editing() };
     },

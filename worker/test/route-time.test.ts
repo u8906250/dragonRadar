@@ -63,6 +63,17 @@ describe('規劃兩站之間的搭車時間', () => {
     await routeLegs(env, { points: [A, B] }, 'me', T0 + 8 * 86400);
     expect(asked).toHaveLength(3);
   }, 15_000);
+  it('走路用步行的路線、分開記；太遠的走路不問', async () => {
+    const asked = osrm();
+    await routeLegs(env, { points: [A, B] }, 'me', T0);
+    const r = await routeLegs(env, { points: [A, B, TPE], by: 'walk' }, 'me', T0);
+    expect(r).toEqual([expect.objectContaining({ sec: 600 }), { no: 'far' }]);
+    expect(asked.map((u) => u.pathname.split('/')[1])).toEqual(['routed-car', 'routed-foot']);
+    // 沒有備援（示範主機只有開車的）
+    const down = osrm(() => new Response('busy', { status: 502 }));
+    expect(await status(routeLegs(env, { points: [B, C], by: 'walk' }, 'me', T0))).toBe(503);
+    expect(down).toHaveLength(1);
+  }, 15_000);
   it('太遠的（桃園到清邁）不問，其他段照樣有', async () => {
     const asked = osrm();
     const r = await routeLegs(env, { points: [TPE, A, B] }, 'me', T0);

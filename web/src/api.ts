@@ -1,6 +1,6 @@
 import type { Plan, PlanBody, PlanSummary } from './plans';
 import type { LatLng } from './geo';
-import type { LegReply } from './road-leg';
+import type { LegBy, LegReply } from './road-leg';
 import type { CustomType } from './topic-icons';
 import type { WoofBuild } from './woof-build';
 import type { BottleOut, BottleProof, EditInput, EventOut, IssueUpdate, KeywordInfo, KeywordRules, LocateResult, MyBottles, MyReport, PickedBottle, RouteOut, SubmitResult } from './types';
@@ -337,15 +337,26 @@ async function planReq<T>(path: string, method: string, body: unknown, adminToke
     return { ok: false, message: '連線失敗，請稍後再試' };
   }
 }
-/** 照順序的幾站 → 每兩站之間搭車多久、沿路的線；查不到是 null */
-export async function fetchLegs(pts: LatLng[]): Promise<LegReply[] | null> {
+/** 照順序的幾站 → 每兩站之間搭車（或走路）多久、沿路的線；查不到是 null */
+export async function fetchLegs(pts: LatLng[], by: LegBy): Promise<LegReply[] | null> {
   try {
-    const r = await fetch(`${API_BASE}/api/route-legs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ points: pts.map((p) => [p.lat, p.lng]) }) });
+    const r = await fetch(`${API_BASE}/api/route-legs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ points: pts.map((p) => [p.lat, p.lng]), by }) });
     return r.ok ? ((await r.json()) as { legs: LegReply[] }).legs : null;
   } catch {
     return null;
   }
 }
+/** 規劃裡放一張照片（縮小過的 JPEG）：回傳代碼，存規劃時放進那一站的 photos */
+export async function uploadPlanPhoto(photo: string): Promise<Result<{ id: string }>> {
+  try {
+    const r = await fetch(`${API_BASE}/api/plan-photos`, { method: 'POST', headers: { ...deviceHeaders(), 'content-type': 'application/json' }, body: JSON.stringify({ photo }) });
+    const j = (await r.json().catch(() => ({}))) as { id: string; error?: string };
+    return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `照片傳不上去（${r.status}）`, status: r.status };
+  } catch {
+    return { ok: false, message: '連線失敗，照片沒有傳上去，請再試一次' };
+  }
+}
+export const planPhotoUrl = (id: string): string => `${API_BASE}/api/plan-photo/${id}`;
 export const fetchMyPlans = (): Promise<Result<{ plans: PlanSummary[] }>> => planReq('', 'GET', null);
 export const fetchPlan = (id: string, adminToken?: string): Promise<Result<Plan>> => planReq(`/${id}`, 'GET', null, adminToken);
 /** 存規劃：id 是 null 就新增；note 是要跟使用者說的（例如沒公開的原因） */

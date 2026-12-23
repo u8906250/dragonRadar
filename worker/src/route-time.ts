@@ -1,10 +1,10 @@
 /**
- * 規劃一天裡每兩站之間開車多久、走哪條路（2026-12-23 使用者說加第二站時評估從上一站搭車到這一站的時間、把路線畫出來）：
+ * 規劃一天裡每兩站之間搭車（或走路）多久、走哪條路（2026-12-23 使用者說加第二站時評估從上一站搭車到這一站的時間、把路線畫出來）：
  * OSRM（照 OpenStreetMap 的路算最快的路線，沒有算塞車）。先問 FOSSGIS 架的，連不上再問 OSRM 的示範主機；兩個都是免費的公用服務，一秒最多一次。
  * 一天的站一次問完；每一段分開記住（geo_search，7 天，不記是誰查的），排序換了、別人打開同一個規劃不用再問。
  * 只送位置，不送名稱、規劃的內容、IP
  */
-import { decodeLine, encodeLine, type LegReply, simplifyLine, tooFar } from '../../web/src/road-leg';
+import { decodeLine, encodeLine, type LegBy, type LegReply, simplifyLine, tooFar } from '../../web/src/road-leg';
 import type { Env } from './env';
 import { ReportError } from './reports';
 
@@ -13,11 +13,15 @@ interface LatLng {
   lng: number;
 }
 
-const HOSTS = ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'];
+/** 示範主機只有開車的（問走路也回開車的），走路沒有備援 */
+const HOSTS: Record<LegBy, string[]> = {
+  car: ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'],
+  walk: ['https://routing.openstreetmap.de/routed-foot'],
+};
 /** 一天最多幾站（plans.ts 的 PLAN_DAY_STOPS） */
 export const LEG_POINTS_MAX = 10;
 /** 快取鍵的版本：算法、存的格式改了就加一 */
-const KEY = 'leg1';
+const KEY: Record<LegBy, string> = { car: 'leg1', walk: 'leg1w' };
 const TTL_SEC = 7 * 86400;
 /** 真的去問的次數：每個 IP 每小時、全部每分鐘 */
 export const LEGS_PER_IP_HOUR = 120;
@@ -31,7 +35,7 @@ const MIN_INTERVAL_MS = 1100;
 let lastAt = 0;
 
 const r5 = (n: number): number => Math.round(n * 1e5) / 1e5;
-const keyOf = (a: LatLng, b: LatLng): string => `${KEY}|${a.lat},${a.lng}|${b.lat},${b.lng}`;
+const keyOf = (by: LegBy, a: LatLng, b: LatLng): string => `${KEY[by]}|${a.lat},${a.lng}|${b.lat},${b.lng}`;
 
 export function readPoints(raw: unknown): LatLng[] {
   const list = (raw as { points?: unknown } | null)?.points;
@@ -67,10 +71,10 @@ export function readLegs(j: OsrmReply): LegReply[] {
 }
 
 /** 問一次；沒有路是 null，兩個都連不上就丟錯誤 */
-async function ask(pts: LatLng[]): Promise<LegReply[] | null> {
+async function ask(by: LegBy, pts: LatLng[]): Promise<LegReply[] | null> {
   const q = `/route/v1/driving/${pts.map((p) => `${p.lng},${p.lat}`).join(';')}?overview=false&steps=true&geometries=polyline&continue_straight=false&generate_hints=false`;
   let last = '';
-  for (const host of HOSTS) {
+  for (const host of HOSTS[by]) {
     const wait = lastAt + MIN_INTERVAL_MS - Date.now();
     lastAt = Math.max(Date.now(), lastAt + MIN_INTERVAL_MS);
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -87,7 +91,7 @@ async function ask(pts: LatLng[]): Promise<LegReply[] | null> {
     }
     console.warn('route-time', new URL(host).hostname, last);
   }
-  throw new ReportError(503, '搭車時間暫時查不到');
+  throw new ReportError(503, '時間暫時查不到');
 }
 
 async function count(env: Env, ip: string, now: number): Promise<void> {
@@ -99,10 +103,11 @@ async function count(env: Env, ip: string, now: number): Promise<void> {
   if ((mine.results[0]?.n ?? 0) > LEGS_PER_IP_HOUR || (all.results[0]?.n ?? 0) > LEGS_PER_MIN) throw new ReportError(429, '查太多次了，等一下再查');
 }
 
-/** 照順序的幾站 → 每兩站之間一段；ip 是 IP 的加鹽雜湊，只用來算次數 */
+/** 照順序的幾站 → 每兩站之間一段（by: 'walk' 是走路）；ip 是 IP 的加鹽雜湊，只用來算次數 */
 export async function routeLegs(env: Env, body: unknown, ip: string, now: number): Promise<LegReply[]> {
   const pts = readPoints(body);
-  const keys = pts.slice(1).map((b, i) => keyOf(pts[i], b));
+  const by: LegBy = (body as { by?: unknown }).by === 'walk' ? 'walk' : 'car';
+  const keys = pts.slice(1).map((b, i) => keyOf(by, pts[i], b));
   const found = new Map<string, LegReply>();
   const rows = await env.DB.prepare(`SELECT query, results FROM geo_search WHERE resolved_at > ? AND query IN (${keys.map(() => '?').join(',')})`)
     .bind(now - TTL_SEC, ...keys)
@@ -110,7 +115,7 @@ export async function routeLegs(env: Env, body: unknown, ip: string, now: number
   for (const r of rows.results) found.set(r.query, JSON.parse(r.results) as LegReply);
 
   const fresh = new Map<string, LegReply>();
-  const missing = (i: number): boolean => i < keys.length && !found.has(keys[i]) && !fresh.has(keys[i]) && !tooFar(pts[i], pts[i + 1]);
+  const missing = (i: number): boolean => i < keys.length && !found.has(keys[i]) && !fresh.has(keys[i]) && !tooFar(pts[i], pts[i + 1], by);
   try {
     for (let i = 0; i < keys.length; i++) {
       if (!missing(i)) continue;
@@ -118,7 +123,7 @@ export async function routeLegs(env: Env, body: unknown, ip: string, now: number
       let end = i + 1;
       while (missing(end)) end++;
       await count(env, ip, now);
-      const legs = await ask(pts.slice(i, end + 1));
+      const legs = await ask(by, pts.slice(i, end + 1));
       if (legs) legs.forEach((l, k) => fresh.set(keys[i + k], l));
       else if (end === i + 1) fresh.set(keys[i], { no: 'road' });
       else {
@@ -126,7 +131,7 @@ export async function routeLegs(env: Env, body: unknown, ip: string, now: number
         for (let k = i; k < end; k++) {
           if (!missing(k)) continue;
           await count(env, ip, now);
-          fresh.set(keys[k], (await ask([pts[k], pts[k + 1]]))?.[0] ?? { no: 'road' });
+          fresh.set(keys[k], (await ask(by, [pts[k], pts[k + 1]]))?.[0] ?? { no: 'road' });
         }
       }
       i = end - 1;
