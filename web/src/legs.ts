@@ -3,6 +3,7 @@
  * 每一段可以手動選搭車或走路（記在到達的那一站 by）。不碰畫面；plan-sheet.ts 用
  */
 import { formatKm, haversineKm, type LatLng } from './geo';
+import { spanText } from './plans';
 import { decodeLine, type LegBy, type LegReply, type NoLeg, simplifyLine, tooFar } from './road-leg';
 
 export interface RoadPath {
@@ -87,13 +88,13 @@ export function createLegs(load: (pts: LatLng[], by: LegBy) => Promise<LegReply[
 
 const hasRoad = (l: LegState): l is RoadPath => typeof l === 'object' && !('no' in l);
 
-/** 「17 分」「45 分」「1 小時 20 分」：路上沒算塞車，超過 20 分的往上湊到 5 分 */
-export function minText(sec: number): string {
+/** 路上幾分鐘：沒算塞車，超過 20 分的往上湊到 5 分 */
+export function roundMin(sec: number): number {
   const m = Math.max(1, Math.ceil(sec / 60));
-  const t = m > 20 ? Math.ceil(m / 5) * 5 : m;
-  if (t < 60) return `${t} 分`;
-  return `${Math.floor(t / 60)} 小時${t % 60 ? ` ${t % 60} 分` : ''}`;
+  return m > 20 ? Math.ceil(m / 5) * 5 : m;
 }
+/** 「17 分」「45 分」「1 小時 20 分」 */
+export const minText = (sec: number): string => spanText(roundMin(sec));
 
 /** 兩個機場離這麼遠就是搭飛機 */
 const FLY_KM = 300;
@@ -103,13 +104,14 @@ export interface LegInfo {
   /** 選的那一種後面寫的：幾公里、查詢中、要搭船… */
   detail: string;
 }
+/** 兩個機場之間遠的、開車到不了的：搭飛機 */
+const flies = (a: LegStop, b: LegStop, car: LegState): boolean => a.type === 'airport' && b.type === 'airport' && (haversineKm(a, b) >= FLY_KM || (typeof car === 'object' && 'no' in car));
 /** 兩站之間：搭車、走路各多久，選了哪一種 */
 export function legInfo(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegInfo {
   const straight = haversineKm(a, b);
   const line = `直線 ${formatKm(straight)}`;
   const car = legs.get('car', a, b);
-  const flying = a.type === 'airport' && b.type === 'airport' && (straight >= FLY_KM || (typeof car === 'object' && 'no' in car));
-  if (flying) return { picks: [], detail: `搭飛機・${line}` };
+  if (flies(a, b, car)) return { picks: [], detail: `搭飛機・${line}` };
   if (tooFar(a, b)) return { picks: [], detail: line };
   const canWalk = !tooFar(a, b, 'walk');
   const by = canWalk ? byOf(b) : 'car';
@@ -132,6 +134,34 @@ export function legText(x: LegInfo): string {
   const on = x.picks.find((p) => p.on);
   const other = x.picks.find((p) => !p.on && p.time);
   return [on && `${on.label}${on.time ? `約 ${on.time}` : ''}`, x.detail].filter(Boolean).join('・') + (other ? `（${other.label}約 ${other.time}）` : '');
+}
+
+/** 播放行程（plan-play.ts）、檢查時間（plan-clock.ts）：這一段怎麼走、沿路每一點、路上幾分鐘 */
+export interface LegGo {
+  look: 'car' | 'walk' | 'plane' | 'ship';
+  label: string;
+  /** 路上幾分鐘；不知道是 null */
+  min: number | null;
+  points: LatLng[];
+  /** 「約 3 分・1.3 km」 */
+  text: string;
+  /** 還在查 */
+  waiting: boolean;
+}
+export function legGo(a: LegStop, b: LegStop, legs: Pick<Legs, 'get'>): LegGo {
+  const by = tooFar(a, b, 'walk') ? 'car' : byOf(b);
+  const l = legs.get(by, a, b);
+  const info = legInfo(a, b, legs);
+  const on = info.picks.find((p) => p.on);
+  const text = [on?.time && `約 ${on.time}`, info.detail].filter(Boolean).join('・');
+  const straight = { min: null, points: [a, b], text, waiting: false };
+  if (flies(a, b, legs.get('car', a, b))) return { ...straight, look: 'plane', label: '搭飛機', text: info.detail.replace('搭飛機・', '') };
+  // 開車到不了那麼遠的（超過 800 公里）多半也是飛的，但不知道怎麼去，不寫
+  if (tooFar(a, b)) return { ...straight, look: 'plane', label: '' };
+  if (typeof l === 'object' && 'no' in l && l.no === 'ferry') return { ...straight, look: 'ship', label: '搭船', text: info.detail.replace('中間要搭船・', '') };
+  const label = by === 'walk' ? '走路' : '搭車';
+  if (!hasRoad(l) || l.levels[0].length < 2) return { ...straight, look: by, label, waiting: l === 'wait' };
+  return { look: by, label, min: roundMin(l.sec), points: [a, ...l.levels[0], b], text, waiting: false };
 }
 
 /** 每一種簡化差多少公里（第一種是伺服器給的） */

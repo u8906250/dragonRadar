@@ -21,6 +21,8 @@ export interface PlanStop {
   place: string;
   /** 幾點到「HH:MM」 */
   time: string | null;
+  /** 停留幾分鐘 */
+  stay: number | null;
   what: string | null;
   note: string | null;
   /** 從同一天的上一站怎麼來：walk 走路，null 搭車 */
@@ -58,6 +60,11 @@ export interface PlanSummary {
   updatedAt: number;
 }
 
+/** 停留多久可以選的（分鐘） */
+export const STAY_MINS = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480];
+/** 「45 分」「1 小時」「1 小時 30 分」 */
+export const spanText = (min: number): string => (min < 60 ? `${min} 分` : `${Math.floor(min / 60)} 小時${min % 60 ? ` ${min % 60} 分` : ''}`);
+
 /** 每一天的顏色（線、編號）：深色、淺色的雷達上都看得清楚，前三天差最多 */
 const DAY_COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#e03131', '#0c8599', '#9c6b1c'];
 export const dayColor = (day: number): string => DAY_COLORS[(day - 1) % DAY_COLORS.length];
@@ -67,8 +74,8 @@ export const dayMark = (day: number, i: number, days: number): string => (days >
 
 export const stopsOfDay = (stops: PlanStop[], day: number): PlanStop[] => stops.filter((s) => s.day === day);
 
-/** 照第幾天排好（同一天照原本的順序）；以前存的草稿沒有 by、photos，補上 */
-export const sorted = (stops: PlanStop[]): PlanStop[] => stops.map((s) => (s.photos ? s : { ...s, by: null, photos: [] })).sort((a, b) => a.day - b.day);
+/** 照第幾天排好（同一天照原本的順序）；以前存的草稿沒有 by、photos、stay，補上 */
+export const sorted = (stops: PlanStop[]): PlanStop[] => stops.map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [], stay: s.stay ?? null })).sort((a, b) => a.day - b.day);
 
 /** 往上、往下移一格：到那天的頭尾再移就換到前一天的最後、後一天的最前面（那天滿了就不動） */
 export function moveStop(stops: PlanStop[], id: string, dir: -1 | 1, days: number): PlanStop[] {

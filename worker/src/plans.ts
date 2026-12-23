@@ -53,6 +53,8 @@ export interface PlanStop {
   place: string;
   /** 幾點到「HH:MM」 */
   time: string | null;
+  /** 停留幾分鐘 */
+  stay: number | null;
   /** 做什麼（「逛夜市」「上料理課」） */
   what: string | null;
   note: string | null;
@@ -174,6 +176,8 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
     if (!Number.isInteger(day) || day < 1 || day > days) throw new ReportError(400, `「${name}」要排在第 1～${days} 天`);
     const time = typeof s.time === 'string' && s.time ? s.time : null;
     if (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new ReportError(400, `「${name}」的時間看不懂`);
+    const stay = s.stay == null ? null : Number(s.stay);
+    if (stay !== null && !(Number.isInteger(stay) && stay >= 1 && stay <= 1440)) throw new ReportError(400, `「${name}」停留多久看不懂`);
     let id = typeof s.id === 'string' && /^[a-z0-9]{4,12}$/.test(s.id) ? s.id : '';
     if (!id || ids.has(id)) id = randomText(8, LOWER);
     ids.add(id);
@@ -189,6 +193,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
       lng: Math.round(lng * 1e6) / 1e6,
       place: line(s.place, STOP_PLACE_MAX, '地點'),
       time,
+      stay,
       what: line(s.what, STOP_WHAT_MAX, '「做什麼」') || null,
       note: lines(s.note, STOP_NOTE_MAX, '備註') || null,
       by: s.by === 'walk' ? 'walk' : null,
@@ -208,7 +213,7 @@ async function readBody(env: Env, body: unknown): Promise<PlanInput> {
 }
 
 /** 之前存的沒有 by、photos */
-const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as PlanStop[]).map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [] }));
+const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as PlanStop[]).map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [], stay: s.stay ?? null }));
 const photosOf = (stops: PlanStop[]): string[] => stops.flatMap((s) => s.photos);
 function outOf(r: PlanRow, mine: boolean): PlanOut {
   return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, dayNotes: dayNotesOf(r), public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
@@ -341,7 +346,7 @@ async function publish(env: Env, row: Pick<PlanRow, 'id' | 'pub_id'>, p: PlanInp
     const extra = JSON.stringify({
       ...storeExtra(s.type, null, sightTypes()),
       // 行程的備註只放在第一站、每天的備註放在那天的第一站（每一站都放會重複很多次）。不放出發日期（使用者確認過的：公開的不顯示哪天出發）
-      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}), ...(p.dayNotes[s.day - 1] && !noted.has(s.day) ? { dayNote: p.dayNotes[s.day - 1] } : {}) },
+      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.stay ? { stay: s.stay } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}), ...(p.dayNotes[s.day - 1] && !noted.has(s.day) ? { dayNote: p.dayNotes[s.day - 1] } : {}) },
     });
     noted.add(s.day);
     if (e) {

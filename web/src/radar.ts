@@ -1,3 +1,4 @@
+import { MOVER_SVG } from './mover-svg';
 import type { BlipStyle, EventKind, Phase, SweepStyle } from './types';
 import { bottleSize } from './geo';
 import { glyphSvg, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, subGlyph, topicGlyph, typeColor } from './topic-icons';
@@ -647,6 +648,14 @@ export interface RadarYou {
 }
 
 /** 搜尋到的地點（全螢幕的搜尋地址，v1.785）：id 換了才重新插一次針（針落下來的動畫） */
+/** 播放規劃時在路上走的小車、小人（plan-play.ts）：turn 是往哪邊走（方位），parked 停在站的旁邊 */
+export interface RadarMover {
+  look: keyof typeof MOVER_SVG;
+  turn: number;
+  parked: boolean;
+  bearing: number;
+  distanceKm: number;
+}
 export interface RadarFound {
   id: string;
   bearing: number;
@@ -1193,6 +1202,7 @@ export class Radar {
   private readonly glintSquare: HTMLDivElement;
   /** 雷達的正方形幾像素 */
   private squarePx = 0;
+  private resized = 0;
   /** 雷達這一塊的大小（像素）：鋪滿時換算長方形 */
   private boxPx = { w: 0, h: 0 };
   /** 全螢幕：地圖鋪滿整個長方形（不裁成圓、沒有外框） */
@@ -1315,6 +1325,8 @@ export class Radar {
   private found: RadarFound | null = null;
   private foundKey = '';
   private readonly foundLayer: SVGGElement;
+  private mover: RadarMover | null = null;
+  private readonly moverLayer: SVGGElement;
   private heading = 0;
   private items: RadarItem[] = [];
   private style: RadarStyle = { sweep: 'wedge', blip: 'dot', rose: false };
@@ -1423,6 +1435,8 @@ export class Radar {
       <g class="previews"></g>
       <!-- 搜尋到的地點（v1.785）：插一根針，在最上面 -->
       <g class="found"></g>
+      <!-- 播放規劃時在路上走的小車、小人（2026-12-23） -->
+      <g class="mover"></g>
       <g class="trip"></g>
       <g class="rose"></g>
     `;
@@ -1493,6 +1507,7 @@ export class Radar {
     this.previewLayer.addEventListener('lostpointercapture', endPinDrag);
     this.youLayer = this.svg.querySelector('.you') as SVGGElement;
     this.foundLayer = this.svg.querySelector('.found') as SVGGElement;
+    this.moverLayer = this.svg.querySelector('.mover') as SVGGElement;
     this.bottleLayer = this.svg.querySelector('.bottles') as SVGGElement;
     this.bottleLayer.addEventListener('click', (e) => {
       const g = (e.target as Element).closest('.bottle') as SVGGElement | null;
@@ -1551,6 +1566,7 @@ export class Radar {
         sq.style.setProperty('--u', `${size / SIZE}px`);
       }
       this.boxPx = { w, h };
+      const was = this.squarePx;
       this.squarePx = size;
       this.ctm = null;
       const [hx, hy] = [RADAR_VIEW.hx, RADAR_VIEW.hy];
@@ -1560,6 +1576,10 @@ export class Radar {
       if (this.fill && moved) {
         this.applyView();
         this.onView?.();
+      } else if (size > 0 && was > 0 && Math.abs(size - was) > 1) {
+        // 圖示、字是照螢幕像素畫的：下面的卡片變高變矮、雷達跟著變大小，停下來就照新的大小重畫（2026-12-23，以前要等內容變了才重畫）
+        window.clearTimeout(this.resized);
+        this.resized = window.setTimeout(() => this.draw(), 80);
       }
     }).observe(stack);
     this.setStyle(this.style);
@@ -3044,6 +3064,43 @@ export class Radar {
     g.style.display = '';
     const px = this.squarePx > 0 ? this.squarePx / SIZE : 1;
     g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${(1 / px).toFixed(4)})`);
+  }
+
+  /** 播放規劃時的小車、小人（null 是收掉）：每一格只移這一個，雷達其他的不重畫 */
+  setMover(m: RadarMover | null): void {
+    this.mover = m;
+    this.drawMover();
+  }
+  /** 照螢幕像素畫，不跟著縮放變大變小；走出畫面的不畫 */
+  private drawMover(): void {
+    const m = this.mover;
+    let g = this.moverLayer.firstElementChild as SVGGElement | null;
+    if (!m || this.inSpace) {
+      g?.remove();
+      return;
+    }
+    if (!g || g.dataset.look !== m.look) {
+      g?.remove();
+      g = el('g', { class: `mover-one ${m.look}` }) as SVGGElement;
+      g.dataset.look = m.look;
+      g.innerHTML = `<g class="mv-park"><g class="mv-turn">${MOVER_SVG[m.look]}</g></g>`;
+      this.moverLayer.appendChild(g);
+    }
+    const angle = m.bearing - this.heading;
+    const r = this.ratio(m.distanceKm) * (R - 8);
+    const far = r > (this.fill ? this.edgeR(angle, 0) : R - 8);
+    g.style.display = far ? 'none' : '';
+    if (far) return;
+    const p = r > 0 ? polar(angle, r) : { x: C, y: C };
+    const k = this.squarePx > 0 ? SIZE / this.squarePx : 1;
+    g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${k.toFixed(4)})`);
+    g.classList.toggle('parked', m.parked);
+    // 飛機照方向轉；車、人、船只分左右，差不多直上直下的照原本的
+    const turn = m.turn - this.heading;
+    const side = Math.sin((turn * Math.PI) / 180);
+    const body = g.querySelector('.mv-turn') as SVGGElement;
+    if (m.look === 'plane') body.setAttribute('transform', `rotate(${turn.toFixed(1)})`);
+    else if (Math.abs(side) > 0.15) body.setAttribute('transform', `scale(${side < 0 ? -1 : 1} 1)`);
   }
 
   private pathOf(points: Array<{ bearing: number; distanceKm: number }>, close = false): string {
@@ -4967,6 +5024,7 @@ export class Radar {
       this.drawPreviews();
       this.drawYou();
       this.drawFound();
+      this.drawMover();
       const t = `translate(${dx.toFixed(2)} ${dy.toFixed(2)})`;
       for (const g of sliding) g.setAttribute('transform', t);
       const px = this.squarePx / SIZE;
@@ -5006,6 +5064,7 @@ export class Radar {
     this.drawPreviews();
     this.drawYou();
     this.drawFound();
+    this.drawMover();
     const pos = new Map<number, { x: number; y: number; out: boolean; angle: number; r: number }>();
     // 太空：地球另一面的不畫；地球太小時都擠在一起，不畫
     const all = this.earthHidden ? [] : this.inSpace ? this.items.filter((it) => it.distanceKm <= HORIZON_KM) : this.items;

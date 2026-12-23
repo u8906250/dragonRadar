@@ -98,7 +98,7 @@ describe('規劃的照片', () => {
   it('一天放太多張會擋；以前存的規劃（沒有照片、怎麼去）照樣打得開', async () => {
     const plan = await save(body([[]]));
     await env.DB.prepare('UPDATE sight_plans SET stops = ? WHERE id = ?').bind(JSON.stringify([{ id: 'aaaa', day: 1, name: 'A', type: 'temple', lat: 1, lng: 2, place: '', time: null, what: null, note: null }]), plan.id).run();
-    expect((await getPlan(env, plan.id, 'me', false)).stops[0]).toMatchObject({ photos: [], by: null });
+    expect((await getPlan(env, plan.id, 'me', false)).stops[0]).toMatchObject({ photos: [], by: null, stay: null });
     await env.DB.batch(Array.from({ length: PHOTOS_PER_DAY }, (_, i) => env.DB.prepare("INSERT INTO plan_photos (id, pub_id, device_id, category, created_at) VALUES (?, ?, 'me', 'none', ?)").bind(`x${i}`, `y${i}`, T0)));
     expect(await status(up())).toBe(429);
   });
@@ -124,6 +124,17 @@ describe('規劃的照片', () => {
     // 沒送（舊的網頁）就是沒寫
     expect((await save(body([[]]))).dayNotes).toEqual([null]);
     expect(await status(save(body([[]], { dayNotes: ['字'.repeat(301)] })))).toBe(400);
+  });
+  it('停留多久：幾分鐘，奇怪的不收，公開時一起寫', async () => {
+    const b = body([[], []], { public: true });
+    Object.assign(b.stops[0], { stay: 90 });
+    expect((await save(b)).stops.map((s) => s.stay)).toEqual([90, null]);
+    const stays = (await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 })).sort((x, y) => x.id - y.id).map((e) => (e.extra as { plan: { stay?: number } }).plan.stay);
+    expect(stays).toEqual([90, undefined]);
+    for (const stay of [0, 1.5, 5000, 'x']) {
+      Object.assign(b.stops[0], { stay });
+      expect(await status(save(b))).toBe(400);
+    }
   });
   it('從上一站怎麼來：只有走路要記', async () => {
     const b = body([[], [], []]);

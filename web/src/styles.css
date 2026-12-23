@@ -315,6 +315,35 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .radar .woof-pick-pin path { fill: #e8618c; stroke: #ffffff; stroke-width: 1.4; }
 .radar .woof-pick-pin circle { fill: #ffffff; }
 /* 搜尋到的地點（v1.785）：紅色的針，換地點時落下來彈一下 */
+/* 播放規劃的小車、小人（mover-svg.ts、plan-play.ts）：自己按了才播，減少動態效果的電腦也動 */
+.radar .mover { pointer-events: none; }
+.mover-one { filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35)); }
+.mover-one .mv-park { transition: transform 0.35s ease; }
+.mover-one.parked .mv-park { transform: translate(36px, 2px); }
+.mover-one .mv-body { fill: #ffc531; stroke: #fff; stroke-width: 2.4; paint-order: stroke; stroke-linejoin: round; }
+.mover-one.plane .mv-body, .mover-one.ship .mv-body { fill: #1c7ed6; }
+.mover-one .mv-deck { fill: #fff; stroke: #1c5c94; stroke-width: 1; }
+.mover-one .mv-glass { fill: #274156; }
+.mover-one.plane .mv-glass { fill: #dff1ff; }
+.mover-one .mv-lamp { fill: #fff6c8; }
+.mover-one .mv-tyre { fill: #20242a; stroke: #fff; stroke-width: 1.2; }
+.mover-one .mv-hub { fill: #cfd4da; }
+.mover-one .mv-shadow { fill: rgba(0, 0, 0, 0.22); }
+.mover-one .mv-shirt { fill: #ff7043; stroke: #fff; stroke-width: 2; paint-order: stroke; }
+.mover-one .mv-pack { fill: #2b8a6e; stroke: #fff; stroke-width: 1; }
+.mover-one .mv-limb { fill: none; stroke: #2f4858; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mover-one .mv-limb.back { stroke: #54707f; }
+.mover-one .mv-limb.arm { stroke: #ffd3b0; stroke-width: 2.4; }
+.mover-one .mv-face { fill: #ffd9b8; stroke: #fff; stroke-width: 2; paint-order: stroke; }
+.mover-one .mv-cap { fill: #ffc531; }
+.mover-one:not(.parked) .mv-bob { animation: mv-bob 0.45s ease-in-out infinite alternate; }
+.mover-one.ship:not(.parked) .mv-bob { animation-duration: 1.1s; }
+.mover-one .mv-leg-a, .mover-one .mv-leg-b { transform-origin: 0 3px; }
+.mover-one .mv-arm { transform-origin: 0.4px -3.2px; }
+.mover-one:not(.parked) .mv-leg-a { animation: mv-swing 0.45s ease-in-out infinite alternate; }
+.mover-one:not(.parked) .mv-leg-b, .mover-one:not(.parked) .mv-arm { animation: mv-swing 0.45s ease-in-out infinite alternate-reverse; }
+@keyframes mv-bob { from { transform: translateY(0); } to { transform: translateY(-1.4px); } }
+@keyframes mv-swing { from { transform: rotate(-26deg); } to { transform: rotate(26deg); } }
 .radar .found { pointer-events: none; }
 .radar .found-body { fill: #ea4335; stroke: #a52714; stroke-width: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35)); }
 .radar .found-hole { fill: #ffffff; }
@@ -3470,6 +3499,25 @@ path.map-canal-flow { --p: 14px; }
 .ps-leg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 0 14px; padding: 4px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ps-by { display: flex; gap: 6px; }
 .ps-by .chip { min-height: 36px; }
+/* 幾點到趕不上（plan-clock.ts）；空的不佔位置 */
+.ps-late { margin: 0 8px 6px 40px !important; padding: 6px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); color: var(--text); font-size: 13px !important; font-weight: 600; line-height: 1.5; }
+.ps-late:empty { display: none; }
+.ps-text time:empty { display: none; }
+.ps-play { margin: 0 0 10px; }
+/* 播放行程的卡片：內容那一塊固定高，換站時面板不會忽大忽小（雷達會跟著變） */
+.pp-ctl { display: flex; align-items: center; gap: 8px; }
+.pp-ctl .chip { min-height: 44px; }
+.pp-ctl .chip:disabled { opacity: 0.35; cursor: default; }
+.pp-toggle { min-width: 84px; justify-content: center; }
+.pp-clock { margin-left: auto; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pp-bar { height: 6px; margin: 12px 0; border-radius: 3px; background: rgba(127, 127, 127, 0.25); overflow: hidden; }
+.pp-bar i { display: block; width: 0; height: 100%; background: var(--accent); }
+.pp-when { color: var(--muted); font-weight: 600; }
+.pp-now { height: 165px; overflow-y: auto; }
+.pp-now p { margin: 0 0 6px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.pp-now .pp-name { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+.pp-now .pp-note { white-space: pre-wrap; }
+.pp-now .ps-late { margin-left: 0 !important; }
 /* 整個行程的備註 */
 .ps-about { margin: 0 0 12px; padding: 10px 12px; border-left: 4px solid var(--accent); border-radius: 0 10px 10px 0; background: rgba(127, 127, 127, 0.1); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ps-label { margin: 0 0 4px; font-size: 13px; color: var(--muted); }

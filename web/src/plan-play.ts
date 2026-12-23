@@ -1,0 +1,257 @@
+/**
+ * 播放行程（2026-12-23 使用者同意做）：小車、走路的小人在雷達上沿著路線從第一站走到最後，到站停一下，卡片寫這一站要做什麼、照片、當下幾點。
+ * 可以暫停、上一站、下一站。畫面停在看得到這一段路的大小，不追著車跑（手機才不會卡）；雷達飛過去的時候先等。
+ * 自己按了才播，電腦設了減少動態效果也照樣動（跟其他自己按的移動一樣）
+ */
+import { bearingDeg, type LatLng } from './geo';
+import { alongLine } from './flow';
+import type { LegGo } from './legs';
+import { clockText, type StopClock } from './plan-clock';
+import { type PlanStop, spanText } from './plans';
+
+/** 雷達上會動的那一個：turn 是往哪邊走（方位），parked 是停在站上（畫在圖示旁邊） */
+export interface Mover {
+  at: LatLng;
+  look: LegGo['look'];
+  turn: number;
+  parked: boolean;
+}
+export interface PlayStop {
+  stop: PlanStop;
+  day: number;
+  /** 那天的第幾站、共幾站 */
+  i: number;
+  n: number;
+}
+export interface PlayHooks {
+  title: string;
+  days: number;
+  stops: PlayStop[];
+  go: (a: PlanStop, b: PlanStop) => LegGo;
+  clock: (id: string) => StopClock | null;
+  /** 編號的小圓點 */
+  mark: (s: PlayStop) => string;
+  /** 這一站的照片 */
+  photos: (s: PlanStop) => string;
+  move: (m: Mover | null) => void;
+  /** 雷達拉到看得到這些點（已經看得到、不會太小就不動） */
+  frame: (pts: LatLng[]) => void;
+  /** 雷達正在飛過去 */
+  flying: () => boolean;
+  /** 換到這一站（雷達上亮起來、只畫這一天） */
+  at: (s: PlayStop) => void;
+}
+export interface Player {
+  toggle: () => void;
+  pause: () => void;
+  /** 上一站（-1）、下一站（1） */
+  skip: (dir: -1 | 1) => void;
+  jump: (id: string) => void;
+  stop: () => void;
+}
+
+type Step = { kind: 'stop'; s: PlayStop } | { kind: 'leg'; a: PlayStop; b: PlayStop };
+
+/** 停在這一站多久：字多、有照片的久一點 */
+export function stopMs(s: Pick<PlanStop, 'name' | 'what' | 'note' | 'photos'>): number {
+  const chars = [...`${s.name}${s.what ?? ''}${s.note ?? ''}`].length;
+  return Math.min(9000, Math.max(3000, 2400 + chars * 80 + s.photos.length * 1000));
+}
+/** 這一段走多久：路上越久越慢一點，最多 6.5 秒 */
+export const legMs = (min: number | null): number => (min === null ? 4000 : Math.min(6500, 2600 + 700 * Math.log2(1 + min / 5)));
+/** 每一站、每一段照順序；不同天之間沒有路 */
+export function stepsOf(stops: PlayStop[]): Step[] {
+  return stops.flatMap((s, i): Step[] => {
+    const next = stops[i + 1];
+    return next?.day === s.day ? [{ kind: 'stop', s }, { kind: 'leg', a: s, b: next }] : [{ kind: 'stop', s }];
+  });
+}
+
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+/** 走這一段的快慢：起步、到站慢一點，中間一樣快 */
+export function glide(u: number): number {
+  const r = 0.15;
+  const v = 1 / (1 - r);
+  return u < r ? (v * u * u) / (2 * r) : u > 1 - r ? 1 - (v * (1 - u) ** 2) / (2 * r) : v * (u - r / 2);
+}
+/** 路線還在查：最多等這麼久，等不到就走直線 */
+const WAIT_MS = 8000;
+
+export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
+  const steps = stepsOf(h.stops);
+  let at = 0;
+  let t = 0;
+  let waited = 0;
+  let playing = true;
+  let frame = 0;
+  let last = 0;
+  /** 這一段：怎麼走、沿路每一點走了多遠 */
+  let leg: { go: LegGo; line: { xs: number[]; ys: number[]; cum: number[]; cos: number }; turn: number; ms: number } | null = null;
+  let look: LegGo['look'] = 'car';
+
+  root.innerHTML = `<div class="sheet-head"><div class="sheet-title"><strong>${esc(h.title || '播放行程')}</strong><span class="sheet-meta pp-where"></span></div><button type="button" class="chip" data-act="playend">結束播放</button></div>
+    <div class="sheet-body pp">
+      <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><time class="pp-clock"></time></div>
+      <div class="pp-bar" aria-hidden="true"><i></i></div>
+      <div class="pp-now" tabindex="0" role="group" aria-label="現在這一站"></div>
+      <span class="sr-only" role="status"></span>
+    </div>`;
+  const $ = <T extends HTMLElement>(q: string): T => root.querySelector<T>(q)!;
+  const [where, toggleBtn, clockEl, bar, now, say] = [$('.pp-where'), $('.pp-toggle'), $('.pp-clock'), $('.pp-bar i'), $('.pp-now'), $('[role="status"]')];
+  const [prevBtn, nextBtn] = [$<HTMLButtonElement>('[data-act="playprev"]'), $<HTMLButtonElement>('[data-act="playnext"]')];
+
+  const done = (): boolean => at >= steps.length;
+  const stopAt = (): PlayStop => {
+    const s = steps[Math.min(at, steps.length - 1)];
+    return s.kind === 'stop' ? s.s : s.b;
+  };
+  function buttons(): void {
+    toggleBtn.textContent = done() ? '再播一次' : playing ? '暫停' : '繼續';
+    prevBtn.disabled = at === 0;
+    nextBtn.disabled = !steps.some((s, i) => i > at && s.kind === 'stop');
+  }
+  function setClock(min: number | null): void {
+    const text = min === null ? '' : clockText(min);
+    if (clockEl.textContent !== text) clockEl.textContent = text;
+  }
+  function dur(): number {
+    const s = steps[at];
+    return !s ? 0 : s.kind === 'stop' ? stopMs(s.s.stop) : (leg?.ms ?? 4000);
+  }
+
+  function loadLeg(a: PlanStop, b: PlanStop): void {
+    const go = h.go(a, b);
+    look = go.look;
+    const cos = Math.cos((a.lat * Math.PI) / 180);
+    const xs = go.points.map((p) => p.lng * cos);
+    const ys = go.points.map((p) => p.lat);
+    const cum = [0];
+    for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]));
+    leg = { go, line: { xs, ys, cum, cos }, turn: bearingDeg(a, b), ms: legMs(go.min) };
+  }
+  /** 停在這一站時旁邊畫什麼：怎麼來的；一天的第一站畫等一下要搭的 */
+  function lookAt(i: number): LegGo['look'] {
+    const s = steps[i - 1]?.kind === 'leg' ? steps[i - 1] : steps[i + 1];
+    return s?.kind === 'leg' ? h.go(s.a.stop, s.b.stop).look : 'walk';
+  }
+  /** 進到這一步：卡片、雷達換過去；jumped 是自己跳過來的 */
+  function enter(jumped = false): void {
+    t = 0;
+    waited = 0;
+    leg = null;
+    const s = steps[at];
+    if (!s) {
+      playing = false;
+      now.innerHTML = '<p class="pp-name">走完了</p>';
+      say.textContent = '走完了';
+    } else if (s.kind === 'stop') {
+      const { stop } = s.s;
+      look = lookAt(at);
+      h.at(s.s);
+      // 一天的開頭：先看得到這一天全部
+      if (s.s.i === 1 || jumped) h.frame(h.stops.filter((x) => x.day === s.s.day).map((x) => x.stop));
+      const c = h.clock(stop.id);
+      const late = c?.late;
+      const when = [c?.arrive != null ? `${stop.time && !late ? '' : '約 '}${clockText(c.arrive)} 到` : '', stop.stay ? `停留 ${spanText(stop.stay)}` : ''].filter(Boolean).join('・');
+      now.innerHTML = `<p class="pp-name">${h.mark(s.s)}<b>${esc(stop.name)}</b></p>${when ? `<p class="pp-when">${when}</p>` : ''}${stop.what ? `<p>${esc(stop.what)}</p>` : ''}${late ? `<p class="ps-late">${esc(late)}</p>` : ''}${stop.note ? `<p class="pp-note">${esc(stop.note)}</p>` : ''}${stop.photos.length > 0 ? `<div class="ps-photos">${h.photos(stop)}</div>` : ''}`;
+      say.textContent = [stop.name, stop.what].filter(Boolean).join('，');
+    } else {
+      h.at(s.b);
+      paintLeg(s);
+      h.frame(leg!.go.points);
+      say.textContent = `${leg!.go.label || '前往'}到${s.b.stop.name}`;
+    }
+    now.scrollTop = 0;
+    const p = stopAt();
+    where.textContent = `${h.days > 1 ? `第 ${p.day} 天・` : ''}第 ${p.i}／${p.n} 站`;
+    buttons();
+    draw();
+  }
+  function paintLeg(s: Extract<Step, { kind: 'leg' }>): void {
+    loadLeg(s.a.stop, s.b.stop);
+    now.innerHTML = `<p class="pp-name">${h.mark(s.b)}<b>${esc(leg!.go.label || '前往')}到${esc(s.b.stop.name)}</b></p><p>${esc(leg!.go.text)}</p>`;
+  }
+  function draw(): void {
+    const total = steps.length;
+    const s = steps[at];
+    const k = s ? Math.min(1, t / dur()) : 1;
+    bar.style.width = `${((Math.min(at + k, total) / total) * 100).toFixed(1)}%`;
+    if (s?.kind === 'leg' && leg) {
+      const go = glide(k);
+      const { xs, ys, cum, cos } = leg.line;
+      const p = alongLine(xs, ys, cum, go);
+      const ahead = alongLine(xs, ys, cum, Math.min(1, go + 0.01));
+      if (Math.hypot(ahead.x - p.x, ahead.y - p.y) > 1e-7) leg.turn = (Math.atan2(ahead.x - p.x, ahead.y - p.y) * 180) / Math.PI;
+      h.move({ at: { lat: p.y, lng: p.x / cos }, look, turn: leg.turn, parked: false });
+      const [a, b] = [h.clock(s.a.stop.id)?.leave ?? null, leg.go.min];
+      setClock(a !== null && b !== null ? a + b * go : null);
+      return;
+    }
+    const p = stopAt();
+    h.move({ at: p.stop, look, turn: 90, parked: true });
+    const c = h.clock(p.stop.id);
+    // 停在這一站：從到的時間走到離開的時間；走完了停在最後的時間
+    setClock(!c || c.arrive === null ? null : c.leave === null ? c.arrive : c.arrive + (c.leave - c.arrive) * k);
+  }
+  function tick(time: number): void {
+    frame = 0;
+    const dt = Math.min(100, Math.max(0, time - last));
+    last = time;
+    if (!playing) return;
+    const s = steps[at];
+    if (!h.flying()) {
+      if (s.kind === 'leg' && leg?.go.waiting && waited < WAIT_MS) {
+        waited += dt;
+        paintLeg(s);
+        if (!leg.go.waiting) h.frame(leg.go.points);
+      } else t += dt;
+    }
+    if (t >= dur()) {
+      at++;
+      enter();
+    } else draw();
+    run();
+  }
+  function run(): void {
+    if (!playing || frame) return;
+    frame = requestAnimationFrame(tick);
+  }
+  function go(on: boolean): void {
+    playing = on;
+    last = performance.now();
+    buttons();
+    run();
+  }
+  /** 換到第 i 步：暫停的照樣暫停；走完了再跳回來的接著播 */
+  function to(i: number): void {
+    const over = done();
+    at = i;
+    enter(true);
+    go(playing || over);
+  }
+
+  enter();
+  go(true);
+  return {
+    toggle: () => (done() ? to(0) : go(!playing)),
+    pause: () => !done() && go(false),
+    skip: (dir) => {
+      if (dir > 0) {
+        const i = steps.findIndex((s, k) => k > at && s.kind === 'stop');
+        if (i >= 0) to(i);
+        return;
+      }
+      for (let i = Math.min(at, steps.length) - 1; i >= 0; i--) if (steps[i].kind === 'stop') return to(i);
+    },
+    jump: (id) => {
+      const i = steps.findIndex((s) => s.kind === 'stop' && s.s.stop.id === id);
+      if (i >= 0) to(i);
+    },
+    stop: () => {
+      playing = false;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      h.move(null);
+    },
+  };
+}

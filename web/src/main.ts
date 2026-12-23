@@ -1,7 +1,8 @@
 import './styles.css';
+import type { Mover } from './plan-play';
 import type { PlanRadarView, PlanSheet } from './plan-sheet';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
-import { dateOfDay, dayColor, type PlanDraft, type PlanSummary, readDraft, dayMark, todayOf, typeOfKind } from './plans';
+import { dateOfDay, dayColor, type PlanDraft, type PlanSummary, readDraft, dayMark, spanText, todayOf, typeOfKind } from './plans';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
 import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport, planPhotoUrl, sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
@@ -596,6 +597,7 @@ interface PlanStopInfo {
   day: number | null;
   i: number | null;
   time: string | null;
+  stay: number | null;
   what: string | null;
   note: string | null;
   /** 公開的照片代碼 */
@@ -611,7 +613,7 @@ function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | 
   if (!p || typeof p.title !== 'string' || typeof p.n !== 'number') return null;
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
   const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], about: text(p.about), dayNote: text(p.dayNote) };
+  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), stay: num(p.stay), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], about: text(p.about), dayNote: text(p.dayNote) };
 }
 /** 雷達、卡片上這一站的編號：自己排的好幾天的寫「2-1」（第 2 天第 1 站），其他照順序 */
 const planMark = (p: PlanStopInfo): string => (p.day !== null && p.i !== null ? dayMark(p.day, p.i, p.days) : String(p.n));
@@ -646,7 +648,7 @@ function planBoxHtml(ev: EventOut, items: Item[]): string {
   // 後續貼文（2026-12-08 使用者說後續還有貼文可以加進去）：同一個帳號發的誰都可以加
   const user = stops.find((s) => s.ev.post.id === (me.of ?? ev.post.id))?.ev.post.username ?? ev.post.username;
   return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・${me.day !== null && me.days > 1 ? `第 ${me.day} 天第 ${me.i} 站（${me.days} 天 ${stops.length} 站）` : `第 ${me.n} 站（${stops.length} 站）`}</p>${about ? `<p class="ps-about">${esc(about)}</p>` : ''}${dayNote ? `<p class="ps-about">${me.days > 1 ? `第 ${me.day} 天：` : ''}${esc(dayNote)}</p>` : ''}${
-    me.time || me.what || me.note ? `<p class="plan-mine">${[me.time ? `<time>${esc(me.time)}</time>` : '', me.what ? `<b>${esc(me.what)}</b>` : ''].filter(Boolean).join(' ')}${me.note ? `<span>${esc(me.note)}</span>` : ''}</p>` : ''
+    me.time || me.stay || me.what || me.note ? `<p class="plan-mine">${[me.time ? `<time>${esc(me.time)}</time>` : '', me.what ? `<b>${esc(me.what)}</b>` : '', me.stay ? `停留 ${spanText(me.stay)}` : ''].filter(Boolean).join(' ')}${me.note ? `<span>${esc(me.note)}</span>` : ''}</p>` : ''
   }${
     me.photos.length > 0 ? `<div class="ps-photos">${me.photos.map((id, i) => `<span class="ps-photo"><button type="button" data-plan-photo aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(titleOf(ev))}的照片" loading="lazy"></button></span>`).join('')}</div>` : ''
   }<ol class="plan-stops">${stops
@@ -5036,6 +5038,8 @@ function render(): void {
   const fix = origin.source === 'gps' ? { at: origin, acc: gpsAccuracy } : lastGps ? { at: lastGps, acc: lastGpsAccuracy } : null;
   radar.setYou(fix ? { bearing: bearingDeg(origin, fix.at), distanceKm: haversineKm(origin, fix.at), accuracyKm: fix.acc ? fix.acc / 1000 : null } : null);
   // 搜尋到的地點（v1.785）
+  // 規劃的「播放行程」：小車、小人（plan-play.ts）
+  drawMover();
   radar.setFound(found ? { id: `${found.lat},${found.lng}`, bearing: bearingDeg(origin, found), distanceKm: haversineKm(origin, found), label: found.name } : null);
   syncFindBtn();
   radar.setLandmarks(
@@ -5407,6 +5411,12 @@ async function loadPlanUi(): Promise<PlanSheet> {
     changed: render,
     center: () => ({ lat: origin.lat, lng: origin.lng }),
     fit: (pts) => !radar.spaceFocused && fitPoints(pts),
+    frame: framePoints,
+    flying: () => flight !== null,
+    mover: (m) => {
+      mover = m;
+      drawMover();
+    },
     goTo: (p) => {
       if (radar.spaceFocused) return;
       if (radar.spaceMoved) radar.resetSpace();
@@ -5532,15 +5542,32 @@ function fitPlan(stops: Item[]): void {
   }
   fitPoints(stops.map((s) => s.ev as LatLng));
 }
-function fitPoints(stops: LatLng[]): void {
-  if (radar.spaceMoved) radar.resetSpace();
-  const lats = stops.map((s) => s.lat);
-  const lngs = stops.map((s) => s.lng);
-  const center = { lat: (Math.min(...lats) + Math.max(...lats)) / 2, lng: (Math.min(...lngs) + Math.max(...lngs)) / 2 };
+const midOf = (pts: LatLng[]): LatLng => {
+  const lats = pts.map((s) => s.lat);
+  const lngs = pts.map((s) => s.lng);
+  return { lat: (Math.min(...lats) + Math.max(...lats)) / 2, lng: (Math.min(...lngs) + Math.max(...lngs)) / 2 };
+};
+/** 中心在 center，外圈要幾公里才看得到這幾點 */
+function kmToSee(pts: LatLng[], center: LatLng): number {
   const kx = 111.32 * Math.cos((center.lat * Math.PI) / 180);
-  const pts = stops.map((s): [number, number] => [(s.lng - center.lng) * kx, (s.lat - center.lat) * 110.574]);
-  zoomToKm(Math.max(0.5, radar.fitKm(pts)), { ...center, source: 'manual' });
+  return radar.fitKm(pts.map((s): [number, number] => [(s.lng - center.lng) * kx, (s.lat - center.lat) * 110.574]));
 }
+function fitPoints(stops: LatLng[], room = 1): void {
+  if (radar.spaceMoved) radar.resetSpace();
+  const center = midOf(stops);
+  zoomToKm(Math.max(0.5, kmToSee(stops, center) * room), { ...center, source: 'manual' });
+}
+/** 播放行程換一段：已經都看得到、也不會太小（最多比剛好大 4 倍）就不動，不然拉到剛好看得到 */
+function framePoints(pts: LatLng[]): void {
+  if (radar.spaceFocused || pts.length === 0) return;
+  const best = Math.max(0.5, kmToSee(pts, midOf(pts)));
+  if (!radar.spaceMoved && kmToSee(pts, origin) <= scaleKm * 1.02 && scaleKm <= best * 4) return;
+  // 站的圖示、旁邊的車要留一點位置
+  fitPoints(pts, 1.15);
+}
+/** 播放行程的小車、小人現在在哪裡 */
+let mover: Mover | null = null;
+const drawMover = (): void => radar.setMover(mover ? { look: mover.look, turn: mover.turn, parked: mover.parked, bearing: bearingDeg(origin, mover.at), distanceKm: haversineKm(origin, mover.at) } : null);
 
 /** 清單的高度動畫（0.25 秒）結束再做；減少動態效果時沒有動畫，最多等 0.4 秒 */
 function afterPanel(fn: () => void): void {

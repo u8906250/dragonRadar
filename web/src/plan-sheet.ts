@@ -2,6 +2,7 @@
  * 景點雷達自己排規劃的畫面（2026-12-23 使用者照我提的步驟確認、可以決定要不要公開）：
  * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
  * 兩站之間寫搭車、走路多久，可以手動選哪一種，雷達上沿著路畫（legs.ts，2026-12-23 使用者說的）；每一站最多 3 張照片。
+ * 「播放行程」照順序走一遍（plan-play.ts）；寫了幾點到、停留多久的往下推下一站幾點到，趕不上的標出來（plan-clock.ts）。
  * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
@@ -9,8 +10,10 @@
 import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
-import { byOf, createLegs, legInfo, legLines, legText, type PlanLine } from './legs';
+import { byOf, createLegs, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
+import { clockText, dayClock, type StopClock } from './plan-clock';
+import { createPlayer, type Mover, type Player } from './plan-play';
 import {
   dateOfDay,
   dayColor,
@@ -28,6 +31,8 @@ import {
   type PlanStop,
   readDraft,
   setDays,
+  spanText,
+  STAY_MINS,
   STOP_PHOTOS_MAX,
   sorted,
   dayMark,
@@ -48,6 +53,12 @@ export interface PlanSheetHooks {
   center: () => LatLng;
   /** 雷達拉到這幾點剛好看得到 */
   fit: (pts: LatLng[]) => void;
+  /** 播放行程：雷達拉到看得到這些點，已經看得到、不會太小就不動 */
+  frame: (pts: LatLng[]) => void;
+  /** 雷達正在飛過去 */
+  flying: () => boolean;
+  /** 播放行程：小車、小人畫在哪裡 */
+  mover: (m: Mover | null) => void;
   /** 雷達移到這一點 */
   goTo: (p: LatLng) => void;
   types: () => Array<{ key: string; label: string }>;
@@ -113,6 +124,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   /** 打開的這份草稿有沒有動過（沒動過、只是打開來看的不留） */
   let touched = false;
   let seq = 0;
+  /** 播放行程；播到第幾天（雷達只畫那一天） */
+  let player: Player | null = null;
+  let playDay = 1;
   /** 儲存時指出來的問題 */
   let bad: { sel: string; text: string } | null = null;
 
@@ -151,6 +165,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       el.innerHTML = legHtml(stops[at], stops[at + 1]);
       if (focus) el.querySelector<HTMLElement>(`[data-by="${focus}"]`)?.focus({ preventScroll: true });
     }
+    paintClock();
     h.changed();
   });
   /** 兩站之間那一行：編輯時搭車、走路是兩個按鈕（使用者說可手動選），看的時候寫成一句 */
@@ -162,6 +177,35 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .join('')}</span><span>${esc(x.detail)}</span>`;
   }
   const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] ? `<li class="ps-leg" data-leg="${stops[i].id}">${legHtml(stops[i], stops[i + 1])}</li>` : '');
+
+  // ---- 幾點到、趕不趕得上（2026-12-23） ----
+
+  /** 每一站幾點到、趕不趕得上 */
+  function clocks(p: PlanBody): Map<string, StopClock> {
+    const out = new Map<string, StopClock>();
+    for (let d = 1; d <= p.days; d++) {
+      const stops = stopsOfDay(p.stops, d);
+      const list = dayClock(stops, (i) => {
+        const go = legGo(stops[i], stops[i + 1], legs);
+        return { min: go.look === 'plane' ? 'fly' : go.min, label: go.label };
+      });
+      stops.forEach((s, i) => out.set(s.id, list[i]));
+    }
+    return out;
+  }
+  /** 沒寫幾點到、推得出來的寫「約 11:05」 */
+  const atText = (s: PlanStop, c: StopClock | undefined): string => s.time ?? (c?.arrive != null ? `約 ${clockText(c.arrive)}` : '');
+  const atHtml = (s: PlanStop, c: StopClock | undefined): string => `<time data-at="${s.id}">${atText(s, c)}</time>`;
+  const lateHtml = (s: PlanStop, c: StopClock | undefined): string => `<p class="ps-late" data-late="${s.id}">${esc(c?.late ?? '')}</p>`;
+  /** 路上的時間查到了：只換時間、趕不上的那幾行 */
+  function paintClock(): void {
+    const p = plan();
+    if (!p || player) return;
+    const all = clocks(p);
+    const by = new Map(p.stops.map((s) => [s.id, s]));
+    for (const el of sheet.querySelectorAll<HTMLElement>('[data-at]')) el.textContent = atText(by.get(el.dataset.at!)!, all.get(el.dataset.at!));
+    for (const el of sheet.querySelectorAll<HTMLElement>('[data-late]')) el.textContent = all.get(el.dataset.late!)?.late ?? '';
+  }
 
   // ---- 照片（2026-12-23 使用者說支援照片） ----
 
@@ -230,6 +274,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       : '';
 
   function viewHtml(p: PlanBody): string {
+    const all = clocks(p);
     const today = todayOf(p, new Date());
     const tabs =
       p.days > 1
@@ -246,9 +291,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
             ? '<p class="muted ps-none">這天還沒排</p>'
             : `<ol class="ps-list">${stops
                 .map(
-                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><button type="button" class="ps-main" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${s.time ? `<time>${s.time}</time>` : ''}${esc(s.name)}</b>${
+                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><button type="button" class="ps-main" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
                     s.what ? `<span>${esc(s.what)}</span>` : ''
-                  }${s.place ? `<small>${esc(s.place)}</small>` : ''}</span></button>${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
+                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></button>${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
                 )
                 .join('')}</ol>`
         }`;
@@ -258,7 +303,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${tabs}${list}${legNote(p)}
+      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -272,7 +317,11 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     return `<div class="ps-form">
       <label>名稱<input type="text" data-s="name" maxlength="40" value="${esc(s.name)}" placeholder="例如：帕邢寺"></label>
       <div class="ps-two"><label>幾點到（選填）<input type="time" data-s="time" value="${s.time ?? ''}"></label>
-      <label>類型<select data-s="type">${h.types().map((t) => opt(t.key, t.label, t.key === s.type)).join('')}</select></label></div>
+      <label>停留多久（選填）<select data-s="stay">${opt('', '沒寫', !s.stay)}${[...new Set([...STAY_MINS, ...(s.stay ? [s.stay] : [])])]
+        .sort((a, b) => a - b)
+        .map((m) => opt(m, spanText(m), m === s.stay))
+        .join('')}</select></label></div>
+      <label>類型<select data-s="type">${h.types().map((t) => opt(t.key, t.label, t.key === s.type)).join('')}</select></label>
       <label>做什麼（選填）<input type="text" data-s="what" maxlength="40" value="${esc(s.what ?? '')}" placeholder="例如：逛夜市、上料理課"></label>
       <label>備註（選填）<textarea data-s="note" rows="2" maxlength="200" placeholder="例如：帶現金、要先訂位">${esc(s.note ?? '')}</textarea></label>
       <p class="ps-label">照片（選填，最多 ${STOP_PHOTOS_MAX} 張）</p><div class="ps-photos" data-photos="${s.id}">${photosHtml(s, true)}</div>
@@ -282,6 +331,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   }
 
   function editHtml(p: PlanBody): string {
+    const all = clocks(p);
     const list = Array.from({ length: p.days }, (_, i) => i + 1)
       .map((d) => {
         const stops = stopsOfDay(p.stops, d);
@@ -292,9 +342,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
             ? '<p class="muted ps-none">還沒有站</p>'
             : `<ol class="ps-list">${stops
                 .map((s, i) => {
-                  const sub = [s.time, s.what, s.place, s.photos.length > 0 ? `照片 ${s.photos.length} 張` : ''].filter(Boolean).join('・');
+                  const sub = [s.stay ? `停留 ${spanText(s.stay)}` : '', s.what, s.place, s.photos.length > 0 ? `照片 ${s.photos.length} 張` : ''].filter(Boolean).join('・');
                   const on = s.id === openStop;
-                  return `<li class="ps-stop${on || s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><button type="button" class="ps-main" data-act="toggle" aria-expanded="${on}">${num(p, s, i)}<span class="ps-text"><b>${esc(s.name) || '<em>還沒寫名稱</em>'}</b><small>${esc(sub) || '寫時間、備註、放照片'}</small></span></button><button type="button" class="chip small" data-act="up" aria-label="${esc(s.name)} 往前移"${s.id === first && d === 1 ? ' disabled' : ''}>▲</button><button type="button" class="chip small" data-act="down" aria-label="${esc(s.name)} 往後移"${s.id === last && d === p.days ? ' disabled' : ''}>▼</button></div>${on ? stopForm(p, s) : ''}</li>${leg(stops, i)}`;
+                  return `<li class="ps-stop${on || s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><button type="button" class="ps-main" data-act="toggle" aria-expanded="${on}">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name) || '<em>還沒寫名稱</em>'}</b><small>${esc(sub) || '寫時間、備註、放照片'}</small></span></button><button type="button" class="chip small" data-act="up" aria-label="${esc(s.name)} 往前移"${s.id === first && d === 1 ? ' disabled' : ''}>▲</button><button type="button" class="chip small" data-act="down" aria-label="${esc(s.name)} 往後移"${s.id === last && d === p.days ? ' disabled' : ''}>▼</button></div>${lateHtml(s, all.get(s.id))}${on ? stopForm(p, s) : ''}</li>${leg(stops, i)}`;
                 })
                 .join('')}</ol>`
         }`;
@@ -324,7 +374,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   /** focus：畫好後游標放在哪（同一個按鈕按了會重畫，鍵盤的位置要留著） */
   function render(focus = ''): void {
     const p = plan();
-    if (!p) return;
+    if (!p || player) return;
     const top = sheet.scrollTop;
     const search = sheet.querySelector<HTMLInputElement>('.ps-search')?.value ?? '';
     sheet.innerHTML = editing() ? editHtml(p) : viewHtml(p);
@@ -353,7 +403,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 加、移、改 ----
 
-  const shown = (p: PlanBody): PlanStop[] => (editing() || day === 0 ? p.stops : stopsOfDay(p.stops, day));
+  const shown = (p: PlanBody): PlanStop[] => (player ? stopsOfDay(p.stops, playDay) : editing() || day === 0 ? p.stops : stopsOfDay(p.stops, day));
   /** 目前看的那幾站都看得到 */
   function fit(): void {
     const p = plan();
@@ -381,6 +431,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       lng: at.lng,
       place: at.place === at.name ? '' : [...at.place].slice(0, 100).join(''),
       time: null,
+      stay: null,
       what: null,
       note: null,
       by: null,
@@ -427,6 +478,46 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         h.changed();
       },
     });
+  }
+
+  // ---- 播放行程（2026-12-23） ----
+
+  /** 看「全部」的播每一天，看某一天的只播那天 */
+  function play(): void {
+    const p = plan();
+    if (!p || editing() || player) return;
+    const days = Array.from({ length: p.days }, (_, i) => i + 1).filter((d) => day === 0 || d === day);
+    const stops = days.flatMap((d) => stopsOfDay(p.stops, d).map((stop, i, list) => ({ stop, day: d, i: i + 1, n: list.length })));
+    if (stops.length < 2) {
+      h.banner('這天只有一站，加到兩站以上就可以播放', 3500);
+      return;
+    }
+    playDay = stops[0].day;
+    sheet.scrollTop = 0;
+    // 開始播就先畫第一站，畫面跟著換成那一天
+    const hooks = {
+      title: p.title,
+      days: p.days,
+      stops,
+      go: (a: PlanStop, b: PlanStop) => legGo(a, b, legs),
+      clock: (id: string) => clocks(p).get(id) ?? null,
+      mark: (s: { stop: PlanStop; i: number }) => num(p, s.stop, s.i - 1),
+      photos: (s: PlanStop) => photosHtml(s, false),
+      move: h.mover,
+      frame: h.frame,
+      flying: h.flying,
+      at: (s: { stop: PlanStop; day: number }) => {
+        playDay = s.day;
+        picked = s.stop.id;
+        h.changed();
+      },
+    };
+    player = { toggle: () => {}, pause: () => {}, skip: () => {}, jump: () => {}, stop: () => {} };
+    player = createPlayer(sheet, hooks);
+  }
+  function endPlay(): void {
+    player?.stop();
+    player = null;
   }
 
   function problem(p: PlanBody): { sel: string; text: string; stop?: string } | null {
@@ -498,6 +589,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   function startEdit(d: PlanDraft, isResumed: boolean): void {
     seq++;
+    endPlay();
     draft = { base: d.base, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
     view = null;
     preview = false;
@@ -522,6 +614,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   function close(): void {
     if (!active()) return;
     seq++;
+    endPlay();
     const left = draft !== null && touched && draftWorth(draft.plan);
     // 只是打開來看、沒改的不留草稿
     if (draft && !touched) writeDraft(null);
@@ -610,7 +703,20 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     },
     photo: (_id, el) => {
       const img = el.querySelector('img');
-      if (img?.naturalWidth) h.showPhoto(img.src);
+      if (!img?.naturalWidth) return;
+      player?.pause();
+      h.showPhoto(img.src);
+    },
+    play,
+    playtoggle: () => player?.toggle(),
+    playprev: () => player?.skip(-1),
+    playnext: () => player?.skip(1),
+    playend: () => {
+      endPlay();
+      sheet.scrollTop = 0;
+      render('[data-act="play"]');
+      h.changed();
+      fit();
     },
     addphoto: (_id, el) => (el.nextElementSibling as HTMLInputElement).click(),
     unphoto: (id, el) => id && setPhotos(id, (list) => list.filter((x) => x !== el.dataset.photo)),
@@ -694,6 +800,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const id = stopId(t);
       const key = t.dataset.s;
       edit({ stops: p.stops.map((s) => (s.id === id ? { ...s, [key]: key === 'time' ? t.value || null : t.value } : s)) }, `[data-s="${key}"]`);
+    } else if (t.dataset.s === 'stay') {
+      const id = stopId(t);
+      edit({ stops: p.stops.map((s) => (s.id === id ? { ...s, stay: Number(t.value) || null } : s)) }, '[data-s="stay"]');
     } else if (t.dataset.s === 'day') {
       const id = stopId(t)!;
       const to = Number(t.value);
@@ -723,6 +832,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         h.banner(r.message, 5000);
         return false;
       }
+      endPlay();
       draft = null;
       preview = false;
       view = { ...r.data, stops: sorted(r.data.stops) };
@@ -756,6 +866,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const p = plan();
       const s = p && shown(p)[i];
       if (!s) return;
+      if (player) {
+        player.jump(s.id);
+        return;
+      }
       picked = s.id;
       if (editing()) openStop = s.id;
       render(`[data-id="${s.id}"] .ps-main`);
