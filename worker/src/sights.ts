@@ -26,8 +26,12 @@ export const SIGHT_TYPES: Record<string, string> = {
   // 景點規劃裡的餐廳、咖啡（2026-12-08）：跟台派、寵物友善的名稱一樣，共用 key
   eat: '餐廳',
   cafe: '咖啡',
+  // 自己排的規劃、手動新增用的（2026-12-23 使用者說類型沒有飯店選項、機場也要標）；貼文判讀照舊不收這兩種，AI 不能選
+  hotel: '飯店民宿',
+  airport: '機場',
   other: '其他',
 };
+const MANUAL_ONLY = new Set(['hotel', 'airport']);
 /** 景點規劃名稱最多幾個字（最多幾站跟一則貼文最多幾個景點一樣，MAX_STORES） */
 export const PLAN_TITLE_MAX = 20;
 /** 景點類型加上管理者新增的（customTypes.ts，排在「其他」前面） */
@@ -78,7 +82,7 @@ const sightsSchema = (): Record<string, unknown> => ({
         type: 'object',
         properties: {
           name: { type: 'string' },
-          type: { type: 'string', enum: Object.keys(sightTypes()) },
+          type: { type: 'string', enum: Object.keys(sightTypes()).filter((k) => !MANUAL_ONLY.has(k)) },
           hours: { type: ['string', 'null'] },
           place_text: { type: ['string', 'null'] },
           place_query: { type: ['string', 'null'] },

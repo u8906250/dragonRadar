@@ -29,6 +29,7 @@ const POI_KIND: Record<string, string> = {
   culture: '文化',
   historic: '古蹟',
   temple: '寺廟',
+  airport: '機場',
   attraction: '景點',
   fun: '遊樂園',
   gov: '政府',
@@ -74,6 +75,27 @@ export const CM_ALIASES: Record<string, string[]> = {
   '皇家花園（Rajapruek）': ['拉查帕皇家花園', 'Royal Park Rajapruek'],
 };
 
+/** 機場的正式名稱、別的說法、代碼（2026-12-23 使用者說機場也要標） */
+export const AIRPORT_ALIASES: Record<string, string[]> = {
+  桃園機場: ['桃園國際機場', '臺灣桃園國際機場', 'TPE', 'Taoyuan Airport'],
+  松山機場: ['臺北松山機場', '臺北機場', 'TSA', 'Songshan Airport'],
+  高雄機場: ['高雄國際機場', '小港機場', 'KHH', 'Kaohsiung Airport'],
+  臺中機場: ['臺中國際機場', '清泉崗機場', 'RMQ', 'Taichung Airport'],
+  臺南機場: ['臺南航空站', 'TNN', 'Tainan Airport'],
+  嘉義機場: ['水上機場', '嘉義航空站', 'CYI'],
+  花蓮機場: ['花蓮航空站', 'HUN', 'Hualien Airport'],
+  臺東機場: ['豐年機場', '臺東航空站', 'TTT'],
+  恆春機場: ['恆春航空站'],
+  澎湖機場: ['馬公機場', 'MZG'],
+  金門機場: ['尚義機場', '金門尚義機場', 'KNH'],
+  南竿機場: ['馬祖南竿機場', '馬祖機場', 'LZN'],
+  北竿機場: ['馬祖北竿機場', '馬祖機場', 'MFK'],
+  綠島機場: ['GNI'],
+  蘭嶼機場: ['KYD'],
+  七美機場: ['CMJ'],
+  望安機場: ['WOT'],
+};
+
 /** 比對用：台→臺、全形英數轉半形、拿掉空白、英文小寫 */
 export const fold = (s: string): string =>
   s
@@ -104,7 +126,7 @@ export function localMatches(q: string, d: LocalData, near: LatLng | null, max =
   };
   for (const [name, lat, lng] of d.counties) consider([name], 0, { name, area: '', kind: '縣市', lat, lng, km: name.endsWith('縣') ? 30 : 15 });
   for (const [name, lat, lng, county] of d.towns) consider([name, `${county}${name}`], 1, { name, area: county, kind: county === '泰國' ? '城市' : '鄉鎮市區', lat, lng, km: 4 });
-  for (const [name, lat, lng, kind, ha] of d.pois) consider([name, ...(lat < 20 ? (CM_ALIASES[name] ?? []) : [])], 2, { name, area: '', kind: POI_KIND[kind] ?? '', lat, lng, km: poiKm(ha) });
+  for (const [name, lat, lng, kind, ha] of d.pois) consider([name, ...((kind === 'airport' ? AIRPORT_ALIASES[name] : undefined) ?? (lat < 20 ? CM_ALIASES[name] : undefined) ?? [])], 2, { name, area: '', kind: POI_KIND[kind] ?? '', lat, lng, km: poiKm(ha) });
   cands.sort((a, b) => a.rank - b.rank || a.tier - b.tier || a.d - b.d);
   const out = cands.slice(0, max).map((c) => c.hit);
   for (const h of out) if (!h.area && h.kind !== '縣市') h.area = countyNear(h, d.towns);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { onRequestGet } from '../functions/p/[id]';
-import { CM_ALIASES, fold, localMatches } from '../src/find';
+import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
+import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
 import { dateOfDay, dayMark, legKm, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
@@ -58,6 +59,11 @@ describe('距離、日期、類型', () => {
     expect(typeOfKind('咖啡店')).toBe('cafe');
     expect(typeOfKind('市場', '塔佩門週日夜市')).toBe('street');
     expect(typeOfKind('景點')).toBe('other');
+    // 飯店（2026-12-23 使用者說類型沒有飯店選項）
+    expect(typeOfKind('旅館', 'Night Bazaar Inn')).toBe('hotel');
+    expect(typeOfKind('民宿')).toBe('hotel');
+    expect(typeOfKind('', '清邁香格里拉大酒店')).toBe('hotel');
+    expect(typeOfKind('路', '飯店路')).toBe('other');
   });
 });
 
@@ -81,6 +87,22 @@ describe('規劃的連結 /p/代碼', () => {
     expect(await (await get(ID)).text()).toContain('找不到這個規劃');
     expect((await get('../x')).headers.get('location')).toBe('https://current.taipeiopen.com/?module=sights');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('機場（2026-12-23 使用者說機場也要標）', () => {
+  it('台灣的機場都有地標，正式名稱、代碼、別的說法都找得到，選了就是機場類型', () => {
+    const names = TW_POIS.filter((p) => p[3] === 'airport').map((p) => p[0]);
+    expect(names).toHaveLength(17);
+    for (const n of Object.keys(AIRPORT_ALIASES)) expect(names, n).toContain(n);
+    const pois = [...TW_POIS, ...CHIANG_MAI_POIS];
+    const find = (q: string) => localMatches(q, { counties: [], towns: [], pois }, { lat: 25.03, lng: 121.56 })[0];
+    expect(find('桃園國際機場')).toMatchObject({ name: '桃園機場', kind: '機場' });
+    expect(find('台中機場').name).toBe('臺中機場');
+    expect(find('小港機場').name).toBe('高雄機場');
+    expect(find('TPE').name).toBe('桃園機場');
+    expect(find('CNX')).toMatchObject({ name: '清邁機場', kind: '機場' });
+    expect(typeOfKind(find('松山機場').kind)).toBe('airport');
   });
 });
 

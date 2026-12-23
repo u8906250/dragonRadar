@@ -2680,6 +2680,11 @@ function placeLabels(
           add(lat, lng, name, 'poi', kind === 'hs' ? 61 : kind === 'jh' ? 53 : 52);
           continue;
         }
+        // 機場（2026-12-23 使用者說機場也要標）：很大、認路用，跟大公園以外的地標不一樣，不等比例尺
+        if (kind === 'airport') {
+          add(lat, lng, name, 'poi', 72);
+          continue;
+        }
         // 一般的公園（外框不到 10 公頃，有沒有 Wikidata 都算）：跟學校一樣等比例尺顯示 20 m 以下才寫（v1.728 使用者說公園也是；
         // 大公園（大安森林公園、青年公園、二二八和平公園這種）拉遠一點也寫，當作認路的地標）
         if ((kind === 'lpark' || kind === 'park') && ha < BIG_PARK_HA && small) continue;

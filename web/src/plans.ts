@@ -136,10 +136,17 @@ const KIND_TYPE: Record<string, string> = {
   餐廳: 'eat',
   酒吧: 'eat',
   咖啡店: 'cafe',
+  旅館: 'hotel',
+  民宿: 'hotel',
+  機場: 'airport',
 };
 export function typeOfKind(kind: string, name = ''): string {
+  // 名稱有夜市的飯店（Night Bazaar Inn）還是飯店
+  if (KIND_TYPE[kind] === 'hotel') return 'hotel';
   if (/夜市|市集|老街|walking street|night (?:market|bazaar)/i.test(name)) return 'street';
-  return KIND_TYPE[kind] ?? 'other';
+  if (KIND_TYPE[kind]) return KIND_TYPE[kind];
+  // 自己打的、種類分不出來的照名稱
+  return kind !== '路' && /飯店|酒店|旅館|旅店|民宿|青旅|hotel|hostel|resort|guest ?house/i.test(name) ? 'hotel' : 'other';
 }
 
 export const newStopId = (): string => {

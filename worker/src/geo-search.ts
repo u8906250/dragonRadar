@@ -34,7 +34,7 @@ export const MAX_HITS = 6;
 /** 國外的完整地址比較長，切掉最後的國名就認不出來 */
 export const QUERY_MAX = 120;
 /** 快取鍵的版本：門牌查得到的變多時加一，之前查不到的不沿用（v2：「光明六路東二段」這種路和段中間有方向的；v3：Photon 查不到改問 Nominatim 的門牌；v4：國外的地址） */
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 /** 查到的快取 7 天，查不到的 1 天 */
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
@@ -56,6 +56,7 @@ const KIND_ZH: Record<string, string> = {
   'public_transport:station': '車站',
   'railway:halt': '車站',
   'aeroway:aerodrome': '機場',
+  'aeroway:terminal': '機場',
   'leisure:park': '公園',
   'leisure:garden': '公園',
   'leisure:stadium': '體育場',
@@ -83,6 +84,11 @@ const KIND_ZH: Record<string, string> = {
   'tourism:viewpoint': '景點',
   'tourism:hotel': '旅館',
   'tourism:hostel': '旅館',
+  'tourism:motel': '旅館',
+  'tourism:resort': '旅館',
+  'leisure:resort': '旅館',
+  'tourism:guest_house': '民宿',
+  'tourism:apartment': '民宿',
   'tourism:zoo': '動物園',
   'tourism:theme_park': '遊樂園',
   'natural:peak': '山',

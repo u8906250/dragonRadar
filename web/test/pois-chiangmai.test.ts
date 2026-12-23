@@ -12,7 +12,7 @@ describe('chiang mai landmarks', () => {
     const [s, w, n, e] = CHIANG_MAI_BOX;
     for (const [name, lat, lng, kind, ha] of CHIANG_MAI_POIS) {
       expect(lat > s && lat < n && lng > w && lng < e, name).toBe(true);
-      expect(['historic', 'temple', 'culture', 'attraction', 'fun', 'school', 'park', 'stadium', 'gov'], name).toContain(kind);
+      expect(['airport', 'historic', 'temple', 'culture', 'attraction', 'fun', 'school', 'park', 'stadium', 'gov'], name).toContain(kind);
       expect(ha, name).toBeGreaterThanOrEqual(0);
       expect(name).not.toMatch(/[\u0E00-\u0E7F]|[迈场园馆门庙龙湾罗兰]/);
     }

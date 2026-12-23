@@ -37,6 +37,15 @@ describe('景點雷達的判讀（2026-12-02）', () => {
     expect(normalizeSights({ is_event: false, reason: '是餐廳', tags: [], events: [{ name: 'x', type: 'nature', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })).toMatchObject({ is_event: false, reason: '是餐廳', events: [] });
     expect(normalizeSights({ is_event: true, reason: null, tags: [], events: [{ name: 'x', type: 'book', hours: null, place_text: 'y', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'other' });
   });
+  it('飯店民宿、機場只給自己排的規劃、手動新增用，AI 判讀貼文不能選', () => {
+    expect(isStoreTypeOf('sights', 'hotel')).toBe(true);
+    expect(storeTypeName('hotel')).toBe('飯店民宿');
+    const schema = JSON.stringify(SIGHTS_SPEC.schema);
+    expect(schema).toContain('"rail"');
+    expect(schema).not.toContain('"hotel"');
+    expect(schema).not.toContain('"airport"');
+    expect(storeTypeName('airport')).toBe('機場');
+  });
   it('has its own type keys (other is shared) and is a store radar that takes reports', () => {
     // 景點規劃的餐廳、咖啡（2026-12-08）跟台派雷達共用 key，名稱一樣
     const shared = ['eat', 'cafe', 'other'];

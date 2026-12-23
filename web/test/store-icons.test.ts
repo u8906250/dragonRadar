@@ -105,6 +105,12 @@ describe('寵物友善的店家類型、走失協尋（2026-12-03）', () => {
     const others = new Set([...STORE_TYPES, ...BOOK_TYPES, ...FOOD_SHOP_TYPES, ...SIGHT_TYPES, ...TOPIC_TYPES, ...CUSTOM_ICONS].map((t) => t.key));
     for (const t of [...PET_TYPES.filter((x) => !shared.has(x.key)), ...NOTICE_TYPES]) expect(others.has(t.key)).toBe(false);
   });
+  it('景點雷達的飯店民宿、機場：有圖示，顏色跟其他景點類型不一樣', () => {
+    for (const k of ['hotel', 'airport']) {
+      expect(glyphSvg(k, '#fff')).not.toBe('');
+      expect(SIGHT_TYPES.filter((t) => storeColor(t.key) === storeColor(k)).map((t) => t.key)).toEqual([k]);
+    }
+  });
   it('走失、撿到、送養有自己的圖示和顏色，不算店家', () => {
     for (const t of NOTICE_TYPES) {
       expect(topicGlyph(t.key)).toBe(t.key);

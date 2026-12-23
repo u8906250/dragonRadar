@@ -57,7 +57,7 @@ const PICK = [
   ['Central Plaza Chiang Mai Airport', 'Central 清邁機場', 'attraction', 10],
   ['Baan Kang Wat Artist Village', 'Baan Kang Wat 藝術村', 'attraction', 10],
   ['Doi Suthep', '素帖山', 'attraction', 10],
-  ['Chiang Mai International Airport', '清邁機場', 'attraction', 200],
+  ['Chiang Mai International Airport', '清邁機場', 'airport', 200],
   ['Chiang Mai Arcade Bus Terminal 3', '清邁巴士總站（Arcade 3）', 'attraction', 10],
   ['Chiang Mai Arcade Bus Terminal 2', '清邁巴士總站（Arcade 2）', 'attraction', 10],
   ['Chang Phuak Bus Station', 'Chang Phuak 巴士站', 'attraction', 1],

@@ -103,6 +103,9 @@ export const SIGHT_TYPES: Array<{ key: string; label: string }> = [
   // 景點規劃裡的餐廳、咖啡（2026-12-08）：跟台派、寵物友善共用 key
   { key: 'eat', label: '餐廳' },
   { key: 'cafe', label: '咖啡' },
+  // 自己排的規劃要住的地方（2026-12-23 使用者說的）；不跟台派的「住宿」共用：那個的顏色跟自然風景一樣
+  { key: 'hotel', label: '飯店民宿' },
+  { key: 'airport', label: '機場' },
   { key: 'other', label: '其他' },
 ];
 /**
@@ -352,6 +355,8 @@ const STORE_COLORS: Record<string, string> = {
   street: '#c98a00',
   farm: '#7a8a12',
   rail: '#2f6fd6',
+  hotel: '#e0458e',
+  airport: '#0b7fa3',
   // 寵物友善（2026-12-03；餐廳、咖啡、住宿照台派的）
   goods: '#2f6fd6',
   outdoor: '#14a093',
@@ -502,6 +507,9 @@ export function glyphSvg(key: string, c: string): string {
       return `<rect x="-5.5" y="-2.5" width="11" height="9" rx="1.2" fill="${c}"/><path d="M-2.6 -2.5 v-1.5 a2.6 2.6 0 0 1 5.2 0 v1.5" ${s} stroke-width="1.5"/>`;
     case 'beauty': // 口紅（斜切的口紅頭、環、管身；2026-12-10 使用者說剪刀給理髮、美容換一張圖）
       return `<g transform="rotate(16)"><path d="M-2.4 -2 V-6.2 L2.4 -8.6 V-2 Z" fill="${c}"/><rect x="-3.2" y="-1.6" width="6.4" height="2.2" rx="0.5" fill="${c}"/><rect x="-3.8" y="1" width="7.6" height="7" rx="1.2" fill="${c}"/><path d="M-3.8 3.4 H3.8" stroke="#00000044" stroke-width="1"/><path d="M-1 -5.4 V-3" stroke="#00000044" stroke-width="1" stroke-linecap="round"/></g>`;
+    case 'airport': // 飛機（從上面看）
+      return `<path d="M0 -7.6 C1 -7.6 1.4 -6.3 1.4 -5 V-2.2 L7.4 1.7 V3.6 L1.4 1.9 V5 L3.2 6.4 V7.7 L0 6.8 L-3.2 7.7 V6.4 L-1.4 5 V1.9 L-7.4 3.6 V1.7 L-1.4 -2.2 V-5 C-1.4 -6.3 -1 -7.6 0 -7.6 Z" fill="${c}"/>`;
+    case 'hotel':
     case 'stay': // 床
       return `<path d="M-7 5.5 V-5 M7 5.5 V1 M-7 1 H7" ${s} stroke-width="1.6"/><rect x="-6.5" y="-2.8" width="4.6" height="3.2" rx="1.2" fill="${c}"/><path d="M-1.4 1 V-2 h6.6 a1.8 1.8 0 0 1 1.8 1.8 V1 z" fill="${c}"/>`;
     case 'clinic': // 十字
