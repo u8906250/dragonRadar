@@ -653,6 +653,8 @@ export interface RadarMover {
   look: keyof typeof MOVER_SVG;
   turn: number;
   parked: boolean;
+  /** 正在走：腳才動 */
+  going: boolean;
   bearing: number;
   distanceKm: number;
 }
@@ -3095,6 +3097,7 @@ export class Radar {
     const k = this.squarePx > 0 ? SIZE / this.squarePx : 1;
     g.setAttribute('transform', `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${k.toFixed(4)})`);
     g.classList.toggle('parked', m.parked);
+    g.classList.toggle('going', m.going);
     // 飛機照方向轉；車、人、船只分左右，差不多直上直下的照原本的
     const turn = m.turn - this.heading;
     const side = Math.sin((turn * Math.PI) / 180);

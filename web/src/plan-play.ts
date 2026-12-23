@@ -9,12 +9,13 @@ import type { LegGo } from './legs';
 import { clockText, type StopClock } from './plan-clock';
 import { type PlanStop, spanText } from './plans';
 
-/** 雷達上會動的那一個：turn 是往哪邊走（方位），parked 是停在站上（畫在圖示旁邊） */
+/** 雷達上會動的那一個：turn 是往哪邊走（方位），parked 是停在站上（畫在圖示旁邊），going 是正在走（腳才動） */
 export interface Mover {
   at: LatLng;
   look: LegGo['look'];
   turn: number;
   parked: boolean;
+  going: boolean;
 }
 export interface PlayStop {
   stop: PlanStop;
@@ -182,13 +183,13 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       const p = alongLine(xs, ys, cum, go);
       const ahead = alongLine(xs, ys, cum, Math.min(1, go + 0.01));
       if (Math.hypot(ahead.x - p.x, ahead.y - p.y) > 1e-7) leg.turn = (Math.atan2(ahead.x - p.x, ahead.y - p.y) * 180) / Math.PI;
-      h.move({ at: { lat: p.y, lng: p.x / cos }, look, turn: leg.turn, parked: false });
+      h.move({ at: { lat: p.y, lng: p.x / cos }, look, turn: leg.turn, parked: false, going: playing && !leg.go.waiting && !h.flying() });
       const [a, b] = [h.clock(s.a.stop.id)?.leave ?? null, leg.go.min];
       setClock(a !== null && b !== null ? a + b * go : null);
       return;
     }
     const p = stopAt();
-    h.move({ at: p.stop, look, turn: 90, parked: true });
+    h.move({ at: p.stop, look, turn: 90, parked: true, going: false });
     const c = h.clock(p.stop.id);
     // 停在這一站：從到的時間走到離開的時間；走完了停在最後的時間
     setClock(!c || c.arrive === null ? null : c.leave === null ? c.arrive : c.arrive + (c.leave - c.arrive) * k);
@@ -220,6 +221,8 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     playing = on;
     last = performance.now();
     buttons();
+    // 暫停：腳也停下來
+    draw();
     run();
   }
   /** 換到第 i 步：暫停的照樣暫停；走完了再跳回來的接著播 */

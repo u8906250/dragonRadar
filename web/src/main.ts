@@ -5567,7 +5567,7 @@ function framePoints(pts: LatLng[]): void {
 }
 /** 播放行程的小車、小人現在在哪裡 */
 let mover: Mover | null = null;
-const drawMover = (): void => radar.setMover(mover ? { look: mover.look, turn: mover.turn, parked: mover.parked, bearing: bearingDeg(origin, mover.at), distanceKm: haversineKm(origin, mover.at) } : null);
+const drawMover = (): void => radar.setMover(mover ? { look: mover.look, turn: mover.turn, parked: mover.parked, going: mover.going, bearing: bearingDeg(origin, mover.at), distanceKm: haversineKm(origin, mover.at) } : null);
 
 /** 清單的高度動畫（0.25 秒）結束再做；減少動態效果時沒有動畫，最多等 0.4 秒 */
 function afterPanel(fn: () => void): void {
