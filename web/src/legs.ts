@@ -205,8 +205,9 @@ export interface PlanLine {
 }
 /** 站離路線的頭尾這麼近就直接接上 */
 const JOIN_KM = 0.03;
-/** 兩站之間要畫的線：有路線就沿著路，站離路有一段的用虛線接；還沒查到、到不了的是一條直的虛線 */
+/** 兩站之間要畫的線：有路線就沿著路，站離路有一段的用虛線接；到不了、查不到的是一條直的虛線；還在查的先不畫（不然一打開會閃一下直線，2026-12-23 使用者說拿掉） */
 export function legLines(id: string, a: LatLng, b: LatLng, l: LegState, by: LegBy, at: LatLng, km: number): PlanLine[] {
+  if (l === 'wait') return [];
   const path = hasRoad(l) ? l.levels[0] : [];
   if (!hasRoad(l) || path.length < 2) return [{ id, points: [a, b], road: null }];
   const out: PlanLine[] = pathInView(l, at, km).map((points, i) => ({ id: `${id}-r${i}`, points, road: by }));

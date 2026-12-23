@@ -34,7 +34,8 @@ describe('沿路的線', () => {
     expect(pathInView(p, { lat: 25, lng: 121.5 }, 5)).toEqual([]);
   });
   it('查到了沿著馬路畫；還在查、到不了的畫直的虛線；站離馬路有一段的用虛線接', () => {
-    expect(legLines('x', CNX, GATE, 'wait', 'car', CNX, 5)).toEqual([{ id: 'x', points: [CNX, GATE], road: null }]);
+    expect(legLines('x', CNX, GATE, 'wait', 'car', CNX, 5)).toEqual([]);
+    expect(legLines('x', CNX, GATE, 'fail', 'car', CNX, 5)).toEqual([{ id: 'x', points: [CNX, GATE], road: null }]);
     expect(legLines('x', CNX, GATE, { no: 'ferry' }, 'car', CNX, 5)[0].road).toBeNull();
     const path = [{ lat: 18.7685, lng: 98.9688 }, { lat: 18.77, lng: 98.98 }, { lat: 18.785, lng: 98.99 }];
     const l = legLines('x', CNX, GATE, road(600, 5, path), 'walk', CNX, 5);

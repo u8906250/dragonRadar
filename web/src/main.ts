@@ -4890,7 +4890,9 @@ function render(): void {
   // 自己排的規劃（2026-12-23）每天一條、每天一個顏色；打開某個規劃時（plan-sheet.ts）只畫那個規劃，兩站之間沿著路畫，搭車是實線、走路是圓點（legs.ts）
   const planView = planUi?.radarView(origin, scaleKm) ?? null;
   const planLine = (id: string, pts: LatLng[], color?: string): RadarRoute => ({ id, state: 'planned', points: pts.map((p) => toRadarAt([p.lat, p.lng])), ...(color ? { color } : {}) });
-  const planRoutes: RadarRoute[] = planView
+  const planRoutes: RadarRoute[] = planOpening
+    ? []
+    : planView
     ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: l.road } : {}) }))
     : planGroups(drawn).flatMap((g) => {
         const days = new Map<number, Item[]>();
@@ -5455,12 +5457,22 @@ function clearForPlan(): void {
   choosing = null;
   detailEl.hidden = true;
 }
+/** 規劃連結的代碼 */
+const PLAN_ID_RE = /^[A-Za-z0-9]{16}$/;
+/** 正在打開規劃：雷達上公開規劃的虛線先不畫，不然打開連結時會閃一下（2026-12-23 使用者說拿掉）；用連結打開的，網頁一開始用上次記住的資料畫時就不畫 */
+let planOpening = PLAN_ID_RE.test(new URLSearchParams(location.search).get('plan') ?? '');
 async function openPlan(id: string): Promise<void> {
-  if (!mod.sights) switchModule('sights');
-  const ui = await loadPlanUi().catch(() => null);
-  if (!ui) return showBanner(bannerEl, '載入失敗，請再試一次', 3000);
-  clearForPlan();
-  await ui.open(id);
+  planOpening = true;
+  try {
+    if (!mod.sights) switchModule('sights');
+    const ui = await loadPlanUi().catch(() => null);
+    if (!ui) return showBanner(bannerEl, '載入失敗，請再試一次', 3000);
+    clearForPlan();
+    await ui.open(id);
+  } finally {
+    planOpening = false;
+    render();
+  }
 }
 async function newPlan(): Promise<void> {
   const ui = await loadPlanUi().catch(() => null);
@@ -13864,7 +13876,7 @@ async function boot(): Promise<void> {
   }
   // 規劃的連結（/p/代碼 轉過來的 ?plan=）
   const planParam = params.get('plan');
-  if (planParam && /^[A-Za-z0-9]{16}$/.test(planParam)) void openPlan(planParam);
+  if (planParam && PLAN_ID_RE.test(planParam)) void openPlan(planParam);
   // 市民之夜（2026-11-27 晚上 10 點前）：打開網頁直接播點洋流總部的效果；用連結打開特定東西（活動、漂流瓶、分享、回報）的不播
   if (nightToday() && !eventParam && !shared && !(sharedBottle > 0) && !openParam && location.hash !== '#letters') startNightStars();
   // 開著手機推播：確認訂閱還在、更新位置（30 天沒打開，伺服器會刪掉訂閱）
