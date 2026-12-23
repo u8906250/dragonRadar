@@ -74,6 +74,8 @@ const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;',
 export interface PlanSheet {
   /** 打開著（在雷達上點位置時面板先藏起來，也算） */
   active: () => boolean;
+  /** 正在排新的（不是看、改存好的） */
+  composing: () => boolean;
   openNew: () => void;
   open: (id: string) => Promise<boolean>;
   close: () => void;
@@ -205,7 +207,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         }`;
       })
       .join('');
-    return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '新增規劃'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
+    return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '規劃行程'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body ps-edit">
       ${resumed ? '<p class="ps-resume">接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button></p>' : ''}
       <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
@@ -429,7 +431,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     sheet.hidden = true;
     sheet.replaceChildren();
     h.url(null);
-    if (left) h.banner('還沒存的規劃留在這個瀏覽器，下次按「手動新增」→「一個規劃」接著排', 5000);
+    if (left) h.banner('還沒存的規劃留在這個瀏覽器，下次按「＋規劃行程」接著排', 5000);
     h.changed();
   }
 
@@ -566,6 +568,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   return {
     active,
+    composing: () => draft !== null && draft.base === null,
     openNew: () => {
       if (!mayDiscard(null)) return;
       const d = readDraft();

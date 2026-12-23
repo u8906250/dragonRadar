@@ -792,6 +792,7 @@ function syncFindBtn(): void {
   syncFind();
 }
 const reportBtn = $<HTMLButtonElement>('#report-btn');
+const planBtn = $<HTMLButtonElement>('#plan-btn');
 const reportSheet = $('#report-sheet');
 const planSheet = $('#plan-sheet');
 const reportForm = $<HTMLFormElement>('#report-form');
@@ -12825,11 +12826,11 @@ function setShopSpot(at: (LatLng & { place: string }) | null): void {
   shopSpot = at;
   $('#shop-spot-state').textContent = at ? '✓ 已選好位置' : '';
 }
-/** 手動新增的表單照雷達換說法：美食雷達是店家，景點雷達是景點（也可以排規劃，2026-12-23） */
+/** 手動新增的表單照雷達換說法：美食雷達是店家，景點雷達是景點；「＋規劃行程」只有景點雷達有（2026-12-23） */
 function applyManualForm(): void {
   const s = !!mod.sights;
-  $('#shop-summary').textContent = s ? '＋手動新增' : '＋手動新增店家';
-  $('#sight-add').hidden = !s;
+  $('#shop-summary').textContent = s ? '＋手動新增景點' : '＋手動新增店家';
+  planBtn.hidden = !s;
   $('#shop-spot').hidden = !s;
   $('#shop-note').textContent = s
     ? '沒有貼文也可以直接新增。景點名稱和地點一定要填，送出就公開放上雷達。'
@@ -12846,7 +12847,8 @@ function applyManualForm(): void {
   setShopSpot(null);
 }
 function wireSightAdd(): void {
-  $('#sight-add-plan').addEventListener('click', () => void newPlan());
+  // 再按一次收起來（跟「＋回報」一樣），排到一半的留在瀏覽器
+  planBtn.addEventListener('click', () => (planUi?.composing() ? planUi.close() : void newPlan()));
   const input = $<HTMLInputElement>('#shop-place');
   const name = $<HTMLInputElement>('#shop-name');
   const clear = wirePlaceSearch({
