@@ -5444,7 +5444,7 @@ async function loadPlanUi(): Promise<PlanSheet> {
     admin: () => lsGet(LS_ADMIN_TOKEN) ?? undefined,
     share: (title, id) => void sharePlan(title, id),
     shrink: shrinkPhoto,
-    showPhoto: (src) => showPhoto(src, '規劃的照片'),
+    showPhoto: showPhotosOf,
   });
   return planUi;
 }
@@ -6064,7 +6064,55 @@ function fillPhotos(root: Element, here?: BottleHere): void {
 
 /** 點了照片：放大看 */
 function showPhoto(src: string, alt = '瓶子裡的照片'): void {
-  overlay('tc-photo', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="${esc(alt)}" /><button type="button" class="chip" data-close>關閉</button></div>`);
+  overlay('photo-view', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="${esc(alt)}" /><button type="button" class="chip" data-close>關閉</button></div>`);
+}
+/** 點了規劃某一站的照片：放大看，那一站超過一張的可以左右滑、按 ‹ ›、鍵盤左右鍵切換（2026-12-23 使用者說的） */
+function showPhotosOf(img: HTMLImageElement): void {
+  // 打不開的不放
+  const all = [...(img.closest('.ps-photos')?.querySelectorAll('img') ?? [])].filter((x) => x === img || !x.complete || x.naturalWidth > 0);
+  if (all.length < 2) return showPhoto(img.src, img.alt);
+  const key = (e: KeyboardEvent): void => {
+    const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    e.stopPropagation();
+    go(at + dir);
+  };
+  const slides = all.map((x) => `<div><img class="photo-big" src="${esc(x.src)}" alt="${esc(x.alt)}" /></div>`).join('');
+  const el = overlay(
+    'photo-view',
+    `<div class="tc-box photo-box"><div class="photo-strip">${slides}</div><div class="photo-nav"><button type="button" class="chip" aria-label="上一張">‹</button><span role="status"></span><button type="button" class="chip" aria-label="下一張">›</button></div><button type="button" class="chip" data-close>關閉</button></div>`,
+    () => document.removeEventListener('keydown', key, true),
+  );
+  const strip = el.querySelector<HTMLElement>('.photo-strip')!;
+  const [prev, next] = el.querySelectorAll<HTMLButtonElement>('.photo-nav button');
+  const count = el.querySelector<HTMLElement>('.photo-nav span')!;
+  let at = all.indexOf(img);
+  const paint = (): void => {
+    count.textContent = `${at + 1}／${all.length}`;
+    prev.disabled = at === 0;
+    next.disabled = at === all.length - 1;
+  };
+  function go(i: number): void {
+    if (i < 0 || i >= all.length) return;
+    at = i;
+    paint();
+    strip.scrollTo({ left: i * strip.clientWidth, behavior: 'smooth' });
+  }
+  // 用手指滑的：停下來才算第幾張（按按鈕滑到一半時不要改回去）
+  let still = 0;
+  strip.addEventListener('scroll', () => {
+    clearTimeout(still);
+    still = window.setTimeout(() => {
+      at = Math.min(all.length - 1, Math.max(0, Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth))));
+      paint();
+    }, 120);
+  });
+  prev.addEventListener('click', () => go(at - 1));
+  next.addEventListener('click', () => go(at + 1));
+  document.addEventListener('keydown', key, true);
+  strip.scrollLeft = at * strip.clientWidth;
+  paint();
 }
 
 /** 選好的照片在瀏覽器裡縮到長邊 1280、重新存成 JPEG（GPS、相機等資訊就沒了），太大再降品質；讀不出來丟錯誤 */
@@ -6588,7 +6636,7 @@ function wireBottleScene(): void {
     if (img) showPhoto(img.src);
     // 公開的規劃：卡片上這一站的照片
     const plan = (e.target as Element).closest('[data-plan-photo]')?.querySelector('img');
-    if (plan?.naturalWidth) showPhoto(plan.src, plan.alt);
+    if (plan?.naturalWidth) showPhotosOf(plan);
   });
 }
 

@@ -2469,8 +2469,16 @@ path.map-seam-walkers { --p: 15px; }
 .taped-photo::before { content: ''; position: absolute; top: -9px; left: 50%; width: 58px; height: 18px; margin-left: -29px; background: rgba(250, 232, 170, 0.78); transform: rotate(3deg); box-shadow: 0 1px 1px rgba(0, 0, 0, 0.08); }
 .taped-photo img { display: block; max-width: 100%; max-height: 260px; object-fit: contain; cursor: zoom-in; }
 .taped-photo img:not([src]) { width: 150px; height: 110px; background: #ece6da; }
-.photo-box { max-width: 92vw; }
+/* 不能叫 tc-photo：收集卡上的照片用掉了 */
+.photo-view .photo-box { max-width: min(92vw, 960px); }
 .photo-big { display: block; max-width: 100%; max-height: 78vh; border: 8px solid #fffdf7; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); }
+/* 一站好幾張照片：左右滑 */
+.photo-strip { display: flex; align-self: stretch; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.photo-strip::-webkit-scrollbar { display: none; }
+.photo-strip > div { flex: 0 0 100%; display: grid; place-items: center; padding: 0 4px; scroll-snap-align: center; scroll-snap-stop: always; }
+.photo-strip .photo-big { max-height: 68vh; box-shadow: none; }
+.photo-nav { display: flex; align-items: center; gap: 14px; color: #fff; font-weight: 700; }
+.photo-nav .chip { min-width: 52px; min-height: 44px; justify-content: center; font-size: 22px; line-height: 1; }
 
 /* 漂流瓶那一頁：畫面中間一張牛皮紙、一個空瓶子，旁邊躺著軟木塞；沒有任何提示（說明在說明頁） */
 .bottle-scene {

@@ -78,7 +78,7 @@ export interface PlanSheetHooks {
   /** 照片縮小、拿掉拍攝地點，變成 data URL；讀不出來丟錯誤 */
   shrink: (file: File) => Promise<string>;
   /** 放大看照片 */
-  showPhoto: (src: string) => void;
+  showPhoto: (img: HTMLImageElement) => void;
 }
 
 /** 雷達要畫的 */
@@ -728,7 +728,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const img = el.querySelector('img');
       if (!img?.naturalWidth) return;
       player?.pause();
-      h.showPhoto(img.src);
+      h.showPhoto(img);
     },
     play,
     playtoggle: () => player?.toggle(),
