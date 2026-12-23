@@ -40,6 +40,7 @@ import { addUserKeyword, listActiveKeywords, listAllKeywords, MAX_ACTIVE_KEYWORD
 import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
+import { createPlan, deletePlan, getPlan, myPlans, purgePlans, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
 import { BOOK_TYPES } from './books';
@@ -81,7 +82,7 @@ async function sha1Hex(s: string): Promise<string> {
 }
 
 /** 使用者回報會寫入的 API（管理者的不算） */
-const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags|no-photo|updates)|spot-requests|food\/shops)$/;
+const REPORT_WRITE_RE = /^\/api\/(?:reports(?:\/(?:confirm|supplement|edit|locate|reject|review))?|events\/\d+\/(?:ended|feedback|locate|move|store-type|store-hours|store-tags|no-photo|updates)|spot-requests|food\/shops|sights\/spots)$/;
 
 function isAdmin(req: Request, env: Env): boolean {
   if (!env.ADMIN_TOKEN) return false;
@@ -552,6 +553,31 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     assertReportsOpen(env, 'food');
     return jsonResponse(await addFoodShop(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
   }
+
+  // 景點雷達手動新增（2026-12-23）：一個景點，跟美食雷達的店家一樣直接上雷達（多收 lat、lng）
+  if (req.method === 'POST' && path === '/api/sights/spots') {
+    assertReportsOpen(env, 'sights');
+    return jsonResponse(await addFoodShop(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now, 'sights'), 201);
+  }
+  // 自己排的規劃（plans.ts）：不公開的只有拿到連結的人看得到，一律不要快取
+  if (path === '/api/plans' && req.method === 'GET') {
+    return jsonResponse({ plans: await myPlans(env, await deviceId(env, req)) }, 200, { 'cache-control': 'no-store' });
+  }
+  if (path === '/api/plans' && req.method === 'POST') {
+    const body = await readJson<{ public?: unknown }>(req);
+    if (body?.public === true) assertReportsOpen(env, 'sights');
+    return jsonResponse(await createPlan(env, body, await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
+  }
+  const planMatch = /^\/api\/plans\/([A-Za-z0-9]{10,16})$/.exec(path);
+  if (planMatch && req.method === 'GET') {
+    return jsonResponse(await getPlan(env, planMatch[1], await deviceId(env, req), isAdmin(req, env)), 200, { 'cache-control': 'no-store' });
+  }
+  if (planMatch && req.method === 'POST') {
+    const body = await readJson<{ public?: unknown }>(req);
+    if (body?.public === true) assertReportsOpen(env, 'sights');
+    return jsonResponse(await updatePlan(env, planMatch[1], body, await deviceId(env, req), isAdmin(req, env), now));
+  }
+  if (planMatch && req.method === 'DELETE') return jsonResponse(await deletePlan(env, planMatch[1], await deviceId(env, req), isAdmin(req, env)));
 
   // 店家營業時間錯誤直接改：{ hours }，自己回報的那家或管理者才可以
   const shMatch = /^\/api\/events\/(\d+)\/store-hours$/.exec(path);
@@ -1364,7 +1390,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgePlans(env, now, cutoff)) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {

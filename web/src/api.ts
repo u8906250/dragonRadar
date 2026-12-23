@@ -1,3 +1,4 @@
+import type { Plan, PlanBody, PlanSummary } from './plans';
 import type { LatLng } from './geo';
 import type { CustomType } from './topic-icons';
 import type { WoofBuild } from './woof-build';
@@ -318,6 +319,28 @@ export interface ShopForm {
 }
 export const addFoodShop = (body: ShopForm, adminToken?: string): Promise<Result<{ ok: true; eventId: number; postId: string; title: string; hours: string | null; approxArea: string | null }>> =>
   directFix('/api/food/shops', body, adminToken);
+
+/** 景點雷達手動新增一個景點（2026-12-23）：跟店家一樣的欄位，多收在雷達上點好的位置 */
+export const addSight = (body: ShopForm & { lat?: number; lng?: number }, adminToken?: string): ReturnType<typeof addFoodShop> => directFix('/api/sights/spots', body, adminToken);
+
+// ---- 景點雷達自己排的規劃（2026-12-23，plans.ts）：不公開的只有拿到連結的人看得到 ----
+
+async function planReq<T>(path: string, method: string, body: unknown, adminToken?: string): Promise<Result<T>> {
+  try {
+    const headers: Record<string, string> = { ...deviceHeaders(), ...(body ? { 'content-type': 'application/json' } : {}), ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) };
+    const r = await fetch(`${API_BASE}/api/plans${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (!r.ok) return { ok: false, message: j.error ?? `連線失敗（${r.status}）`, status: r.status };
+    return { ok: true, data: j };
+  } catch {
+    return { ok: false, message: '連線失敗，請稍後再試' };
+  }
+}
+export const fetchMyPlans = (): Promise<Result<{ plans: PlanSummary[] }>> => planReq('', 'GET', null);
+export const fetchPlan = (id: string, adminToken?: string): Promise<Result<Plan>> => planReq(`/${id}`, 'GET', null, adminToken);
+/** 存規劃：id 是 null 就新增；note 是要跟使用者說的（例如沒公開的原因） */
+export const savePlan = (id: string | null, body: PlanBody, adminToken?: string): Promise<Result<{ plan: Plan; note: string | null }>> => planReq(id ? `/${id}` : '', 'POST', body, adminToken);
+export const deletePlan = (id: string, adminToken?: string): Promise<Result<{ ok: true }>> => planReq(`/${id}`, 'DELETE', null, adminToken);
 
 /** 管理者在回報問題直接改（2026-11-30）：標題／店名、活動類型（名稱）、時間（unix 秒，end null 是沒寫結束）、下架 */
 /** 政黨雷達的市政問題結案、重新開啟（2026-12-10，只有管理者） */

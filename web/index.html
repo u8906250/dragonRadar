@@ -193,16 +193,28 @@
         <div id="report-result" class="report-result" aria-live="polite"></div>
         <!-- 美食品味手動新增店家（2026-11-30 使用者說的）：類型、店名、地點、營業時間、IG／FB／Threads 連結，店名、地點必填，直接放上雷達 -->
         <details id="shop-add" class="shop-add" hidden>
-          <summary>＋手動新增店家</summary>
+          <summary id="shop-summary">＋手動新增店家</summary>
+          <!-- 景點雷達（2026-12-23）：新增一個景點，或自己排好幾天的規劃 -->
+          <div id="sight-add" class="sight-add" hidden>
+            <button type="button" class="chip on" id="sight-add-one" aria-pressed="true">一個景點</button>
+            <button type="button" class="chip" id="sight-add-plan">一個規劃</button>
+            <small class="muted">規劃可以排 1～7 天、每天好幾站，自己決定要不要公開</small>
+          </div>
           <form id="shop-form" class="shop-form feedback-form" autocomplete="off" novalidate>
-            <p class="muted sheet-note small">沒有貼文也可以直接新增。店名、地點一定要填，送出就放上雷達，照營業時間標營業中、休息中。</p>
+            <p class="muted sheet-note small" id="shop-note">沒有貼文也可以直接新增。店名、地點一定要填，送出就放上雷達，照營業時間標營業中、休息中。</p>
             <fieldset class="feedback-kinds feedback-topics shop-types">
               <legend>類型</legend>
               <div id="shop-type-list" class="feedback-topic-list" role="radiogroup" aria-label="類型"></div>
             </fieldset>
-            <label class="shop-field">店名<input id="shop-name" name="name" type="text" maxlength="40" enterkeyhint="next" placeholder="例如：阿城鵝肉" /></label>
+            <label class="shop-field"><span id="shop-name-label">店名</span><input id="shop-name" name="name" type="text" maxlength="40" enterkeyhint="next" placeholder="例如：阿城鵝肉" /></label>
             <label class="shop-field">地點<input id="shop-place" name="place" type="text" maxlength="100" enterkeyhint="next" placeholder="地址，或店名加路名，例如：台北市中山區吉林路 105 號" /></label>
-            <label class="shop-field">營業時間（選填）<textarea id="shop-hours" name="hours" rows="3" maxlength="500" placeholder="例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間"></textarea></label>
+            <!-- 景點雷達：打字列地標，或在雷達上點位置 -->
+            <div id="shop-spot" class="shop-spot" hidden>
+              <ul id="shop-hits" class="place-hits" hidden></ul>
+              <button type="button" class="chip" id="shop-spot-pick">在雷達上點位置</button>
+              <span id="shop-spot-state" class="muted" aria-live="polite"></span>
+            </div>
+            <label class="shop-field"><span id="shop-hours-label">營業時間（選填）</span><textarea id="shop-hours" name="hours" rows="3" maxlength="500" placeholder="例如：週二至週日 11:00–20:00，週一公休；可以直接貼 Google 地圖的營業時間"></textarea></label>
             <div class="shop-field" id="shop-tags">
               <div class="edit-tags">
                 <span class="edit-tags-label">關鍵字（選填）<small>最多 8 個，讓人搜尋得到；點下面的加上，也可以自己打</small></span>
@@ -224,6 +236,8 @@
         <ul class="muted sheet-note small report-tips" id="report-tips"></ul>
         </div>
       </div>
+      <!-- 景點雷達自己排的規劃（2026-12-23）：內容在 plan-sheet.ts，按了才載入 -->
+      <div id="plan-sheet" class="sheet plan-sheet" aria-label="景點規劃" hidden></div>
       <div id="feedback-sheet" class="sheet feedback-sheet" hidden>
         <div class="sheet-head">
           <strong>回報問題</strong>

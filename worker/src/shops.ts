@@ -6,13 +6,17 @@
  * 新增的人算這家店的回報人（submissions 記裝置）：「我的回報」看得到、可以刪，類型、營業時間、位置可以直接改。
  * 貼文 id 是 shop-<亂數>、source shop、原文連結是填的 Instagram／Facebook／Threads（沒填是 null）。
  * 沒有原貼文可以重讀，排程不會下架；不對的靠回報問題、管理者下架。手動新增的不給順幣（不是判讀確認過的回報）
+ *
+ * 景點雷達也可以手動新增一個景點（2026-12-23 使用者說的）：一樣的欄位、一樣的規則，多收在雷達上點好的位置（lat、lng，有的話不用查地點）
  */
 import { loadCustomTypes } from './customTypes';
 import type { Env } from './env';
 import { findSameStore, insertPlanned, locateOrCity, storePost } from './events';
 import { cleanTags, storeAbroad } from './extract';
 import { foodShopTypes } from './food';
+import { countryOfPlace } from './geocode';
 import { formatHours, HOURS_TEXT_MAX, parseHours } from './hours';
+import { sightTypes } from './sights';
 import { checkSubmitLimits, ReportError } from './reports';
 import { isStoreTypeOf } from './stores';
 import { STORE_DAYS, storeExtra } from './taipai';
@@ -71,7 +75,12 @@ export interface ShopBody {
   hours?: unknown;
   link?: unknown;
   tags?: unknown;
+  /** 景點雷達：在雷達上點好、從搜尋結果選的位置 */
+  lat?: unknown;
+  lng?: unknown;
 }
+/** 可以手動新增的雷達 */
+export type ManualModule = 'food' | 'sights';
 
 /** 檢查好的欄位（還沒定位） */
 export interface ShopInput {
@@ -83,36 +92,50 @@ export interface ShopInput {
   link: string | null;
   /** 關鍵字（2026-11-30 使用者說 hashtag 手動加入）：清過、不重複，最多 MAX_TAGS 個 */
   tags: string[];
+  /** 選好的位置（景點雷達）；沒有就照地點去查 */
+  at?: { lat: number; lng: number } | null;
 }
 
-/** 檢查、整理填的欄位：名稱、地點必填；營業時間寫了要讀得懂；類型沒選是「其他」 */
-export async function readShopInput(env: Env, body: unknown): Promise<ShopInput> {
+const typesOf = (module: ManualModule): Record<string, string> => (module === 'sights' ? sightTypes() : foodShopTypes());
+
+/** 檢查、整理填的欄位：名稱、地點必填（景點選好位置的可以不寫地點）；營業時間寫了要讀得懂；類型沒選是「其他」 */
+export async function readShopInput(env: Env, body: unknown, module: ManualModule = 'food'): Promise<ShopInput> {
   const b = (body ?? {}) as ShopBody;
+  const sight = module === 'sights';
+  const nameWord = sight ? '景點名稱' : '店名';
   const name = line(b.name, SHOP_NAME_MAX + 1);
-  if (!name) throw new ReportError(400, '請寫店名');
-  if ([...name].length > SHOP_NAME_MAX) throw new ReportError(400, `店名最多 ${SHOP_NAME_MAX} 個字`);
-  const place = line(b.place, SHOP_PLACE_MAX + 1);
-  if ([...place].length < 2) throw new ReportError(400, '請寫地點（地址，或店名加路名）');
+  if (!name) throw new ReportError(400, `請寫${nameWord}`);
+  if ([...name].length > SHOP_NAME_MAX) throw new ReportError(400, `${nameWord}最多 ${SHOP_NAME_MAX} 個字`);
+  const ok = typeof b.lat === 'number' && typeof b.lng === 'number' && Math.abs(b.lat) <= 85 && Math.abs(b.lng) <= 180;
+  const at = sight && ok ? { lat: Math.round((b.lat as number) * 1e6) / 1e6, lng: Math.round((b.lng as number) * 1e6) / 1e6 } : null;
+  let place = line(b.place, SHOP_PLACE_MAX + 1);
+  if (!place && at) place = name;
+  if (!at && [...place].length < 2) throw new ReportError(400, sight ? '請寫地點，或在雷達上點位置' : '請寫地點（地址，或店名加路名）');
   if ([...place].length > SHOP_PLACE_MAX) throw new ReportError(400, `地點最多 ${SHOP_PLACE_MAX} 個字`);
   let type = typeof b.type === 'string' && b.type ? b.type : 'other';
   // 管理者剛新增的類型：這個 isolate 可能還沒讀到
-  if (!isStoreTypeOf('food', type)) await loadCustomTypes(env, true);
-  if (!isStoreTypeOf('food', type)) throw new ReportError(400, `類型要是 ${Object.values(foodShopTypes()).join('、')} 其中一個`);
+  if (!isStoreTypeOf(module, type)) await loadCustomTypes(env, true);
+  if (!isStoreTypeOf(module, type)) throw new ReportError(400, `類型要是 ${Object.values(typesOf(module)).join('、')} 其中一個`);
   const rawHours = typeof b.hours === 'string' ? b.hours.trim() : '';
-  if ([...rawHours].length > HOURS_TEXT_MAX) throw new ReportError(400, `營業時間最多 ${HOURS_TEXT_MAX} 個字`);
+  if ([...rawHours].length > HOURS_TEXT_MAX) throw new ReportError(400, `${sight ? '開放' : '營業'}時間最多 ${HOURS_TEXT_MAX} 個字`);
   let hours: string | null = null;
   if (rawHours) {
     const open = parseHours(rawHours);
-    if (!open) throw new ReportError(400, '看不懂這個營業時間，可以寫成「週二至週日 11:00–20:00，週一公休」，或直接貼 Google 地圖的營業時間；不知道可以不寫');
+    if (!open) throw new ReportError(400, '看不懂這個時間，可以寫成「週二至週日 11:00–20:00，週一公休」，或直接貼 Google 地圖的營業時間；不知道可以不寫');
     hours = formatHours(open);
   }
-  return { type, name, place, hours, link: cleanShopLink(b.link), tags: cleanTags(Array.isArray(b.tags) ? b.tags : []) };
+  return { type, name, place, hours, link: cleanShopLink(b.link), tags: cleanTags(Array.isArray(b.tags) ? b.tags : []), ...(at ? { at } : {}) };
 }
 
 /** 貼文內容（卡片不顯示，管理頁、搜尋看得到）：填了什麼 */
-export function shopPostText(s: ShopInput): string {
-  const label = foodShopTypes()[s.type] ?? '其他';
+export function shopPostText(s: ShopInput, module: ManualModule = 'food'): string {
+  const label = typesOf(module)[s.type] ?? '其他';
   return [`${s.name}（${label}）`, `地點：${s.place}`, `營業時間：${s.hours ?? '沒寫'}`, ...(s.tags.length ? [`關鍵字：${s.tags.map((t) => `#${t}`).join(' ')}`] : []), ...(s.link ? [`連結：${s.link}`] : []), '（網友在美食雷達手動新增）'].join('\n');
+}
+
+/** 手動填的地點在哪一國、當地時區：完整地址照 storeAbroad；「泰國 清邁」這種寫法看開頭的國名（2026-12-23） */
+export function abroadOf(place: string, loc: { country?: string | null; region?: string | null } = {}): { country: string | null; tz: string | null } {
+  return storeAbroad({ ...loc, country: loc.country ?? countryOfPlace(place.split(/[\s,，]/)[0]) }, place);
 }
 
 const randomId = (): string => {
@@ -123,25 +146,25 @@ const randomId = (): string => {
 
 /**
  * 手動新增一家店：檢查欄位、定位（地點查不到再用「店名 地點」查；只查到縣市的放在縣市中心、標約略位置）、
- * 雷達上附近已經有同名的店就不放（回 409 和那一家），放上雷達、記成這個裝置回報的
+ * 雷達上附近已經有同名的店就不放（回 409 和那一家），放上雷達、記成這個裝置回報的。module：美食雷達的店家、景點雷達的景點
  */
-export async function addFoodShop(env: Env, body: unknown, ip: string, device: string | null, admin: boolean, now: number): Promise<{ ok: true; eventId: number; postId: string; title: string; hours: string | null; approxArea: string | null }> {
+export async function addFoodShop(env: Env, body: unknown, ip: string, device: string | null, admin: boolean, now: number, module: ManualModule = 'food'): Promise<{ ok: true; eventId: number; postId: string; title: string; hours: string | null; approxArea: string | null }> {
   if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
-  const s = await readShopInput(env, body);
+  const s = await readShopInput(env, body, module);
   await checkSubmitLimits(env, ip, now, device, admin);
   const deadline = Date.now() + LOCATE_MS;
-  let loc = await locateOrCity(env, s.place, s.place, s.place, deadline);
+  let loc: { point: { lat: number; lng: number } | null; approxArea: string | null; country?: string | null; region?: string | null } = s.at ? { point: s.at, approxArea: null } : await locateOrCity(env, s.place, s.place, s.place, deadline);
   if (!loc.point || loc.approxArea) {
     const byName = await locateOrCity(env, `${s.name} ${s.place}`, s.place, s.place, deadline);
     if (byName.point && (!byName.approxArea || !loc.point)) loc = byName;
   }
-  if (!loc.point) throw new ReportError(400, '查不到這個地點，請寫完整一點的地址，例如「台北市大安區復興南路一段 1 號」，或店名加路名');
+  if (!loc.point) throw new ReportError(400, '查不到這個地點，請寫完整一點的地址，例如「台北市大安區復興南路一段 1 號」，或名稱加路名');
   const postId = `shop-${randomId()}`;
   if (!loc.approxArea) {
-    const dup = await findSameStore(env, s.name, loc.point.lat, loc.point.lng, postId, 'food');
+    const dup = await findSameStore(env, s.name, loc.point.lat, loc.point.lng, postId, module);
     if (dup !== null) throw new ReportError(409, `雷達上附近已經有「${s.name}」了`);
   }
-  await storePost(env, { id: postId, username: null, text: shopPostText(s), permalink: s.link, posted_at: now, keyword: null, source: 'shop', module: 'food' }, now);
+  await storePost(env, { id: postId, username: null, text: shopPostText(s, module), permalink: s.link, posted_at: now, keyword: null, source: 'shop', module }, now);
   // 標成判讀過、確認過：排程不會拿去給 AI 判讀，「我的回報」列得出來
   await env.DB.batch([
     env.DB.prepare("UPDATE posts SET processed_at = ?, checked_at = ?, confirm_state = 'confirmed' WHERE id = ?").bind(now, now, postId),
@@ -167,8 +190,8 @@ export async function addFoodShop(env: Env, body: unknown, ip: string, device: s
       end_open: true,
       until_open: false,
       weekdays: null,
-      ...storeAbroad(loc, s.place),
-      extra: JSON.stringify({ ...storeExtra(s.type, s.hours, foodShopTypes()), ...(s.tags.length ? { tags: s.tags } : {}) }),
+      ...(module === 'sights' ? abroadOf(s.place, loc) : storeAbroad(loc, s.place)),
+      extra: JSON.stringify({ ...storeExtra(s.type, s.hours, typesOf(module)), ...(s.tags.length ? { tags: s.tags } : {}) }),
     },
     now,
   );

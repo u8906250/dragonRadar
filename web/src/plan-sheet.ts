@@ -1,0 +1,625 @@
+/**
+ * 景點雷達自己排規劃的畫面（2026-12-23 使用者照我提的步驟確認、可以決定要不要公開）：
+ * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
+ * 檢視：每天一段，兩站之間寫直線距離，出發後先打開今天的；每一站可以到 Google 地圖查看。
+ * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
+ * 景點雷達按了才載入
+ */
+import { deletePlan, fetchPlan, savePlan } from './api';
+import { loadLocal } from './find';
+import { haversineKm, type LatLng } from './geo';
+import { type PickedPlace, wirePlaceSearch } from './place-search';
+import {
+  dateOfDay,
+  dayColor,
+  draftWorth,
+  emptyPlan,
+  legKm,
+  moveStop,
+  newStopId,
+  PLAN_DAY_STOPS,
+  PLAN_DAYS_MAX,
+  type Plan,
+  type PlanBody,
+  type PlanDraft,
+  type PlanStop,
+  readDraft,
+  setDays,
+  sorted,
+  stopMapsHref,
+  dayMark,
+  stopsOfDay,
+  todayOf,
+  toDay,
+  typeOfKind,
+  writeDraft,
+} from './plans';
+
+export interface PlanSheetHooks {
+  sheet: HTMLElement;
+  banner: (text: string, ms: number) => void;
+  /** 雷達、清單重畫 */
+  changed: () => void;
+  /** 畫面中間 */
+  center: () => LatLng;
+  /** 雷達拉到這幾點剛好看得到 */
+  fit: (pts: LatLng[]) => void;
+  /** 雷達移到這一點 */
+  goTo: (p: LatLng) => void;
+  types: () => Array<{ key: string; label: string }>;
+  /** 雷達上符合的景點 */
+  sights: (q: string, max: number) => PickedPlace[];
+  /** 在雷達上點、拖一個位置；取消是 null */
+  pickSpot: (o: { at: LatLng; label: string; type: string; done: (at: LatLng | null) => void }) => void;
+  cancelPick: () => void;
+  km: (km: number) => string;
+  /** 存了、刪了：重抓雷達上的、我的規劃 */
+  saved: () => Promise<void>;
+  /** 打開、關掉：網址跟著換（id 是 null 就清掉） */
+  url: (id: string | null) => void;
+  admin: () => string | undefined;
+  share: (title: string, id: string) => void;
+}
+
+/** 雷達要畫的 */
+export interface PlanRadarView {
+  stops: Array<{ stop: PlanStop; mark: string; color: string; selected: boolean }>;
+  lines: Array<{ day: number; color: string; points: LatLng[] }>;
+  /** 編輯時雷達上原本的景點照樣畫（點了可以加進來）；檢視時只畫這個規劃 */
+  others: boolean;
+}
+
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+
+export interface PlanSheet {
+  /** 打開著（在雷達上點位置時面板先藏起來，也算） */
+  active: () => boolean;
+  openNew: () => void;
+  open: (id: string) => Promise<boolean>;
+  close: () => void;
+  radarView: () => PlanRadarView | null;
+  /** 點了雷達上規劃的第幾站（radarView 的順序） */
+  tapStop: (i: number) => void;
+  /** 點了雷達上原本的景點：編輯時問要不要加 */
+  tapSight: (p: PickedPlace) => void;
+}
+
+export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
+  const { sheet } = h;
+  /** 檢視：存好的規劃；編輯：草稿 */
+  let view: Plan | null = null;
+  let draft: PlanDraft | null = null;
+  /** 編輯時先看看樣子 */
+  let preview = false;
+  /** 檢視看哪一天（0 是全部）；編輯時加到哪一天 */
+  let day = 0;
+  let picked: string | null = null;
+  /** 編輯時打開的那一站 */
+  let openStop: string | null = null;
+  let resumed = false;
+  let picking = false;
+  let busy = false;
+  /** 打開的這份草稿有沒有動過（沒動過、只是打開來看的不留） */
+  let touched = false;
+  let seq = 0;
+  /** 儲存時指出來的問題 */
+  let bad: { sel: string; text: string } | null = null;
+
+  const plan = (): PlanBody | null => draft?.plan ?? view;
+  const editing = (): boolean => draft !== null && !preview;
+  const active = (): boolean => plan() !== null;
+
+  function keep(): void {
+    touched = true;
+    writeDraft(draft && draftWorth(draft.plan) ? draft : null);
+  }
+  /** 改草稿：存起來、重畫 */
+  function edit(patch: Partial<PlanBody>, focus = ''): void {
+    if (!draft) return;
+    draft.plan = { ...draft.plan, ...patch };
+    keep();
+    render(focus);
+    h.changed();
+  }
+
+  // ---- 畫面 ----
+
+  const daysText = (p: PlanBody): string => `${p.days} 天・${p.stops.length} 站${p.startDate ? `・${dateOfDay(p.startDate, 1)}出發` : ''}`;
+  const dayHead = (p: PlanBody, d: number, today: number | null): string =>
+    p.days > 1 || p.startDate
+      ? `<h4 class="ps-day"><i style="background:${dayColor(d)}"></i>第 ${d} 天${p.startDate ? `<small>${dateOfDay(p.startDate, d)}</small>` : ''}${today === d ? '<b class="ps-today">今天</b>' : ''}</h4>`
+      : '';
+  const leg = (stops: PlanStop[], i: number): string => {
+    const km = legKm(stops, i);
+    return km === null ? '' : `<li class="ps-leg" aria-label="到下一站直線 ${h.km(km)}">↓ 直線 ${h.km(km)}</li>`;
+  };
+  const num = (p: PlanBody, s: PlanStop, i: number): string => `<span class="plan-n" style="background:${dayColor(s.day)};color:#fff">${dayMark(s.day, i + 1, 1)}</span>`;
+
+  function viewHtml(p: PlanBody): string {
+    const today = todayOf(p, new Date());
+    const tabs =
+      p.days > 1
+        ? `<div class="ps-tabs" role="group" aria-label="看哪一天">${[0, ...Array.from({ length: p.days }, (_, i) => i + 1)]
+            .map((d) => `<button type="button" class="chip small${day === d ? ' on' : ''}" data-day="${d}" aria-pressed="${day === d}">${d === 0 ? '全部' : `第 ${d} 天${today === d ? '・今天' : ''}`}</button>`)
+            .join('')}</div>`
+        : '';
+    const list = Array.from({ length: p.days }, (_, i) => i + 1)
+      .filter((d) => day === 0 || d === day)
+      .map((d) => {
+        const stops = stopsOfDay(p.stops, d);
+        return `${dayHead(p, d, today)}${
+          stops.length === 0
+            ? '<p class="muted ps-none">這天還沒排</p>'
+            : `<ol class="ps-list">${stops
+                .map(
+                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><button type="button" class="ps-main" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${s.time ? `<time>${s.time}</time>` : ''}${esc(s.name)}</b>${
+                    s.what ? `<span>${esc(s.what)}</span>` : ''
+                  }${s.place ? `<small>${esc(s.place)}</small>` : ''}</span></button>${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}<a class="ps-map" href="${stopMapsHref(s)}" target="_blank" rel="noopener noreferrer">在 Google 地圖查看</a></li>${leg(stops, i)}`,
+                )
+                .join('')}</ol>`
+        }`;
+      })
+      .join('');
+    const saved = preview ? null : view;
+    const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
+    return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
+      <div class="sheet-body">
+      ${tabs}${list}
+      ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
+      <div class="sheet-actions">${
+        preview
+          ? `<button type="button" class="btn primary" data-act="save">儲存</button><button type="button" class="btn" data-act="unpreview">回去改</button>`
+          : `<button type="button" class="btn primary" data-act="share">分享連結</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
+      }</div></div>`;
+  }
+
+  function stopForm(p: PlanBody, s: PlanStop): string {
+    const opt = (v: string | number, text: string, on: boolean): string => `<option value="${v}"${on ? ' selected' : ''}>${esc(text)}</option>`;
+    return `<div class="ps-form">
+      <label>名稱<input type="text" data-s="name" maxlength="40" value="${esc(s.name)}" placeholder="例如：帕邢寺"></label>
+      <div class="ps-two"><label>幾點到（選填）<input type="time" data-s="time" value="${s.time ?? ''}"></label>
+      <label>類型<select data-s="type">${h.types().map((t) => opt(t.key, t.label, t.key === s.type)).join('')}</select></label></div>
+      <label>做什麼（選填）<input type="text" data-s="what" maxlength="40" value="${esc(s.what ?? '')}" placeholder="例如：逛夜市、上料理課"></label>
+      <label>備註（選填）<textarea data-s="note" rows="2" maxlength="200" placeholder="例如：帶現金、要先訂位">${esc(s.note ?? '')}</textarea></label>
+      ${p.days > 1 ? `<label>排在<select data-s="day">${Array.from({ length: p.days }, (_, i) => opt(i + 1, `第 ${i + 1} 天${p.startDate ? ` ${dateOfDay(p.startDate, i + 1)}` : ''}`, i + 1 === s.day)).join('')}</select></label>` : ''}
+      <div class="sheet-actions"><button type="button" class="chip" data-act="move">改位置</button><button type="button" class="chip" data-act="remove">拿掉這一站</button><button type="button" class="chip on" data-act="done">好了</button></div>
+    </div>`;
+  }
+
+  function editHtml(p: PlanBody): string {
+    const list = Array.from({ length: p.days }, (_, i) => i + 1)
+      .map((d) => {
+        const stops = stopsOfDay(p.stops, d);
+        const first = p.stops[0]?.id;
+        const last = p.stops[p.stops.length - 1]?.id;
+        return `${dayHead(p, d, null)}${
+          stops.length === 0
+            ? '<p class="muted ps-none">還沒有站</p>'
+            : `<ol class="ps-list">${stops
+                .map((s, i) => {
+                  const sub = [s.time, s.what, s.place].filter(Boolean).join('・');
+                  const on = s.id === openStop;
+                  return `<li class="ps-stop${on || s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><button type="button" class="ps-main" data-act="toggle" aria-expanded="${on}">${num(p, s, i)}<span class="ps-text"><b>${esc(s.name) || '<em>還沒寫名稱</em>'}</b><small>${esc(sub) || '寫時間、備註'}</small></span></button><button type="button" class="chip small" data-act="up" aria-label="${esc(s.name)} 往前移"${s.id === first && d === 1 ? ' disabled' : ''}>▲</button><button type="button" class="chip small" data-act="down" aria-label="${esc(s.name)} 往後移"${s.id === last && d === p.days ? ' disabled' : ''}>▼</button></div>${on ? stopForm(p, s) : ''}</li>${leg(stops, i)}`;
+                })
+                .join('')}</ol>`
+        }`;
+      })
+      .join('');
+    return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '新增規劃'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
+      <div class="sheet-body ps-edit">
+      ${resumed ? '<p class="ps-resume">接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button></p>' : ''}
+      <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
+      <div class="ps-two"><label>幾天<select data-f="days">${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === p.days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}</select></label>
+      <label>出發日期（選填）<input type="date" data-f="startDate" value="${p.startDate ?? ''}"></label></div>
+      <div class="ps-add">
+        <label>加一站${p.days > 1 ? `，排在<select data-f="addDay" aria-label="加到哪一天">${Array.from({ length: p.days }, (_, i) => `<option value="${i + 1}"${i + 1 === day ? ' selected' : ''}>第 ${i + 1} 天</option>`).join('')}</select>` : ''}
+        <input type="text" class="ps-search" enterkeyhint="search" autocomplete="off" placeholder="景點、餐廳、飯店名稱，或地址"></label>
+        <ul class="place-hits" hidden></ul>
+        <button type="button" class="chip" data-act="spot">在雷達上點位置</button><small class="muted">也可以直接點雷達上的景點加進來</small>
+      </div>
+      ${list}
+      <label class="ps-public"><input type="checkbox" data-f="public"${p.public ? ' checked' : ''}><span><b>公開</b><small>${p.public ? '大家在景點雷達上看得到，不會顯示出發日期' : '現在不公開，只有拿到連結的人看得到'}</small></span></label>
+      ${bad ? `<p class="ps-bad" role="alert">${esc(bad.text)}</p>` : ''}
+      <div class="sheet-actions"><button type="button" class="btn primary" data-act="save"${busy ? ' disabled' : ''}>${busy ? '儲存中…' : '儲存'}</button><button type="button" class="btn" data-act="preview">預覽</button></div>
+      <p class="muted sheet-note small">還沒存的會留在這個瀏覽器，下次打開還在。最多 ${PLAN_DAYS_MAX} 天、一天 ${PLAN_DAY_STOPS} 站。</p>
+      </div>`;
+  }
+
+  /** focus：畫好後游標放在哪（同一個按鈕按了會重畫，鍵盤的位置要留著） */
+  function render(focus = ''): void {
+    const p = plan();
+    if (!p) return;
+    const top = sheet.scrollTop;
+    const search = sheet.querySelector<HTMLInputElement>('.ps-search')?.value ?? '';
+    sheet.innerHTML = editing() ? editHtml(p) : viewHtml(p);
+    const input = sheet.querySelector<HTMLInputElement>('.ps-search');
+    if (input) {
+      input.value = search;
+      wirePlaceSearch({ input, list: sheet.querySelector('.place-hits')!, near: h.center, sights: h.sights, pick: add });
+    }
+    sheet.scrollTop = top;
+    if (focus) {
+      const el = sheet.querySelector<HTMLElement>(focus);
+      // 移到最前面、最後面，按鈕變成不能按：換到同一站
+      const to = el instanceof HTMLButtonElement && el.disabled ? el.parentElement?.querySelector<HTMLElement>('.ps-main') : el;
+      to?.focus({ preventScroll: true });
+      to?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  function show(): void {
+    sheet.hidden = false;
+    render();
+    h.changed();
+  }
+
+  // ---- 加、移、改 ----
+
+  const shown = (p: PlanBody): PlanStop[] => (editing() || day === 0 ? p.stops : stopsOfDay(p.stops, day));
+  /** 目前看的那幾站都看得到 */
+  function fit(): void {
+    const p = plan();
+    if (!p) return;
+    const pts = shown(p);
+    if (pts.length > 1) h.fit(pts);
+    else if (pts.length === 1) h.goTo(pts[0]);
+  }
+
+  function add(at: PickedPlace): void {
+    if (!draft) return;
+    const p = draft.plan;
+    const d = Math.min(Math.max(day, 1), p.days);
+    if (stopsOfDay(p.stops, d).length >= PLAN_DAY_STOPS) {
+      h.banner(`一天最多 ${PLAN_DAY_STOPS} 站，第 ${d} 天已經滿了`, 3500);
+      return;
+    }
+    const known = h.types().some((t) => t.key === at.type);
+    const s: PlanStop = {
+      id: newStopId(),
+      day: d,
+      name: [...at.name].slice(0, 40).join(''),
+      type: known ? at.type! : typeOfKind(at.kind, at.name),
+      lat: at.lat,
+      lng: at.lng,
+      place: at.place === at.name ? '' : [...at.place].slice(0, 100).join(''),
+      time: null,
+      what: null,
+      note: null,
+    };
+    const input = sheet.querySelector<HTMLInputElement>('.ps-search');
+    if (input) input.value = '';
+    bad = null;
+    picked = s.id;
+    // 沒有名稱的（在雷達上點的）直接打開來寫；其他的接著加下一站
+    openStop = s.name ? null : s.id;
+    edit({ stops: sorted([...p.stops, s]) }, s.name ? '.ps-search' : '[data-s="name"]');
+    fit();
+  }
+
+  /** 雷達上點的位置：很近（80 公尺）有地標就先帶它的名稱 */
+  async function nameNear(at: LatLng): Promise<{ name: string; kind: string }> {
+    const { pois } = await loadLocal();
+    let best = { name: '', kind: '' };
+    let km = 0.08;
+    for (const [name, lat, lng] of pois) {
+      if (Math.abs(lat - at.lat) > 0.002) continue;
+      const d = haversineKm(at, { lat, lng });
+      if (d < km) {
+        km = d;
+        best = { name, kind: '' };
+      }
+    }
+    return best;
+  }
+  function pickSpot(at: LatLng, label: string, type: string, done: (p: LatLng) => void): void {
+    picking = true;
+    sheet.hidden = true;
+    h.pickSpot({
+      at,
+      label,
+      type,
+      done: (to) => {
+        picking = false;
+        // 選位置時別的地方把規劃關掉了
+        if (!draft) return;
+        sheet.hidden = false;
+        if (to) done(to);
+        h.changed();
+      },
+    });
+  }
+
+  function problem(p: PlanBody): { sel: string; text: string; stop?: string } | null {
+    if (!p.title.trim()) return { sel: '[data-f="title"]', text: '請幫這個規劃取個名稱，例如「清邁三天兩夜」' };
+    if (p.stops.length === 0) return { sel: '.ps-search', text: '至少要加一站' };
+    const s = p.stops.find((x) => !x.name.trim());
+    return s ? { sel: '[data-s="name"]', text: '有一站還沒寫名稱', stop: s.id } : null;
+  }
+
+  async function save(): Promise<void> {
+    if (!draft || busy) return;
+    const d = draft;
+    const wrong = problem(d.plan);
+    if (wrong) {
+      preview = false;
+      bad = wrong;
+      if (wrong.stop) openStop = wrong.stop;
+      render(wrong.sel);
+      return;
+    }
+    busy = true;
+    bad = null;
+    preview = false;
+    render();
+    const r = await savePlan(d.base, d.plan, h.admin());
+    busy = false;
+    if (!r.ok) {
+      // 刪掉了的規劃：這份當成新的，再按一次就存得進去
+      if (r.status === 404 && d.base) d.base = null;
+      if (draft === d) {
+        bad = { sel: '', text: r.message };
+        render('.ps-bad');
+      } else h.banner(r.message, 5000);
+      return;
+    }
+    if (draft === d || readDraft()?.base === d.base) writeDraft(null);
+    if (draft === d) {
+      draft = null;
+      view = r.data.plan;
+      resumed = false;
+      day = 0;
+      openStop = picked = null;
+      sheet.scrollTop = 0;
+      h.url(view.id);
+      show();
+      fit();
+    }
+    h.banner(r.data.note ?? (r.data.plan.public ? '存好了，已經公開在景點雷達上' : '存好了，只有拿到連結的人看得到'), r.data.note ? 8000 : 4000);
+    await h.saved();
+  }
+
+  async function remove(): Promise<void> {
+    if (!view || !window.confirm(`要刪掉「${view.title}」嗎？${view.public ? '雷達上的也會拿掉，' : ''}連結會打不開。`)) return;
+    const id = view.id;
+    const r = await deletePlan(id, h.admin());
+    if (!r.ok) {
+      h.banner(r.message, 4000);
+      return;
+    }
+    if (readDraft()?.base === id) writeDraft(null);
+    if (view?.id === id) close();
+    h.banner('規劃刪掉了', 3000);
+    await h.saved();
+  }
+
+  function startEdit(d: PlanDraft, isResumed: boolean): void {
+    seq++;
+    draft = { base: d.base, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
+    view = null;
+    preview = false;
+    touched = isResumed;
+    resumed = isResumed;
+    day = 1;
+    openStop = picked = null;
+    bad = null;
+    sheet.scrollTop = 0;
+    show();
+    fit();
+  }
+  /** 有別的規劃還沒存：問要不要丟掉；不丟就接著改那一個（回傳 false） */
+  function mayDiscard(base: string | null): boolean {
+    const d = readDraft();
+    if (!d || d.base === base) return true;
+    if (window.confirm(`「${d.plan.title || '還沒取名稱的規劃'}」還沒存，要丟掉嗎？`)) return true;
+    startEdit(d, true);
+    return false;
+  }
+
+  function close(): void {
+    if (!active()) return;
+    seq++;
+    const left = draft !== null && touched && draftWorth(draft.plan);
+    // 只是打開來看、沒改的不留草稿
+    if (draft && !touched) writeDraft(null);
+    draft = null;
+    view = null;
+    preview = false;
+    openStop = picked = null;
+    if (picking) h.cancelPick();
+    picking = false;
+    sheet.hidden = true;
+    sheet.replaceChildren();
+    h.url(null);
+    if (left) h.banner('還沒存的規劃留在這個瀏覽器，下次按「手動新增」→「一個規劃」接著排', 5000);
+    h.changed();
+  }
+
+  // ---- 事件 ----
+
+  const stopId = (t: Element): string | null => t.closest<HTMLElement>('.ps-stop')?.dataset.id ?? null;
+  const ACTS: Record<string, (id: string | null) => void> = {
+    close,
+    share: () => view && h.share(view.title, view.id),
+    delete: () => void remove(),
+    save: () => void save(),
+    edit: () => {
+      if (!view || !mayDiscard(view.id)) return;
+      const d = readDraft();
+      const { title, days, startDate, stops } = view;
+      if (d?.base === view.id) startEdit(d, true);
+      else startEdit({ base: view.id, plan: { title, days, startDate, public: view.public, stops } }, false);
+    },
+    preview: () => {
+      preview = true;
+      day = 0;
+      sheet.scrollTop = 0;
+      render();
+      h.changed();
+      fit();
+    },
+    unpreview: () => {
+      preview = false;
+      day = 1;
+      render();
+      h.changed();
+    },
+    restart: () => {
+      if (!window.confirm('要丟掉還沒存的，重新開始嗎？')) return;
+      writeDraft(null);
+      startEdit({ base: null, plan: emptyPlan() }, false);
+    },
+    spot: () => {
+      pickSpot(h.center(), '這一站', 'other', (at) => {
+        void nameNear(at).then(({ name, kind }) => add({ name, kind, place: '', ...at }));
+      });
+    },
+    go: (id) => {
+      const s = plan()?.stops.find((x) => x.id === id);
+      if (!s) return;
+      picked = s.id;
+      render(`[data-id="${s.id}"] .ps-main`);
+      h.goTo(s);
+      h.changed();
+    },
+    toggle: (id) => {
+      openStop = openStop === id ? null : id;
+      picked = id;
+      render(`[data-id="${id}"] .ps-main`);
+      h.changed();
+    },
+    done: (id) => {
+      openStop = null;
+      render(`[data-id="${id}"] .ps-main`);
+    },
+    up: (id) => draft && id && edit({ stops: moveStop(draft.plan.stops, id, -1, draft.plan.days) }, `[data-id="${id}"] [data-act="up"]`),
+    down: (id) => draft && id && edit({ stops: moveStop(draft.plan.stops, id, 1, draft.plan.days) }, `[data-id="${id}"] [data-act="down"]`),
+    remove: (id) => {
+      if (!draft || !id) return;
+      openStop = null;
+      edit({ stops: draft.plan.stops.filter((s) => s.id !== id) }, '.ps-search');
+    },
+    move: (id) => {
+      const s = draft?.plan.stops.find((x) => x.id === id);
+      if (!s) return;
+      h.goTo(s);
+      pickSpot(s, s.name || '這一站', s.type, (at) => {
+        if (draft) edit({ stops: draft.plan.stops.map((x) => (x.id === id ? { ...x, lat: at.lat, lng: at.lng } : x)) });
+      });
+    },
+  };
+  sheet.addEventListener('click', (e) => {
+    const t = e.target as Element;
+    const tab = t.closest<HTMLElement>('[data-day]');
+    if (tab) {
+      day = Number(tab.dataset.day);
+      picked = null;
+      render(`[data-day="${day}"]`);
+      h.changed();
+      fit();
+      return;
+    }
+    const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (act) ACTS[act]?.(stopId(t));
+  });
+  // 打字：只記下來、不重畫（游標才不會跑掉）
+  sheet.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (!draft) return;
+    if (t.dataset.f === 'title') draft.plan.title = t.value;
+    else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {
+      const id = stopId(t);
+      const key = t.dataset.s as 'name' | 'what' | 'note';
+      draft.plan.stops = draft.plan.stops.map((s) => (s.id === id ? { ...s, [key]: key === 'name' ? t.value : t.value || null } : s));
+    } else return;
+    keep();
+  });
+  sheet.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (!draft) return;
+    const p = draft.plan;
+    const f = t.dataset.f;
+    if (f === 'days') {
+      const days = Number(t.value);
+      const stops = setDays(p.stops, days);
+      if (!stops) {
+        h.banner(`後面幾天的併進第 ${days} 天會超過 ${PLAN_DAY_STOPS} 站，先移掉幾站再改`, 4000);
+        render('[data-f="days"]');
+        return;
+      }
+      day = Math.min(day, days);
+      edit({ days, stops }, '[data-f="days"]');
+    } else if (f === 'startDate') edit({ startDate: t.value || null }, '[data-f="startDate"]');
+    else if (f === 'addDay') day = Number(t.value);
+    else if (f === 'public') edit({ public: t.checked }, '[data-f="public"]');
+    else if (t.dataset.s === 'time' || t.dataset.s === 'type') {
+      const id = stopId(t);
+      const key = t.dataset.s;
+      edit({ stops: p.stops.map((s) => (s.id === id ? { ...s, [key]: key === 'time' ? t.value || null : t.value } : s)) }, `[data-s="${key}"]`);
+    } else if (t.dataset.s === 'day') {
+      const id = stopId(t)!;
+      const to = Number(t.value);
+      if (stopsOfDay(p.stops, to).length >= PLAN_DAY_STOPS) {
+        h.banner(`一天最多 ${PLAN_DAY_STOPS} 站，第 ${to} 天已經滿了`, 3500);
+        render('[data-s="day"]');
+      } else edit({ stops: toDay(p.stops, id, to) }, '[data-s="day"]');
+    } else if (t.dataset.s === 'name') h.changed();
+  });
+
+  return {
+    active,
+    openNew: () => {
+      if (!mayDiscard(null)) return;
+      const d = readDraft();
+      if (d?.base === null) startEdit(d, true);
+      else startEdit({ base: null, plan: emptyPlan() }, false);
+    },
+    open: async (id) => {
+      const my = ++seq;
+      const r = await fetchPlan(id, h.admin());
+      if (my !== seq) return true;
+      if (!r.ok) {
+        // 刪掉了的：網址也清掉，重新整理不會再找一次；連不上的留著
+        if (r.status === 404 && !active()) h.url(null);
+        h.banner(r.message, 5000);
+        return false;
+      }
+      draft = null;
+      preview = false;
+      view = { ...r.data, stops: sorted(r.data.stops) };
+      picked = openStop = null;
+      // 出發後打開先看今天的
+      day = todayOf(view, new Date()) ?? 0;
+      sheet.scrollTop = 0;
+      h.url(r.data.id.length === 16 ? r.data.id : null);
+      show();
+      fit();
+      return true;
+    },
+    close,
+    radarView: () => {
+      const p = plan();
+      if (!p) return null;
+      const list = shown(p);
+      const inDay = new Map<number, number>();
+      const stops = list.map((s) => {
+        const i = (inDay.get(s.day) ?? 0) + 1;
+        inDay.set(s.day, i);
+        return { stop: s, mark: dayMark(s.day, i, p.days), color: dayColor(s.day), selected: s.id === picked };
+      });
+      const lines = [...inDay.keys()].map((d) => ({ day: d, color: dayColor(d), points: stopsOfDay(list, d) as LatLng[] })).filter((l) => l.points.length > 1);
+      return { stops, lines, others: editing() };
+    },
+    tapStop: (i) => {
+      const p = plan();
+      const s = p && shown(p)[i];
+      if (!s) return;
+      picked = s.id;
+      if (editing()) openStop = s.id;
+      render(`[data-id="${s.id}"] .ps-main`);
+      h.changed();
+    },
+    tapSight: (at) => {
+      if (!editing()) return;
+      if (window.confirm(`把「${at.name}」加進規劃${plan()!.days > 1 ? `的第 ${day} 天` : ''}嗎？`)) add(at);
+    },
+  };
+}

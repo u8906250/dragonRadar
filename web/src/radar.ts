@@ -61,6 +61,8 @@ export interface RadarItem {
   fade?: number;
   /** 光點下方的小字，例如還沒開始的「5小時」「2天」 */
   badge?: string;
+  /** 那個小字的顏色（自己排的規劃每天一個顏色，2026-12-23）；沒給照原本的 */
+  badgeColor?: string;
   /** 車掃的起點、終點：畫成 🚩、🏁（不畫圓點） */
   flag?: string;
   /** 活動的主題（「講座」「市集」）：圓點畫大一點、裡面畫這一類的小圖示（topic-icons.ts） */
@@ -79,6 +81,8 @@ export interface RadarRoute {
   state: 'planned' | 'live' | 'done';
   /** 畫成彩虹（同志遊行） */
   rainbow?: boolean;
+  /** 線的顏色（自己排的規劃每天一個顏色，2026-12-23）；沒給照主題色 */
+  color?: string;
   points: Array<{ bearing: number; distanceKm: number }>;
   /** 分開畫的幾段（遊行的北、南兩條路線同時走，各自從出發流到終點）；沒有就整條 points 一段 */
   parts?: Array<Array<{ bearing: number; distanceKm: number }>>;
@@ -1130,6 +1134,7 @@ function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
       x.showLabel !== y.showLabel ||
       x.label !== y.label ||
       x.badge !== y.badge ||
+      x.badgeColor !== y.badgeColor ||
       fade(x.fade) !== fade(y.fade) ||
       x.kind !== y.kind ||
       x.store !== y.store ||
@@ -3869,7 +3874,11 @@ export class Radar {
         this.drawVoyageExtras(r);
       }
       else if (r.ocean) this.routeLayer.appendChild(el('path', { class: 'route-water', d }));
-      if (!r.river) this.routeLayer.appendChild(el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}`, d }));
+      if (!r.river) {
+        const line = el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}`, d });
+        if (r.color) line.style.stroke = r.color;
+        this.routeLayer.appendChild(line);
+      }
       if (r.ocean && !r.river) {
         const g = el('g', { class: 'route-ocean' });
         const waves = r.state === 'live' ? [el('path', { class: 'ocean-surge ocean-deep', d }), el('path', { class: 'ocean-surge ocean-light', d })] : [];
@@ -5083,6 +5092,7 @@ export class Radar {
             meta.badgeEl.textContent = badge;
           }
         }
+        if (meta.badgeEl) meta.badgeEl.style.fill = it.badgeColor ?? '';
         if (!lbl) {
           if (meta.labelEl) {
             meta.labelEl.remove();

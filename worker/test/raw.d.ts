@@ -3,3 +3,7 @@ declare module '*?raw' {
   const text: string;
   export default text;
 }
+/** 一次讀進全部的 migration（plans.test.ts） */
+interface ImportMeta {
+  glob(pattern: string, options: { query: string; import: string; eager: true }): Record<string, unknown>;
+}

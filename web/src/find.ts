@@ -41,6 +41,39 @@ export interface LocalData {
   pois: ReadonlyArray<readonly [string, number, number, string, number]>;
 }
 
+/** 清邁地標的其他說法（2026-12-23）：英文、別的中文譯名也找得到（地標寫「帕邢寺」，很多人打「帕辛寺」） */
+export const CM_ALIASES: Record<string, string[]> = {
+  帕邢寺: ['帕辛寺', '帕辛哈寺', 'Wat Phra Singh'],
+  柴迪隆寺: ['契迪龍寺', '聖隆骨寺', '大佛塔', 'Wat Chedi Luang'],
+  '素帖寺（雙龍寺）': ['素帖山雙龍寺', '雙龍寺', 'Wat Phra That Doi Suthep'],
+  素帖山: ['Doi Suthep'],
+  清曼寺: ['Wat Chiang Man'],
+  松德寺: ['Wat Suan Dok'],
+  柴尤寺: ['七塔寺', 'Wat Chet Yot', 'Wat Jed Yod'],
+  帕拉寺: ['Wat Pha Lat', 'Wat Palad'],
+  羅摩利寺: ['洛莫利寺', 'Wat Lok Moli'],
+  布帕蘭寺: ['Wat Buppharam'],
+  潘道寺: ['Wat Phan Tao'],
+  悟孟寺: ['烏蒙寺', 'Wat Umong', 'Wat U Mong'],
+  銀廟: ['素攀寺', '銀寺', 'Wat Sri Suphan', 'Silver Temple'],
+  塔佩門: ['塔佩門', '他佩門', 'Tha Phae Gate', 'Thapae Gate'],
+  清邁門: ['Chiang Mai Gate'],
+  清邁門市場: ['Chiang Mai Gate Market'],
+  瓦洛洛市場: ['Warorot Market', '龍眼市場'],
+  清邁夜市: ['長康路夜市', 'Night Bazaar'],
+  週日夜市: ['周日夜市', '塔佩路夜市', '週日步行街', 'Sunday Walking Street', 'Sunday Night Market'],
+  週六夜市: ['周六夜市', '週六步行街', 'Saturday Walking Street', 'Wua Lai'],
+  三王紀念碑: ['三王紀念像', '三王像', 'Three Kings Monument'],
+  蒲屏皇宮: ['蒲屏宮', 'Bhubing Palace', 'Bhuping Palace'],
+  清邁動物園: ['Chiang Mai Zoo'],
+  清邁夜間動物園: ['Night Safari'],
+  清邁大學: ['Chiang Mai University', 'CMU'],
+  '真心市集 Jing Jai': ['JJ Market', 'Jing Jai Market'],
+  鐵橋: ['Iron Bridge'],
+  清邁機場: ['CNX', 'Chiang Mai Airport'],
+  '皇家花園（Rajapruek）': ['拉查帕皇家花園', 'Royal Park Rajapruek'],
+};
+
 /** 比對用：台→臺、全形英數轉半形、拿掉空白、英文小寫 */
 export const fold = (s: string): string =>
   s
@@ -71,7 +104,7 @@ export function localMatches(q: string, d: LocalData, near: LatLng | null, max =
   };
   for (const [name, lat, lng] of d.counties) consider([name], 0, { name, area: '', kind: '縣市', lat, lng, km: name.endsWith('縣') ? 30 : 15 });
   for (const [name, lat, lng, county] of d.towns) consider([name, `${county}${name}`], 1, { name, area: county, kind: county === '泰國' ? '城市' : '鄉鎮市區', lat, lng, km: 4 });
-  for (const [name, lat, lng, kind, ha] of d.pois) consider([name], 2, { name, area: '', kind: POI_KIND[kind] ?? '', lat, lng, km: poiKm(ha) });
+  for (const [name, lat, lng, kind, ha] of d.pois) consider([name, ...(lat < 20 ? (CM_ALIASES[name] ?? []) : [])], 2, { name, area: '', kind: POI_KIND[kind] ?? '', lat, lng, km: poiKm(ha) });
   cands.sort((a, b) => a.rank - b.rank || a.tier - b.tier || a.d - b.d);
   const out = cands.slice(0, max).map((c) => c.hit);
   for (const h of out) if (!h.area && h.kind !== '縣市') h.area = countyNear(h, d.towns);
@@ -205,7 +238,7 @@ function setDrop(on: boolean): void {
 export const CHIANG_MAI = ['清邁', 18.7883, 98.9853, '泰國'] as const;
 let localData: Promise<LocalData> | null = null;
 /** 縣市、鄉鎮市區、地標（約 100 KB）：點搜尋框、打字時才載入 */
-function loadLocal(): Promise<LocalData> {
+export function loadLocal(): Promise<LocalData> {
   localData ??= Promise.all([import('./places-tw'), import('./pois-tw'), import('./pois-chiangmai')])
     .then(([pl, po, cm]) => (local = { counties: pl.TW_COUNTIES, towns: [...pl.TW_TOWNS, CHIANG_MAI], pois: [...po.TW_POIS, ...cm.CHIANG_MAI_POIS] }))
     .catch(() => {

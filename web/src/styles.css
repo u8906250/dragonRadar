@@ -3430,3 +3430,56 @@ path.map-canal-flow { --p: 14px; }
 .copy-row b { min-width: 5em; font-size: 13px; }
 .copy-row select { flex: 1; min-width: 8em; padding: 4px 6px; font: inherit; font-size: 13px; }
 /* 地圖上中山公園的「3D 國館」（2026-12-03 使用者說放到地圖的中山公園上、拉近才出現、不用太大）：跟按鈕一樣的白底黑框小膠囊 */
+
+/* 景點雷達手動新增、自己排的規劃（2026-12-23，plan-sheet.ts、place-search.ts） */
+.sight-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.sight-add[hidden], .shop-spot[hidden], .place-hits[hidden] { display: none; }
+.sight-add small { flex-basis: 100%; font-size: 12px; }
+.shop-spot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -4px; font-size: 13px; }
+.place-hits { list-style: none; margin: 0; padding: 4px; flex-basis: 100%; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); background: var(--card); }
+.place-hit { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; min-height: 40px; padding: 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.place-hit:hover, .place-hit:focus-visible { background: rgba(127, 127, 127, 0.14); }
+.place-hit b { min-width: 0; overflow-wrap: anywhere; }
+.place-hit small { flex: none; max-width: 55%; color: var(--muted); font-size: 12px; text-align: right; }
+.place-hit.more b { color: var(--accent); }
+.place-note { padding: 8px; font-size: 13px; color: var(--muted); }
+.plan-sheet .sheet-head { cursor: default; }
+.ps-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ps-day { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 15px; }
+.ps-day i { width: 12px; height: 12px; border-radius: 50%; }
+.ps-day small { font-weight: 500; color: var(--muted); }
+.ps-today { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 700; }
+.ps-none { margin: 4px 0 8px; font-size: 13px; }
+.ps-list { list-style: none; margin: 0; padding: 0; }
+.ps-stop { border-radius: 10px; }
+.ps-stop.on { background: rgba(127, 127, 127, 0.12); }
+.ps-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
+.ps-row .chip { min-width: 40px; min-height: 40px; flex: none; }
+.ps-row .chip:disabled { opacity: 0.35; cursor: default; }
+.ps-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 44px; padding: 8px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ps-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ps-text time { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.ps-text small { color: var(--muted); font-size: 13px; }
+.ps-text em { color: var(--muted); font-style: normal; font-weight: 500; }
+.ps-stop .ps-note { margin: 0 8px 4px 40px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ps-map { display: inline-block; margin: 0 8px 8px 40px; padding: 4px 0; font-size: 13px; color: var(--accent); }
+.ps-leg { margin: 0 0 0 12px; padding: 2px 0; font-size: 12px; color: var(--muted); }
+.ps-edit label, .ps-form label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.ps-edit input:not([type='checkbox']), .ps-edit select, .ps-edit textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--card); border: var(--border-w) solid var(--line); border-radius: var(--card-radius); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; color-scheme: inherit; }
+.ps-two { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.ps-add { margin: 4px 0 10px; padding: 10px; border: var(--border-w) dashed var(--line); border-radius: var(--card-radius); }
+.ps-add select { width: auto !important; margin: 0 0 0 6px; padding: 4px 8px !important; font-size: 14px !important; }
+.ps-add label { display: block; }
+.ps-add .ps-search { margin-top: 6px; }
+.ps-add .place-hits { margin-bottom: 8px; }
+.ps-add small { margin-left: 8px; font-size: 12px; }
+.ps-form { padding: 0 8px 10px 40px; }
+.ps-public { flex-direction: row !important; align-items: flex-start; gap: 10px !important; margin-top: 14px; color: var(--text) !important; cursor: pointer; }
+.ps-public input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+.ps-public span { display: flex; flex-direction: column; font-size: 15px; }
+.ps-public small { color: var(--muted); font-size: 13px; }
+.ps-resume { font-size: 14px; }
+.sheet-body .ps-bad { padding: 8px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); font-size: 14px; }
+.plan-mine { margin: 0 0 8px; font-size: 15px; }
+.plan-mine span { display: block; margin-top: 2px; white-space: pre-wrap; font-size: 14px; }
+.my-plan { cursor: pointer; }
