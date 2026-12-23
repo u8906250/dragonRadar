@@ -229,22 +229,36 @@ export interface RadarLabel {
   /** 路名那一點是 path 的第幾個點 */
   pathAt?: number;
 }
-/** 名稱沿著路寫的一格一格：連在一起的數字算一格（「224巷」是「224」「巷」），直的路上數字也橫著擠在那一格（像直書的縱中橫，v1.783 巷弄） */
-const labelUnits = (text: string): string[] => text.match(/[0-9]+|./gsu) ?? [];
+/**
+ * 名稱沿著路寫的一格一格：連在一起的數字算一格（「224巷」是「224」「巷」），直的路上數字也橫著擠在那一格（像直書的縱中橫，v1.783 巷弄）；
+ * 疊在字上面、下面的母音、聲調（泰文）跟著那個字
+ */
+export const labelUnits = (text: string): string[] => text.match(/[0-9]+|\P{M}[\p{M}\u0E33]*|./gsu) ?? [];
+/** 字母的名稱一個字母一格（數字也是），字母之間留一點點 */
+const letterUnits = (text: string): string[] => labelUnits(text).flatMap((u) => (/^[0-9]/.test(u) ? [...u] : [u]));
+const LETTER_GAP_EM = 0.05;
 /** 半形數字的寬度（字的大小的幾倍） */
 const DIGIT_EM = 0.58;
 /** 字距：一個字寬多一點 */
 const LABEL_STEP_EM = 1.12;
+/**
+ * 英文這種字母的名稱（2026-12-23 支援泰國的地圖；荷蘭、法國、美國的路名也是）：字母比中文字窄、直著一個一個疊不好讀，
+ * 所以照字母的寬度排、順著路斜著寫。有中文、日文、韓文的照舊一格一個字
+ */
+export const isAlphabetic = (text: string): boolean => /[A-Za-z\u00C0-\u024F\u0E00-\u0E7F]/.test(text) && !/[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/.test(text);
+/** 一個字母大約多寬（字的大小的幾倍） */
+const letterEm = (u: string): number => (/^[iljtfrI.,'’\-() ]/.test(u) ? 0.36 : /^[mwMW]/.test(u) ? 0.88 : /^[A-Z\u00C0-\u00DE]/.test(u) ? 0.68 : 0.58);
 /** 每一格沿著路的長度（字的大小的幾倍）：橫的路數字照數字寬，直的路一格一個字高 */
 const unitEms = (units: string[], flat: boolean): number[] => units.map((u) => (flat && /^[0-9]/.test(u) ? u.length * DIGIT_EM : 1));
 /** 每一格的中心離第一格的距離（字的大小的幾倍） */
-function unitOffsets(lens: number[]): number[] {
+function unitOffsets(lens: number[], gap = LABEL_STEP_EM - 1): number[] {
   const out = [0];
-  for (let j = 1; j < lens.length; j++) out.push(out[j - 1] + lens[j - 1] / 2 + (LABEL_STEP_EM - 1) + lens[j] / 2);
+  for (let j = 1; j < lens.length; j++) out.push(out[j - 1] + lens[j - 1] / 2 + gap + lens[j] / 2);
   return out;
 }
 /** 沿著路寫，頭尾兩格中心的距離（字的大小的幾倍；橫的、直的取長的）：路名要找多長的一段路用 */
 export function labelSpanEm(text: string): number {
+  if (isAlphabetic(text)) return unitOffsets(letterUnits(text).map(letterEm), LETTER_GAP_EM).pop() ?? 0;
   const units = labelUnits(text);
   if (units.length < 2) return 0;
   return Math.max(...[true, false].map((flat) => unitOffsets(unitEms(units, flat)).pop()!));
@@ -3415,16 +3429,17 @@ export class Radar {
      * 路名沿著路寫（v1.722 使用者說路名沿著路寫）：每個字的中心，從路名那一點往兩邊沿著路排，字距一個字寬多一點，
      * 字保持正的；橫的從左往右、直的從上往下讀。路在畫面上太短、彎得太急（字擠在一起）就是 null，照舊橫著寫在那一點
      */
-    const alongMemo = new Map<RadarLabel, Array<[number, number]> | null>();
-    const along = (lb: RadarLabel, fs: number): Array<[number, number]> | null => {
+    const alongMemo = new Map<RadarLabel, Array<[number, number, number?]> | null>();
+    const along = (lb: RadarLabel, fs: number): Array<[number, number, number?]> | null => {
       if (alongMemo.has(lb)) return alongMemo.get(lb)!;
       const pos = alongRoad(lb, fs);
       alongMemo.set(lb, pos);
       return pos;
     };
-    const alongRoad = (lb: RadarLabel, fs: number): Array<[number, number]> | null => {
+    const alongRoad = (lb: RadarLabel, fs: number): Array<[number, number, number?]> | null => {
       const path = lb.path;
-      const units = labelUnits(lb.text);
+      const abc = isAlphabetic(lb.text);
+      const units = abc ? letterUnits(lb.text) : labelUnits(lb.text);
       const n = units.length;
       if (!path || path.length < 4 || n < 2) return null;
       const P: number[] = [];
@@ -3444,7 +3459,7 @@ export class Radar {
       // 路在那一點橫的還是直的（數字那一格多長）
       const [qa, qb] = [Math.max(0, i0 - 1), Math.min(P.length / 2 - 1, i0 + 1)];
       const flat = Math.abs(P[2 * qb] - P[2 * qa]) >= Math.abs(P[2 * qb + 1] - P[2 * qa + 1]);
-      const offs = unitOffsets(unitEms(units, flat)).map((o) => o * fs);
+      const offs = (abc ? unitOffsets(units.map(letterEm), LETTER_GAP_EM) : unitOffsets(unitEms(units, flat))).map((o) => o * fs);
       const span = offs[n - 1];
       if (total < span + fs * 0.5) return null;
       const s0 = Math.max(fs * 0.25, Math.min(total - span - fs * 0.25, L[i0] - span / 2));
@@ -3456,14 +3471,28 @@ export class Radar {
       };
       // 橫的從左往右、直的從上往下讀：反了的話第一格從另一頭開始
       const [a0, a1] = [pointAt(s0), pointAt(s0 + span)];
-      const back = Math.abs(a1[0] - a0[0]) >= Math.abs(a1[1] - a0[1]) ? a1[0] < a0[0] : a1[1] < a0[1];
+      const back = abc || Math.abs(a1[0] - a0[0]) >= Math.abs(a1[1] - a0[1]) ? a1[0] < a0[0] : a1[1] < a0[1];
       const centers = offs.map((o) => pointAt(back ? s0 + span - o : s0 + o));
       for (let j = 1; j < n; j++) if (Math.hypot(centers[j][0] - centers[j - 1][0], centers[j][1] - centers[j - 1][1]) < (offs[j] - offs[j - 1]) * 0.75) return null;
       // 一格展開成一個字一個：數字擠在那一格（橫的路順著路，直的路橫著）
-      const pos: Array<[number, number]> = [];
+      const pos: Array<[number, number, number?]> = [];
+      // 字母：每個字母順著路轉（從左往右讀，不會倒過來）
+      if (abc) {
+        units.forEach((u, j) => {
+          const [pa, pb] = [centers[Math.max(0, j - 1)], centers[Math.min(n - 1, j + 1)]];
+          const a = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]);
+          for (const _ of u) pos.push([...centers[j], a]);
+        });
+        return pos;
+      }
       for (let j = 0; j < n; j++) {
         const chars = [...units[j]];
         const [cx, cy] = centers[j];
+        // 疊在一起的字（泰文）都在同一個位置
+        if (!/^[0-9]/.test(units[j])) {
+          chars.forEach(() => pos.push([cx, cy]));
+          continue;
+        }
         let [ux, uy] = [1, 0];
         if (flat && chars.length > 1) {
           const [pa, pb] = [centers[Math.max(0, j - 1)], centers[Math.min(n - 1, j + 1)]];
@@ -3490,6 +3519,21 @@ export class Radar {
         return;
       }
       const pos = along(lb, fs);
+      const turn = pos?.[0]?.[2] !== undefined;
+      t.classList.toggle('pl-turn', turn);
+      if (pos && turn) {
+        // 轉的時候繞著字母左下角（樣式 .pl-turn 從那裡開始寫）：從中心換算過去
+        const chars = [...lb.text];
+        const o = pos.map(([cx, cy, a = 0], i) => {
+          const [dx, dy] = [(-letterEm(chars[i]) / 2) * fs, 0.35 * fs];
+          return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)];
+        });
+        t.setAttribute('x', o.map((p) => p[0].toFixed(1)).join(' '));
+        t.setAttribute('y', o.map((p) => p[1].toFixed(1)).join(' '));
+        t.setAttribute('rotate', pos.map((p) => ((p[2]! * 180) / Math.PI).toFixed(1)).join(' '));
+        return;
+      }
+      t.removeAttribute('rotate');
       if (pos) {
         t.setAttribute('x', pos.map((p) => p[0].toFixed(1)).join(' '));
         t.setAttribute('y', pos.map((p) => p[1].toFixed(1)).join(' '));
@@ -3520,7 +3564,7 @@ export class Radar {
       const fs = PLACE_LABEL_PX[lb.kind] * unit;
       // 門牌的數字比中文字窄（其他名稱照舊一個字一個字寬）
       const station = lb.kind === 'station';
-      const tw = (house ? [...lb.text].reduce((a, ch) => a + (/[0-9]/.test(ch) ? DIGIT_EM : 1), 0) : [...lb.text].length) * fs + 4;
+      const tw = (house ? [...lb.text].reduce((a, ch) => a + (/[0-9]/.test(ch) ? DIGIT_EM : 1), 0) : isAlphabetic(lb.text) ? [...lb.text].reduce((a, ch) => a + letterEm(ch), 0) : [...lb.text].length) * fs + 4;
       // 車站：小方塊加旁邊的名稱算一整塊
       const w = station ? tw + fs * (STATION_ICON_EM + STATION_GAP_EM) : tw;
       const h = station ? fs * STATION_ICON_EM + 4 : fs + 4;

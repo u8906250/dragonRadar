@@ -1405,6 +1405,8 @@ path.map-seam-walkers { --p: 15px; }
 .radar .pl-county { font-weight: 700; letter-spacing: 1px; opacity: 0.5; }
 .radar .pl-town { font-weight: 600; opacity: 0.5; }
 .radar .pl-road { opacity: 0.55; }
+/* 英文路名順著路斜著寫（radar.ts isAlphabetic）：每個字母的位置算好了，從字母左下角開始寫 */
+.radar .place-label.pl-turn { text-anchor: start; dominant-baseline: alphabetic; }
 .radar .pl-lane { opacity: 0.5; }
 /* 門牌（2026-12-02）：最淡、最小，不搶路名 */
 .radar .pl-house { opacity: 0.42; stroke: none; }

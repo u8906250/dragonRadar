@@ -1410,6 +1410,8 @@ const REGION_SLOTS: RegionSlot[] = [
   { area: { s: 49.9, w: 0.3, n: 50.6, e: 5.0 }, ownCoast: true, load: () => import('./france-north').then((m) => ({ REGION_MAP: m.PICARDY_MAP })), map: null, loading: false },
   { area: { s: 50.6, w: 1.45, n: 51.3, e: 2.9 }, ownCoast: true, load: () => import('./france-north').then((m) => ({ REGION_MAP: m.CALAIS_MAP })), map: null, loading: false },
   { area: { s: 41.32, w: 8.4, n: 43.1, e: 9.7 }, ownCoast: true, load: () => import('./france-corsica'), map: null, loading: false },
+  // 泰國（thailand.ts，2026-12-23 使用者說支援泰國的地圖）：1:10m 的海岸線、湖岸取代世界海岸線，府界、國界、77 個府、城市和常去的島
+  { area: { s: 5.5, w: 97.2, n: 20.6, e: 105.8 }, ownCoast: true, load: () => import('./thailand'), map: null, loading: false },
 ];
 function loadRegion(r: RegionSlot): void {
   if (r.map || r.loading) return;

@@ -9,10 +9,10 @@ import { pushAdmins } from './push';
 import { ReportError } from './reports';
 
 /**
- * 雷達拉遠有畫地圖的國家（海岸線、界線、地名：web/src 的 netherlands.ts、japan.ts、korea.ts、usa-*.ts、australia-*.ts、france*.ts，main.ts 的 REGION_SLOTS）：
+ * 雷達拉遠有畫地圖的國家（海岸線、界線、地名：web/src 的 netherlands.ts、japan.ts、korea.ts、usa-*.ts、australia-*.ts、france*.ts、thailand.ts，main.ts 的 REGION_SLOTS）：
  * 再加國家要一起加在這裡。中國故意不畫（只畫虛線海岸），不算
  */
-export const MAPPED_COUNTRIES = new Set(['TW', 'NL', 'JP', 'KR', 'US', 'AU', 'FR']);
+export const MAPPED_COUNTRIES = new Set(['TW', 'NL', 'JP', 'KR', 'US', 'AU', 'FR', 'TH']);
 const NOT_TO_DRAW = new Set(['CN']);
 
 /** 國名（繁體中文）；執行環境沒有中文的國名就用代碼 */

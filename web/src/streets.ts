@@ -7,6 +7,7 @@
 
 import { AU_LAND } from './au-land';
 import { FR_LAND } from './fr-land';
+import { TH_LAND } from './th-land';
 import { JP_LAND } from './jp-land';
 import { KR_LAND } from './kr-land';
 import { NL_LAND } from './nl-land';
@@ -137,10 +138,11 @@ const KR = landOf(KR_LAND);
 const US = landOf(US_LAND);
 const AU = landOf(AU_LAND);
 const FR = landOf(FR_LAND);
+const TH = landOf(TH_LAND);
 
 /**
  * 拉遠（regional 那一級）只畫這幾個地方，只抓 box 裡面的圖磚（同一張圖磚各地方留的不一樣，快取照 id 分開）：
- * 台灣只畫台灣（本島、離島）的路（對岸不畫）；荷蘭（v1.745）、日本（v1.746）、南韓、美國（v1.754）、澳洲（v1.791）、法國（2026-12-19）的路、綠地、河湖都只畫它的，
+ * 台灣只畫台灣（本島、離島）的路（對岸不畫）；荷蘭（v1.745）、日本（v1.746）、南韓、美國（v1.754）、澳洲（v1.791）、法國（2026-12-19）、泰國（2026-12-23）的路、綠地、河湖都只畫它的，
  * 路、河切在國界、海岸上，不會被圖磚切成方的。land：只抓碰到陸地的圖磚（全是海的不抓）；far：超過 km 改用那一級的圖磚
  * （日本很大，z7 拉到 600 km 全螢幕要七、八十張，超過圖磚快取的 MAX_TILES 會一直重抓；z6 只剩國道、快速道路，拉那麼遠也只看得到這些；
  * 美國的圖磚路多，400 km 以上再用 z5）。has：雷達中心在不在這個地方（日本的範圍包住南韓，中心在哪個地方的陸地上就用哪個）
@@ -155,6 +157,7 @@ const REGIONS: Array<{ id: string; box: Box; keep: (t: TileData) => TileData; la
   { id: 'au', box: AU.box, keep: keepIn(AU.inside), land: AU.boxes, far: [{ km: 200, zoom: 6 }, { km: 400, zoom: 5 }], has: AU.inside },
   // 法國：歐洲的圖磚路很多，也一樣
   { id: 'fr', box: FR.box, keep: keepIn(FR.inside), land: FR.boxes, far: [{ km: 200, zoom: 6 }, { km: 400, zoom: 5 }], has: FR.inside },
+  { id: 'th', box: TH.box, keep: keepIn(TH.inside), land: TH.boxes, far: [{ km: 200, zoom: 6 }, { km: 400, zoom: 5 }], has: TH.inside },
 ];
 export const tierOf = (km: number): (typeof STREET_TIERS)[number] => STREET_TIERS.find((t) => km <= t.maxKm) ?? STREET_TIERS[STREET_TIERS.length - 1];
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
@@ -219,6 +222,8 @@ export class Pbf {
  * 圖磚裡寫在雷達上的名稱（v1.691 使用者說在雷達上適度放路名、地標）：
  * 有名字的路（transportation_name 圖層，同一條路常常切成好幾段）、車站（poi 圖層的捷運、火車站）
  */
+/** 圖磚裡的路名、站名：當地寫的那一個；泰文的寫英文（2026-12-23 支援泰國的地圖：泰國的路牌、車站都有英文，沒有英文的才寫泰文） */
+export const localName = (t: Record<string, string>): string => (/[\u0E00-\u0E7F]/.test(t.name) ? t['name:latin'] || t.name_en || t.name : t.name);
 /**
  * OpenStreetMap 上寫錯的路名（使用者說的、查證過的）：[錯的, 對的, 範圍 [南, 西, 北, 東]]。只改範圍裡的（別的地方可能真的有同名的路），
  * 錯的開頭的也改（那條路的巷弄「龍水一路12巷」）；OSM 改好了就可以拿掉
@@ -478,7 +483,7 @@ export function decodeTile(
         const t = tagsOf(tags);
         // 交流道、出口的名稱（subclass=junction）不寫
         if (!t.name || !nameClasses.has(t.class) || t.subclass === 'junction') continue;
-        for (const part of geomParts(geom, toLatLng)) if (part.length >= 4) roadsOut.push({ name: fixRoadName(t.name, part[0], part[1]), cls: t.class, pts: Float64Array.from(part) });
+        for (const part of geomParts(geom, toLatLng)) if (part.length >= 4) roadsOut.push({ name: fixRoadName(localName(t), part[0], part[1]), cls: t.class, pts: Float64Array.from(part) });
       }
       continue;
     }
@@ -539,7 +544,7 @@ export function decodeTile(
         if (type !== 1) continue;
         const t = tagsOf(tags);
         if (!t.name || t.class !== 'railway' || !STATION_KINDS.has(t.subclass)) continue;
-        for (const part of geomParts(geom, toLatLng)) stationsOut.push({ name: t.name, lat: part[0], lng: part[1] });
+        for (const part of geomParts(geom, toLatLng)) stationsOut.push({ name: localName(t), lat: part[0], lng: part[1] });
       }
       continue;
     }
