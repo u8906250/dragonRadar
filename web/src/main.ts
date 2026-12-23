@@ -2,7 +2,9 @@ import './styles.css';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
 import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport , sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
+import { inEarth3D } from './earth-area';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
+import { inBox, toEN } from './woof-land';
 import { TAIWAN_RINGS } from './taiwan';
 import { clipAreasToBox, padBox, seaRingsInBox } from './sea-fill';
 import { ARRIVE_MS, DEPART_MS, TRIP_AT, arriveAt, departLaunch, landLaunch, launchNow, tripSvg } from './rocket-art';
@@ -1610,14 +1612,26 @@ function stayIn3D(): boolean {
 }
 
 /**
- * 地球的 3D 走得到的那一塊（國館到 101，web/public/earth3d/xinyi.json 的 walk：公尺 [西, 南, 東, 北]，原點跟 woof-land.ts WOOF_O 一樣）：
- * 公民雷達的市政問題在這裡面的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）
+ * 公民雷達的市政問題在地球的 3D 走得到的地方（大安區、信義區，earth-area.ts）的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）；
+ * 市政小幫手（提案、問建議）先只有國館到 101 那一塊（公尺 [西, 南, 東, 北]，跟 park3d.ts HELPER_BOX、worker 的 earth3d/xinyi.json walk 一樣）
  */
-const EARTH3D_WALK = [-215, -730, 640, 215];
-function in3DArea(ev: { lat: number; lng: number }): boolean {
-  const e = (ev.lng - 121.5596) * 111_320 * Math.cos((25.0394 * Math.PI) / 180);
-  const n = (ev.lat - 25.0394) * 110_574;
-  return e >= EARTH3D_WALK[0] && n >= EARTH3D_WALK[1] && e <= EARTH3D_WALK[2] && n <= EARTH3D_WALK[3];
+const CIVIC_HELP_BOX: [number, number, number, number] = [-215, -730, 640, 215];
+const in3DArea = (ev: { lat: number; lng: number }): boolean => inEarth3D(ev.lat, ev.lng);
+const inHelpArea = (ev: { lat: number; lng: number }): boolean => inBox(toEN(ev.lat, ev.lng), CIVIC_HELP_BOX);
+
+/**
+ * 按 3D 從哪裡開始（2026-12-23 大安區、信義區做好了）：雷達中間在走得到的範圍裡、而且離上次進 3D 的時候挪了 NEAR_MOVED_KM 以上，
+ * 從那附近的路上開始；沒挪的話接著上次停的地方
+ */
+const LS_3D_FROM = 'dr.park3dFrom';
+const NEAR_MOVED_KM = 0.15;
+function nearFor3D(): { lat: number; lng: number } | undefined {
+  if (!inEarth3D(origin.lat, origin.lng)) return undefined;
+  const was = /^(-?[\d.]+),(-?[\d.]+)$/.exec(lsGet(LS_3D_FROM) ?? '');
+  const here = { lat: origin.lat, lng: origin.lng };
+  if (was && haversineKm(here, { lat: Number(was[1]), lng: Number(was[2]) }) < NEAR_MOVED_KM) return undefined;
+  lsSet(LS_3D_FROM, `${here.lat.toFixed(5)},${here.lng.toFixed(5)}`);
+  return here;
 }
 
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
@@ -1696,12 +1710,14 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
       if (gone) return;
       p3dMod = m;
       cover3D(true);
+      // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
+      const into = to ?? (youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth');
       close3D = m.openPark3D({
         token,
-        // 你在汪星（不管雷達正在看哪裡）或正在看汪星：進汪星的國館
-        world: to ?? (youOn === 'woof' || (radar.spaceFocused && radar.spaceFocusKey === 'woof') ? 'woof' : 'earth'),
+        world: into,
         stay,
         look,
+        near: into === 'earth' && !stay && !look ? nearFor3D() : undefined,
         onReady: hideLoading3D,
         onExit: (at, w) => {
           done();
@@ -6999,7 +7015,7 @@ function renderDetail(items: Item[], now: number): void {
       ${ev.post.source === 'shop' ? '<p class="muted sheet-note small preview-warn">網友手動新增的店家，沒有查證過；出發前可以再確認一下，不對的話按「回報問題」。</p>' : ''}
       ${routeOf(ev) ? '' : it.spot ? spotPostsHtml(ev.related ?? []) : relatedHtml(ev.related ?? [])}
       ${issueUpdatesHtml(ev)}
-      ${mod.issues && ev.kind === 'store' && in3DArea(ev) && ev.extra?.no_place !== true ? '<div class="civic-advice-box"></div>' : ''}
+      ${mod.issues && ev.kind === 'store' && inHelpArea(ev) && ev.extra?.no_place !== true ? '<div class="civic-advice-box"></div>' : ''}
       ${taipaiScoreHtml(ev)}
       <div class="sheet-actions">
         ${

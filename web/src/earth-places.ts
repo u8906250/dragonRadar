@@ -1,12 +1,12 @@
 /**
  * 地球 3D 大地圖、小地圖上的地標和路名（2026-12-22 使用者說「叫車 選目的地 地圖沒有地標顯示 例如101 很難選地點」，
  * 選了「地標、常去的地方、整個範圍都做」）：有哪些、停哪裡、字怎麼排才不重疊（純函式；畫的在 earth-map-labels.ts）。
- * 名稱、位置：© OpenStreetMap contributors（ODbL）；座標是公尺 [東, 北]，跟 xinyi.json 一樣
+ * 2026-12-23 起範圍是大安區、信義區。名稱、位置：© OpenStreetMap contributors（ODbL）；座標是公尺 [東, 北]，跟 earth3d/index.json 一樣
  */
 import { EARTH_ROADS } from './earth-roads';
 import type { Box, Pt } from './woof-land';
 
-export type PlaceKind = 'tower' | 'gov' | 'hall' | 'office' | 'bus' | 'metro' | 'shop' | 'hotel' | 'park' | 'stadium';
+export type PlaceKind = 'tower' | 'gov' | 'hall' | 'office' | 'bus' | 'metro' | 'shop' | 'hotel' | 'park' | 'stadium' | 'school' | 'peak' | 'market' | 'hospital' | 'train';
 export interface EarthPlace {
   name: string;
   /** 地圖上寫短一點的（捷運站有圖示，不用寫「捷運」） */
@@ -26,15 +26,39 @@ export interface EarthPlace {
   chip?: string;
 }
 export const EARTH_PLACES: readonly EarthPlace[] = [
+  // 大的先排：看整個範圍的時候，後面的寫不下就不寫
   { name: '台北101', at: [525, -634], go: [533, -686], kind: 'tower', rank: 1, mini: true, chip: '台北101' },
   { name: '臺北市政府', at: [491, -208], go: [416, -208], kind: 'gov', rank: 1, mini: true, chip: '市政府' },
   { name: '臺北市議會', at: [243, -106], go: [207, -106], kind: 'gov', rank: 1, mini: true, chip: '市議會' },
   { name: '國父紀念館', at: [70, 67], go: [66, -186], stand: [68, 2], kind: 'hall', rank: 1, mini: true, chip: '國父紀念館' },
+  { name: '大安森林公園', at: [-2458, -1077], go: [-2239, -1080], stand: [-2458, -1077], kind: 'park', rank: 1, mini: true, chip: '大安森林公園' },
+  { name: '國立臺灣大學', label: '臺灣大學', at: [-2250, -2470], go: [-2598, -2503], kind: 'school', rank: 1, mini: true, chip: '臺灣大學' },
+  { name: '象山', at: [1608, -1422], go: [1100, -1083], kind: 'peak', rank: 1, mini: true, chip: '象山' },
+  { name: 'SOGO復興館', at: [-1660, 180], go: [-1661, 143], kind: 'shop', rank: 1, mini: true, chip: 'SOGO復興館' },
+  { name: '松山車站', at: [2026, 1083], go: [2052, 1085], kind: 'train', rank: 1, mini: true, chip: '松山車站' },
+  { name: '永康街', at: [-3005, -844], go: [-3021, -843], kind: 'market', rank: 1, mini: true, chip: '永康街' },
+  { name: '臨江街夜市', at: [-424, -1052], go: [-435, -1107], kind: 'market', rank: 1, mini: true, chip: '臨江街夜市' },
+  { name: '師大夜市', at: [-3082, -1628], go: [-3052, -1624], kind: 'market', rank: 1, mini: true, chip: '師大夜市' },
+  { name: '松山文創園區', label: '松山文創', at: [121, 500], go: [244, 605], kind: 'park', rank: 1, mini: true, chip: '松山文創園區' },
   { name: '世貿一館', at: [263, -593], go: [276, -698], kind: 'office', rank: 1, mini: true, chip: '世貿一館' },
   { name: '市府轉運站', at: [555, 126], go: [520, 176], kind: 'bus', rank: 1, chip: '市府轉運站' },
   { name: '捷運市政府站', label: '市政府站', at: [593, 211], go: [580, 176], kind: 'metro', rank: 1, chip: '捷運市政府站' },
   { name: '捷運台北101/世貿站', label: '101/世貿站', at: [371, -684], go: [371, -690], kind: 'metro', rank: 1, chip: '捷運101/世貿站' },
   { name: '捷運國父紀念館站', label: '國父紀念館站', at: [-168, 192], go: [-168, 192], kind: 'metro', rank: 1, chip: '捷運國父紀念館站' },
+  { name: '捷運忠孝復興站', label: '忠孝復興站', at: [-1597, 237], go: [-1596, 230], kind: 'metro', rank: 1, chip: '捷運忠孝復興站' },
+  { name: '捷運象山站', label: '象山站', at: [1024, -722], go: [1022, -730], kind: 'metro', rank: 1, chip: '捷運象山站' },
+  { name: '捷運大安站', label: '大安站', at: [-1609, -722], go: [-1612, -720], kind: 'metro', rank: 1 },
+  { name: '捷運忠孝敦化站', label: '忠孝敦化站', at: [-908, 230], go: [-910, 230], kind: 'metro', rank: 1 },
+  { name: '捷運信義安和站', label: '信義安和站', at: [-693, -693], go: [-695, -690], kind: 'metro', rank: 1 },
+  { name: '捷運大安森林公園站', label: '大安森林公園站', at: [-2443, -660], go: [-2444, -662], kind: 'metro', rank: 1 },
+  { name: '捷運東門站', label: '東門站', at: [-3074, -605], go: [-3072, -602], kind: 'metro', rank: 1 },
+  { name: '捷運科技大樓站', label: '科技大樓站', at: [-1628, -1471], go: [-1627, -1473], kind: 'metro', rank: 1 },
+  { name: '捷運六張犁站', label: '六張犁站', at: [-653, -1723], go: [-642, -1756], kind: 'metro', rank: 1 },
+  { name: '捷運麟光站', label: '麟光站', at: [-70, -2318], go: [-69, -2343], kind: 'metro', rank: 1 },
+  { name: '捷運公館站', label: '公館站', at: [-2546, -2726], go: [-2547, -2729], kind: 'metro', rank: 1 },
+  { name: '捷運台電大樓站', label: '台電大樓站', at: [-2880, -2370], go: [-2879, -2368], kind: 'metro', rank: 1 },
+  { name: '捷運永春站', label: '永春站', at: [1624, 163], go: [1624, 153], kind: 'metro', rank: 1 },
+  { name: '捷運後山埤站', label: '後山埤站', at: [2292, 591], go: [2256, 559], kind: 'metro', rank: 1 },
   { name: '臺北大巨蛋', at: [-2, 330], go: [-2, 212], kind: 'stadium', rank: 2 },
   { name: '微風南山', at: [675, -555], go: [606, -555], kind: 'shop', rank: 2 },
   { name: 'ATT 4 FUN', at: [650, -451], go: [606, -451], kind: 'shop', rank: 2 },
@@ -45,6 +69,32 @@ export const EARTH_PLACES: readonly EarthPlace[] = [
   { name: '市民廣場', at: [318, -205], go: [385, -205], stand: [318, -205], kind: 'park', rank: 2 },
   { name: '松智公園', at: [615, -211], go: [606, -211], kind: 'park', rank: 2 },
   { name: '信義21號廣場', at: [492, -514], go: [418, -514], stand: [492, -514], kind: 'park', rank: 2 },
+  { name: 'SOGO忠孝館', at: [-1484, 299], go: [-1483, 259], kind: 'shop', rank: 2 },
+  { name: 'SOGO敦化館', at: [-1140, 80], go: [-1157, 79], kind: 'shop', rank: 2 },
+  { name: '遠企購物中心', at: [-1021, -1468], go: [-977, -1459], kind: 'shop', rank: 2 },
+  { name: '五分埔商圈', label: '五分埔', at: [1982, 816], go: [2114, 819], kind: 'market', rank: 2 },
+  { name: '公館夜市', at: [-2470, -2893], go: [-2435, -2866], kind: 'market', rank: 2 },
+  { name: '四四南村', at: [237, -894], go: [178, -891], stand: [237, -894], kind: 'hall', rank: 2 },
+  { name: '大安區行政中心', at: [-2542, -1422], go: [-2546, -1453], kind: 'gov', rank: 2 },
+  { name: '信義區行政中心', at: [2257, -183], go: [2268, -214], kind: 'gov', rank: 2 },
+  { name: '臺灣當代文化實驗場', label: '空總 C-LAB', at: [-2026, 43], go: [-2154, 12], kind: 'hall', rank: 2 },
+  { name: '臺北清真寺', at: [-2580, -1269], go: [-2541, -1256], kind: 'hall', rank: 2 },
+  { name: '市立圖書館總館', at: [-2146, -1130], go: [-2173, -1130], kind: 'hall', rank: 2 },
+  { name: '臺北科技大學', at: [-2393, 386], go: [-2450, 297], kind: 'school', rank: 2 },
+  { name: '臺灣科技大學', at: [-1795, -2866], go: [-1686, -2894], kind: 'school', rank: 2 },
+  { name: '臺灣師範大學', at: [-3135, -1463], go: [-3134, -1463], kind: 'school', rank: 2 },
+  { name: '臺北醫學大學附設醫院', label: '北醫附醫', at: [349, -1437], go: [367, -1458], kind: 'hospital', rank: 2 },
+  { name: '國泰綜合醫院', label: '國泰醫院', at: [-590, -285], go: [-587, -206], kind: 'hospital', rank: 2 },
+  { name: '仁愛醫院', at: [-1385, -203], go: [-1374, -203], kind: 'hospital', rank: 2 },
+  { name: '大安運動中心', at: [-1368, -2067], go: [-1398, -2098], kind: 'stadium', rank: 2 },
+  { name: '信義運動中心', at: [723, -855], go: [725, -830], kind: 'stadium', rank: 2 },
+  { name: '松山奉天宮', label: '奉天宮', at: [2510, -246], go: [2410, -175], kind: 'hall', rank: 2 },
+  { name: '六巨石', at: [1470, -1386], go: [1100, -1083], stand: [1470, -1386], kind: 'peak', rank: 2 },
+  { name: '虎山峰', at: [2422, -896], go: [2180, -684], stand: [2422, -896], kind: 'peak', rank: 2 },
+  { name: '拇指山', at: [2497, -2086], go: [1950, -1179], stand: [2497, -2086], kind: 'peak', rank: 2 },
+  { name: '福州山公園', label: '福州山', at: [-569, -2566], go: [-686, -2731], kind: 'peak', rank: 2 },
+  { name: '誠品生活松菸', at: [162, 566], go: [163, 614], kind: 'shop', rank: 3 },
+  { name: '師大附中', at: [-1904, -444], go: [-2021, -443], kind: 'school', rank: 3 },
   { name: '遠雄金融中心', at: [464, 24], go: [464, -14], kind: 'office', rank: 3 },
   { name: '統一國際大樓', at: [583, 35], go: [583, -14], kind: 'office', rank: 3 },
   { name: '聯合報大樓', at: [358, 241], go: [358, 212], kind: 'office', rank: 3 },
@@ -145,6 +195,7 @@ export function layoutMap(c: Pt, mpp: number, w: number, h: number, mini = false
     for (const [name, ex, ey, deg, sm] of EARTH_ROADS) {
       if (sm !== lane) continue;
       const [x, y] = at([ex, ey]);
+      if (x < 0 || y < 0 || x > w || y > h) continue;
       // 畫面上的方向（y 往下）：橫的由左到右、直的由上到下
       let [dx, dy] = [Math.cos((deg * Math.PI) / 180), -Math.sin((deg * Math.PI) / 180)];
       if (Math.abs(dx) >= Math.abs(dy) ? dx < 0 : dy < 0) [dx, dy] = [-dx, -dy];

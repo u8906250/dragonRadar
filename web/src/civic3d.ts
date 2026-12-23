@@ -16,7 +16,7 @@ import { CIVIC_SITES, type Fence, SUNSHADE_BUILT, SUNSHADE_FENCES, SUNSHADE_PLAN
 import { ALL_STORE_TYPES, glyphSvg, typeColor } from './topic-icons';
 import type { EventOut, IssueUpdate } from './types';
 import type { WoofBuild } from './woof-build';
-import { hash, inBox, toEN, type Box, type Pt } from './woof-land';
+import { hash, toEN, type Pt } from './woof-land';
 
 /** 一個市政問題在 3D 裡怎麼畫 */
 interface CivicModel {
@@ -425,6 +425,8 @@ interface Pin {
 
 /** 市政提案（2026-12-22，park3d 給）：卡片列出這一則的提案、看哪一個、請小幫手想辦法 */
 export interface CivicProposals {
+  /** 小幫手幫得上忙的地方（先只有國館到 101；其他地方的卡片不放提案、問建議） */
+  here(at: Pt): boolean;
   of(issue: number): WoofBuild[];
   /** 3D 裡現在畫的是哪一個（null 是現況） */
   shown(issue: number): number | null;
@@ -439,14 +441,14 @@ export interface CivicProposals {
 
 export interface Civic3D {
   group: THREE.Group;
-  /** 公民雷達的市政問題（只放 box 裡的；同一個 id 不重蓋） */
-  set(list: EventOut[], box: Box): void;
+  /** 公民雷達的市政問題（只放 ok 的地方；同一個 id 不重蓋） */
+  set(list: EventOut[], ok: (p: Pt) => boolean): void;
   /** 施工圍籬擋路 */
   blocks(p: Pt): boolean;
   /** 點到哪一個（圖示、傘、圍籬）：多遠；top＝遠處的圖示（250 公尺外也點得到）；被房子擋住的點不到 */
   pick(ray: THREE.Raycaster): { distance: number; open: () => void; top: boolean } | null;
   /** 地圖上標的位置（類型顏色、圖示） */
-  spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null }>;
+  spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null; closed: boolean }>;
   /**
    * 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高；sees＝中間沒有房子擋住嗎，擋住的圖示不畫
    * （2026-12-22 使用者說「市政問題的圖示 隔著房子就不要再出現了」）。圖示出現、不見的時候回傳 true（要重畫）
@@ -471,9 +473,13 @@ const issueType = (ev: EventOut): string | null => {
 };
 
 /** 頭上的圖示：白邊的圓、類型的顏色、白色的小圖示（跟雷達一樣） */
+/** 結案的市政問題：灰色的小點 */
+const CLOSED_COLOR = '#9aa0a6';
+const isClosed = (ev: EventOut): boolean => typeof ev.extra?.closed_at === 'number';
 function pinSprite(ev: EventOut): THREE.Sprite {
   const key = issueType(ev) ?? 'road';
-  const color = typeColor(key) ?? '#e8891a';
+  const closed = isClosed(ev);
+  const color = closed ? CLOSED_COLOR : (typeColor(key) ?? '#e8891a');
   const [cv, g] = canvas(128, 128);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -491,7 +497,8 @@ function pinSprite(ev: EventOut): THREE.Sprite {
   };
   draw();
   const img = new Image();
-  img.onload = () => draw(img);
+  // 結案的只有一個小灰點（跟雷達一樣，2026-12-22 使用者說的）
+  if (!closed) img.onload = () => draw(img);
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20" width="128" height="128">${glyphSvg(key, '#ffffff')}</svg>`)}`;
   // 不受霧影響（遠的時候才看得出顏色、圖示）
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, fog: false }));
@@ -505,7 +512,7 @@ function pinSprite(ev: EventOut): THREE.Sprite {
  */
 export const issueView = (id: number, lat: number, lng: number): { at: Pt; y: number } => ({ at: MODELS[id]?.pin ?? toEN(lat, lng), y: MODELS[id] ? 4.5 : 2.4 });
 
-export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void; proposals?: CivicProposals }): Civic3D {
+export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void; floor?: (p: Pt) => number; proposals?: CivicProposals }): Civic3D {
   const A = o.anisotropy;
   const lam = (p: THREE.MeshLambertMaterialParameters): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial(p);
   const m: Mats = {
@@ -595,8 +602,8 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       <div class="p3d-c-meta">公民雷達・${esc(type)}</div>
       <div><b>地點</b><ul>${[ev.placeText, ...more].map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
       ${model ? `<div><b>3D 裡畫的進度（${esc(model.asOf)}）</b><div class="p3d-c-note">${esc(model.note)}</div></div>` : ''}
-      ${proposalsHtml(ev.id)}
-      ${o.proposals?.advice ? '<div class="p3d-c-advice"></div>' : ''}
+      ${o.proposals?.here(pin.at) ? proposalsHtml(ev.id) : ''}
+      ${o.proposals?.here(pin.at) && o.proposals.advice ? '<div class="p3d-c-advice"></div>' : ''}
       ${ups.length ? `<div><b>後續進度</b><ul>${ups.map((u) => `<li>${esc(when(u.postedAt))}　${link(u.permalink, u.title)}${u.username ? `<small>　@${esc(u.username)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="p3d-c-meta">原貼文：${link(ev.post.permalink ?? '', `${ev.post.username ? `@${ev.post.username} ` : ''}${when(ev.post.postedAt)}`)}</div>`;
     opened = pin;
@@ -610,7 +617,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
   const sawFrom = new THREE.Vector3(NaN, NaN, NaN);
   return {
     group,
-    set(list, box) {
+    set(list, ok) {
       sawFrom.setScalar(NaN);
       for (const ev of list) {
         if (pins.has(ev.id)) {
@@ -619,10 +626,10 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
         }
         const model = MODELS[ev.id];
         const at = model?.pin ?? toEN(ev.lat, ev.lng);
-        if (!inBox(at, box)) continue;
+        if (!ok(at)) continue;
         const sprite = pinSprite(ev);
         // 圖示在傘的上面（有模型的），其他的在頭上一點；沒寫地點的（放在台北市政府裡面，2026-12-22）浮在市政府的屋頂上
-        const y = model ? 8.2 : ev.extra?.no_place === true ? 54 : 3.4;
+        const y = (model ? 8.2 : ev.extra?.no_place === true ? 54 : 3.4) + (o.floor?.(at) ?? 0);
         sprite.position.set(at[0], y, -at[1]);
         group.add(sprite);
         let root: THREE.Object3D | null = null;
@@ -642,7 +649,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       for (const [id, p] of pins) if (p.model) p.model.visible = !ids.has(id);
       fencesNow();
     },
-    issues: () => [...pins.values()].map((p) => ({ id: p.ev.id, title: p.ev.title, at: p.at, closed: typeof p.ev.extra?.closed_at === 'number' })),
+    issues: () => [...pins.values()].map((p) => ({ id: p.ev.id, title: p.ev.title, at: p.at, closed: isClosed(p.ev) })),
     refresh() {
       if (opened && !card.hidden) openCard(opened);
     },
@@ -661,7 +668,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       return best;
     },
     spots: () =>
-      [...pins.values()].map((p) => ({ at: p.at, color: typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a', icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null })),
+      [...pins.values()].map((p) => ({ at: p.at, color: isClosed(p.ev) ? CLOSED_COLOR : (typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a'), icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null, closed: isClosed(p.ev) })),
     update(night, eye, sees) {
       let changed = false;
       // 有沒有被房子擋住：鏡頭動了半公尺以上才重算
@@ -671,9 +678,9 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       if (eye) {
         for (const pin of pins.values()) {
           const d = Math.hypot(eye.x - pin.at[0], -eye.z - pin.at[1]);
-          const k = Math.min(30, Math.max(1.6, d * 0.045));
+          const k = isClosed(pin.ev) ? Math.min(6, Math.max(0.7, d * 0.012)) : Math.min(30, Math.max(1.6, d * 0.045));
           pin.sprite.scale.set(k, k, 1);
-          pin.sprite.position.y = pin.y + (k - 1.6) * 0.9;
+          pin.sprite.position.y = pin.y + Math.max(0, k - 1.6) * 0.9;
           if (!look) continue;
           const seen = sees([eye.x, -eye.z, eye.y], [pin.at[0], pin.at[1], pin.y]);
           if (seen !== pin.sprite.visible) changed = true;

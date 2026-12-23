@@ -2777,26 +2777,25 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-bigmap[hidden] { display: none; }
 .p3d-bigrow { display: flex; align-items: center; justify-content: center; gap: 14px; }
 /* 常去的地方：畫面橫的在地圖右邊、直的在下面 */
-.p3d-places { display: grid; gap: 7px; cursor: default; }
+.p3d-places { display: grid; grid-template-columns: auto auto; gap: 7px; max-height: 84vh; overflow-y: auto; padding: 0 3px 3px 0; cursor: default; }
 .p3d-places[hidden] { display: none; }
-.p3d-places b { color: #fff; font-size: 13px; }
+.p3d-places b { grid-column: 1 / -1; color: #fff; font-size: 13px; }
 .p3d-places button { display: flex; align-items: center; gap: 7px; font: inherit; font-size: 14px; font-weight: 700; white-space: nowrap; padding: 5px 12px 5px 6px; min-height: 36px; color: #15171c; background: rgba(244, 239, 230, 0.97); border: 2px solid #15171c; border-radius: 999px; box-shadow: 2px 2px 0 #15171c; cursor: pointer; touch-action: manipulation; }
 .p3d-places button:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d-places svg { flex: none; width: 24px; height: 24px; padding: 4px; box-sizing: border-box; border-radius: 50%; }
 @media (orientation: portrait) {
   .p3d-bigrow { flex-direction: column; gap: 10px; }
-  .p3d-places { display: flex; flex-wrap: wrap; justify-content: center; width: min(640px, 94vw); }
+  /* 直的手機：兩排，往左右滑看更多 */
+  .p3d-places { grid-template: auto auto / none; grid-auto-flow: column; justify-content: start; overflow: auto hidden; max-width: 96vw; }
   .p3d-places b { display: none; }
   .p3d-places button { font-size: 13px; padding: 4px 10px 4px 5px; gap: 5px; }
   .p3d-places svg { width: 22px; height: 22px; }
 }
 @media (orientation: landscape) and (max-height: 460px) {
-  .p3d-places { grid-template-columns: auto auto; }
-  .p3d-places b { grid-column: 1 / -1; }
   .p3d-places button { font-size: 13px; min-height: 34px; }
 }
 /* 地圖打開時先收起蓋到它的東西 */
-.p3d:has(.p3d-bigmap:not([hidden])) .p3d-switch, .p3d.p3d-riding:has(.p3d-bigmap:not([hidden])) .p3d-stick { display: none; }
+.p3d:has(.p3d-bigmap:not([hidden])) .p3d-switch, .p3d.p3d-riding:has(.p3d-bigmap:not([hidden])) :is(.p3d-stick, .p3d-speed, .p3d-taxi) { display: none; }
 .p3d-bigmap canvas { border-radius: 16px; border: 2px solid #15171c; box-shadow: 3px 3px 0 #15171c; background: #cfe2ae; }
 .p3d-bigmap small { color: #fff; font-size: 13px; max-width: min(640px, 92vw); text-align: center; }
 .p3d.p3d-flying .p3d-minimap, .p3d.p3d-flying .p3d-bigmap { display: none; }

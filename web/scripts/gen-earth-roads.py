@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 地球 3D 大地圖上的路名寫在哪裡（2026-12-22 使用者說「叫車 選目的地 地圖沒有地標顯示 例如101 很難選地點」）：
-從 gen-earth3d.py 抓好的 OpenStreetMap（scripts/.earth3d/map，沒有的話先跑那支）整理成 src/earth-roads.ts。
-同一條路每 SPAN 公尺寫一次，寫在路的中間（分隔島兩邊分開畫的取兩邊的中間）。
+從抓好的 OpenStreetMap（scripts/.earth3d/map、daan-xinyi，跟 gen-earth3d-city.py 同一份；先跑那支）整理成 src/earth-roads.ts，
+範圍是大安區、信義區（2026-12-23，public/earth3d/index.json 的 ring）。
+同一條路每 SPAN 公尺寫一次，寫在路的中間（分隔島兩邊分開畫的取兩邊的中間）；彎的路一段一段看方向。
 用法：python3 scripts/gen-earth-roads.py
 """
 import collections
@@ -15,17 +16,46 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 O = (25.0394, 121.5596)
 MY = 110574
 MX = 111320 * math.cos(math.radians(O[0]))
-WALK = (-215, -730, 640, 215)
-SPAN = 300
+SPAN = 420
 BIG = {'trunk', 'primary', 'secondary', 'tertiary'}
 SMALL = {'unclassified', 'residential', 'living_street'}
 # 世貿旁邊的一小段，沒有人這樣叫
 SKIP = {'信義一號道路'}
 
 
+def rings():
+    d = json.load(open(os.path.join(HERE, '..', 'public', 'earth3d', 'index.json'), encoding='utf-8'))
+    out = []
+    for s in d['ring'].split('/'):
+        v, r, x, y = list(map(int, s.split(','))), [], 0, 0
+        for i in range(0, len(v) - 1, 2):
+            x, y = x + v[i], y + v[i + 1]
+            r.append((x / d['q'], y / d['q']))
+        out.append((r, (min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r))))
+    return out
+
+
+def inside(p, rs, m=14):
+    """在兩個區裡面（邊上的馬路多給 m 公尺）"""
+    def one(q):
+        for r, b in rs:
+            if not (b[0] <= q[0] <= b[2] and b[1] <= q[1] <= b[3]):
+                continue
+            c, j = False, len(r) - 1
+            for i in range(len(r)):
+                if (r[i][1] > q[1]) != (r[j][1] > q[1]) and q[0] < r[i][0] + (q[1] - r[i][1]) * (r[j][0] - r[i][0]) / (r[j][1] - r[i][1]):
+                    c = not c
+                j = i
+            if c:
+                return True
+        return False
+    return one(p) or any(one((p[0] + a, p[1] + b)) for a, b in ((m, 0), (-m, 0), (0, m), (0, -m)))
+
+
 def main():
+    RS = rings()
     N, W = {}, {}
-    for f in glob.glob(os.path.join(HERE, '.earth3d', 'map', '*.json')):
+    for f in glob.glob(os.path.join(HERE, '.earth3d', 'map', '*.json')) + glob.glob(os.path.join(HERE, '.earth3d', 'daan-xinyi', '*.json')):
         for e in json.load(open(f, encoding='utf-8'))['elements']:
             if e['type'] == 'node':
                 N[e['id']] = ((e['lon'] - O[1]) * MX, (e['lat'] - O[0]) * MY)
@@ -39,13 +69,14 @@ def main():
         if not n or n in SKIP or '地下道' in n or c not in BIG | SMALL or t.get('tunnel') not in (None, 'no') or t.get('bridge') not in (None, 'no'):
             continue
         q = [N[i] for i in e['nodes'] if i in N]
-        big[n] = big.get(n, False) or c in BIG
+        # 巷弄就算 OSM 標成比較大的路也照巷弄寫（拉近才寫）
+        big[n] = big.get(n, False) or (c in BIG and '巷' not in n)
         for a, b in zip(q, q[1:]):
             d = math.dist(a, b)
             k = max(1, round(d / 5))
             for i in range(k):
                 p = (a[0] + (b[0] - a[0]) * (i + 0.5) / k, a[1] + (b[1] - a[1]) * (i + 0.5) / k)
-                if WALK[0] - 12 <= p[0] <= WALK[2] + 12 and WALK[1] - 25 <= p[1] <= WALK[3] + 12:
+                if inside(p, RS):
                     pts[n].append((p, d / k))
     rows = []
 
@@ -76,7 +107,7 @@ def main():
             _, d = axis(wide) if hi - lo > 200 else (m, u)
             if abs(d[0] * u[0] + d[1] * u[1]) < 0.8:
                 d = u
-            if WALK[0] <= c[0] <= WALK[2] and WALK[1] - 15 <= c[1] <= WALK[3]:
+            if inside(c, RS):
                 rows.append((not big[n], n, round(c[0]), round(c[1]), round(math.degrees(math.atan2(d[1], d[0]))) % 180))
     rows.sort()
     out = [

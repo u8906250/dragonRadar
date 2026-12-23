@@ -2,7 +2,7 @@
  * 地球的 3D 叫車（2026-12-22 使用者說「在馬路邊可以叫車1順幣 叫完後一台外型像robotaxi(金色那台) 遠處開過來 進去後可以開這台車直到下車為止」）：
  * 車子從哪裡開過來、停哪裡、你開的時候怎麼走（純函式，不用 three.js；車子的樣子在 taxi3d.ts）。
  * 使用者選的：只有地球的 3D、只能開在馬路上（開到人行道、房子邊會被擋住停下來）、從車子後上方看、下車後車子自己開走。
- * 馬路是 OpenStreetMap 的線和寬度（earth3d/xinyi.json 的 r）；座標是公尺 [東, 北]，方向 h 跟 3D 的 yaw 一樣：往前是 [sin h, cos h]
+ * 馬路是 OpenStreetMap 的線和寬度（earth3d/index.json 的 r，2026-12-23 起是大安區、信義區）；座標是公尺 [東, 北]，方向 h 跟 3D 的 yaw 一樣：往前是 [sin h, cos h]
  */
 import { Grid, type Pt } from './woof-land';
 
@@ -12,6 +12,10 @@ export interface TaxiRoad {
   w: number;
   two: boolean;
   pts: Pt[];
+  /** 穿過房子、開不過去的那幾段（第幾段；那一格的房子還沒讀到的時候也知道） */
+  no?: ReadonlyArray<number>;
+  /** 哪幾段（同上）路邊被房子壓到：車子走路中間才過得去 */
+  mid?: ReadonlyArray<number>;
 }
 export interface Pose {
   at: Pt;
@@ -60,6 +64,12 @@ interface Seg {
   /** 兩端的路口編號 */
   na: number;
   nb: number;
+  /** 穿過房子、開不過去 */
+  no: boolean;
+  /** 靠右開（單行道、路邊被房子壓到的走中間） */
+  side: boolean;
+  /** 這一段兩個方向在 dirs 的第幾個（k 是 a → b、k+1 是 b → a） */
+  k: number;
 }
 interface Edge {
   to: number;
@@ -123,12 +133,13 @@ export class TaxiRoads {
       for (let i = 0; i + 1 < r.pts.length; i++) {
         const [a, b] = [r.pts[i], r.pts[i + 1]];
         if (dist(a, b) < 0.05) continue;
-        const s: Seg = { a, b, hw: r.w / 2, two: r.two, cls: r.cls, na: id(a), nb: id(b) };
+        const s: Seg = { a, b, hw: r.w / 2, two: r.two, cls: r.cls, na: id(a), nb: id(b), no: r.no?.includes(i) ?? false, side: r.two && !r.mid?.includes(i), k: this.dirs.length };
         this.segs.push(s);
         const m = s.hw + HAIL_M + 1;
         this.grid.add([Math.min(a[0], b[0]) - m, Math.min(a[1], b[1]) - m, Math.max(a[0], b[0]) + m, Math.max(a[1], b[1]) + m], s);
-        link(s.na, s.nb, s.hw, s.two);
-        if (s.two) link(s.nb, s.na, s.hw, true);
+        // 穿過房子的那幾段：車子不從那裡開過來、開走
+        if (!s.no) link(s.na, s.nb, s.hw, s.side);
+        if (!s.no && s.two) link(s.nb, s.na, s.hw, s.side);
         const [h, len, k] = [Math.atan2(b[0] - a[0], b[1] - a[1]), dist(a, b), this.dirs.length];
         this.dirs.push({ seg: s, from: s.na, to: s.nb, h, len, rev: k + 1, wrong: false }, { seg: s, from: s.nb, to: s.na, h: wrap(h + Math.PI), len, rev: k, wrong: !s.two });
         this.outDirs[s.na].push(k);
@@ -169,7 +180,7 @@ export class TaxiRoads {
   private curb(p: Pt): Near | null {
     let best: Near | null = null;
     for (const s of this.grid.at(p)) {
-      if (s.cls === 'v') continue;
+      if (s.cls === 'v' || s.no) continue;
       const n = this.nearOn(s, p);
       if (n.edge <= HAIL_M && (!best || n.edge < best.edge)) best = n;
     }
@@ -278,8 +289,8 @@ export class TaxiRoads {
     for (const t of tries) {
       const way = this.roam(t.from, t.h, COME_M, true, t.ban);
       const r = fwd(t.h + Math.PI / 2);
-      const lane = this.lane(s.hw, s.two);
-      const pts = this.lay(way, { h: t.h, hw: s.hw, two: s.two });
+      const lane = this.lane(s.hw, s.side);
+      const pts = this.lay(way, { h: t.h, hw: s.hw, two: s.side });
       pts.push([c.q[0] + r[0] * lane, c.q[1] + r[1] * lane]);
       const path = smooth(pts);
       this.park(path, s.hw, t.side);
@@ -296,7 +307,7 @@ export class TaxiRoads {
     let best: { n: Near; h: number; cost: number } | null = null;
     for (const s of this.grid.at(q.at)) {
       const n = this.nearOn(s, q.at);
-      if (n.edge > 3) continue;
+      if (n.edge > 3 || s.no) continue;
       const h = Math.atan2(s.b[0] - s.a[0], s.b[1] - s.a[1]);
       for (const hh of s.two ? [h, h + Math.PI] : [h]) {
         const cost = Math.max(0, n.edge) * 4 + Math.abs(wrap(hh - q.h)) * 6 + n.d * 0.2;
@@ -315,7 +326,7 @@ export class TaxiRoads {
     const ahead = Math.abs(wrap(best.h - Math.atan2(s.b[0] - s.a[0], s.b[1] - s.a[1]))) < 1;
     const [to, ban] = ahead ? [s.nb, s.na] : [s.na, s.nb];
     const way = this.roam(to, best.h, GO_M, false, ban);
-    const rest = this.lay(way, { h: best.h, hw: s.hw, two: s.two }, true);
+    const rest = this.lay(way, { h: best.h, hw: s.hw, two: s.side }, true);
     // 太近的點先跳過，才不會在原地扭一下
     skipNear(rest, q);
     return smooth([q.at, [q.at[0] + f[0] * 4, q.at[1] + f[1] * 4], ...rest]);
@@ -325,7 +336,7 @@ export class TaxiRoads {
   private clear(k: number, m0: number, m1: number, ok: (p: Pt) => boolean): boolean {
     const d = this.dirs[k];
     const [a, f, r] = [this.nodes[d.from], fwd(d.h), fwd(d.h + Math.PI / 2)];
-    const lane = this.lane(d.seg.hw, d.seg.two);
+    const lane = this.lane(d.seg.hw, d.seg.side);
     const n = Math.max(1, Math.ceil((m1 - m0) / 3));
     for (let i = 0; i <= n; i++) {
       const m = m0 + ((m1 - m0) * i) / n;
@@ -335,6 +346,7 @@ export class TaxiRoads {
   }
   /** 這個方向整段開得過去嗎 */
   private passable(k: number, ok: (p: Pt) => boolean): boolean {
+    if (this.dirs[k].seg.no) return false;
     return (this.open[k] ??= this.clear(k, 0, this.dirs[k].len, ok));
   }
 
@@ -345,13 +357,24 @@ export class TaxiRoads {
    * ok：這裡開得過去嗎（房子、水、範圍外不行）；free：停在這裡行嗎。開不到是 null，已經在旁邊是 'here'
    */
   route(q: Pose, to: Pt, ok: (p: Pt) => boolean = () => true, free: (q: Pose) => boolean = () => true): TaxiPath | 'here' | null {
-    return this.find(q, to, ok, free, false) ?? this.find(q, to, ok, free, true);
+    // 整條路有一個地方擦到房子、開出馬路：那一段不走，再找一條（範圍大、路長的時候常常只是一個轉角過不去）
+    for (const wrong of [false, true]) {
+      const skip = new Set<number>();
+      for (let i = 0; i < 10; i++) {
+        const n = skip.size;
+        const r = this.find(q, to, ok, free, wrong, skip);
+        if (r) return r;
+        if (skip.size === n) break;
+      }
+    }
+    return null;
   }
-  private find(q: Pose, to: Pt, ok: (p: Pt) => boolean, free: (q: Pose) => boolean, wrong: boolean): TaxiPath | 'here' | null {
+  /** skip：不走的方向；找到的路有地方過不去的時候，把那一段加進去 */
+  private find(q: Pose, to: Pt, ok: (p: Pt) => boolean, free: (q: Pose) => boolean, wrong: boolean, skip: Set<number>): TaxiPath | 'here' | null {
     const st = this.onto(q);
     if (!st) return null;
     // 車頭朝的那個方向（可能是單行道逆向：你自己開反了，先迴轉）
-    const s0 = this.dirs.findIndex((d) => d.seg === st.n.seg && Math.abs(wrap(d.h - q.h)) <= Math.PI / 2 + 1e-9);
+    const s0 = st.n.seg.k + (Math.abs(wrap(this.dirs[st.n.seg.k].h - q.h)) <= Math.PI / 2 + 1e-9 ? 0 : 1);
     const s1 = this.dirs[s0].rev;
     const legal = (k: number): boolean => wrong || !this.dirs[k].wrong;
     const N = this.dirs.length;
@@ -369,34 +392,36 @@ export class TaxiRoads {
       const bend = Math.abs(wrap(this.dirs[b].h - this.dirs[a].h));
       return bend > 2.4 ? Infinity : bend * 15;
     };
-    const open = new Set<number>(start);
-    while (open.size) {
-      let k = -1;
-      for (const i of open) if (k < 0 || cost[i] < cost[k]) k = i;
-      open.delete(k);
+    // 兩個區有幾萬段馬路：用堆積找最近的（以前一個個比，路多了會停一下）
+    const open = new Heap();
+    for (const k of start) open.push(k, cost[k]);
+    for (let k = open.pop(); k >= 0; k = open.pop()) {
+      if (done[k]) continue;
       done[k] = 1;
       for (const e of this.outDirs[this.dirs[k].to]) {
-        if (done[e] || !legal(e) || !this.passable(e, ok)) continue;
+        if (done[e] || skip.has(e) || !legal(e) || !this.passable(e, ok)) continue;
         const { seg, len } = this.dirs[e];
         const c = cost[k] + turn(k, e) + len * (seg.hw < 2.5 ? 2 : 1) * (seg.cls === 'v' ? 4 : 1) * (this.dirs[e].wrong ? 5 : 1);
         if (c < cost[e]) {
           cost[e] = c;
           prev[e] = k;
-          open.add(e);
+          open.push(e, c);
         }
       }
     }
     // 停哪裡：離 to 最近的幾段馬路，兩個方向都看
-    const near = this.segs
-      .filter((s) => s.cls !== 'v')
+    const reach = this.around(to);
+    const near = reach
+      .filter((s) => s.cls !== 'v' && !s.no)
       .map((s) => this.nearOn(s, to))
       .filter((n) => ok(n.q))
       .sort((a, b) => a.edge - b.edge);
     const stops = near.filter((n, i) => i < 40 && Math.max(0, n.edge) <= Math.max(0, near[0].edge) + 60);
     const tries: Array<{ k: number; from: number; n: Near; side: 1 | -1; score: number }> = [];
     for (const n of stops)
-      this.dirs.forEach((d, k) => {
-        if (d.seg !== n.seg || !legal(k)) return;
+      for (const k of [n.seg.k, n.seg.k + 1]) {
+        const d = this.dirs[k];
+        if (!legal(k) || skip.has(k)) continue;
         const along = dist(this.nodes[d.from], n.q);
         // from -1：就在車子前面、同一段上（或迴轉回去的那一段上）
         let [from, c] = [-2, Infinity];
@@ -404,14 +429,17 @@ export class TaxiRoads {
           const ahead = along - dist(this.nodes[d.from], st.n.q);
           if (ahead >= AHEAD_M + (k === s1 ? 12 : 0)) [from, c] = [-1, ahead + (k === s1 ? uturn(k) : 0)];
         }
-        for (let p = 0; p < N; p++)
-          if (this.dirs[p].to === d.from && cost[p] + turn(p, k) + along < c) [from, c] = [p, cost[p] + turn(p, k) + along];
-        if (from === -2 || !this.clear(k, from === -1 ? along - c + (k === s1 ? uturn(k) : 0) : 0, along, ok)) return;
+        // 開進這個路口的每一個方向（從這個路口開出去的那些的另一個方向）
+        for (const o of this.outDirs[d.from]) {
+          const p = this.dirs[o].rev;
+          if (cost[p] + turn(p, k) + along < c) [from, c] = [p, cost[p] + turn(p, k) + along];
+        }
+        if (from === -2 || !this.clear(k, from === -1 ? along - c + (k === s1 ? uturn(k) : 0) : 0, along, ok)) continue;
         const r = fwd(d.h + Math.PI / 2);
         const right = (to[0] - n.q[0]) * r[0] + (to[1] - n.q[1]) * r[1] >= 0;
         const side = d.seg.two || right ? 1 : -1;
         tries.push({ k, from, n, side, score: c * 0.15 + Math.max(0, n.edge) * 5 + (d.seg.two && !right ? 8 : 0) });
-      });
+      }
     // 已經在旁邊了
     if (near.length && dist(q.at, to) < Math.max(0, near[0].edge) + 14) return 'here';
     tries.sort((a, b) => a.score - b.score);
@@ -422,20 +450,38 @@ export class TaxiRoads {
       this.park(path, t.n.seg.hw, t.side);
       if (!free(poseOn(path, path.len))) continue;
       // 整條再看一次：都在馬路上、沒穿過房子
-      let good = true;
-      for (let s = 6; good && s < path.len; s += 2) {
+      let bad: Pt | null = null;
+      for (let s = 6; !bad && s < path.len; s += 2) {
         const { at } = poseOn(path, s);
-        good = this.off(at) < 0.8 && ok(at);
+        if (this.off(at) >= 0.8 || !ok(at)) bad = at;
       }
-      if (good) return path;
+      if (!bad) return path;
+      // 過不去的是哪一段（車子現在這一段、最後那一段不算：那就是真的到不了）
+      const at = bad;
+      const mid = way.slice(0, -1).map((k) => [k, Math.min(dist(at, this.nodes[this.dirs[k].from]), dist(at, this.nodes[this.dirs[k].to]), this.nearOn(this.dirs[k].seg, at).d)] as const);
+      const worst = mid.filter(([k]) => k !== s0 && k !== s1).sort((x, y) => x[1] - y[1])[0];
+      if (worst && worst[1] < 25) {
+        skip.add(worst[0]);
+        // 前面同一段過不去的，後面幾個停車的地方也一樣：重找
+        return null;
+      }
     }
     return null;
+  }
+
+  /** p 附近的馬路：150 公尺內的，沒有就 500 公尺，再沒有就全部（公園、山上） */
+  private around(p: Pt): Seg[] {
+    for (const m of [150, 500]) {
+      const l = this.segs.filter((s) => Math.min(s.a[0], s.b[0]) - m < p[0] && Math.max(s.a[0], s.b[0]) + m > p[0] && Math.min(s.a[1], s.b[1]) - m < p[1] && Math.max(s.a[1], s.b[1]) + m > p[1]);
+      if (l.some((s) => s.cls !== 'v' && !s.no && this.nearOn(s, p).d < m)) return l;
+    }
+    return this.segs;
   }
 
   /** 一段接一段的方向 → 靠右開的路：從車子現在的位置到 end（最後那一段馬路線上的一點）；first 是車子現在的方向 */
   private drive(q: Pose, on: Near, first: number, way: number[], end: Pt): TaxiPath {
     const f = fwd(q.h);
-    const lane = (k: number): number => this.lane(this.dirs[k].seg.hw, this.dirs[k].seg.two);
+    const lane = (k: number): number => this.lane(this.dirs[k].seg.hw, this.dirs[k].seg.side);
     const parts: Pt[][] = [];
     let cur: Pt[] = [q.at, [q.at[0] + f[0] * 4, q.at[1] + f[1] * 4]];
     /** 在 p（馬路線上）迴轉到對向：從右邊 x 公尺繞半圈到左邊，盡量繞大圈 */
@@ -459,7 +505,8 @@ export class TaxiRoads {
       }
       const p = this.nodes[a.to];
       const r = fwd(a.h + wrap(b.h - a.h) / 2 + Math.PI / 2);
-      const m = (lane(way[i]) + lane(way[i + 1])) / 2;
+      // 有一段要走中間的：路口就先到中間
+      const m = a.seg.side === b.seg.side ? (lane(way[i]) + lane(way[i + 1])) / 2 : Math.min(lane(way[i]), lane(way[i + 1]));
       rest.push([p[0] + r[0] * m, p[1] + r[1] * m]);
     }
     const last = way[way.length - 1];
@@ -501,6 +548,44 @@ export class TaxiRoads {
       out.push([P[i][0] + r[0] * off, P[i][1] + r[1] * off]);
     }
     return out;
+  }
+}
+
+/** 最小堆積：數字小的先拿 */
+class Heap {
+  private readonly ids: number[] = [];
+  private readonly at: number[] = [];
+  push(id: number, v: number): void {
+    const { ids, at } = this;
+    let i = ids.length;
+    for (; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (at[p] <= v) break;
+      [ids[i], at[i]] = [ids[p], at[p]];
+      i = p;
+    }
+    [ids[i], at[i]] = [id, v];
+  }
+  /** 沒有了是 -1 */
+  pop(): number {
+    const { ids, at } = this;
+    if (!ids.length) return -1;
+    const top = ids[0];
+    const [id, v] = [ids.pop()!, at.pop()!];
+    const n = ids.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = i * 2 + 1;
+        if (c >= n) break;
+        if (c + 1 < n && at[c + 1] < at[c]) c++;
+        if (at[c] >= v) break;
+        [ids[i], at[i]] = [ids[c], at[c]];
+        i = c;
+      }
+      [ids[i], at[i]] = [id, v];
+    }
+    return top;
   }
 }
 

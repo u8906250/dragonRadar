@@ -43,9 +43,9 @@ import { blockers, floorSpan, restLevel, STEP_UP, type Span, type WoofBuild } fr
 import type { WoofBuilds } from './woof-build3d';
 import type { Builder, BuilderHost, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
-import type { Box, ParkMap } from './woof-land';
+import { inBox, type Box, type ParkMap } from './woof-land';
 import type { Civic3D } from './civic3d';
-import type { EarthCity, EarthCityData } from './earth-city3d';
+import type { EarthCell, EarthCity, EarthIndex } from './earth-city3d';
 import { drifting, setWaterTime } from './water3d';
 import { inLake, Wildlife } from './park-wildlife';
 import { wildlife3d } from './park-wildlife3d';
@@ -57,6 +57,10 @@ import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-wid
  * 馬路遠一點的地方大樓的影子會一下子出現、不見（2026-12-22 使用者說「道路有時候在移動的時候會改變 重畫之類的」）
  */
 const SHADOW_FAR = 110;
+/** 市政小幫手幫得上忙的地方（公尺）：先只有國館到 101 那一塊（worker 的 earth3d/xinyi.json walk），大安區、信義區其他地方還沒有 */
+const HELPER_BOX: Box = [-215, -730, 640, 215];
+/** 小地圖邊上寫多遠以內的市政問題 */
+const RING_M = 1500;
 {
   const at = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
   const src = THREE.ShaderChunk.lights_fragment_begin;
@@ -549,6 +553,8 @@ export interface Park3DOptions {
    * 站到那則問題前面看得到它的地方、面向它（lookSpot）；ask：卡片的「到 3D 問小幫手」（問建議只在 3D 裡問，2026-12-22），小幫手出來就打開問建議
    */
   look?: { id: number; lat: number; lng: number; ask?: boolean };
+  /** 地球：從這附近的路上開始（雷達中間在大安區、信義區裡面，而且離上次進 3D 的時候挪過了；沒有的話接著上次停的地方、國館） */
+  near?: { lat: number; lng: number };
 }
 
 /**
@@ -1070,7 +1076,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let builder: Builder | null = null;
   /**
    * 地球的國館外面（2026-12-21 使用者說把市議會、市政府、101 和附近的路畫出來、可以從國館走過去；其他大樓照 OSM 畫、
-   * 走得到國館到 101 這一塊）：earth-city3d.ts，在地球才載入（applyWorld）
+   * 2026-12-23 起整個大安區、信義區都走得到）：earth-city3d.ts，在地球才載入（applyWorld）
    */
   let earthCity: EarthCity | null = null;
   let earthLoading = false;
@@ -1177,6 +1183,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   // 台北 101（2026-11-30 使用者說把國館的 101 畫出來，晚上照使用者給的照片）：只在地球（taipei101.ts），天色照 updateSky
   const t101 = buildTaipei101();
   scene.add(t101.group);
+  const T101_MID: Pt = [525, -634];
   const waters = Z.water.map(([outer, ...islands]) => ({ outer: ringEN(outer), islands: islands.map(ringEN) }));
   // 公園的地面（映池前面的廣場就是這個）；標記的「地板」也用這個，鋪出來一模一樣
   const groundMat = mat(0xe2dccf);
@@ -2540,7 +2547,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   };
   /** 腳下多高：橋上是橋面、旗台上是旗台 */
   const floorAt = (p: Pt): number =>
-    onBridge(p) ? BRIDGE_TOP : inside(p, flagBaseRing) ? FLAG_BASE_H : city && world === 'woof' && !inside(p, outline) ? city.heightAt(p) : plazaFloor(p);
+    onBridge(p) ? BRIDGE_TOP : inside(p, flagBaseRing) ? FLAG_BASE_H : city && world === 'woof' && !inside(p, outline) ? city.heightAt(p) : (earthCity && world === 'earth' && !inside(p, outline) && earthCity.heightAt(p)) || plazaFloor(p);
 
   // ---- 標記：路燈、長椅、垃圾桶、其他（伺服器上的，加上正在放、正在改的那一個）
   const markGroup = new THREE.Group();
@@ -3709,6 +3716,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     const front = stairsFront();
     if (canStand(front)) [pos, yaw, pitch] = [front, Math.atan2(-out[0], -out[1]), 0];
   }
+  if (o.near && world === 'earth' && !o.look) {
+    // 雷達中間附近的路上（loadEarth 讀到路網才知道是哪一條）
+    pos = en([o.near.lat, o.near.lng]);
+    earthCover = true;
+  }
   if (o.look && world === 'earth') {
     // 「在 3D 看」市政問題：先站在那裡、畫面暗著，街道載入了再找看得到它的地方（loadEarth 的 lookSpot）
     pos = en([o.look.lat, o.look.lng]);
@@ -4150,8 +4162,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       // 坐在左邊的位子，跟著車子走、跟著車子轉（driveMove）
       const { at, h } = taxi!.at;
       const [x, y, z] = camera.aspect < 0.8 ? CABIN_EYE_TALL : CABIN_EYE;
-      camera.position.set(at[0] + x * Math.cos(h) - z * Math.sin(h), y, -(at[1] - x * Math.sin(h) - z * Math.cos(h)));
-      camera.rotation.set(pitch, -yaw, 0);
+      const [ground, tilt] = carSlope(taxi!.at);
+      camera.position.set(at[0] + x * Math.cos(h) - z * Math.sin(h), ground + y - z * Math.sin(tilt), -(at[1] - x * Math.sin(h) - z * Math.cos(h)));
+      camera.rotation.set(pitch + tilt * Math.cos(yaw - h), -yaw, 0);
       const a = taxi!.auto;
       const left = a ? Math.max(0, Math.round((a.path.len - a.s) / 10) * 10) : 0;
       taxi!.car.screen(Math.round(Math.abs(taxi!.at.v) * 3.6), a ? a.name || '目的地' : '', a ? (left >= 1000 ? `${(left / 1000).toFixed(1)} km` : `${left} m`) : '', kmh);
@@ -4202,6 +4215,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     // 天空跟著鏡頭
     skyGroup.position.copy(camera.position);
+    // 台北 101：大安區那頭離它四公里，超過看得到的最遠距離就朝鏡頭縮小、拉近（看起來一樣大、一樣的位置，還是在房子後面）
+    const far101 = Math.hypot(camera.position.x - T101_MID[0], camera.position.z + T101_MID[1]);
+    const k101 = Math.min(1, (camera.far * 0.86) / far101);
+    t101.group.scale.setScalar(k101);
+    t101.group.position.copy(camera.position).multiplyScalar(1 - k101);
     return eyeFloor !== floor || camDist !== camGoal || mag !== magGoal || swinging;
   }
   /** 天色、太陽、月亮、光線照現在的時間（每分鐘重算一次） */
@@ -4347,7 +4365,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       const dh = f1 - f0;
       if (!(standOk(next) || onBuildFloor(next, feet() + jumper.h)) || markBlocks(pos, next) || buildBlocks(pos, next)) continue;
       // 作品的台階剛好一步高（STEP_UP）的也走得上去；國館的旗台 0.3 公尺照舊要跳
-      const step1 = world === 'woof' && !inside(next, outline) ? STEP_UP + 1e-6 : 0.3;
+      // 地球的山坡：走得快、畫面慢的時候一步比較長，照走多遠放寬
+      const step1 = world === 'woof' && !inside(next, outline) ? STEP_UP + 1e-6 : world === 'earth' && !inside(next, outline) ? Math.max(0.3, Math.hypot(...step) * 1.6) : 0.3;
       if (Math.abs(dh) < step1 || (dh < 0 && plazaSideDrop(pos, next))) {
         pos = next;
         feetY = f1;
@@ -4376,11 +4395,11 @@ export function openPark3D(o: Park3DOptions): () => void {
       edgeMsgAt = performance.now();
       msg('前面是海，走不過去');
     }
-    // 地球的國館外面走到範圍的邊（國館到 101 這一塊）
+    // 地球的國館外面走到範圍的邊（大安區、信義區）
     const ahead: Pt = [pos[0] + d[0] * 20, pos[1] + d[1] * 20];
     if (earthCity && world === 'earth' && !inside(pos, outline) && !earthCity.inReach(ahead) && performance.now() - edgeMsgAt > 8000) {
       edgeMsgAt = performance.now();
-      msg('國館外面先做到這裡');
+      msg('街道先做到這裡（大安區、信義區）');
     }
     return true;
   }
@@ -4578,9 +4597,16 @@ export function openPark3D(o: Park3DOptions): () => void {
     const nose: Pt = [t.at.at[0] + Math.sin(t.at.h) * 4, t.at.at[1] + Math.cos(t.at.h) * 4];
     if (f > 0 && t.at.v < 0.5 && !earthCity!.inReach(nose) && now - edgeMsgAt > 8000) {
       edgeMsgAt = now;
-      msg('國館外面先做到這裡');
+      msg('街道先做到這裡（大安區、信義區）');
     }
     return k < 1 || !!t.auto || t.at.v !== 0 || t.at.steer !== was.steer || Math.abs(angDiff(t.at.h, yaw)) > 0.005;
+  }
+  /** 車子在坡上：離平地多高、車頭往上多少（前後輪的地面） */
+  function carSlope(at: { at: Pt; h: number }): [number, number] {
+    if (!earthCity) return [0, 0];
+    const d: Pt = [Math.sin(at.h) * 1.4, Math.cos(at.h) * 1.4];
+    const [f, b] = [earthCity.heightAt([at.at[0] + d[0], at.at[1] + d[1]]), earthCity.heightAt([at.at[0] - d[0], at.at[1] - d[1]])];
+    return [(f + b) / 2, Math.atan2(f - b, 2.8)];
   }
   /** 車子的這一格：自己開過來、開走，門，畫在哪裡；回傳要不要重畫 */
   function stepTaxi(dt: number, now: number): boolean {
@@ -4610,7 +4636,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (t.mode === 'ride' && t.out && door >= 1) getOff();
     // 開走的最後 30 公尺慢慢不見
     if (t.mode === 'go') t.car.fade(Math.min(1, (t.path.len - t.s) / 30));
-    t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door, nightNow);
+    const [y, tilt] = carSlope(t.at);
+    t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door, nightNow, y, tilt);
     return moving;
   }
   /** 地圖上自動開的路線：還沒走的那一段橘色的線，最後一個圓點 */
@@ -4663,6 +4690,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     fog.far = fogBase[1] + z * 4;
     camera.far = (world === 'woof' ? 2500 : 1500) + z * 3;
     camera.updateProjectionMatrix();
+  }
+  /** 走上山（象山、拇指山）也看得遠一點；平地、國館照舊 */
+  function hillFog(): void {
+    if (world !== 'earth' || hold || flight || !earthCity) return;
+    const z = Math.max(0, floorAt(pos) - 6);
+    altFog(z < 2 ? 0 : z);
   }
   /** 人照 hold 站好：位置、腳的高度；貼在牆上的話面向牆（轉角那裡慢慢轉，看的方向跟著轉一樣多） */
   function placeHold(dt: number): void {
@@ -4988,6 +5021,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     return (civic?.spots() ?? []).flatMap((sp) => {
       const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
       const r = Math.hypot(dx, dy);
+      if (r * mpp > RING_M || (sp.closed && r > css / 2)) return [];
       const R = css / 2 - 22;
       const k = r > R ? R / r : 1;
       const box = (x: number, y: number, w: number, h: number): [number, number, number, number] => [css / 2 + x - w, css / 2 + y - h, css / 2 + x + w, css / 2 + y + h];
@@ -5001,9 +5035,22 @@ export function openPark3D(o: Park3DOptions): () => void {
       const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
       const r = Math.hypot(dx, dy);
       const R = S / 2 - 22 * dpr;
+      if (ring && r * mpp > RING_M) continue;
       const out = ring && r > R;
       if (!ring && (Math.abs(dx) > S / 2 + 12 * dpr || Math.abs(dy) > S / 2 + 12 * dpr)) continue;
       const [x, y] = out ? [S / 2 + (dx * R) / r, S / 2 + (dy * R) / r] : [S / 2 + dx, S / 2 + dy];
+      if (sp.closed) {
+        // 結案的：小灰點，不貼在小地圖的邊上
+        if (out) continue;
+        g.beginPath();
+        g.arc(x, y, 3.5 * dpr, 0, Math.PI * 2);
+        g.fillStyle = sp.color;
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 1.2 * dpr;
+        g.fill();
+        g.stroke();
+        continue;
+      }
       const size = (ring ? 18 : 22) * dpr;
       if (out) {
         // 往外的小箭頭
@@ -5099,6 +5146,37 @@ export function openPark3D(o: Park3DOptions): () => void {
     const [w, h] = [root.clientWidth, root.clientHeight];
     return Math.round(!riding() ? Math.min(640, w * 0.92, h * 0.78) : w > h ? Math.min(640, w * 0.92 - (h < 460 ? 330 : 180), h * 0.78) : Math.min(640, w * 0.92, h * 0.58));
   };
+  /**
+   * 地球大地圖的底圖（兩個區有上萬條路、幾萬棟房子，每一格重畫會頓）：畫大一圈留著，拖曳的時候整張挪；
+   * 縮放中先把留著的那張放大縮小，停下來 0.15 秒再畫清楚的
+   */
+  const bigBase = { cv: document.createElement('canvas'), c: [0, 0] as Pt, mpp: 0, of: null as unknown };
+  let bigSharp = 0;
+  function drawBigBase(g: CanvasRenderingContext2D, mp: NonNullable<ReturnType<typeof mapOf>>, mpp: number, S: number): void {
+    const B = Math.round(S * 1.4);
+    const { cv, c } = bigBase;
+    const k = bigBase.mpp / mpp;
+    const half = (cv.width / 2) * bigBase.mpp - (S / 2) * mpp;
+    const covers = Math.abs(bigView.c[0] - c[0]) <= half && Math.abs(bigView.c[1] - c[1]) <= half;
+    const same = Math.abs(k - 1) < 1e-6;
+    const paint = (): void => {
+      Object.assign(bigBase, { of: mp, c: [...bigView.c], mpp });
+      if (cv.width !== B) cv.width = cv.height = B;
+      mp.drawMap(cv.getContext('2d')!, bigBase.c, mpp, B, B);
+    };
+    clearTimeout(bigSharp);
+    if (bigBase.of !== mp || !cv.width || (same && !covers)) paint();
+    else if (!same)
+      bigSharp = window.setTimeout(() => {
+        bigBase.of = null;
+        if (!bigMap.hidden) drawBig();
+      }, 150);
+    const q = bigBase.mpp / mpp;
+    const W = cv.width * q;
+    g.fillStyle = '#eeebe4';
+    g.fillRect(0, 0, S, S);
+    g.drawImage(cv, S / 2 - W / 2 + (bigBase.c[0] - bigView.c[0]) / mpp, S / 2 - W / 2 - (bigBase.c[1] - bigView.c[1]) / mpp, W, W);
+  }
   function drawBig(): void {
     const mp = mapOf();
     if (!mp) return;
@@ -5112,7 +5190,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigCss = css;
     const mpp = bigView.mpp / dpr;
     const g = bigCv.getContext('2d')!;
-    mp.drawMap(g, bigView.c, mpp, S, S);
+    if (world === 'earth') drawBigBase(g, mp, mpp, S);
+    else mp.drawMap(g, bigView.c, mpp, S, S);
     if (world === 'woof') drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
     if (world === 'earth') {
       // 地標、路名避開市政問題的圖示（22 像素）
@@ -5205,9 +5284,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     bigView.mpp = world === 'woof' ? 4 : 2;
     if (picking) {
       // 選目的地：打開就看得到整個開得到的範圍（2026-12-22 使用者說「地圖沒有地標顯示 例如101 很難選地點」，101 本來在畫面外）
-      const w = earthCity!.walk;
+      const w = earthCity!.bounds;
       bigView.c = [(w[0] + w[2]) / 2, (w[1] + w[3]) / 2];
-      bigView.mpp = (Math.max(w[2] - w[0], w[3] - w[1]) * 1.08) / bigSize();
+      bigView.mpp = (Math.max(w[2] - w[0], w[3] - w[1]) * 0.98) / bigSize();
     }
     bigMap.hidden = false;
     // 開車的時候點地圖是選目的地；待在 3D 的（從 taipeiopen.com 連進來）不能瞬間移動，走路的時候地圖只看
@@ -5319,13 +5398,15 @@ export function openPark3D(o: Park3DOptions): () => void {
     eyeFloor = NaN;
     turf.reset();
     bigMap.hidden = true;
+    // 那裡的街道還沒讀到：畫面先暗著，讀到了再找站得住的地方
+    if (earthCity && !earthCity.ready(pos, EARTH_NEAR_M)) return coverEarth();
     earthCity?.prebuild(pos, 450, 300);
     renderer.shadowMap.needsUpdate = true;
     dirty = true;
     remember();
   }
   /**
-   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、國館到 101 那一塊裡面，花一枚順幣；
+   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、大安區和信義區裡面，花一枚順幣；
    * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
    */
   function tapEarth(tap: Pt, place: EarthPlace | null): void {
@@ -5335,7 +5416,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     const p = place ? (place.stand ?? place.go) : tap;
     if (o.stay) return msg('這裡不能瞬間移動');
     if (!inside(p, outline) && !earthCity.inReach(p)) return msg('那裡還沒做好，換近一點的地方');
-    const to = canStand(p) ? p : nearestStand(p);
+    // 還沒讀到那裡：先過去，讀到了再找旁邊站得住的地方（checkEarth）
+    const to = canStand(p) || !earthCity.ready(p, 45) ? p : nearestStand(p);
     if (!to) return msg('那裡站不住，換一個地方');
     if (!window.confirm(`花 1 枚順幣瞬間移動到${place?.name ?? '這裡'}？`)) return;
     teleporting = true;
@@ -5432,7 +5514,87 @@ export function openPark3D(o: Park3DOptions): () => void {
   function parkMapData(): ParkMap {
     return { lawns: Z.green.map(ringEN), water: waters, paths: Z.paths.map((l) => l.map(en)), buildings: Z.buildings.map(ringEN), trees: Z.trees.map(([la, ln, r]): [number, number, number] => [...en([la, ln]), r]) };
   }
-  /** 地球的國館外面（信義區的街道，earth-city3d.ts）：第一次在地球才讀 */
+  /** 畫面暗著等的時候，身邊多近的街道讀到了才淡入；等多久還沒有就回國館 */
+  const EARTH_NEAR_M = 220;
+  const EARTH_WAIT_MS = 25_000;
+  let earthWaitTo = 0;
+  /** 讀到了站哪裡：'look' 看得到市政問題的地方、'road' 最近的路上、'spot' 就站這裡（站不住的站旁邊） */
+  let earthAim: 'look' | 'road' | 'spot' = o.look ? 'look' : o.near ? 'road' : 'spot';
+  let issueView: typeof import('./civic3d').issueView | null = null;
+  /** 畫面先暗著，等 pos 附近的街道 */
+  function coverEarth(): void {
+    earthCover = true;
+    earthWaitTo = performance.now() + EARTH_WAIT_MS;
+    cover('black', 1);
+    msg('街道載入中…', 0);
+    earthCity?.load(pos);
+    dirty = true;
+  }
+  /** 離 p 最近的一條路的路邊（開得到的馬路，巷子也可以）、面向路的方向 */
+  function roadSpot(p: Pt): [Pt, number] | null {
+    let best: { d: number; at: Pt; yaw: number } | null = null;
+    for (const rd of earthCity?.roads ?? []) {
+      if (rd.cls === 'v') continue;
+      for (let i = 0; i + 1 < rd.pts.length; i++) {
+        const [a, b] = [rd.pts[i], rd.pts[i + 1]];
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        const L = Math.hypot(dx, dy);
+        if (L < 0.5) continue;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (L * L)));
+        const c: Pt = [a[0] + dx * t, a[1] + dy * t];
+        const d = Math.hypot(p[0] - c[0], p[1] - c[1]) - rd.w / 2;
+        if (d > 300 || (best && d >= best.d)) continue;
+        const side = (p[0] - c[0]) * dy - (p[1] - c[1]) * dx > 0 ? 1 : -1;
+        const w = Math.max(0.5, rd.w / 2 - 0.6);
+        best = { d, at: [c[0] + (dy / L) * side * w, c[1] - (dx / L) * side * w], yaw: Math.atan2(dx, dy) };
+      }
+    }
+    return best && [best.at, best.yaw];
+  }
+  /** 畫面暗著的時候每一格看一次：身邊的街道讀到了就站好、淡入 */
+  function checkEarth(now: number): void {
+    if (!earthCover || !earthCity || world !== 'earth') return;
+    if (now > earthWaitTo) {
+      earthCover = false;
+      pos = en(START);
+      eyeFloor = NaN;
+      fadeIn = performance.now();
+      msg('國館外面的街道載入失敗，先回到國館', 5000);
+      return;
+    }
+    if (earthAim === 'road') {
+      // 先找到路，再等那附近的街道
+      const v = inside(pos, outline) ? null : roadSpot(pos);
+      if (v) [pos, yaw, pitch] = [v[0], v[1], -0.05];
+      earthAim = 'spot';
+    }
+    earthCity.load(pos);
+    if (!earthCity.ready(pos, EARTH_NEAR_M)) return;
+    // 「在 3D 看」市政問題：站到看得到它的地方、面向它（擋不擋得到要房子先蓋好）
+    if (earthAim === 'look' && o.look && issueView) {
+      earthCity.prebuild(pos, 60, 400);
+      const v = lookSpot(issueView(o.look.id, o.look.lat, o.look.lng));
+      if (v) [pos, yaw, pitch] = v;
+    }
+    earthAim = 'spot';
+    // 站不住（房子、範圍外）：站旁邊，再不行就到最近的路上，都沒有就回國館的起點
+    if (!canStand(pos)) {
+      const q = nearestStand(pos) ?? (roadSpot(pos) && nearestStand(roadSpot(pos)![0]));
+      pos = q ?? en(START);
+    }
+    pendingFrom = pos;
+    earthCity.prebuild(pos, 300, 250);
+    eyeFloor = NaN;
+    earthCover = false;
+    msg('');
+    fadeIn = performance.now();
+    renderer.shadowMap.needsUpdate = true;
+    dirty = true;
+    remember();
+  }
+  /** 又讀到街道的時間：0.4 秒內讀到的一起重畫地圖 */
+  let mapStale = 0;
+  /** 地球的國館外面（大安區、信義區的街道，earth-city3d.ts）：第一次在地球才讀路網，街道走近才一格一格讀 */
   function loadEarth(): void {
     if (earthCity || earthLoading) return;
     earthLoading = true;
@@ -5441,30 +5603,31 @@ export function openPark3D(o: Park3DOptions): () => void {
       msg('國館外面的街道載入中…', 0);
     }
     const base = import.meta.env.BASE_URL;
-    void Promise.all([import('./earth-city3d'), fetch(`${base}earth3d/xinyi.json`).then((r) => (r.ok ? (r.json() as Promise<EarthCityData>) : Promise.reject(new Error(String(r.status))))), import('./civic3d')])
+    const get = <T,>(path: string): Promise<T> => fetch(`${base}earth3d/${path}`).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(String(r.status)))));
+    void Promise.all([import('./earth-city3d'), get<EarthIndex>('index.json'), import('./civic3d')])
       .then(([m, data, cm]) => {
         if (closed) return;
-        earthCity = m.buildEarthCity({ data, outline, grass, anisotropy: ANISO, parkMap: parkMapData() });
+        earthCity = m.buildEarthCity({
+          data,
+          cell: (key) => get<EarthCell>(`c/${key}.json?v=${data.v}`),
+          onCell: () => (mapStale ||= performance.now()),
+          outline,
+          grass,
+          anisotropy: ANISO,
+          parkMap: parkMapData(),
+          lookouts: EARTH_PLACES.flatMap((q) => (q.kind === 'peak' ? [q.stand ?? q.at] : [])),
+        });
         earthCity.group.visible = world === 'earth';
         scene.add(earthCity.group);
-        loadCivic(cm, earthCity.walk);
+        issueView = cm.issueView;
+        loadCivic(cm);
         void startProposals();
-        earthCity.prebuild(pos, 450, earthCover ? 400 : 40);
         attrib.hidden = world !== 'woof' && !earthCity;
         mapBtn.hidden = !mapOf();
         drawMaps(true);
-        if (earthCover) {
-          // 「在 3D 看」市政問題：站到看得到它的地方、面向它
-          const v = o.look ? lookSpot(cm.issueView(o.look.id, o.look.lat, o.look.lng)) : null;
-          if (v) [pos, yaw, pitch] = v;
-          // 上次停的地方站不住（房子、範圍外）：站旁邊，找不到就回國館的起點
-          if (!canStand(pos)) pos = nearestStand(pos) ?? en(START);
-          eyeFloor = NaN;
-          earthCover = false;
-          msg('');
-          fadeIn = performance.now();
-        }
-        renderer.shadowMap.needsUpdate = true;
+        earthWaitTo = performance.now() + EARTH_WAIT_MS;
+        earthCity.load(pos);
+        checkEarth(performance.now());
         dirty = true;
       })
       .catch((e: unknown) => {
@@ -5496,11 +5659,13 @@ export function openPark3D(o: Park3DOptions): () => void {
         const a = pref + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12);
         const p: Pt = [t.at[0] + Math.sin(a) * r, t.at[1] + Math.cos(a) * r];
         if (!earthCity.inReach(p) || !canStand(p)) continue;
-        const face: [Pt, number, number] = [p, Math.atan2(t.at[0] - p[0], t.at[1] - p[1]), Math.atan2(t.y - EYE, r)];
+        // 高低照離平地算（山坡上）
+        const [ground, up] = [floorAt(p), earthCity.heightAt(t.at)];
+        const face: [Pt, number, number] = [p, Math.atan2(t.at[0] - p[0], t.at[1] - p[1]), Math.atan2(up + t.y - EYE - ground, r)];
         first ??= face;
         if (tries-- <= 0) return first;
-        const eye = new THREE.Vector3(p[0], EYE, -p[1]);
-        const dir = new THREE.Vector3(t.at[0], t.y, -t.at[1]).sub(eye);
+        const eye = new THREE.Vector3(p[0], ground + EYE, -p[1]);
+        const dir = new THREE.Vector3(t.at[0], up + t.y, -t.at[1]).sub(eye);
         rc.set(eye, dir.clone().normalize());
         rc.far = dir.length() - 4;
         if (!rc.intersectObject(earthCity.group, true).some((h) => h.object instanceof THREE.Mesh)) return face;
@@ -5511,13 +5676,15 @@ export function openPark3D(o: Park3DOptions): () => void {
    * 公民雷達的市政問題（civic3d.ts）：讀國館外面那一塊附近的（跟雷達同一份），走得到的範圍裡的放上去；讀不到就算了（街道照樣走）。
    * 圍籬擋路：剛好站在圍籬裡的（上次停在那裡）往外站
    */
-  function loadCivic(cm: typeof import('./civic3d'), walk: Box): void {
+  function loadCivic(cm: typeof import('./civic3d')): void {
     const c = cm.createCivic3d({
       root,
       anisotropy: ANISO,
+      floor: (p) => earthCity?.heightAt(p) ?? 0,
       onOpen: () => keys.clear(),
       // 市政提案：卡片列出這一則的提案、點「看」換成畫那一個並打開小幫手的面板（評分）、「請小幫手想辦法」
       proposals: {
+        here: (at) => inBox(at, HELPER_BOX),
         of: (issue) => proposalsOf(issue),
         shown: (issue) => shownNow.get(issue) ?? null,
         current: (issue) => showCurrent(issue),
@@ -5548,16 +5715,17 @@ export function openPark3D(o: Park3DOptions): () => void {
     c.group.visible = world === 'earth';
     scene.add(c.group);
     civic = c;
-    const mid = ll((walk[0] + walk[2]) / 2, (walk[1] + walk[3]) / 2);
-    void fetchEvents({ lat: mid[0], lng: mid[1] }, 1.2, [], 'party')
+    const w = earthCity!.bounds;
+    const mid = ll((w[0] + w[2]) / 2, (w[1] + w[3]) / 2);
+    void fetchEvents({ lat: mid[0], lng: mid[1] }, Math.hypot(w[2] - w[0], w[3] - w[1]) / 2000, [], 'party')
       .then((list) => {
         if (closed) return;
         // 沒寫地點、放在市政府裡面的先不畫：之後開放進市政府再說（2026-12-22 使用者說「市政府裡面的問題 之後開放進去再來提供解決方案 現在先不用顯示」）
         c.set(
           list.filter((ev) => ev.extra?.no_place !== true),
-          walk,
+          (p) => earthCity?.inReach(p) ?? false,
         );
-        if (world === 'earth' && !inside(pos, outline) && !canStand(pos)) pos = nearestStand(pos) ?? pos;
+        if (world === 'earth' && !earthCover && !inside(pos, outline) && !canStand(pos)) pos = nearestStand(pos) ?? pos;
         renderer.shadowMap.needsUpdate = true;
         drawMaps(true);
         dirty = true;
@@ -5786,6 +5954,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     };
     const admin = api.admin;
     civicAdmin = admin;
+    const helped = () => (civic?.issues() ?? []).filter((x) => inBox(x.at, HELPER_BOX));
     earthBuilder = m.createBuilder({
       root,
       scene,
@@ -5802,7 +5971,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         const d = Math.max(8, f.far + 6);
         teleportFlash();
         window.setTimeout(() => {
-          const at = searchOut([f.c[0] + Math.sin(a) * d, f.c[1] + Math.cos(a) * d], (q) => !inside(q, outline) && ec.canStand(q)) ?? f.c;
+          const by: Pt = [f.c[0] + Math.sin(a) * d, f.c[1] + Math.cos(a) * d];
+          const at = ec.ready(by, 45) ? (searchOut(by, (q) => !inside(q, outline) && ec.canStand(q)) ?? f.c) : by;
           [yaw, pitch] = [Math.atan2(f.c[0] - at[0], f.c[1] - at[1]), 0];
           earthArrive(at);
         }, 380);
@@ -5816,18 +5986,18 @@ export function openPark3D(o: Park3DOptions): () => void {
       ll: (p) => ll(p[0], p[1]),
       frame: (id) => earthBuilds?.frame(id) ?? null,
       reload: () => reloadProposals(admin),
-      ready: (p) => ec.inReach(p),
+      ready: (p) => ec.inReach(p) && ec.ready(p, 60),
       focus: focusProposal,
       civic: {
         near: () => {
           let best: { id: number; d: number } | null = null;
-          for (const x of civic?.issues() ?? []) {
+          for (const x of helped()) {
             const d = Math.hypot(x.at[0] - pos[0], x.at[1] - pos[1]);
             if (!best || d < best.d) best = { id: x.id, d };
           }
           return best?.id ?? null;
         },
-        away: () => Math.min(Infinity, ...(civic?.issues() ?? []).filter((x) => !x.closed).map((x) => Math.hypot(x.at[0] - pos[0], x.at[1] - pos[1]))),
+        away: () => Math.min(Infinity, ...helped().filter((x) => !x.closed).map((x) => Math.hypot(x.at[0] - pos[0], x.at[1] - pos[1]))),
         title: (id) => civic?.issues().find((x) => x.id === id)?.title ?? '市政問題',
         siblings: (b) => proposalsOf(b.issue!),
         show: (b) => (focusProposal(b.id), faceProposal(b.id)),
@@ -6615,9 +6785,13 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 汪星的街道：走近的蓋起來、看得到的才畫，蝴蝶、螢火蟲飛
     if (city?.group.visible && city.update(camera.position, pos, now, nightNow)) dirty = true;
     // 地球的國館外面：還沒蓋的格子近的先蓋、晚上窗戶亮
-    if (earthCity?.group.visible && earthCity.update(pos, nightNow, hold ? feet() : 0)) {
-      dirty = true;
-      renderer.shadowMap.needsUpdate = true;
+    if (earthCity?.group.visible) {
+      hillFog();
+      const did = earthCity.update(pos, nightNow, Math.max(0, hold ? feet() : fogZ));
+      if (did.draw) dirty = true;
+      // 影子只畫四周一塊：遠的格子蓋好不用重算
+      if (did.near) renderer.shadowMap.needsUpdate = true;
+      checkEarth(now);
     }
     // 街道都蓋好了：每一種材質先準備好，第一次看到（開車轉個彎）的時候才不會停下來等
     if (!warmed && world === 'earth' && earthCity?.pending() === 0) {
@@ -6631,6 +6805,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (builder?.update(now, dt)) dirty = true;
     if (earthBuilder?.update(now, dt)) dirty = true;
     checkCity();
+    if (mapStale && now - mapStale > 400) {
+      mapStale = 0;
+      miniBase.of = bigBase.of = null;
+      drawMaps(true);
+    }
     // 只有水在動的時候一秒 25 格就好
     if (!dirty && now - drawnAt > 38 && waterInView()) dirty = true;
     if (!dirty) return pace.rest();
@@ -6705,7 +6884,10 @@ export function openPark3D(o: Park3DOptions): () => void {
         scene: () => scene,
         camera: () => camera,
         ground: (p: Pt) => floorAt(p),
-        earth: () => (earthCity ? { pending: earthCity.pending(), walk: earthCity.walk, pos: [...pos] } : null),
+        city: () => earthCity,
+        // 附近 m 公尺內讀到的街道馬上蓋完（截圖不用等），回傳還有幾格
+        fill: (m = 850) => (earthCity?.load(pos), earthCity?.prebuild(pos, m, 1e6), (dirty = true), earthCity?.ready(pos, m) ? (earthCity.pending() ?? 0) : -1),
+        earth: () => (earthCity ? { pending: earthCity.pending(), bounds: earthCity.bounds, up: fogZ, cover: earthCover, pos: [...pos] } : null),
         can: (p: Pt) => canStand(p),
         step: palStep,
         wild: () => wild,

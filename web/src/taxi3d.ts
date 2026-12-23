@@ -339,8 +339,8 @@ export interface Taxi3d {
   group: THREE.Group;
   /** 儀表台的螢幕：時速、自動開到哪裡、還有多遠 */
   screen(kmh: number, to: string, left: string, max?: number): void;
-  /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1，往右邊那一扇）、晚上多暗 */
-  pose(at: [number, number], h: number, steer: number, rolled: number, door: number, night: number): void;
+  /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1，往右邊那一扇）、晚上多暗；y 地面多高、tilt 車頭往上多少（坡上） */
+  pose(at: [number, number], h: number, steer: number, rolled: number, door: number, night: number, y?: number, tilt?: number): void;
   /** 0 看不見～1（開走的時候慢慢不見） */
   fade(a: number): void;
   dispose(): void;
@@ -532,9 +532,9 @@ export function buildTaxi(): Taxi3d {
   return {
     group,
     screen,
-    pose(p, h, steer, rolled, door, night) {
-      group.position.set(p[0], 0, -p[1]);
-      group.rotation.y = -h;
+    pose(p, h, steer, rolled, door, night, y = 0, tilt = 0) {
+      group.position.set(p[0], y, -p[1]);
+      group.rotation.set(tilt, -h, 0, 'YXZ');
       spin = (spin + rolled / WHEEL_R) % (Math.PI * 2);
       for (const w of wheels) {
         w.w.rotation.x = -spin;
