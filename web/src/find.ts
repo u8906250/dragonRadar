@@ -2,7 +2,7 @@
  * 雷達上的搜尋框：v1.785 全螢幕雷達的搜尋地址（右上的放大鏡）；2026-12-05 使用者說把清單「＋回報」旁邊的搜尋整合進來、預設打開
  * （選了點放大鏡可以收起來，記住）。一般雷達、全螢幕都有：
  * - 打字就篩雷達和清單（跟以前清單的搜尋一樣，不連網），下拉列雷達上符合的前幾筆，點了選到那一筆
- * - 地點：網頁裡就有的縣市、鄉鎮市區、地標邊打邊列（places-tw、pois-tw，不連網）；伺服器查的（Photon、Nominatim，台灣；國外的要寫完整的地址）
+ * - 地點：網頁裡就有的縣市、鄉鎮市區、地標邊打邊列（places-tw、pois-tw、pois-chiangmai，不連網）；伺服器查的（Photon、Nominatim，台灣；國外的要寫完整的地址）
  *   要點「查地址、地名」，或雷達上沒有符合的時候按 Enter 才查（Nominatim 的使用規範不能邊打邊查）。
  *   點一個地點雷達飛過去、插一根針，篩選清掉，框裡寫那個地點的名字
  * - 你在汪星、Kepler-22b：只篩，不查地點
@@ -28,6 +28,7 @@ const POI_KIND: Record<string, string> = {
   school: '大學',
   culture: '文化',
   historic: '古蹟',
+  temple: '寺廟',
   attraction: '景點',
   fun: '遊樂園',
   gov: '政府',
@@ -69,7 +70,7 @@ export function localMatches(q: string, d: LocalData, near: LatLng | null, max =
     if (rank < 3) cands.push({ hit, rank, tier, d: near ? haversineKm(near, hit) : 0 });
   };
   for (const [name, lat, lng] of d.counties) consider([name], 0, { name, area: '', kind: '縣市', lat, lng, km: name.endsWith('縣') ? 30 : 15 });
-  for (const [name, lat, lng, county] of d.towns) consider([name, `${county}${name}`], 1, { name, area: county, kind: '鄉鎮市區', lat, lng, km: 4 });
+  for (const [name, lat, lng, county] of d.towns) consider([name, `${county}${name}`], 1, { name, area: county, kind: county === '泰國' ? '城市' : '鄉鎮市區', lat, lng, km: 4 });
   for (const [name, lat, lng, kind, ha] of d.pois) consider([name], 2, { name, area: '', kind: POI_KIND[kind] ?? '', lat, lng, km: poiKm(ha) });
   cands.sort((a, b) => a.rank - b.rank || a.tier - b.tier || a.d - b.d);
   const out = cands.slice(0, max).map((c) => c.hit);
@@ -200,11 +201,13 @@ function setDrop(on: boolean): void {
   el('find-box').classList.toggle('drop', on);
 }
 
+/** 清邁（2026-12-23 清邁有地標了）：找得到城市，地標旁邊寫「泰國」 */
+export const CHIANG_MAI = ['清邁', 18.7883, 98.9853, '泰國'] as const;
 let localData: Promise<LocalData> | null = null;
 /** 縣市、鄉鎮市區、地標（約 100 KB）：點搜尋框、打字時才載入 */
 function loadLocal(): Promise<LocalData> {
-  localData ??= Promise.all([import('./places-tw'), import('./pois-tw')])
-    .then(([pl, po]) => (local = { counties: pl.TW_COUNTIES, towns: pl.TW_TOWNS, pois: po.TW_POIS }))
+  localData ??= Promise.all([import('./places-tw'), import('./pois-tw'), import('./pois-chiangmai')])
+    .then(([pl, po, cm]) => (local = { counties: pl.TW_COUNTIES, towns: [...pl.TW_TOWNS, CHIANG_MAI], pois: [...po.TW_POIS, ...cm.CHIANG_MAI_POIS] }))
     .catch(() => {
       localData = null;
       return { counties: [], towns: [], pois: [] };

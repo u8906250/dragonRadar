@@ -1815,7 +1815,7 @@ function updateStreets(): void {
   const seaOff = !!mask && tileBoxes.length > 0 && mask.touchesBox(Math.min(...tileBoxes.map((b) => b[0])), Math.min(...tileBoxes.map((b) => b[1])), Math.max(...tileBoxes.map((b) => b[2])), Math.max(...tileBoxes.map((b) => b[3])));
   const standIn = greenOn && !seaOff && !!streetsMod.tierOf(scaleKm).coast;
   // 巷弄的名字（v1.783 使用者說想看到巷弄）：全螢幕拉近到 NAME_KM 內另外抓 z14 的路名，一張不小，只抓畫面碰到的
-  const near = greenOn && scaleKm <= streetsMod.NAME_KM ? streetsMod.nameTilesAround(origin.lat, origin.lng, reach, onStreetTile) : null;
+  const near = greenOn && scaleKm <= streetsMod.nameKmAt(origin.lat, origin.lng) ? streetsMod.nameTilesAround(origin.lat, origin.lng, reach, onStreetTile) : null;
   // 巷弄的名字只寫在畫出來的巷子上（z13 的上一層圖磚到了才寫巷弄，有名字的巷子約 4% 沒畫）
   const fine = near && near.tiles.length > 0 ? { tiles: [] as import('./streets').RoadName[][], key: '' } : null;
   if (near && fine) {
@@ -2087,8 +2087,12 @@ function stationColor(lat: number, lng: number): string | undefined {
   return colors.size === 1 ? [...colors][0] : undefined;
 }
 
-/** 地標（pois-tw.ts，約 100 KB）：全螢幕拉近到 5 km 內才載入，載入好重畫道路和名稱 */
-let poisMod: typeof import('./pois-tw') | null = null;
+/** 地標（台灣 pois-tw.ts 約 100 KB；清邁 pois-chiangmai.ts）：全螢幕拉近到 5 km 內、畫面中間在那個範圍才載入，載入好重畫道路和名稱 */
+type Pois = typeof import('./pois-tw').TW_POIS;
+const POI_SLOTS: Array<{ area: RegionSlot['area']; load: () => Promise<Pois>; list: Pois | null; loading: boolean }> = [
+  { area: { s: 20.5, w: 116.5, n: 26.6, e: 122.3 }, load: () => import('./pois-tw').then((m) => m.TW_POIS), list: null, loading: false },
+  { area: { s: 18.6, w: 98.78, n: 18.98, e: 99.16 }, load: () => import('./pois-chiangmai').then((m) => m.CHIANG_MAI_POIS), list: null, loading: false },
+];
 /** 運動中心、體育館、羽球館：雷達外圈這麼近才寫（v1.842 使用者說拉近一點再顯示，原本 5 km） */
 const SPORT_KM = 2;
 /** 全螢幕拉近到外圈幾公里內，每個光點都寫名稱（v1.917，跟運動中心一樣） */
@@ -2096,19 +2100,22 @@ const TITLE_KM = 2;
 /** 活動雷達：全螢幕的比例尺到這麼短就每個光點都寫名稱（2026-12-11 使用者說比例尺 0.5 km 就可以顯示標題；其他雷達照 TITLE_KM） */
 const ACTIVITY_TITLE_BAR_KM = 0.5;
 const showAllTitles = (): boolean => radar.filling && (scaleKm <= TITLE_KM || (mod.current && radar.scaleBarKm() <= ACTIVITY_TITLE_BAR_KM * 1.001));
-let poisLoading = false;
-function loadPois(): void {
-  if (poisMod || poisLoading) return;
-  poisLoading = true;
-  void import('./pois-tw')
-    .then((m) => {
-      poisMod = m;
+/** 畫面中間那裡的地標；還沒載入就去載（先沒有），沒有地標的地方是空的 */
+function poisHere(): Pois {
+  const slot = POI_SLOTS.find(({ area: a }) => origin.lat > a.s && origin.lat < a.n && origin.lng > a.w && origin.lng < a.e);
+  if (!slot || slot.list || slot.loading) return slot?.list ?? [];
+  slot.loading = true;
+  void slot
+    .load()
+    .then((list) => {
+      slot.list = list;
       streetsFor = '';
       updateStreets();
     })
     .catch(() => {
-      poisLoading = false;
+      slot.loading = false;
     });
+  return [];
 }
 
 /** 同名、頭尾相接（約 1 m 內）的段接成一條一條（[緯度, 經度, …]） */
@@ -2153,10 +2160,10 @@ function roadChains(lines: Float64Array[]): number[][] {
 
 /** 接起來的路照這組圖磚記住（名稱 → 接起來的路） */
 let chainCache: { key: string; byName: Map<string, number[][]> } = { key: '', byName: new Map() };
-function chainsOf(name: string, lines: Float64Array[], key: string): number[][] {
+function chainsOf(name: string, lines: Float64Array[], key: string, seams = false): number[][] {
   if (chainCache.key !== key) chainCache = { key, byName: new Map() };
   let c = chainCache.byName.get(name);
-  if (!c) chainCache.byName.set(name, (c = roadChains(lines)));
+  if (!c) chainCache.byName.set(name, (c = roadChains(seams && streetsMod ? streetsMod.joinSeams(lines) : lines)));
   return c;
 }
 
@@ -2317,6 +2324,8 @@ function roadSpot(
   was: LatLng | null,
   /** 找多遠（公里，跟地名一樣）：這麼遠以外的不試；給雷達的路前後各留 0.75 倍 */
   reachKm: number,
+  /** 這一點（離 origin 的公里）會不會被地標的字、正中間你的位置擋住；was：上次就寫在這裡（正中間不用讓，移動時才不會跳） */
+  blocked: ((x: number, y: number, was: boolean) => boolean) | null = null,
 ): { lat: number; lng: number; pts: Float64Array; at: number } | null {
   if (!(half > 0)) return null;
   const lng0 = jn.lng0;
@@ -2336,7 +2345,7 @@ function roadSpot(
     }
     return false;
   };
-  type Cand = { chain: number[]; arc: number[]; s: number; x: number; y: number; d: number; on: boolean; keep: boolean; fits: (s: number) => boolean };
+  type Cand = { chain: number[]; arc: number[]; s: number; x: number; y: number; d: number; on: boolean; keep: boolean; fits: (s: number, was: boolean) => boolean };
   const cands: Cand[] = [];
   const wx = was ? (was.lng - origin.lng) * kx : 0;
   const wy = was ? (was.lat - origin.lat) * ky : 0;
@@ -2368,9 +2377,10 @@ function roadSpot(
       const t = (s - arc[q]) / (arc[q + 1] - arc[q] || 1);
       return [xy[2 * q] + t * (xy[2 * q + 2] - xy[2 * q]), xy[2 * q + 1] + t * (xy[2 * q + 3] - xy[2 * q + 1])];
     };
-    const fits = (s: number): boolean => {
+    const fits = (s: number, was: boolean): boolean => {
       const [x, y] = pointAt(s);
       if (near(x, y, half + margin)) return false;
+      if (blocked) for (let t = -1; t <= 1; t += 0.2) if (blocked(...pointAt(s + t * half), was)) return false;
       // 夠直：範圍裡的點離頭尾連線不遠
       const [ax, ay] = pointAt(s - half);
       const [bx, by] = pointAt(s + half);
@@ -2412,7 +2422,7 @@ function roadSpot(
   }
   // 好的先試，第一個合適的就是：上次那一點、畫面裡的、離正中間近的
   cands.sort((a, b) => Number(b.keep) - Number(a.keep) || Number(b.on) - Number(a.on) || a.d - b.d);
-  const best = cands.find((c) => c.fits(c.s)) ?? null;
+  const best = cands.find((c) => c.fits(c.s, c.keep)) ?? null;
   if (!best) return null;
   // 那一點前後各 1.2 個範圍的路（頭尾切在那裡：很直的路一段只有頭尾兩點，不切的話整段丟掉就太短了），那一點插進去
   const { chain, arc, s } = best;
@@ -2570,7 +2580,9 @@ function placeLabels(
     // 巷弄（v1.783）：拉近到 NAME_KM 內路名都用 z14 的（z13 沒有巷弄，大街也少了不少）。路口分三層：
     // 大街只算大街之間的（巷口不擋大街的名字）、巷算到巷（弄口不擋）、弄全部都算
     const [nameRoads, nameTiles, nameKey] = fine ? [fine.tiles.flat(), fine.tiles, `z14|${fine.key}`] : [roads, tileRoads, tilesKey];
-    const level = (cls: string): number => (cls === 'nong' ? 2 : cls === 'xiang' ? 1 : 0);
+    // 泰國 1 km 內就用 z14（nameKmAt）：小路（soi）跟台灣的巷一樣不擋大街的名字，不然每個巷口都把大街切短、寫不下
+    const soi = !!streetsMod && streetsMod.nameKmAt(origin.lat, origin.lng) > streetsMod.NAME_KM;
+    const level = (cls: string): number => (cls === 'nong' ? 2 : cls === 'xiang' || (soi && cls === 'minor') ? 1 : 0);
     const jns: Array<Junctions | undefined> = [];
     const junctionsAt = (lv: number): Junctions => (jns[lv] ??= roadJunctions(nameTiles, `${nameKey}|${band}${lv}`, ok, fine ? `${band}f` : band, lv, level));
     const ppk = radar.pxPerKm();
@@ -2591,6 +2603,13 @@ function placeLabels(
         if ((pri[r.cls] ?? 40) > (pri[e.cls] ?? 40)) e.cls = r.cls;
       } else byName.set(r.name, { lines: [r.pts], cls: r.cls });
     }
+    // 泰國：路名避開地標的字（地標先寫，路名剛好在它旁邊就整條不寫，尼曼路就是這樣不見的）
+    const marks = soi && ppk > 0 && radar.scaleBarKm() <= LANDMARK_BAR_KM * 1.001 ? poisHere().filter((p) => p[3] !== 'temple' && !(p[3] === 'park' && p[4] < BIG_PARK_HA)) : [];
+    const boxes = marks
+      .map(([text, lat, lng]) => ({ x: (lng - origin.lng) * kx, y: (lat - origin.lat) * ky, w: ((labelSpanEm(text) / 2 + 3.8) * 11) / ppk, h: 28 / ppk }))
+      .filter((b) => Math.abs(b.x) < get && Math.abs(b.y) < get);
+    const mid = 28 / ppk;
+    const blocked = soi && ppk > 0 ? (x: number, y: number, was: boolean): boolean => (!was && Math.abs(x) < mid && Math.abs(y) < mid) || boxes.some((b) => Math.abs(x - b.x) < b.w && Math.abs(y - b.y) < b.h) : null;
     for (const [name, { lines, cls }] of byName) {
       // 巷弄寫短的（「224巷」「18弄」）、字小一點
       const lane = cls === 'xiang' || cls === 'nong';
@@ -2599,7 +2618,8 @@ function placeLabels(
       const fsPx = lane ? 9.5 : 10.5;
       const half = ppk > 0 ? (labelSpanEm(text) * fsPx) / 2 / ppk + (fsPx * 0.7) / ppk : 0;
       // 跟路口至少隔一個多字（畫面上的距離，拉遠拉近看起來一樣）
-      const spot = roadSpot(chainsOf(name, lines, nameKey), half, ppk > 0 ? (fsPx * 1.3) / ppk : 0.015, junctionsAt(level(cls)), kx, ky, roadLabelAt.get(name) ?? null, get);
+      const find = (avoid: typeof blocked) => roadSpot(chainsOf(name, lines, nameKey, soi), half, ppk > 0 ? (fsPx * 1.3) / ppk : 0.015, junctionsAt(level(cls)), kx, ky, roadLabelAt.get(name) ?? null, get, avoid);
+      const spot = find(blocked) ?? (blocked && find(null));
       if (!spot) {
         roadLabelAt.delete(name);
         continue;
@@ -2610,13 +2630,13 @@ function placeLabels(
     if (roadLabelAt.size > 2000) roadLabelAt.clear();
   }
   if (km <= 5) {
-    if (!poisMod) loadPois();
-    else {
+    const pois = poisHere();
+    if (pois.length) {
       // 比例尺還沒短到 20 m：學校、一般的公園不寫；還沒短到 100 m：大公園以外的地標不寫
       const small = radar.scaleBarKm() > SCHOOL_BAR_KM * 1.001;
       const landmarkHidden = radar.scaleBarKm() > LANDMARK_BAR_KM * 1.001;
       const bigParkHidden = radar.scaleBarKm() > BIG_PARK_BAR_KM * 1.001;
-      for (const [name, lat, lng, kind, ha] of poisMod.TW_POIS) {
+      for (const [name, lat, lng, kind, ha] of pois) {
         // 運動中心、體育館、羽球館（v1.841 使用者說拉近顯示運動中心，選了加上體育館、羽球館）：不等比例尺，外圈 2 km 內就寫
         // （v1.841 是 5 km，v1.842 使用者說拉近一點再顯示）；運動中心排在幹道（62）之前，體育館、羽球館排在幹道後面
         if (kind === 'sport') {
@@ -2646,6 +2666,11 @@ function placeLabels(
         // 大學（v1.729）和其他地標（體育場、博物館美術館、市政府、遊樂園、古蹟、景點；v1.730 使用者說各大地標也是）：
         // 比例尺 100 m 以下才寫，不分大小（大公園照上面的 500 m；v1.731 修：v1.730 把有 Wikidata 的大公園也當地標藏起來了）
         if (kind !== 'park' && landmarkHidden) continue;
+        // 一般的寺廟（清邁有兩百多間）：排在路名後面，有空的地方才寫
+        if (kind === 'temple') {
+          add(lat, lng, name, 'poi', 38);
+          continue;
+        }
         const big = kind === 'stadium' || kind === 'fun' || kind === 'gov' || ha >= 10;
         if (km > 2 && !big && ha < 20) continue;
         // 圖書館的分館（「三興分館」）單獨寫看不懂、又很多：排後面

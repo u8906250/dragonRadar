@@ -837,6 +837,8 @@ export function streetTiles(
  * 另外抓 z14 的圖磚，只留路名（市區一張壓縮後 100～500 KB，只抓畫面碰到的）。這時路名都用 z14 的
  */
 export const NAME_KM = 0.5;
+/** 泰國 1 km 內就用 z14 的路名（2026-12-23 使用者說標記清邁的路名）：z13 只收了十幾條大馬路，古城裡的路都沒有名字；市區一張比台北小很多 */
+export const nameKmAt = (lat: number, lng: number): number => (lat > TH.box.s && lat < TH.box.n && lng > TH.box.w && lng < TH.box.e ? 1 : NAME_KM);
 /** 門牌（2026-12-02 使用者說地圖上顯示號，選了外圈 0.2 km 內、只寫數字）：同一張 z14 圖磚的 housenumber 圖層，不用多抓 */
 export const HOUSE_KM = 0.2;
 const NAME_ZOOM = 14;
@@ -859,7 +861,59 @@ export function laneNames(roads: RoadName[]): RoadName[] {
     if (/(匝道|入口|出口|待確認)$/.test(r.name)) continue;
     const lane = LANE_NAME.test(r.name);
     if (!lane && (r.cls === 'service' || r.cls === 'path' || r.cls === 'track')) continue;
-    out.push(lane ? { ...r, cls: r.name.endsWith('弄') ? 'nong' : 'xiang' } : r);
+    // 泰國的 Soi 就是巷，OSM 有些標得跟大街一樣大
+    out.push(lane ? { ...r, cls: r.name.endsWith('弄') ? 'nong' : 'xiang' } : / Soi( |$)|^Soi /.test(r.name) ? { ...r, cls: 'minor' } : r);
+  }
+  return out;
+}
+
+/** 同一條路的一段離另一段多近算重疊（公里） */
+const SEAM_KM = 0.003;
+/**
+ * 同名的路在圖磚交界的地方兩張各多畫一點、重疊一小段，接起來會折返，名字就放不下（清邁的尼曼路）：
+ * 整段都在另一段上的拿掉；頭尾互相蓋到的，後面那段從前面那段的尾巴開始
+ */
+export function joinSeams(lines: Float64Array[]): Float64Array[] {
+  if (lines.length < 2) return lines;
+  const ky = 110.574;
+  const kx = 111.32 * Math.cos((lines[0][0] * Math.PI) / 180);
+  /** 點 (lat, lng) 在 l 的第幾段上（離超過 SEAM_KM 是 -1） */
+  const on = (l: Float64Array, lat: number, lng: number): number => {
+    for (let q = 0; q + 3 < l.length; q += 2) {
+      const [ax, ay, bx, by] = [(l[q + 1] - lng) * kx, (l[q] - lat) * ky, (l[q + 3] - lng) * kx, (l[q + 2] - lat) * ky];
+      const [ex, ey] = [bx - ax, by - ay];
+      const l2 = ex * ex + ey * ey;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * ex + ay * ey) / l2)) : 0;
+      if (Math.hypot(ax + t * ex, ay + t * ey) < SEAM_KM) return q / 2;
+    }
+    return -1;
+  };
+  const inside = (a: Float64Array, b: Float64Array): boolean => {
+    for (let q = 0; q < a.length; q += 2) if (on(b, a[q], a[q + 1]) < 0) return false;
+    return true;
+  };
+  const flip = (l: Float64Array): Float64Array => {
+    const r = new Float64Array(l.length);
+    for (let q = 0; q < l.length; q += 2) r.set([l[l.length - 2 - q], l[l.length - 1 - q]], q);
+    return r;
+  };
+  const out: Float64Array[] = [];
+  lines.forEach((l, i) => {
+    // 一樣長的兩段互相包含：留前面的
+    if (!lines.some((o, j) => j !== i && inside(l, o) && (j < i || !inside(o, l)))) out.push(l);
+  });
+  for (let i = 0; i < out.length; i++) {
+    for (let j = 0; j < out.length; j++) {
+      if (i === j) continue;
+      for (const [a, b] of [[out[i], out[j]], [out[i], flip(out[j])], [flip(out[i]), out[j]]]) {
+        const n = a.length;
+        // a 的尾巴在 b 上、b 的開頭在 a 上（頭尾剛好接在一起的不用切）
+        const at = on(b, a[n - 2], a[n - 1]);
+        if (at < 0 || on(a, b[0], b[1]) < 0 || Math.hypot((a[n - 2] - b[0]) * ky, (a[n - 1] - b[1]) * kx) < SEAM_KM) continue;
+        out[j] = Float64Array.from([a[n - 2], a[n - 1], ...b.subarray(2 * at + 2)]);
+        break;
+      }
+    }
   }
   return out;
 }
