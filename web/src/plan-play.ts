@@ -27,6 +27,9 @@ export interface PlayStop {
 export interface PlayHooks {
   title: string;
   days: number;
+  /** 整個行程、第幾天的備註（沒寫是空字串）：播的時候一直放在這一站的下面（2026-12-23 使用者說播放的時候也顯示全部的註解） */
+  note: string;
+  dayNote: (day: number) => string;
   stops: PlayStop[];
   go: (a: PlanStop, b: PlanStop) => LegGo;
   clock: (id: string) => StopClock | null;
@@ -58,6 +61,8 @@ export function stopMs(s: Pick<PlanStop, 'name' | 'what' | 'note' | 'photos'>): 
   const chars = [...`${s.name}${s.what ?? ''}${s.note ?? ''}`].length;
   return Math.min(9000, Math.max(3000, 2400 + chars * 80 + s.photos.length * 1000));
 }
+/** 開頭多停一下，讓人看整個行程、這一天的備註（最多多 6 秒） */
+export const noteMs = (text: string): number => Math.min(6000, [...text].length * 60);
 /** 這一段走多久：路上越久越慢一點，最多 6.5 秒 */
 export const legMs = (min: number | null): number => (min === null ? 4000 : Math.min(6500, 2600 + 700 * Math.log2(1 + min / 5)));
 /** 每一站、每一段照順序；不同天之間沒有路 */
@@ -94,7 +99,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     <div class="sheet-body pp">
       <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><time class="pp-clock"></time></div>
       <div class="pp-bar" aria-hidden="true"><i></i></div>
-      <div class="pp-now" tabindex="0" role="group" aria-label="現在這一站"></div>
+      <div class="pp-now${h.note || h.stops.some((s) => h.dayNote(s.day)) ? ' notes' : ''}" tabindex="0" role="group" aria-label="現在這一站"></div>
       <span class="sr-only" role="status"></span>
     </div>`;
   const $ = <T extends HTMLElement>(q: string): T => root.querySelector<T>(q)!;
@@ -117,9 +122,16 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   }
   function dur(): number {
     const s = steps[at];
-    return !s ? 0 : s.kind === 'stop' ? stopMs(s.s.stop) : (leg?.ms ?? 4000);
+    if (!s) return 0;
+    if (s.kind === 'leg') return leg?.ms ?? 4000;
+    return stopMs(s.s.stop) + (s.s.i === 1 ? noteMs((at === 0 ? h.note : '') + h.dayNote(s.s.day)) : 0);
   }
 
+  /** 現在這一站（或這一段）下面接這一天、整個行程的備註 */
+  function show(html: string, day: number): void {
+    const note = (label: string, text: string): string => (text ? `<div class="ps-about"><small>${label}</small>${esc(text)}</div>` : '');
+    now.innerHTML = html + note(h.days > 1 ? `第 ${day} 天的備註` : '這天的備註', h.dayNote(day)) + note('整個行程的備註', h.note);
+  }
   function loadLeg(a: PlanStop, b: PlanStop): void {
     const go = h.go(a, b);
     look = go.look;
@@ -143,7 +155,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     const s = steps[at];
     if (!s) {
       playing = false;
-      now.innerHTML = '<p class="pp-name">走完了</p>';
+      show('<p class="pp-name">走完了</p>', stopAt().day);
       say.textContent = '走完了';
     } else if (s.kind === 'stop') {
       const { stop } = s.s;
@@ -154,7 +166,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       const c = h.clock(stop.id);
       const late = c?.late;
       const when = [c?.arrive != null ? `${stop.time && !late ? '' : '約 '}${clockText(c.arrive)} 到` : '', stop.stay ? `停留 ${spanText(stop.stay)}` : ''].filter(Boolean).join('・');
-      now.innerHTML = `<p class="pp-name">${h.mark(s.s)}<b>${esc(stop.name)}</b></p>${when ? `<p class="pp-when">${when}</p>` : ''}${stop.what ? `<p>${esc(stop.what)}</p>` : ''}${late ? `<p class="ps-late">${esc(late)}</p>` : ''}${stop.note ? `<p class="pp-note">${esc(stop.note)}</p>` : ''}${stop.photos.length > 0 ? `<div class="ps-photos">${h.photos(stop)}</div>` : ''}`;
+      show(`<p class="pp-name">${h.mark(s.s)}<b>${esc(stop.name)}</b></p>${when ? `<p class="pp-when">${when}</p>` : ''}${stop.what ? `<p>${esc(stop.what)}</p>` : ''}${late ? `<p class="ps-late">${esc(late)}</p>` : ''}${stop.note ? `<p class="pp-note">${esc(stop.note)}</p>` : ''}${stop.photos.length > 0 ? `<div class="ps-photos">${h.photos(stop)}</div>` : ''}`, s.s.day);
       say.textContent = [stop.name, stop.what].filter(Boolean).join('，');
     } else {
       h.at(s.b);
@@ -170,7 +182,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   }
   function paintLeg(s: Extract<Step, { kind: 'leg' }>): void {
     loadLeg(s.a.stop, s.b.stop);
-    now.innerHTML = `<p class="pp-name">${h.mark(s.b)}<b>${esc(leg!.go.label || '前往')}到${esc(s.b.stop.name)}</b></p><p>${esc(leg!.go.text)}</p>`;
+    show(`<p class="pp-name">${h.mark(s.b)}<b>${esc(leg!.go.label || '前往')}到${esc(s.b.stop.name)}</b></p><p>${esc(leg!.go.text)}</p>`, s.b.day);
   }
   function draw(): void {
     const total = steps.length;

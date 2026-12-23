@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LatLng } from '../src/geo';
 import { legGo, type LegState, type LegStop } from '../src/legs';
 import { clockText, dayClock, type Travel } from '../src/plan-clock';
-import { glide, legMs, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
+import { glide, legMs, noteMs, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
 import { type PlanStop, spanText } from '../src/plans';
 
 /** 播放行程、檢查時間（2026-12-23） */
@@ -83,6 +83,7 @@ describe('播放', () => {
     expect(stopMs({ name: 'x', what: null, note: '字'.repeat(200), photos: ['a', 'b', 'c'] })).toBe(9000);
     expect([legMs(0), legMs(600), legMs(null)].every((ms) => ms >= 2600 && ms <= 6500)).toBe(true);
   });
+  it('有行程、每天的備註：開頭多停一下，最多 6 秒', () => expect([noteMs(''), noteMs('換泰銖、買網卡'), noteMs('字'.repeat(500))]).toEqual([0, 420, 6000]));
   it('起步、到站慢一點，從頭走到尾', () => {
     const at = Array.from({ length: 21 }, (_, i) => glide(i / 20));
     expect(at[0]).toBe(0);

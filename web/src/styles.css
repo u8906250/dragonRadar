@@ -3531,6 +3531,9 @@ path.map-canal-flow { --p: 14px; }
 .pp-bar i { display: block; width: 0; height: 100%; background: var(--accent); }
 .pp-when { color: var(--muted); font-weight: 600; }
 .pp-now { height: 165px; overflow-y: auto; }
+.pp-now.notes { height: clamp(165px, 27dvh, 300px); }
+.pp-now .ps-about { margin: 8px 0 0; }
+.pp-now .ps-about small { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .pp-now p { margin: 0 0 6px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 .pp-now .pp-name { display: flex; align-items: center; gap: 8px; font-size: 18px; }
 .pp-now .pp-note { white-space: pre-wrap; }

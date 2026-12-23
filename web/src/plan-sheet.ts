@@ -520,6 +520,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const hooks = {
       title: p.title,
       days: p.days,
+      note: p.note?.trim() ?? '',
+      dayNote: (d: number) => dayNote(p, d).trim(),
       stops,
       go: (a: PlanStop, b: PlanStop) => legGo(a, b, legs),
       clock: (id: string) => clocks(p).get(id) ?? null,
