@@ -455,7 +455,7 @@ export interface Civic3D {
   /** 這幾則問題的提案要換掉現在畫的東西：模型、圍籬拿掉（看別的提案再放回來） */
   replace(ids: ReadonlySet<number>): void;
   /** 放上去的市政問題（市政小幫手找最近的一則） */
-  issues(): Array<{ id: number; title: string; at: Pt }>;
+  issues(): Array<{ id: number; title: string; at: Pt; closed: boolean }>;
   /** 卡片開著的話照現在的提案重寫 */
   refresh(): void;
   /** 打開這一則的卡片（沒放上去回傳 false） */
@@ -642,7 +642,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       for (const [id, p] of pins) if (p.model) p.model.visible = !ids.has(id);
       fencesNow();
     },
-    issues: () => [...pins.values()].map((p) => ({ id: p.ev.id, title: p.ev.title, at: p.at })),
+    issues: () => [...pins.values()].map((p) => ({ id: p.ev.id, title: p.ev.title, at: p.at, closed: typeof p.ev.extra?.closed_at === 'number' })),
     refresh() {
       if (opened && !card.hidden) openCard(opened);
     },

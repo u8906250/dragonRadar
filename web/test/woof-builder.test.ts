@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Pt } from '../src/woof-land';
-import { shotsOf } from '../src/woof-builder3d';
+import { CIVIC_NEAR_M, civicNear, shotsOf } from '../src/woof-builder3d';
 
 const hut = { c: [100, 50] as Pt, base: 2, far: 3, hi: 4, heading: 90 };
 const flat = (): number => 2;
@@ -30,5 +30,18 @@ describe('拍作品給建造小幫手看', () => {
     const moved = shotsOf(hut, flat, (a) => Math.hypot(a[0] - open[0], a[1] - open[1]) > 1)[0].from;
     expect(Math.hypot(moved[0] - open[0], moved[1] - open[1])).toBeGreaterThan(1);
     expect(shotsOf(hut, flat, () => false)[0].from).toEqual(open);
+  });
+});
+
+describe('市政小幫手什麼時候出現', () => {
+  it('附近有市政問題才出現，沒有就不出現', () => {
+    expect(civicNear(30, false)).toBe(true);
+    expect(civicNear(CIVIC_NEAR_M + 1, false)).toBe(false);
+    expect(civicNear(Infinity, false)).toBe(false);
+    expect(civicNear(Infinity, true)).toBe(false);
+  });
+  it('出現以後站在邊邊不會一直閃，走遠了才收', () => {
+    expect(civicNear(CIVIC_NEAR_M + 10, true)).toBe(true);
+    expect(civicNear(CIVIC_NEAR_M * 1.2 + 1, true)).toBe(false);
   });
 });

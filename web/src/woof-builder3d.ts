@@ -26,6 +26,8 @@ export interface Shot {
 export interface CivicHost {
   /** 離你最近的市政問題（請他提案的時候帶著）；走得到的那一塊裡沒有是 null */
   near(): number | null;
+  /** 離你最近、還沒結案的市政問題有多遠（公尺）；沒有是 Infinity */
+  away(): number;
   title(issue: number): string;
   /** 同一則問題看得到的提案（照順序），◀ ▶ 換著看 */
   siblings(b: WoofBuild): WoofBuild[];
@@ -99,6 +101,12 @@ const FOLLOW_M = 14;
 const BESIDE_M = 4.8;
 /** 你停下來多久他才過來（2026-12-22 使用者說「移動時小幫手不用一直跟著 停下來再瞬間移動即可」） */
 const STILL_MS = 1000;
+/**
+ * 市政小幫手：離市政問題這麼近（公尺）才出現（2026-12-23 使用者說「如果附近沒有市政問題 就不用出現」）；
+ * 出現以後走遠一點才收起來，站在邊邊不會一直閃
+ */
+export const CIVIC_NEAR_M = 100;
+export const civicNear = (away: number, shown: boolean): boolean => away <= (shown ? CIVIC_NEAR_M * 1.2 : CIVIC_NEAR_M);
 const POLL_MS = 4000;
 /** 開著面板等他幫別人蓋完：多久看一次 */
 const WAIT_MS = 10_000;
@@ -316,6 +324,14 @@ export function createBuilder(h: BuilderHost): Builder {
     // 你走路、坐車的時候他留在原地；停下來才直接出現在旁邊
     const y = h.you().p;
     if (!youAt || h.riding() || gap(y, youAt) > 0.01) [youAt, stillAt] = [[y[0], y[1]], now];
+    // 市政小幫手：附近沒有市政問題就不出現；在跟他說話（面板開著、等他回答）照樣在
+    if (h.civic && el.hidden && !advising && !civicNear(h.civic.away(), !!at)) {
+      if (!at) return false;
+      at = null;
+      body.visible = false;
+      h.redrawMaps();
+      return true;
+    }
     if (now - stillAt > STILL_MS && now - lookAt > 400) {
       lookAt = now;
       const to = goal();

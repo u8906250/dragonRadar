@@ -5827,6 +5827,7 @@ export function openPark3D(o: Park3DOptions): () => void {
           }
           return best?.id ?? null;
         },
+        away: () => Math.min(Infinity, ...(civic?.issues() ?? []).filter((x) => !x.closed).map((x) => Math.hypot(x.at[0] - pos[0], x.at[1] - pos[1]))),
         title: (id) => civic?.issues().find((x) => x.id === id)?.title ?? '市政問題',
         siblings: (b) => proposalsOf(b.issue!),
         show: (b) => (focusProposal(b.id), faceProposal(b.id)),
