@@ -560,33 +560,41 @@ export function poseOn(path: TaxiPath, s: number): Pose {
 
 /** 自己開的時候：平常最快、煞車多用力、加速多快、轉彎往旁邊多用力（公尺／秒、公尺／秒²） */
 const AUTO = { max: 13, brake: 2.4, gas: 3.2, side: 2.4 };
-/** 在車上可以調的速度（公里／小時；2026-12-23 使用者說「坐進車內可以調速度」）：自己開最快到這裡，自動開也照這個 */
-export const TAXI_KMH = [20, 30, 40, 50, 60, 70] as const;
+/**
+ * 在車上可以調的速度（公里／小時；2026-12-23 使用者說「坐進車內可以調速度」，同一天說「車速有辦法再快嗎」從 70 加到 120）：
+ * 自己開最快到這裡，自動開也照這個
+ */
+export const TAXI_KMH = [20, 30, 40, 50, 60, 70, 80, 100, 120] as const;
 export const TAXI_KMH_0 = 50;
 /** 快一級（d 是 1）、慢一級（-1）；存的數字不對就從平常的開始 */
 export function stepKmh(kmh: number, d: number): number {
   const i = (TAXI_KMH as readonly number[]).indexOf(kmh);
   return i < 0 ? TAXI_KMH_0 : TAXI_KMH[Math.max(0, Math.min(TAXI_KMH.length - 1, i + d))];
 }
+/** 超過 70 公里的時候加速、煞車跟著變有力（最多 1.6 倍）：不然路不夠長，還沒加速到就要煞車了；70 以下照舊 */
+const power = (v: number): number => Math.max(1, Math.min(1.6, v / 19.5));
 /**
  * 自己開（開過來、開走、自動開）：這一格開多快。彎越急越慢，提早慢慢煞車、慢慢加速（一下煞一下衝看起來像卡住）；
  * stop：最後要停下來；max：最快（調慢了就慢慢降下來，不急煞）
  */
 export function autoSpeed(path: TaxiPath, s: number, v: number, dt: number, stop: boolean, max: number = AUTO.max): number {
   const rest = Math.max(0, path.len - s);
+  const k = power(Math.max(max, v));
+  const brake = AUTO.brake * k;
   let want = Math.max(max, v - 2.5 * dt);
-  if (stop) want = Math.min(want, Math.sqrt(2 * 2.6 * rest));
+  if (stop) want = Math.min(want, Math.sqrt(2 * 2.6 * k * rest));
   // 往前看到煞得住的地方：每一個彎能開多快，從現在開始慢慢煞到剛好（看路上固定的點，不跟著車子移，才不會忽快忽慢）
-  const end = Math.min(path.len, s + (v * v) / (2 * AUTO.brake) + 6);
+  const end = Math.min(path.len, s + (v * v) / (2 * brake) + 6);
   let q = Math.floor(s / 2) * 2;
   let h = poseOn(path, q).h;
   for (; q + 2 <= end; q += 2) {
     const h1 = poseOn(path, q + 2).h;
     const bend = Math.abs(wrap(h1 - h)) / 2;
     h = h1;
-    if (bend > 0.012) want = Math.min(want, Math.sqrt(Math.max(3, AUTO.side / bend) + 2 * AUTO.brake * Math.max(0, q - s)));
+    // 很緩的彎開得快也要慢下來（以前小於 0.012 的不算，120 公里過緩彎會甩）
+    if (bend > 1e-4) want = Math.min(want, Math.sqrt(Math.max(3, AUTO.side / bend) + 2 * brake * Math.max(0, q - s)));
   }
-  return want < v ? Math.max(want, v - 6 * dt) : Math.min(want, v + Math.min(AUTO.gas, 0.4 + (want - v) * 1.6) * dt);
+  return want < v ? Math.max(want, v - 6 * k * dt) : Math.min(want, v + Math.min(AUTO.gas * k, 0.4 + (want - v) * 1.6) * dt);
 }
 
 // ---- 你開的時候
@@ -628,12 +636,23 @@ export function badness(q: Pose, off: (p: Pt) => number, solid: (p: Pt) => boole
 }
 /**
  * 開車的這一格：gas 往前 1、往後 -1（往前開的時候往後是煞車），turn 往右 1；max 最快多快（公尺／秒）。
- * 開到馬路邊擋住：斜斜靠上去會沿著邊滑（方向轉一點），正面撞上去停下來。hit 是這一格被擋住了
+ * 開到馬路邊擋住：斜斜靠上去會沿著邊滑（方向轉一點），正面撞上去停下來。hit 是這一格被擋住了。
+ * 開得快、畫得慢的時候一格會走好幾公尺：切成每次最多 1 公尺，不會離牆還很遠就停住
  */
 export function driveStep(d: Drive, gas: number, turn: number, dt: number, max: number, off: (p: Pt) => number, solid: (p: Pt) => boolean): Drive & { hit: boolean } {
+  const n = Math.max(1, Math.min(6, Math.ceil(Math.abs(d.v) * dt)));
+  let c = driveBit(d, gas, turn, dt / n, max, off, solid);
+  let hit = c.hit;
+  for (let i = 1; i < n; i++) {
+    c = driveBit(c, gas, turn, dt / n, max, off, solid);
+    hit ||= c.hit;
+  }
+  return { ...c, hit };
+}
+function driveBit(d: Drive, gas: number, turn: number, dt: number, max: number, off: (p: Pt) => number, solid: (p: Pt) => boolean): Drive & { hit: boolean } {
   let v = d.v;
-  if (gas > 0.05) v += (v < 0 ? 9 : 5.5 * gas * Math.max(0.25, 1 - Math.max(0, v) / (max * 1.15))) * dt;
-  else if (gas < -0.05) v += (v > 0.2 ? -10 : -3.5) * -gas * dt;
+  if (gas > 0.05) v += (v < 0 ? 9 : 5.5 * power(max) * gas * Math.max(0.25, 1 - Math.max(0, v) / (max * 1.15))) * dt;
+  else if (gas < -0.05) v += (v > 0.2 ? -10 * power(v) : -3.5) * -gas * dt;
   else v -= Math.sign(v) * Math.min(Math.abs(v), 2.2 * dt);
   if (v > max) v = Math.max(max, v - 5 * dt);
   v = Math.max(-REVERSE_MAX, v);

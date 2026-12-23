@@ -178,6 +178,52 @@ describe('自動開到地圖上選的地方（2026-12-22 使用者說「叫車�
     expect(stuck, `卡住 ${stuck}/${tries}`).toBe(0);
     expect(slow / got, `太慢 ${slow}/${got}`).toBeLessThan(0.15);
   });
+
+  it('真的路上調到 120 公里：比 70 公里早到，煞車、轉彎一樣不甩，最後停好（2026-12-23）', () => {
+    let seed = 7;
+    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const sum = { 70: 0, 120: 0 };
+    const side = { 70: 0, 120: 0 };
+    let [n, top, hard, last, faster] = [0, 0, 0, 0, 0];
+    const spot = (): Pt => [x0 + rnd() * (x1 - x0), y0 + rnd() * (y1 - y0)];
+    for (let i = 0; i < 400 && n < 40; i++) {
+      const [a, b] = [spot(), spot()];
+      const e = R.canHail(a) && R.hail(a, free);
+      if (!e) continue;
+      const path = R.route(poseOn(e, e.len), b, ok, free);
+      if (!path || path === 'here' || path.len < 400) continue;
+      n++;
+      const took: number[] = [];
+      for (const k of [70, 120] as const) {
+        let [s, v, t] = [0, 0, 0];
+        while (s < path.len - 0.02 && t < 600) {
+          const was = v;
+          v = autoSpeed(path, s, v, 1 / 30, true, k / 3.6);
+          const s1 = Math.min(path.len, s + Math.max(0.15, v) / 30);
+          const d = poseOn(path, Math.min(path.len, s1 + 1)).h - poseOn(path, s1 - 1).h;
+          side[k] = Math.max(side[k], (Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) / 2) * v * v);
+          if (k === 120) {
+            hard = Math.max(hard, (was - v) * 30);
+            top = Math.max(top, v * 3.6);
+          }
+          s = s1;
+          t += 1 / 30;
+        }
+        last = Math.max(last, v);
+        sum[k] += t;
+        took.push(t);
+      }
+      if (took[1] < took[0] - 0.5) faster++;
+    }
+    expect(n).toBeGreaterThan(20);
+    const line = `${n} 趟：70 公里平均 ${(sum[70] / n).toFixed(0)} 秒、120 公里 ${(sum[120] / n).toFixed(0)} 秒，最快 ${top.toFixed(0)}，煞車 ${hard.toFixed(1)}，往旁邊 70：${side[70].toFixed(1)}、120：${side[120].toFixed(1)}，早到的 ${faster}，停下來前 ${last.toFixed(2)}`;
+    expect(sum[120], line).toBeLessThan(sum[70]);
+    expect(top, line).toBeGreaterThan(90);
+    expect(hard, line).toBeLessThan(6);
+    expect(last, line).toBeLessThan(0.8);
+    expect(faster, line).toBe(n);
+    expect(side[120], line).toBeLessThan(4);
+  }, 60_000);
 });
 
 describe('自動開的快慢', () => {
@@ -210,10 +256,13 @@ describe('自動開的快慢', () => {
 });
 
 describe('在車上調速度（2026-12-23 使用者說「坐進車內可以調速度」）', () => {
-  it('一次 10 公里，20 到 70；存壞了從 50 開始', () => {
+  it('20 到 120 公里，80 以上一次 20；存壞了從 50 開始', () => {
     expect(stepKmh(50, 1)).toBe(60);
     expect(stepKmh(50, -1)).toBe(40);
-    expect(stepKmh(70, 1)).toBe(70);
+    expect(stepKmh(70, 1)).toBe(80);
+    expect(stepKmh(80, 1)).toBe(100);
+    expect(stepKmh(120, 1)).toBe(120);
+    expect(stepKmh(120, -1)).toBe(100);
     expect(stepKmh(20, -1)).toBe(20);
     expect(stepKmh(40, 0)).toBe(40);
     for (const bad of [0, NaN, 55, 999]) expect(stepKmh(bad, 0)).toBe(TAXI_KMH_0);
@@ -246,12 +295,37 @@ describe('在車上調速度（2026-12-23 使用者說「坐進車內可以調�
   });
   it('自己開：油門踩到底也只到調的速度', () => {
     const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -900], [0, 900]] }]);
-    for (const k of [20, 70]) {
+    for (const k of [20, 70, 120]) {
       let c: Drive = { at: [3, -800], h: 0, v: 0, steer: 0 };
       for (let t = 0; t < 14; t += 0.02) c = driveStep(c, 1, 0, 0.02, k / 3.6, (p) => one.off(p), never);
       expect(c.v * 3.6).toBeGreaterThan(k - 6);
       expect(c.v * 3.6).toBeLessThanOrEqual(k + 1e-6);
     }
+  });
+});
+
+describe('開很快的時候（2026-12-23 使用者說「車速有辦法再快嗎」）', () => {
+  const one = new TaxiRoads([{ cls: 's', w: 12, two: true, pts: [[0, -900], [0, 900]] }]);
+  it('加速、煞車比較有力：120 公里 200 公尺內加速得到九成、60 公尺內煞得住', () => {
+    let c: Drive = { at: [3, -800], h: 0, v: 0, steer: 0 };
+    while (c.v * 3.6 < 108) c = driveStep(c, 1, 0, 0.02, 120 / 3.6, (p) => one.off(p), never);
+    expect(c.at[1] + 800).toBeLessThan(200);
+    const from = c.at[1];
+    while (c.v > 0.3) c = driveStep(c, -1, 0, 0.02, 120 / 3.6, (p) => one.off(p), never);
+    expect(c.at[1] - from).toBeLessThan(60);
+  });
+  it('畫得慢（一格 0.1 秒）撞到牆也停在牆前面一點點，不會停很遠、不會穿過去', () => {
+    let c: Drive & { hit?: boolean } = { at: [3, -200], h: 0, v: 33, steer: 0 };
+    let hit = false;
+    for (let i = 0; i < 80; i++) {
+      c = driveStep(c, 1, 0, 0.1, 120 / 3.6, (p) => one.off(p), (p) => p[1] > 0);
+      hit ||= !!c.hit;
+    }
+    expect(hit).toBe(true);
+    expect(c.v).toBeLessThan(1);
+    // 車頭離牆（車長的一半約 2 公尺）
+    expect(c.at[1]).toBeLessThan(0);
+    expect(c.at[1]).toBeGreaterThan(-4.5);
   });
 });
 
