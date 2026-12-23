@@ -7,6 +7,7 @@
 export const PLAN_DAYS_MAX = 7;
 export const PLAN_DAY_STOPS = 10;
 export const STOP_PHOTOS_MAX = 3;
+export const PLAN_NOTE_MAX = 500;
 
 export interface PlanStop {
   id: string;
@@ -31,6 +32,8 @@ export interface PlanBody {
   days: number;
   /** 出發日期 YYYY-MM-DD；沒定是 null */
   startDate: string | null;
+  /** 整個行程的備註；以前存的草稿沒有 */
+  note?: string | null;
   public: boolean;
   stops: PlanStop[];
 }
@@ -148,7 +151,7 @@ export const newStopId = (): string => {
   return [...b].map((x) => (x % 36).toString(36)).join('');
 };
 
-export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, public: false, stops: [] });
+export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, public: false, stops: [] });
 
 /** 還沒存的規劃（只留在這個瀏覽器）：base 是在改哪一個（新的是 null） */
 export interface PlanDraft {
@@ -173,4 +176,4 @@ export function writeDraft(d: PlanDraft | null): void {
   }
 }
 /** 空白的（沒寫名稱、沒有站）不用留 */
-export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || p.stops.length > 0;
+export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || p.stops.length > 0;

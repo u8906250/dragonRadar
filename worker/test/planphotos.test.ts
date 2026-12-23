@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
 import { listEvents } from '../src/events';
 import { addPlanPhoto, planPhoto, PHOTOS_PER_DAY, purgePlanPhotos } from '../src/planPhotos';
-import { createPlan, deletePlan, getPlan, updatePlan } from '../src/plans';
+import { createPlan, deletePlan, getPlan, publicText, updatePlan } from '../src/plans';
 import { ReportError } from '../src/reports';
 
 /** 規劃每一站的照片、怎麼去（2026-12-23） */
@@ -101,6 +101,15 @@ describe('規劃的照片', () => {
     expect((await getPlan(env, plan.id, 'me', false)).stops[0]).toMatchObject({ photos: [], by: null });
     await env.DB.batch(Array.from({ length: PHOTOS_PER_DAY }, (_, i) => env.DB.prepare("INSERT INTO plan_photos (id, pub_id, device_id, category, created_at) VALUES (?, ?, 'me', 'none', ?)").bind(`x${i}`, `y${i}`, T0)));
     expect(await status(up())).toBe(429);
+  });
+  it('整個行程的備註：存得起來，公開時只放在第一站、也會檢查，太長不收', async () => {
+    const made = await createPlan(env, body([[], []], { public: true, note: '換泰銖\n買網卡 ' }), 'ip', 'me', false, T0);
+    expect(made.plan.note).toBe('換泰銖\n買網卡');
+    const about = (await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 })).sort((a, b) => a.id - b.id).map((e) => (e.extra as { plan: { about?: string } }).plan.about);
+    expect(about).toEqual(['換泰銖\n買網卡', undefined]);
+    expect(publicText({ title: 'T', note: '換泰銖', stops: [] })).toBe('T\n換泰銖');
+    expect((await updatePlan(env, made.plan.id, body([[]], { note: ' ' }), 'me', false, T0 + 60)).plan.note).toBeNull();
+    expect(await status(save(body([[]], { note: '字'.repeat(501) })))).toBe(400);
   });
   it('從上一站怎麼來：只有走路要記', async () => {
     const b = body([[], [], []]);

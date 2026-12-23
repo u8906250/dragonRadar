@@ -3470,6 +3470,8 @@ path.map-canal-flow { --p: 14px; }
 .ps-leg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 0 14px; padding: 4px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
 .ps-by { display: flex; gap: 6px; }
 .ps-by .chip { min-height: 36px; }
+/* 整個行程的備註 */
+.ps-about { margin: 0 0 12px; padding: 10px 12px; border-left: 4px solid var(--accent); border-radius: 0 10px 10px 0; background: rgba(127, 127, 127, 0.1); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ps-label { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
 .ps-photos { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 10px; }
 .ps-stop > .ps-photos { margin: 4px 8px 10px 40px; }

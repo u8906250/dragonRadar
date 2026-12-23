@@ -20,6 +20,7 @@ import {
   newStopId,
   PLAN_DAY_STOPS,
   PLAN_DAYS_MAX,
+  PLAN_NOTE_MAX,
   type Plan,
   type PlanBody,
   type PlanDraft,
@@ -248,7 +249,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${tabs}${list}${legNote(p)}
+      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -296,6 +297,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
       <div class="ps-two"><label>幾天<select data-f="days">${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === p.days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}</select></label>
       <label>出發日期（選填）<input type="date" data-f="startDate" value="${p.startDate ?? ''}"></label></div>
+      <label>整個行程的備註（選填）<textarea data-f="note" rows="3" maxlength="${PLAN_NOTE_MAX}" placeholder="例如：換泰銖、買網卡、帶轉接頭">${esc(p.note ?? '')}</textarea></label>
       <div class="ps-add">
         <label>加一站${p.days > 1 ? `，排在<select data-f="addDay" aria-label="加到哪一天">${Array.from({ length: p.days }, (_, i) => `<option value="${i + 1}"${i + 1 === day ? ' selected' : ''}>第 ${i + 1} 天</option>`).join('')}</select>` : ''}
         <input type="text" class="ps-search" enterkeyhint="search" autocomplete="off" placeholder="景點、餐廳、飯店名稱，或地址"></label>
@@ -538,9 +540,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     edit: () => {
       if (!view || !mayDiscard(view.id)) return;
       const d = readDraft();
-      const { title, days, startDate, stops } = view;
+      const { title, days, startDate, note, stops } = view;
       if (d?.base === view.id) startEdit(d, true);
-      else startEdit({ base: view.id, plan: { title, days, startDate, public: view.public, stops } }, false);
+      else startEdit({ base: view.id, plan: { title, days, startDate, note, public: view.public, stops } }, false);
     },
     preview: () => {
       preview = true;
@@ -642,6 +644,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const t = e.target as HTMLInputElement;
     if (!draft) return;
     if (t.dataset.f === 'title') draft.plan.title = t.value;
+    else if (t.dataset.f === 'note') draft.plan.note = t.value || null;
     else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {
       const id = stopId(t);
       const key = t.dataset.s as 'name' | 'what' | 'note';
