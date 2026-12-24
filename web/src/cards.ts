@@ -543,25 +543,33 @@ function bottleCell(): string {
 }
 
 /**
- * 道具欄（選單裡的「道具」）：像遊戲的背包一格一格排（跟卡片長得不一樣），圖、右下角有幾個、下面名字（用法之後再設計）；沒有寫「還沒有道具」。
+ * 道具欄列哪些道具：認得的；順幣一枚都沒有也列（×0），點了看得到怎麼拿到
+ * （2026-12-24 使用者說「一開始沒有順幣的時候也要顯示0枚 不然user不知道怎麼拿到順幣」）
+ */
+export function bagItems(items: ItemCount[]): ItemCount[] {
+  const have = items.filter((x) => ITEM_DEFS.some((d) => d.id === x.item));
+  return have.some((x) => x.item === 'coin') ? have : [{ item: 'coin', count: 0 }, ...have];
+}
+
+/**
+ * 道具欄（選單裡的「道具」）：像遊戲的背包一格一格排（跟卡片長得不一樣），圖、右下角有幾個、下面名字（用法之後再設計）。
  * 還有沒選的獎勵寫在最上面，按「選獎勵」打開 openPick
  */
 export function openItems(): void {
   const list = (): string => {
     const picks = myPicks();
     const pickRow = picks > 0 ? `<div class="tc-pick-row"><span>還有 <b>${picks}</b> 份獎勵可以選（肉乾或順幣）</span><button type="button" class="chip primary" data-open-pick>選獎勵</button></div>` : '';
-    const have = myItems().filter((x) => ITEM_DEFS.some((d) => d.id === x.item));
-    const cells = have.map((x) => {
+    const cells = bagItems(myItems()).map((x) => {
       const d = ITEM_DEFS.find((y) => y.id === x.item)!;
       const inner = `<span class="tc-item-icon"><img src="${d.img}" alt="" draggable="false"><span class="tc-item-count" aria-label="${x.count} ${esc(d.unit)}">×${x.count}</span></span><span class="tc-item-name">${esc(d.name)}</span>`;
       // 順幣點了選許願、瞬間移動（v1.816）或買雞肉乾（2026-12-17）
-      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="許願、瞬間移動、買雞肉乾">${inner}</button></li>` : `<li class="tc-item"><button type="button" class="tc-item-tap" data-jerky title="餵小法">${inner}</button></li>`;
+      return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="${x.count ? '許願、瞬間移動、買雞肉乾' : '看怎麼拿到順幣'}">${inner}</button></li>` : `<li class="tc-item"><button type="button" class="tc-item-tap" data-jerky title="餵小法">${inner}</button></li>`;
     });
     const bottle = bottleCell();
     if (bottle) cells.unshift(bottle);
     return `<div class="tc-head"><h2>道具</h2><button type="button" class="chip" data-close>關閉</button></div>
       ${pickRow}
-      ${cells.length ? `<ul class="tc-items">${cells.join('')}</ul>` : picks > 0 ? '' : '<p class="tc-items-empty">還沒有道具</p>'}`;
+      <ul class="tc-items">${cells.join('')}</ul>`;
   };
   const el = overlay('tc-bag', `<div class="tc-box"><div class="tc-main">${list()}</div></div>`);
   const redraw = (): void => {
