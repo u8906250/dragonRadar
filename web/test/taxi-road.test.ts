@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
-import { Aside, autoSpeed, badness, CAR_L, CAR_W, carGap, curbSide, dodge, DODGE_M, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, laneGap, poseOn, rideZoom, sideOf, stepKmh, sweep, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
+import { Aside, autoSpeed, badness, CAR_L, CAR_W, carGap, curbSide, dodge, DODGE_M, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, laneGap, poseOn, rideZoom, sideOf, stepKmh, sweep, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad, steerMax, steerStep } from '../src/taxi-road';
 import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
@@ -369,6 +369,41 @@ describe('自己開', () => {
     expect(wall.at[0]).toBeLessThan(6);
     // 再倒車開得出來
     expect(run(wall, -1, 0, 1.5).at[0]).toBeLessThan(wall.at[0] - 1);
+  });
+  it('方向盤：按越久轉越多，放開慢慢回正（2026-12-24 使用者說「車子左右轉可以更貼合真實 例如按久一點可以轉多一點」）', () => {
+    // 不同畫面速度都一樣
+    for (const dt of [1 / 60, 1 / 20])
+      for (const v of [3, 8, 14, 33]) {
+        const hold = (steer: number, turn: number, secs: number): number => {
+          let s = steer;
+          for (let i = 0; i < Math.round(secs / dt); i++) s = steerStep(s, turn, v, dt);
+          return s / steerMax(v);
+        };
+        const [a, b, c, full] = [0.1, 0.3, 0.6, 1].map((t) => hold(0, 1, t));
+        expect(a).toBeCloseTo(0.1, 1);
+        expect(b).toBeGreaterThan(a * 2.5);
+        expect(c).toBeGreaterThan(b * 1.8);
+        expect(c).toBeLessThan(0.8);
+        expect(full).toBeCloseTo(1, 6);
+        expect(hold(0, -1, 0.3)).toBeCloseTo(-b, 6);
+        // 放開：不是一下就正，0.4 秒回正；往另一邊打會先回正再過去
+        expect(hold(steerMax(v), 0, 0.2)).toBeCloseTo(0.5, 1);
+        expect(hold(steerMax(v), 0, 0.5)).toBe(0);
+        expect(hold(steerMax(v), -1, 0.2)).toBeGreaterThan(0);
+        expect(hold(steerMax(v), -1, 1.5)).toBeCloseTo(-1, 6);
+        // 搖桿推一半只打一半；收回來一點就停在那裡
+        expect(hold(0, 0.5, 2)).toBeCloseTo(0.5, 6);
+        expect(hold(steerMax(v), 0.5, 1)).toBeCloseTo(0.5, 6);
+      }
+    // 開 50 公里：按 0.3 秒只修一點方向，按 2 秒轉一大彎
+    const turned = (secs: number): number => {
+      let d: Drive = { at: [0, 0], h: 0, v: 14, steer: 0 };
+      for (let t = 0; t < secs + 0.6; t += 0.02) d = driveStep(d, 0.3, t < secs ? 1 : 0, 0.02, DRIVE_MAX, () => 0, never);
+      return (d.h * 180) / Math.PI;
+    };
+    expect(turned(0.3)).toBeLessThan(4);
+    expect(turned(1)).toBeGreaterThan(turned(0.3) * 6);
+    expect(turned(2)).toBeGreaterThan(45);
   });
   it('房子擋住；下車站在右邊的人行道', () => {
     const c = run({ ...start, v: 10 }, 1, 0, 10, false, off, (p) => p[1] > -350);

@@ -704,6 +704,29 @@ export const DRIVE_MAX = 14;
 export const DRIVE_FAST = 19.5;
 const REVERSE_MAX = 4;
 
+/** 前輪最多轉幾弧度（約 35 度）；轉彎往旁邊最多多用力（公尺／秒²，輪胎抓得住的） */
+const STEER_MAX = 0.62;
+const GRIP = 7.5;
+/** 這個速度方向盤打到底，前輪轉多少：越快打得越少，不會甩出去 */
+export const steerMax = (v: number): number => Math.min(STEER_MAX, Math.atan((WHEEL_BASE * GRIP) / Math.max(1, v * v)));
+/** 方向盤（打到底是 1）：一按每秒轉 1，打得越多轉得越快一點，按住約 0.8 秒打到底；放開、往回打 0.4 秒回正 */
+const HAND = { start: 1, more: 0.5, back: 0.4 };
+/**
+ * 方向盤的這一格（2026-12-24 使用者說「車子左右轉可以更貼合真實 例如按久一點可以轉多一點」，以前一按就打到底、放開馬上回正）：
+ * turn 往右 1（搖桿推一半就只打一半），回傳前輪的角度
+ */
+export function steerStep(steer: number, turn: number, v: number, dt: number): number {
+  const lim = steerMax(v);
+  const want = Math.max(-1, Math.min(1, turn)) * lim;
+  const now = Math.abs(steer);
+  // 放開、往另一邊打、搖桿收回來一點：先往回轉
+  const keep = want * steer > 0 ? Math.abs(want) : 0;
+  if (now > keep) return Math.sign(steer) * Math.max(keep, now - (Math.max(lim, now) / HAND.back) * dt);
+  const k = HAND.start / HAND.more;
+  const next = ((now / lim + k) * Math.exp(HAND.more * dt) - k) * lim;
+  return Math.sign(want) * Math.min(Math.abs(want), next);
+}
+
 /** 車子的四個角和兩邊中間 */
 export function corners(q: Pose, grow = 0): Pt[] {
   const [f, r] = [fwd(q.h), fwd(q.h + Math.PI / 2)];
@@ -741,10 +764,7 @@ function driveBit(d: Drive, gas: number, turn: number, dt: number, max: number, 
   else v -= Math.sign(v) * Math.min(Math.abs(v), 2.2 * dt);
   if (v > max) v = Math.max(max, v - 5 * dt);
   v = Math.max(-REVERSE_MAX, v);
-  // 越快方向盤打得越少（側向加速度有上限，不會甩來甩去）
-  const lim = Math.min(0.62, Math.atan((WHEEL_BASE * 5.5) / Math.max(1, v * v)));
-  const want = Math.max(-1, Math.min(1, turn)) * lim;
-  const steer = d.steer + Math.max(-2.6 * dt, Math.min(2.6 * dt, want - d.steer));
+  const steer = steerStep(d.steer, turn, v, dt);
   if (Math.abs(v) < 0.02 && Math.abs(gas) <= 0.05) return { ...d, v: 0, steer, hit: false };
   // 後輪軸在車子中間往後半個輪距：照後輪軸轉
   const go = (h1: number, k: number): Pose => {
