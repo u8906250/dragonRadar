@@ -297,3 +297,6 @@ export function writeDraft(d: PlanDraft | null): void {
 }
 /** 空白的（沒寫名稱、沒有站）不用留 */
 export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || !!p.todos?.some((t) => t.text.trim()) || p.stops.length > 0;
+
+/** 匯出的檔名：不能用的字換掉 */
+export const planFile = (title: string, ext: 'pdf' | 'txt'): string => `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || '行程'}.${ext}`;

@@ -16,6 +16,7 @@ import { type PickedPlace, wirePlaceSearch } from './place-search';
 import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
 import { createPaste, type Paste } from './plan-paste';
+import { planToText } from './plan-text';
 import { createPlayer, type Mover, type Player } from './plan-play';
 import {
   addStop,
@@ -38,6 +39,7 @@ import {
   type PlanDraft,
   type PlanStop,
   type PlanTodo,
+  planFile,
   readDraft,
   setDays,
   setHotel,
@@ -418,7 +420,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       <div class="sheet-actions">${
         preview
           ? `<button type="button" class="btn primary" data-act="save">儲存</button><button type="button" class="btn" data-act="unpreview">回去改</button>`
-          : `<button type="button" class="btn primary" data-act="share">分享連結</button><button type="button" class="btn" data-act="pdf"${pdfBusy ? ' disabled' : ''}>${pdfBusy ? '匯出中…' : '匯出 PDF'}</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
+          : `<button type="button" class="btn primary" data-act="share">分享連結</button><button type="button" class="btn" data-act="pdf"${pdfBusy ? ' disabled' : ''}>${pdfBusy ? '匯出中…' : '匯出 PDF'}</button><button type="button" class="btn" data-act="text">匯出文字</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
       }</div></div>`;
   }
 
@@ -605,6 +607,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       plan: () => draft!.plan,
       center: h.center,
       sights: h.sights,
+      types: h.types,
       done: (r) => {
         endPaste();
         sheet.scrollTop = 0;
@@ -667,6 +670,36 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 匯出 PDF（2026-12-24 使用者說的） ----
 
+  /** 匯出文字（2026-12-24 使用者說的）：整個行程複製起來，貼到「貼上文字變成行程」就變回來；複製不了的瀏覽器下載文字檔 */
+  async function exportText(): Promise<void> {
+    const p = view;
+    if (!p) return;
+    const all = clocks(p);
+    const text = planToText(p, {
+      types: h.types(),
+      at: (s) => atText(s, all.get(s.id)).trim(),
+      leg: (a, b) => {
+        if (haversineKm(a, b) <= 0.03) return '';
+        const go = legGo(a, b, legs);
+        return go.waiting ? '' : [go.label, go.text].filter(Boolean).join(' ');
+      },
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      h.banner('整個行程的文字複製好了；貼到「貼上文字變成行程」就會變回行程', 5000);
+    } catch {
+      download(new Blob([text], { type: 'text/plain;charset=utf-8' }), planFile(p.title, 'txt'));
+      h.banner('這個瀏覽器不能直接複製，改成下載文字檔', 5000);
+    }
+  }
+  function download(blob: Blob, name: string): void {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  }
+
   let pdfBusy = false;
   function paintPdf(): void {
     const b = sheet.querySelector<HTMLButtonElement>('[data-act="pdf"]');
@@ -681,7 +714,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     pdfBusy = true;
     paintPdf();
     try {
-      const { pdfName, planPdf } = await import('./plan-pdf');
+      const { planPdf } = await import('./plan-pdf');
       const pairs = p.stops.flatMap((s, i) => (p.stops[i + 1]?.day === s.day && haversineKm(s, p.stops[i + 1]) > 0.03 ? [[s, p.stops[i + 1]] as const] : []));
       // 路上多久還在查：最多等 8 秒
       for (let i = 0; i < 40 && pairs.some(([a, b]) => legGo(a, b, legs).waiting); i++) await new Promise((r) => setTimeout(r, 200));
@@ -724,11 +757,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
           return r.ok ? createImageBitmap(await r.blob()) : null;
         },
       );
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = pdfName(p.title);
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      download(blob, planFile(p.title, 'pdf'));
       h.banner('PDF 做好了，已經開始下載', 3500);
     } catch (e) {
       console.warn('plan pdf', e);
@@ -1005,6 +1034,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       h.showPhoto(img);
     },
     pdf: () => void exportPdf(),
+    text: () => void exportText(),
     play,
     playtoggle: () => player?.toggle(),
     playprev: () => player?.skip(-1),

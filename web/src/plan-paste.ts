@@ -7,9 +7,11 @@ import { loadLocal } from './find';
 import type { LatLng } from './geo';
 import { createFinder, type Finder, mergeText, type Placed, type TextPlan } from './plan-locate';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
+import { sameTrip, swapText, textToPlan } from './plan-text';
 import { dateOfDay, dayColor, type PlanBody, PLAN_DAY_STOPS, spanText, stopsOfDay } from './plans';
 
-const TEXT_MAX = 6000;
+/** 交給 AI 讀的最多 6,000 字（伺服器會說）；匯出的文字直接讀，可以比較長 */
+const TEXT_MAX = 40_000;
 /** 一次要查三、四十個地方：慢慢問，免得佔滿大家每分鐘的次數；說太多次就等一下再問一次 */
 const ASK_GAP_MS = 1300;
 const BUSY_MS = 30_000;
@@ -20,6 +22,7 @@ export interface PasteHooks {
   plan: () => PlanBody;
   center: () => LatLng;
   sights: (q: string, max: number) => PickedPlace[];
+  types: () => Array<{ key: string; label: string }>;
   /** 放進去了（還沒儲存）；null 是不要了 */
   done: (r: { plan: PlanBody; text: string } | null) => void;
 }
@@ -44,6 +47,8 @@ export function createPaste(h: PasteHooks): Paste {
   let text: TextPlan | null = null;
   let items: Item[] = [];
   let use = new Set<number>();
+  /** 匯出的文字貼回同一個行程：勾了的那幾天換掉，不是再加一份 */
+  let swap = false;
   let finder: Finder | null = null;
   /** 正在幫哪一站找位置 */
   let finding: number | null = null;
@@ -68,7 +73,7 @@ export function createPaste(h: PasteHooks): Paste {
     const left = waiting();
     if (left > 0) return `找位置 ${items.length - left}/${items.length}…${busy ? '現在查的人比較多，等半分鐘再繼續' : ''}`;
     const no = list.filter((x) => !x.at).length;
-    const over = [...use].filter((d) => has(d) + list.filter((x) => x.day === d && x.at).length > PLAN_DAY_STOPS);
+    const over = [...use].filter((d) => (swap ? 0 : has(d)) + list.filter((x) => x.day === d && x.at).length > PLAN_DAY_STOPS);
     return [
       `讀到 ${text!.days} 天、${items.length} 站`,
       no > 0 ? `${no} 站沒有位置：按「找位置」，不找的會寫進當天的備註` : '都有位置了',
@@ -92,7 +97,7 @@ export function createPaste(h: PasteHooks): Paste {
         .map((d) => {
           const list = items.filter((x) => x.day === d);
           if (list.length === 0) return '';
-          return `<label class="pt-day"><input type="checkbox" data-p-day="${d}"${use.has(d) ? ' checked' : ''}><i style="background:${dayColor(d)}"></i><span>第 ${d} 天${start ? `<small>${dateOfDay(start, d)}</small>` : ''}${has(d) > 0 ? `<small>這天已經有 ${has(d)} 站</small>` : ''}</span></label>
+          return `<label class="pt-day"><input type="checkbox" data-p-day="${d}"${use.has(d) ? ' checked' : ''}><i style="background:${dayColor(d)}"></i><span>第 ${d} 天${start ? `<small>${dateOfDay(start, d)}</small>` : ''}${has(d) > 0 ? `<small>${swap ? `會換掉現在的 ${has(d)} 站` : `這天已經有 ${has(d)} 站`}</small>` : ''}</span></label>
             <ul class="pt-list${use.has(d) ? '' : ' off'}">${list.map((x) => `<li class="${rowClass(x)}" data-k="${x.k}">${rowHtml(x)}</li>`).join('')}</ul>`;
         })
         .join('')}
@@ -109,7 +114,7 @@ export function createPaste(h: PasteHooks): Paste {
       <label>行程的文字<textarea class="pt-text" rows="12" maxlength="${TEXT_MAX}" placeholder="例如：&#10;Day 1 1/3（日）&#10;16:00 抵達清邁機場&#10;17:45 帕辛寺，從飯店走路 10 分鐘"${step === 'read' ? ' disabled' : ''}>${esc(kept)}</textarea></label>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
       <div class="sheet-actions"><button type="button" class="btn primary" data-p="read"${step === 'read' ? ' disabled' : ''}>${step === 'read' ? '讀取中，大約半分鐘…' : '讀出行程'}</button></div>
-      <p class="muted sheet-note small">文字會交給 AI（Claude）讀，不會存下來；訂位代號、電話、證件號碼請先刪掉。</p></div>`;
+      <p class="muted sheet-note small">文字會交給 AI（Claude）讀，不會存下來；訂位代號、電話、證件號碼請先刪掉。「匯出文字」複製的直接讀，不經過 AI。</p></div>`;
     h.sheet.scrollTop = top;
     if (focus) root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
     wireFind();
@@ -178,7 +183,9 @@ export function createPaste(h: PasteHooks): Paste {
     bad = '';
     step = 'read';
     draw();
-    const r = await readPlanText(kept);
+    // 從這裡匯出的文字：直接讀，不用 AI
+    const own = textToPlan(kept, h.types());
+    const r = own ? { ok: true as const, data: own } : await readPlanText(kept);
     if (gone) return;
     if (!r.ok) {
       step = 'write';
@@ -187,19 +194,21 @@ export function createPaste(h: PasteHooks): Paste {
       return;
     }
     text = r.data;
-    items = text.stops.map((s, k) => ({ ...s, k, at: null, state: 'wait' }));
+    items = text.stops.map((s, k) => ({ ...s, k, at: s.at ?? null, state: s.at ? 'ok' : 'wait' }));
     // 已經排了的那幾天先不勾，免得同一天放兩次
-    use = new Set(items.map((x) => x.day).filter((d) => has(d) === 0));
+    swap = !!own && sameTrip(h.plan(), own);
+    use = new Set(items.map((x) => x.day).filter((d) => swap || has(d) === 0));
     step = 'check';
     h.sheet.scrollTop = 0;
     draw();
+    if (waiting() === 0) return;
     const data = await loadLocal();
     const f = createFinder({ data, near, known: (d) => !!text?.near[d - 1], have: h.plan().stops, search });
     finder = f;
     const mine = items;
     // 找到一半刪掉的站不會再輪到
     for (const x of [...mine]) {
-      if (!mine.includes(x)) continue;
+      if (!mine.includes(x) || x.state !== 'wait') continue;
       const at = await f.find(x);
       // 關掉了、重讀了；使用者自己先選好了、刪掉了
       if (gone || items !== mine) return;
@@ -248,9 +257,9 @@ export function createPaste(h: PasteHooks): Paste {
       paint(x);
       wireFind();
     } else if (act === 'go' && text && !goOff()) {
-      const r = mergeText(h.plan(), text, items, use);
+      const r = (swap ? swapText : mergeText)(h.plan(), text, items, use);
       kept = '';
-      const said = [`放進 ${r.added} 站，看過沒問題再按「儲存」`, r.noted > 0 ? `${r.noted} 站沒有位置，寫在當天的備註` : '', r.lost.length > 0 ? `備註放不下的：${r.lost.join('、')}` : ''].filter(Boolean);
+      const said = [swap ? `換成文字裡的 ${r.added} 站，照片留著；看過沒問題再按「儲存」` : `放進 ${r.added} 站，看過沒問題再按「儲存」`, r.noted > 0 ? `${r.noted} 站沒有位置，寫在當天的備註` : '', r.lost.length > 0 ? `備註放不下的：${r.lost.join('、')}` : ''].filter(Boolean);
       h.done({ plan: r.plan, text: said.join('。') });
     }
   });

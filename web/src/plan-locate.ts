@@ -17,6 +17,9 @@ export interface TextStop {
   what: string | null;
   note: string | null;
   find: string[];
+  /** 從「匯出文字」貼回來的才有（plan-text.ts）：位置、怎麼來 */
+  at?: Spot | null;
+  by?: PlanStop['by'];
 }
 export interface TextPlan {
   title: string | null;
@@ -24,7 +27,7 @@ export interface TextPlan {
   startDate: string | null;
   note: string | null;
   dayNotes: Array<string | null>;
-  todos: Array<{ text: string; due: string | null }>;
+  todos: Array<{ text: string; due: string | null; done?: boolean }>;
   stops: TextStop[];
   near: Array<LatLng | null>;
 }
@@ -176,7 +179,7 @@ export function mergeText(p: PlanBody, t: TextPlan, items: Placed[], use: Readon
         left.push(lineOf(s));
         continue;
       }
-      const stop: PlanStop = { id: newStopId(), day: d, name: s.name, type: s.type, lat: s.at.lat, lng: s.at.lng, place: s.at.place, time: s.time, stay: s.stay, what: s.what, note: s.note, by: null, photos: [] };
+      const stop: PlanStop = { id: newStopId(), day: d, name: s.name, type: s.type, lat: s.at.lat, lng: s.at.lng, place: s.at.place, time: s.time, stay: s.stay, what: s.what, note: s.note, by: s.by ?? null, photos: [] };
       // 貼上的照文字的順序，本來就在的「回飯店」留在最後
       stops = p.stops.some((x) => x.day === d) ? addStop(stops, stop) : [...stops, stop];
       added++;
@@ -194,7 +197,7 @@ export function mergeText(p: PlanBody, t: TextPlan, items: Placed[], use: Readon
   const mine = p.note?.trim() ?? '';
   const both = [mine, t.note && !mine.includes(t.note) ? t.note : ''].filter(Boolean).join('\n\n');
   const todos = [...(p.todos ?? [])];
-  for (const x of t.todos) if (todos.length < TODOS_MAX && !todos.some((y) => squash(y.text) === squash(x.text))) todos.push({ id: newStopId(), text: x.text, due: x.due, done: false });
+  for (const x of t.todos) if (todos.length < TODOS_MAX && !todos.some((y) => squash(y.text) === squash(x.text))) todos.push({ id: newStopId(), text: x.text, due: x.due, done: x.done ?? false });
   return {
     plan: { ...p, title: p.title.trim() || t.title || '', days, startDate: p.startDate ?? t.startDate, note: ([...both].length <= PLAN_NOTE_MAX ? both : mine) || null, dayNotes, todos, stops: sorted(stops) },
     added,

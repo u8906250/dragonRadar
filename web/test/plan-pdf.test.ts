@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { paginate, pdfBytes, pdfName, wrap } from '../src/plan-pdf';
+import { paginate, pdfBytes, wrap } from '../src/plan-pdf';
+import { planFile } from '../src/plans';
 
 /** 規劃匯出 PDF（2026-12-24） */
 describe('換行', () => {
@@ -31,5 +32,5 @@ it('PDF 檔：每個物件的位置對、每頁一張圖、網址跳脫', () => 
   expect(s).toContain('/Count 2');
   expect(s).toContain('/Title <FEFF6E058DEF>'.replace(/6E058DEF/, [...'清邁'].map((c) => c.charCodeAt(0).toString(16)).join('')));
   expect(s).toContain('File:%E0%B8%A7%E0%B8%B1%E0%B8%94_\\(1\\).jpg');
-  expect(pdfName('清邁 5/天: "A"')).toBe('清邁 5 天 A.pdf');
+  expect(planFile('清邁 5/天: "A"', 'pdf')).toBe('清邁 5 天 A.pdf');
 });

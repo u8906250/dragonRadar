@@ -351,5 +351,3 @@ export async function planPdf(p: PdfPlan, load: (id: string) => Promise<ImageBit
   for (const b of pics.values()) b.close();
   return new Blob([pdfBytes(p.title, pages)], { type: 'application/pdf' });
 }
-/** 檔名：不能用的字換掉 */
-export const pdfName = (title: string): string => `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || '行程'}.pdf`;
