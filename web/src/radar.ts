@@ -274,7 +274,7 @@ export function labelSpanEm(text: string): number {
  * 車站（2026-12-10 使用者說車站、捷運站標示清楚一點）：站的位置畫一個小圓角方塊、裡面一節小火車，名稱寫在旁邊（右邊，擠不下寫左邊），
  * 方塊是名稱字高的幾倍；名稱和方塊離多遠（字高的幾倍）
  */
-const STATION_ICON_EM = 1.45;
+const STATION_ICON_EM = 1.25;
 const STATION_GAP_EM = 0.3;
 /** 車站跟別的名稱至少留多少（字的大小的幾倍）：左右、上下（別的名稱是 PLACE_LABEL_GAP） */
 const STATION_LABEL_GAP = [1, 0.6];

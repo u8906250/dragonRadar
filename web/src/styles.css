@@ -1456,7 +1456,8 @@ path.map-seam-walkers { --p: 15px; }
 .radar .pl-lane { opacity: 0.5; }
 /* 門牌（2026-12-02）：最淡、最小，不搶路名 */
 .radar .pl-house { opacity: 0.42; stroke: none; }
-.radar .pl-station { font-weight: 700; opacity: 0.92; }
+/* 2026-12-24 使用者說「把捷運線路顏色跟捷運站 存在感低一點」：跟路名差不多淡（原本粗體 0.92） */
+.radar .pl-station { font-weight: 600; opacity: 0.55; }
 /*
  * 車站（2026-12-10 使用者說車站、捷運站標示清楚一點）：站的位置一個小圓角方塊、裡面一節小火車，名稱寫在旁邊。
  * 方塊的顏色：只有一條捷運線經過的是那條線的顏色（radar.ts colorStation 直接設 fill，.lined），轉乘站、台鐵用中性的深色（跟地名一樣）
@@ -1467,10 +1468,11 @@ path.map-seam-walkers { --p: 15px; }
 .radar .pl-station .st-win { fill: var(--label); stroke: none; }
 .radar .pl-station.lined .st-car, .radar .pl-station.lined .st-wheel { fill: #fff; }
 .radar .pl-station.lined.light .st-car, .radar .pl-station.lined.light .st-wheel { fill: #1d1d1f; }
-/* 捷運、輕軌路線（2026-12-10 使用者說畫出紅線、藍線，16 km 內）：線的顏色照 OSM，外面一圈地名的外框色，粗細不跟著縮放 */
+/* 捷運、輕軌路線（2026-12-10 使用者說畫出紅線、藍線，16 km 內）：線的顏色照 OSM，外面一圈地名的外框色，粗細不跟著縮放；
+ * 2026-12-24 使用者說存在感低一點：細一點、淡一點（原本 3、0.9，外框 5.5、0.7） */
 .radar .metro path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
-.radar .metro .metro-casing { stroke: var(--label-halo); stroke-width: 5.5; opacity: 0.7; }
-.radar .metro .metro-line { stroke-width: 3; opacity: 0.9; }
+.radar .metro .metro-casing { stroke: var(--label-halo); stroke-width: 3.6; opacity: 0.4; }
+.radar .metro .metro-line { stroke-width: 2; opacity: 0.4; }
 /* 地標（大巨蛋、公園…，v1.698）：跟車站一樣粗、淡一點 */
 .radar .pl-poi { font-weight: 600; opacity: 0.55; }
 /* 16 km 內的海岸線（從街道圖磚來，v1.640）：實線（v1.641 使用者說近距離的邊界直接用實線）；顏色跟遠的海岸線一樣 */
