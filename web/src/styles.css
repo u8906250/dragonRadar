@@ -3615,6 +3615,7 @@ path.map-canal-flow { --p: 14px; }
 .ps-public span { display: flex; flex-direction: column; font-size: 15px; }
 .ps-public small { color: var(--muted); font-size: 13px; }
 .ps-resume { font-size: 14px; }
+.ps-resume .chip { margin-left: 6px; }
 /* 待辦清單、設定住宿、貼上文字變成行程（2026-12-24，plan-sheet.ts、plan-paste.ts） */
 .ps-tools { margin: 0 0 10px; }
 .ps-todos { margin: 0 0 12px; padding: 4px 12px; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); }

@@ -274,6 +274,8 @@ export function creditAttrs(c: PhotoCredit | undefined): string {
 
 export interface PlanDraft {
   base: string | null;
+  /** 開始改的時候，存好的那份是什麼時候存的（updatedAt）：存檔前看有沒有在別的地方改過 */
+  rev?: number;
   plan: PlanBody;
 }
 const LS_DRAFT = 'dr.planDraft';

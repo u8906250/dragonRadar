@@ -5246,7 +5246,9 @@ function renderList(items: Item[], now: number): void {
   // 我排的規劃（2026-12-23）：列在最上面，公開的不在「景點規劃」再列一次；搜尋、篩選中不列
   const minePlans = mod.sights && searchTerms.length === 0 && typePicks.size === 0 && !dayPick && !onlyOpen && !noHoursPick ? myPlanList : [];
   const myPosts = new Set(minePlans.map((p) => p.postId).filter(Boolean));
-  const draftPlan = mod.sights && minePlans === myPlanList && !planUi?.active() ? readDraft() : null;
+  const unsaved = mod.sights && minePlans === myPlanList && !planUi?.active() ? readDraft() : null;
+  // 改存好的行程改到一半：標在那個行程的卡片上，不另外列一筆（2026-12-24 使用者說的）；清單還沒抓到時先不列，免得閃一下
+  const draftPlan = unsaved && (unsaved.base === null || (myPlansLoaded && !minePlans.some((p) => p.id === unsaved.base))) ? unsaved : null;
   const otherPlans = plans.filter((p) => !myPosts.has(p.g.postId));
   const rows = listRows(items, now).filter((r) => !(r.it && planIds.has(r.it.ev.id)));
   const inRange = rows.filter((r) => r.inScope && r.inTime);
@@ -5338,7 +5340,7 @@ function renderList(items: Item[], now: number): void {
     d.textContent = minePlans.length > 0 ? `我的規劃（${minePlans.length}）` : '我的規劃';
     listEl.appendChild(d);
     if (draftPlan) listEl.appendChild(draftCard(draftPlan));
-    for (const p of minePlans) listEl.appendChild(myPlanCard(p));
+    for (const p of minePlans) listEl.appendChild(myPlanCard(p, unsaved?.base === p.id));
   }
   if (otherPlans.length > 0) {
     const d = document.createElement('li');
@@ -5413,11 +5415,13 @@ function planCard(g: PlanGroup, inRange: boolean): HTMLLIElement {
 let planUi: PlanSheet | null = null;
 /** 我排的規劃（這台裝置或帳號）：景點雷達才抓 */
 let myPlanList: PlanSummary[] = [];
+let myPlansLoaded = false;
 async function loadMyPlans(): Promise<void> {
   if (!mod.sights) return;
   const r = await fetchMyPlans();
   if (!r.ok || !mod.sights) return;
   myPlanList = r.data.plans;
+  myPlansLoaded = true;
   render();
 }
 async function loadPlanUi(): Promise<PlanSheet> {
@@ -5490,11 +5494,13 @@ async function openPlan(id: string): Promise<void> {
     render();
   }
 }
-async function newPlan(): Promise<void> {
+/** resume：點了還沒存的那張卡片，直接接著排 */
+async function newPlan(resume = false): Promise<void> {
   const ui = await loadPlanUi().catch(() => null);
   if (!ui) return showBanner(bannerEl, '載入失敗，請再試一次', 3000);
   clearForPlan();
-  ui.openNew();
+  if (resume) ui.resume();
+  else ui.openNew();
 }
 /** 規劃的連結 網站/p/代碼（functions/p/[id].ts 給 LINE、Threads 看標題） */
 async function sharePlan(title: string, id: string): Promise<void> {
@@ -5541,12 +5547,12 @@ function tapInPlan(id: number | null, group: number[]): void {
   const ev = events.find((x) => ids.includes(x.id));
   if (ev) planUi?.tapSight(sightAsPlace(ev));
 }
-function myPlanCard(p: PlanSummary): HTMLLIElement {
+function myPlanCard(p: PlanSummary, unsaved: boolean): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'ev plan-card my-plan kind-activity';
   const today = todayOf(p, new Date());
   li.innerHTML = `
-    <div class="ev-title"><span class="dot"></span><span class="kind-tag">${p.public ? '已公開' : '不公開'}</span>${esc(p.title)}${today ? `<b class="ps-today">今天第 ${today} 天</b>` : ''}</div>
+    <div class="ev-title"><span class="dot"></span><span class="kind-tag">${p.public ? '已公開' : '不公開'}</span>${esc(p.title)}${unsaved ? '<b class="ps-today">有還沒存的修改</b>' : ''}${today ? `<b class="ps-today">今天第 ${today} 天</b>` : ''}</div>
     <div class="ev-meta">${p.days} 天・${p.stops} 站${p.startDate ? `・${dateOfDay(p.startDate, 1)}出發` : ''}</div>
     <div class="ev-time plan-line">${p.names.map((n) => `<span>${esc(n)}</span>`).join('<i aria-hidden="true"> → </i>')}${p.stops > p.names.length ? '<span>…</span>' : ''}</div>`;
   li.addEventListener('click', () => void openPlan(p.id));
@@ -5556,9 +5562,9 @@ function draftCard(d: PlanDraft): HTMLLIElement {
   const li = document.createElement('li');
   li.className = 'ev plan-card my-plan kind-activity';
   li.innerHTML = `
-    <div class="ev-title"><span class="dot"></span><span class="kind-tag">還沒存</span>${esc(d.plan.title || '還沒取名稱的規劃')}</div>
+    <div class="ev-title"><span class="dot"></span><span class="kind-tag">${d.base ? '還沒存的修改' : '還沒存'}</span>${esc(d.plan.title || '還沒取名稱的規劃')}</div>
     <div class="ev-meta">${d.plan.days} 天・${d.plan.stops.length} 站・只在這個瀏覽器，點這裡接著排</div>`;
-  li.addEventListener('click', () => void newPlan());
+  li.addEventListener('click', () => void newPlan(true));
   return li;
 }
 
@@ -10509,6 +10515,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   endSpotPick(null);
   planUi?.close();
   myPlanList = [];
+  myPlansLoaded = false;
   mod = getModule(id);
   lsSet(LS_MODULE, mod.id);
   events = [];

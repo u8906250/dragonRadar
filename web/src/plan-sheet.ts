@@ -108,6 +108,8 @@ export interface PlanSheet {
   /** 正在排新的（不是看、改存好的） */
   composing: () => boolean;
   openNew: () => void;
+  /** 接著改還沒存的（新的、改到一半的都是） */
+  resume: () => void;
   open: (id: string) => Promise<boolean>;
   close: () => void;
   /** at 是雷達正中間、km 是外圈：沿路的線只給畫面附近的 */
@@ -411,7 +413,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
+      ${saved && readDraft()?.base === saved.id ? '<p class="ps-resume">有還沒存的修改。<button type="button" class="chip small" data-act="edit">接著改</button><button type="button" class="chip small" data-act="drop">不要這次的修改</button></p>' : ''}${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -460,7 +462,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .join('');
     return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '規劃行程'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body ps-edit">
-      ${resumed ? '<p class="ps-resume">接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button></p>' : ''}
+      ${resumed ? `<p class="ps-resume">${draft?.base ? '接著上次還沒存的修改。<button type="button" class="chip small" data-act="drop">不要這次的修改</button>' : '接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button>'}</p>` : ''}
       <p class="ps-tools"><button type="button" class="chip" data-act="paste">貼上文字變成行程</button></p>
       <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
       <div class="ps-two"><label>幾天<select data-f="days">${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === p.days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}</select></label>
@@ -476,7 +478,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       ${list}${legNote(p)}
       <label class="ps-public"><input type="checkbox" data-f="public"${p.public ? ' checked' : ''}><span><b>公開</b><small>${p.public ? '大家在景點雷達上看得到，不會顯示出發日期' : '現在不公開，只有拿到連結的人看得到'}</small></span></label>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad.text)}</p>` : ''}
-      <div class="sheet-actions"><button type="button" class="btn primary" data-act="save"${busy ? ' disabled' : ''}>${busy ? '儲存中…' : '儲存'}</button><button type="button" class="btn" data-act="preview">預覽</button></div>
+      <div class="sheet-actions"><button type="button" class="btn primary" data-act="save"${busy ? ' disabled' : ''}>${busy ? '儲存中…' : '儲存'}</button><button type="button" class="btn" data-act="preview">預覽</button>${draft?.base ? '<button type="button" class="btn" data-act="drop">不要這次的修改</button>' : ''}</div>
       <p class="muted sheet-note small">還沒存的會留在這個瀏覽器，下次打開還在。最多 ${PLAN_DAYS_MAX} 天、一天 ${PLAN_DAY_STOPS} 站。</p>
       </div>`;
   }
@@ -763,6 +765,15 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     bad = null;
     preview = false;
     render();
+    // 改到一半時，別的裝置（或管理者）存過新的：先問，不要直接蓋掉
+    if (d.base && d.rev) {
+      const now = await fetchPlan(d.base, h.admin());
+      if (now.ok && now.data.updatedAt !== d.rev && !window.confirm('這個行程後來在別的地方改過。現在存的話，會用你這份蓋掉，要存嗎？')) {
+        busy = false;
+        if (draft === d) render('[data-act="save"]');
+        return;
+      }
+    }
     const r = await savePlan(d.base, d.plan, h.admin());
     busy = false;
     if (!r.ok) {
@@ -810,7 +821,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     endPaste();
     hotel = null;
     todosOpen = false;
-    draft = { base: d.base, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
+    draft = { base: d.base, rev: d.rev, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
     view = null;
     preview = false;
     touched = isResumed;
@@ -826,9 +837,51 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   function mayDiscard(base: string | null): boolean {
     const d = readDraft();
     if (!d || d.base === base) return true;
-    if (window.confirm(`「${d.plan.title || '還沒取名稱的規劃'}」還沒存，要丟掉嗎？`)) return true;
+    if (window.confirm(`「${d.plan.title || '還沒取名稱的規劃'}」${d.base ? '有還沒存的修改' : '還沒存'}，要丟掉嗎？`)) return true;
     startEdit(d, true);
     return false;
+  }
+
+  /** 不要還沒存的修改：回到存好的樣子（2026-12-24 使用者：改到一半的看起來像多了一個行程） */
+  async function drop(): Promise<void> {
+    const id = draft?.base ?? view?.id;
+    if (!id || busy) return;
+    if ((!draft || touched) && !window.confirm('要丟掉還沒存的修改嗎？存好的行程不會變。')) return;
+    writeDraft(null);
+    if (!draft) {
+      render();
+      h.changed();
+      return;
+    }
+    // 先關掉，抓不到（沒有網路）時才不會停在改到一半的樣子
+    touched = false;
+    close();
+    await open(id);
+  }
+
+  async function open(id: string): Promise<boolean> {
+    const my = ++seq;
+    const r = await fetchPlan(id, h.admin());
+    if (my !== seq) return true;
+    if (!r.ok) {
+      // 刪掉了的：網址也清掉，重新整理不會再找一次；連不上的留著
+      if (r.status === 404 && !active()) h.url(null);
+      h.banner(r.message, 5000);
+      return false;
+    }
+    endPlay();
+    endPaste();
+    draft = null;
+    preview = false;
+    view = { ...r.data, stops: sorted(r.data.stops) };
+    picked = openStop = null;
+    // 出發後打開先看今天的
+    day = todayOf(view, new Date()) ?? 0;
+    sheet.scrollTop = 0;
+    h.url(r.data.id.length === 16 ? r.data.id : null);
+    show();
+    fit();
+    return true;
   }
 
   function close(): void {
@@ -837,7 +890,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     endPlay();
     endPaste();
     hotel = null;
-    const left = draft !== null && touched && draftWorth(draft.plan);
+    const left = draft !== null && touched && draftWorth(draft.plan) ? draft : null;
     // 只是打開來看、沒改的不留草稿
     if (draft && !touched) writeDraft(null);
     draft = null;
@@ -849,7 +902,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     sheet.hidden = true;
     sheet.replaceChildren();
     h.url(null);
-    if (left) h.banner('還沒存的規劃留在這個瀏覽器，下次按「＋規劃行程」接著排', 5000);
+    if (left) h.banner(left.base ? '修改還沒存，先留在這個瀏覽器；打開這個行程就能接著改' : '還沒存的規劃留在這個瀏覽器，下次按「＋規劃行程」接著排', 5000);
     h.changed();
   }
 
@@ -860,6 +913,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     close,
     share: () => view && h.share(view.title, view.id),
     delete: () => void remove(),
+    drop: () => void drop(),
     save: () => void save(),
     edit: () => {
       if (!view || !mayDiscard(view.id)) return;
@@ -867,7 +921,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const { title, days, startDate, note, dayNotes, todos, stops } = view;
       // 有待辦清單以前存的草稿：待辦用存好的
       if (d?.base === view.id) startEdit({ ...d, plan: { ...d.plan, todos: d.plan.todos ?? todos } }, true);
-      else startEdit({ base: view.id, plan: { title, days, startDate, note, dayNotes, todos, public: view.public, stops } }, false);
+      else startEdit({ base: view.id, rev: view.updatedAt, plan: { title, days, startDate, note, dayNotes, todos, public: view.public, stops } }, false);
     },
     preview: () => {
       preview = true;
@@ -1111,30 +1165,11 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       if (d?.base === null) startEdit(d, true);
       else startEdit({ base: null, plan: emptyPlan() }, false);
     },
-    open: async (id) => {
-      const my = ++seq;
-      const r = await fetchPlan(id, h.admin());
-      if (my !== seq) return true;
-      if (!r.ok) {
-        // 刪掉了的：網址也清掉，重新整理不會再找一次；連不上的留著
-        if (r.status === 404 && !active()) h.url(null);
-        h.banner(r.message, 5000);
-        return false;
-      }
-      endPlay();
-      endPaste();
-      draft = null;
-      preview = false;
-      view = { ...r.data, stops: sorted(r.data.stops) };
-      picked = openStop = null;
-      // 出發後打開先看今天的
-      day = todayOf(view, new Date()) ?? 0;
-      sheet.scrollTop = 0;
-      h.url(r.data.id.length === 16 ? r.data.id : null);
-      show();
-      fit();
-      return true;
+    resume: () => {
+      const d = readDraft();
+      if (d) startEdit(d, true);
     },
+    open,
     close,
     radarView: (at, km) => {
       const p = plan();
