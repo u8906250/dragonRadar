@@ -23,6 +23,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 import { EarthGround, type EarthGroundData } from './earth-ground';
 import type { TaxiRoad } from './taxi-road';
+import { drawKit, kitPoles, readKit, type Kit } from './park-kit3d';
 import { boxOf, decodeQ, Grid, hash, hashAt, inBox, inRing, parkMapDrawer, segDist, type Box, type ParkMap, type Pt } from './woof-land';
 
 /** web/public/earth3d/index.json（gen-earth3d-city.py） */
@@ -50,8 +51,10 @@ export interface EarthCell {
   f?: string;
   /** 樹：「東,北,樹冠半徑,高」 */
   t?: string;
-  /** 綠地：「種類:外圈/洞…」，g 草地、w 樹林、t 跑道、c 球場 */
+  /** 綠地：「種類:外圈/洞…」，g 草地、w 樹林、t 跑道、c 球場、p 遊戲場的軟墊 */
   g?: string;
+  /** 公園裡的遊具、涼亭、長椅（park-kit3d.ts） */
+  y?: string;
   /** 水 */
   w?: string;
   /** 路燈（OSM 有的）：「東,北」 */
@@ -150,7 +153,7 @@ const LAYER = { ground: -8.9, grass: -8.8, path: -8.7, water: -8.6, road: -8.5, 
 const HILL = -8;
 const HILL_UP = 0.95;
 /** 平地上一層層的順序（材質的名字 → 第幾層） */
-const LAYER_OF: Record<string, number> = { grass: LAYER.grass, court: LAYER.grass + 0.02, track: LAYER.grass + 0.04, path: LAYER.path, water: LAYER.water, road: LAYER.road, white: LAYER.white, yellow: LAYER.yellow, zebra: LAYER.zebra };
+const LAYER_OF: Record<string, number> = { grass: LAYER.grass, court: LAYER.grass + 0.02, track: LAYER.grass + 0.04, play: LAYER.grass + 0.06, path: LAYER.path, water: LAYER.water, road: LAYER.road, white: LAYER.white, yellow: LAYER.yellow, zebra: LAYER.zebra };
 /** 每公尺幾個像素（牆的圖） */
 const PX = 32;
 /** 人行空橋：橋面的底、頂，屋頂的底（gen-earth3d.py SKY_ROOF）離地幾公尺（橋下要讓車過，約 5 公尺） */
@@ -786,6 +789,9 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     // 球場、操場的跑道
     court: lambert({ color: 0x6f9f8a }, true),
     track: lambert({ color: 0xb0604a }, true),
+    // 公園：遊戲場的軟墊、遊具
+    play: lambert({ color: 0xd08a5e }, true),
+    kit: lambert({ color: 0xffffff, vertexColors: true }),
     // 高架：橋面、水泥（底下照不到太陽，自己亮一點）
     span: lambert({ map: asphaltTex }),
     concrete: lambert({ color: 0xc9c7c0, emissive: 0x2e2e2c }),
@@ -802,7 +808,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     Object.assign(c, { depthTest: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
     return c;
   };
-  const HM: Record<string, THREE.Material> = Object.fromEntries((['path', 'water', 'road', 'white', 'yellow', 'zebra', 'grass', 'court', 'track'] as const).map((k) => [k, onHill(M[k])]));
+  const HM: Record<string, THREE.Material> = Object.fromEntries((['path', 'water', 'road', 'white', 'yellow', 'zebra', 'grass', 'court', 'track', 'play'] as const).map((k) => [k, onHill(M[k])]));
   M.ribbon.userData.glow = 0.5;
   glowMats.push(M.ribbon);
 
@@ -976,6 +982,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     waters: Area[];
     paths: Array<{ w: number; a: Pt; b: Pt }>;
     trees: Tree[];
+    kits: Kit[];
     signals: Signal[];
     lamps: Pt[];
     slamps: StreetLamp[];
@@ -1002,7 +1009,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     if (!ch) {
       const [i, j] = key.split('_').map(Number);
       const c: Pt = [(i + 0.5) * CHUNK, (j + 0.5) * CHUNK];
-      ch = { key, i, j, c, state, retryAt: 0, hilly: false, blds: [], roads: [], crosses: [], greens: [], waters: [], paths: [], trees: [], signals: [], lamps: [], slamps: [], skies: [], pillars: [], posts: [], decks: [], legs: [], woods: null, job: null, built: false, root: null, small: [], treeM: [], woodM: [] };
+      ch = { key, i, j, c, state, retryAt: 0, hilly: false, blds: [], roads: [], crosses: [], greens: [], waters: [], paths: [], trees: [], kits: [], signals: [], lamps: [], slamps: [], skies: [], pillars: [], posts: [], decks: [], legs: [], woods: null, job: null, built: false, root: null, small: [], treeM: [], woodM: [] };
       ch.hilly = G.hilly([c[0] - CHUNK / 2, c[1] - CHUNK / 2, c[0] + CHUNK / 2, c[1] + CHUNK / 2]);
       chunks.set(key, ch);
     }
@@ -1072,6 +1079,11 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
       const [x, y, r, h] = nums(s);
       ch.trees.push({ at: [x, y], r, h });
       addPole([x, y], Math.max(0.12, Math.min(0.35, r * 0.08)));
+    }
+    for (const s of list(raw.y ?? '')) {
+      const k = readKit(s);
+      ch.kits.push(k);
+      for (const [at, r] of kitPoles(k)) addPole(at, r);
     }
     yield 'step';
     for (const s of list(raw.l ?? '')) {
@@ -1456,6 +1468,8 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     grass: M.grass,
     court: M.court,
     track: M.track,
+    play: M.play,
+    kit: M.kit,
     path: M.path,
     water: M.water,
     sigPole: M.pole,
@@ -1470,8 +1484,10 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     slope: M.slope,
     slopePave: M.slopePave,
   };
-  const SOLID = new Set(['g', 'o', 'r', 'H', 'K', 'C', 'M', 'shop', 'roof', 'ribbon', 'sigPole', 'sigBox', 'deck', 'span', 'concrete']);
-  const SMALL = new Set(['sigPole', 'sigBox', 'lensG', 'lensR', 'lamp', 'skyGlass']);
+  const SOLID = new Set(['g', 'o', 'r', 'H', 'K', 'C', 'M', 'shop', 'roof', 'ribbon', 'sigPole', 'sigBox', 'deck', 'span', 'concrete', 'kit']);
+  const UV0: V2 = [0, 0];
+  const kitCol: Record<number, THREE.Color> = {};
+  const SMALL = new Set(['sigPole', 'sigBox', 'lensG', 'lensR', 'lamp', 'skyGlass', 'kit']);
   /** 每一種材質先準備好（看不見的一點點）：開車開到第一次出現的樣子才不會停下來等 */
   {
     const g = new THREE.BufferGeometry();
@@ -1596,7 +1612,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     }
     yield 'step';
     // 草地、步道、水（山坡上的綠地就是山坡那一層，不用再畫）
-    for (const g of ch.greens) if (!ch.hilly || g.k === 't' || g.k === 'c' || !G.hilly(g.box) || G.heightAt([(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2]) < 0.05) fillRing(A2(g.k === 't' ? 'track' : g.k === 'c' ? 'court' : 'grass'), g.rings, 0);
+    for (const g of ch.greens) if (!ch.hilly || g.k === 't' || g.k === 'c' || g.k === 'p' || !G.hilly(g.box) || G.heightAt([(g.box[0] + g.box[2]) / 2, (g.box[1] + g.box[3]) / 2]) < 0.05) fillRing(A2(g.k === 't' ? 'track' : g.k === 'c' ? 'court' : g.k === 'p' ? 'play' : 'grass'), g.rings, 0);
     for (const p of ch.paths) strip(A2('path'), p.a, p.b, p.w / 2, 0, true, true);
     for (const w of ch.waters) fillRing(A2('water'), w.rings, 0);
     yield 'step';
@@ -1737,6 +1753,8 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
         slab(con, hw * g, rail, (hw - 0.25) * g, rail, [0, 1, 0]);
       }
     }
+    // 公園裡的遊具、涼亭、長椅
+    for (const k of ch.kits) drawKit((a, b, c, nn, hex) => A2('kit').tri(a, b, c, UV0, UV0, UV0, nn, (kitCol[hex] ??= new THREE.Color(hex))), k, T(k.at));
     for (const [x, y, h] of ch.legs) boxGeo([x, y], [0, 1], T([x, y]) + (h - 1) / 2, 1.3, h - 1, 1.3, A2('concrete'));
     yield 'step';
     const order = chunkList.indexOf(ch) * 1e-5;

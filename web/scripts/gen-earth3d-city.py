@@ -10,6 +10,7 @@
   再往外 VIEW_OUT 公尺的房子、馬路只是看得到
 - 地形：汪星那份（woof3d，gen-woof-world.mjs 從 Terrarium 高程磚整理的）。平地一律當 0；比國館高 10 公尺以上、連著真的山的地方才有高度
   （高程磚把大樓也算進去，市區一小塊一小塊的高起來不是真的山）；馬路附近抹平一點
+- 公園：草地、遊戲場的軟墊；遊具、涼亭、長椅、健身架照 OSM 標的位置；OSM 沒標樹的公園，樹是估的（5.5 千棵上下）
 - 高架橋、捷運高架段：OSM 只寫第幾層，離地多高是估的（LAYER_H）；兩頭接地的地方照坡度慢慢上去
 用法：python3 web/scripts/gen-earth3d-city.py
 """
@@ -539,6 +540,9 @@ def main():
                 f = min(1, (s * 7 + 3.5) / L) if L else 0
                 add_tree((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f), t, 5)
     print('trees', len(trees))
+    tg4 = Grid(10)
+    for p, _ in trees:
+        tg4.add(p[0] - 4.5, p[1] - 4.5, p[0] + 4.5, p[1] + 4.5, p)
 
     # ---- 綠地、水
     def areas(match):
@@ -571,14 +575,16 @@ def main():
                 k = 'g'
         return k
 
-    # 公園：裡面沒有另外畫草地的整片當草地；操場、球場（國館到 101 那一塊照舊，不加）
+    # 公園（2026-12-24 使用者說「3D 小公園沒有畫出來」）：裡面沒有另外畫草地的整片當草地；操場、球場；遊戲場鋪軟墊。
+    # 遊具、涼亭、長椅、健身架只放 OSM 有標的（樣子、朝哪裡是估的）；樹 OSM 沒標的公園用估的：沿著邊種，避開馬路、步道、房子、遊戲場
     extra = 0
+    parks, mats = [], []
     for rs, t, b in areas(lambda t: t.get('leisure') in ('park', 'pitch', 'track', 'playground')):
         c = centroid(rs[0])
-        if (old(c) and area(rs[0]) < 60000) or in_park(c):
+        if in_park(c) or not in_view(c):
             continue
         kind = t.get('leisure')
-        if kind == 'park':
+        if kind == 'park' and t.get('name') != '籃球場':
             n = tot = 0
             for i in range(12):
                 for j in range(12):
@@ -586,10 +592,15 @@ def main():
                     if in_ring(p, rs[0]):
                         tot += 1
                         n += bool(cover(p))
-            if tot and n / tot > 0.15:
+            # 大廣場是鋪面（信義廣場、市民廣場這些），有標草地的照標的
+            bare = tot and n / tot <= 0.15 and not (old(c) and '廣場' in t.get('name', '') and area(rs[0]) > 4000)
+            parks.append((rs, t, b, bare))
+            if not bare:
                 continue
             green.append((rs, 'g', b))
-        elif kind != 'playground':
+        elif kind == 'playground':
+            mats.append((rs, b))
+        else:
             green.append((rs, 't' if kind == 'track' else 'c', b))
         extra += 1
     water = [(rs, 'a', b) for rs, t, b in areas(lambda t: t.get('natural') == 'water' or t.get('amenity') == 'fountain' or t.get('water') in ('pond', 'basin', 'reflecting_pool')) if not in_park(centroid(rs[0])) and not in_bld(centroid(rs[0]))]
@@ -726,6 +737,130 @@ def main():
                     break
     print('deck segs', len(deck_out), 'pillars', len(pillars))
 
+
+
+    # ---- 公園裡的東西
+    hill_at = lambda p: T[min(TY - 1, max(0, round((p[1] - Y0) / T_STEP)))][min(TX - 1, max(0, round((p[0] - X0) / T_STEP)))] > 0.05
+    inr = lambda p, rs, b: b[0] <= p[0] <= b[2] and b[1] <= p[1] <= b[3] and in_ring(p, rs[0]) and not any(in_ring(p, h) for h in rs[1:])
+    edge = lambda p, ring: min(seg_dist(p, u, v) for u, v in zip(ring, ring[1:] + ring[:1]))
+    kg, fg, hard = Grid(100), Grid(10), Grid(50)
+    for k in parks:
+        kg.add(*k[2], k)
+    for pw, u, v in paths:
+        fg.add(min(u[0], v[0]) - 3, min(u[1], v[1]) - 3, max(u[0], v[0]) + 3, max(u[1], v[1]) + 3, (u, v, pw / 2))
+    for rs, k, b in green:
+        if k in 'tc':
+            hard.add(*b, (rs, b))
+    for rs, k, b in water:
+        hard.add(*b, (rs, b))
+    park_at = lambda p: next((k for k in kg.at(p) if inr(p, k[0], k[2])), None)
+    on_path = lambda p, m: any(seg_dist(p, u, v) < w + m for u, v, w in fg.at(p))
+    clear = lambda p, m: not on_road(p, m) and not in_bld(p) and not any(in_bld((p[0] + a * m, p[1] + c * m)) for a, c in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+    def along(ring):
+        """最長的一邊朝哪裡（弧度，從東往北）"""
+        u, v = max(zip(ring, ring[1:] + ring[:1]), key=lambda e: math.dist(*e))
+        return math.atan2(v[1] - u[1], v[0] - u[0])
+
+    kit, kit_at = [], []
+
+    def put(k, p, ang, w=0, d=0, m=0.0):
+        """放一個東西：S 溜滑梯組、L 溜滑梯、W 鞦韆、E 翹翹板、F 健身架、H 涼亭（寬、深）、B 長椅；太靠近房子、馬路、別的東西就不放"""
+        need = {'S': 3.4, 'L': 2.6, 'W': 2.9, 'E': 1.8, 'F': 1.6, 'H': max(w, d) / 2 + 0.6, 'B': 0.6}[k]
+        if not in_view(p) or in_park(p) or not clear(p, m) or any(math.dist(p, q) < need + e for q, e in kit_at):
+            return False
+        kit_at.append((p, need))
+        kit.append((p, f"{k},{p[0]:.1f},{p[1]:.1f},{ang:.2f}" + (f",{w:.1f},{d:.1f}" if k == 'H' else '')))
+        return True
+
+    # 遊具：OSM 標了是什麼的照標的；只標一個點的遊戲場，鋪一塊 5 公尺的軟墊放一組溜滑梯
+    PLAY = {'structure': 'S', 'playhouse': 'S', 'climbingframe': 'S', 'slide': 'L', 'swing': 'W', 'basketswing': 'W', 'seesaw': 'E', 'springy': 'E'}
+    spots = [(en(n['id']), n['tags']) for n in nodes.values() if 'playground' in n.get('tags', {}) or n.get('tags', {}).get('leisure') == 'playground']
+    for w in ways.values():
+        if 'playground' in w.get('tags', {}) and closed_ring(w):
+            spots.append((centroid(closed_ring(w)), w['tags']))
+    for p, t in spots:
+        k = park_at(p)
+        if not k or t.get('leisure') == 'playground':
+            continue
+        ang = along(k[0][0])
+        if put(PLAY.get(t['playground'], 'S'), p, ang) and not any(inr(p, *q) for q in mats):
+            mats.append((lambda o: ([o], box(o)))([(p[0] + 3.6 * math.cos(a * math.pi / 6), p[1] + 3.6 * math.sin(a * math.pi / 6)) for a in range(12)]))
+    for p, t in spots:
+        k = park_at(p)
+        if not k or t.get('leisure') != 'playground' or any(inr(p, *q) for q in mats) or not clear(p, 2):
+            continue
+        o = [(p[0] + 5 * math.cos(a * math.pi / 6), p[1] + 5 * math.sin(a * math.pi / 6)) for a in range(12)]
+        mats.append(([o], box(o)))
+    for rs, b in mats:
+        # 軟墊上還沒有遊具的：中間一組溜滑梯，夠大的旁邊再放鞦韆、翹翹板
+        c = centroid(rs[0])
+        green.append((rs, 'p', b))
+        hard.add(*b, (rs, b))
+        if any(inr(q, rs, b) for q, _ in kit_at) or not inr(c, rs, b):
+            continue
+        ang = along(rs[0]) if len(rs[0]) != 12 else along((park_at(c) or (rs,))[0][0])
+        put('S', c, ang)
+        for k, m in (('W', 7.5), ('E', 11.5)):
+            for sg in (1, -1):
+                q = (c[0] + math.cos(ang) * m * sg, c[1] + math.sin(ang) * m * sg)
+                if inr(q, rs, b) and edge(q, rs[0]) > 1.6 and put(k, q, ang + math.pi / 2):
+                    break
+    # 涼亭（有寫 building 的已經當房子畫了）、健身架、長椅
+    for e in list(nodes.values()) + list(ways.values()):
+        t = e.get('tags', {})
+        if 'building' in t or 'building:part' in t:
+            continue
+        what = 'H' if t.get('amenity') == 'shelter' and t.get('shelter_type') != 'public_transport' else 'F' if t.get('leisure') == 'fitness_station' else 'B' if t.get('amenity') == 'bench' else ''
+        if not what:
+            continue
+        ring = closed_ring(e) if e['type'] == 'way' else None
+        if e['type'] == 'way' and not ring:
+            continue
+        p = centroid(ring) if ring else en(e['id'])
+        k = park_at(p)
+        if not k:
+            continue
+        ang = along(ring or k[0][0])
+        w = d = 3.6
+        if ring and what == 'H':
+            us = [q[0] * math.cos(ang) + q[1] * math.sin(ang) for q in ring]
+            vs = [q[1] * math.cos(ang) - q[0] * math.sin(ang) for q in ring]
+            w, d = (min(9, max(2.4, max(z) - min(z))) for z in (us, vs))
+        if what == 'B' and num(t.get('direction')) is not None:
+            ang = -math.radians(num(t['direction']))
+        put(what, p, ang, w, d)
+    # 樹：OSM 標了夠多的就照標的，不然補到大概每 45 平方公尺一棵（最多 70 棵）
+    planted = 0
+    for rs, t, b, bare in parks:
+        A = area(rs[0])
+        name = t.get('name', '')
+        if A < 90 or A > 60000 or '平台' in name:
+            continue
+        have = sum(1 for q, _ in trees if inr(q, rs, b))
+        room = min(70, int(A / 45)) - have
+        if have > A / 250 or room <= 0 or hill_at(centroid(rs[0])):
+            continue
+        spots = []
+        for i in range(int((b[2] - b[0]) / 5) + 1):
+            for j in range(int((b[3] - b[1]) / 5) + 1):
+                p = (b[0] + (i + 0.2 + 0.6 * hash01(b[0] + i, b[1] + j, 21)) * 5, b[1] + (j + 0.2 + 0.6 * hash01(b[0] + i, b[1] + j, 22)) * 5)
+                if not inr(p, rs, b) or not (bare or cover(p)):
+                    continue
+                e = edge(p, rs[0])
+                if e < 1.2 or not clear(p, 1.8) or on_path(p, 0.8) or any(inr(p, *q) or edge(p, q[0][0]) < 1.5 for q in hard.at(p)) or any(math.dist(p, q) < f + 1 for q, f in kit_at):
+                    continue
+                spots.append((hash01(*p, 23) + (0 if e < 6 else 0.75), p))
+        for _, p in sorted(spots):
+            if room > 0 and not any(math.dist(p, q) < 4.5 for q in tg4.at(p)):
+                n = len(trees)
+                add_tree(p, {'height': str(5.5 + 3 * hash01(*p, 24)), 'diameter_crown': str(4.2 + 2.4 * hash01(*p, 25))}, 1)
+                if len(trees) > n:
+                    tg4.add(p[0] - 4.5, p[1] - 4.5, p[0] + 4.5, p[1] + 4.5, p)
+                    room -= 1
+                    planted += 1
+    print("parks", len(parks), 'bare', sum(1 for k in parks if k[3]), 'mats', len(mats), 'kit', collections.Counter(z[0] for _, z in kit), 'planted', planted)
+
     # ---- 一格一格
     cells = collections.defaultdict(lambda: collections.defaultdict(list))
     key = lambda p: (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
@@ -737,6 +872,8 @@ def main():
         cells[key(a)]['f'].append(f"{pw}:{enc([a, b])}")
     for p, s in trees:
         cells[key(p)]['t'].append(s)
+    for p, s in kit:
+        cells[key(p)]['y'].append(s)
     for p in lamps:
         cells[key(p)]['l'].append(f"{p[0]:.1f},{p[1]:.1f}")
     for p, s in street_lamps:
