@@ -3767,6 +3767,20 @@ let legisBallot: 'legis' | 'party' = electionKind === 'party' ? 'party' : 'legis
 if (electionKind === 'party') lastElectionYear.legis = electionYear;
 /** 現在這個卷軸的格（由舊到新） */
 let yearStops = STOPS_OF[electionKind];
+/**
+ * 手機上預設收起來，只留一顆寫著選舉種類、年份的按鈕（2026-12-24 使用者說「公民雷達左邊的卡片 在手機板預設收起來只顯示部分」），
+ * 點了打開、再點收起；電腦版照舊整張（styles.css 的 .ey-fold、.shut 只在手機有作用）
+ */
+let yearsOpen = false;
+const KIND_NAMES: Record<ElectionKind, string> = { mayor: '縣市長', council: '議員', president: '總統', legis: '立委', party: '政黨票' };
+function paintYearFold(): void {
+  yearBox.classList.toggle('shut', !yearsOpen);
+  const b = yearBox.querySelector<HTMLButtonElement>('.ey-fold');
+  if (!b) return;
+  b.textContent = `${KIND_NAMES[electionKind]} ${yearStops.find((st) => st.id === electionYear)?.label ?? electionYear} ${yearsOpen ? '▴' : '▾'}`;
+  b.setAttribute('aria-expanded', String(yearsOpen));
+  b.title = yearsOpen ? '收起' : '換選舉種類、年份';
+}
 function buildYearSlider(): void {
   const kind = electionKind;
   yearStops = STOPS_OF[kind];
@@ -3778,7 +3792,7 @@ function buildYearSlider(): void {
     .reverse()
     .map((st) => `<button type="button" data-year="${st.id}">${st.label}</button>`)
     .join('')}</div><input type="range" min="0" max="${yearStops.length - 1}" step="1" aria-label="選舉年份" /></div>`;
-  yearBox.innerHTML = `<div class="ey-kind ey-grid" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('council', '議員')}${tab('president', '總統')}${tab('legis', '立委')}</div>${ballot}${bg}${body}`;
+  yearBox.innerHTML = `<button type="button" class="chip ey-fold"></button><div class="ey-kind ey-grid" role="group" aria-label="選舉種類">${tab('mayor', '縣市長')}${tab('council', '議員')}${tab('president', '總統')}${tab('legis', '立委')}</div>${ballot}${bg}${body}`;
   // 卷軸的高度照格數
   yearBox.style.setProperty('--ey-h', `${(yearStops.length - 1) * 16 + 15}px`);
   syncYearSlider();
@@ -3791,6 +3805,7 @@ function syncYearSlider(): void {
     range.setAttribute('aria-valuetext', `${yearStops[i]?.label ?? electionYear} 年`);
   }
   for (const b of yearBox.querySelectorAll<HTMLButtonElement>('[data-year]')) b.classList.toggle('on', Number(b.dataset.year) === electionYear);
+  paintYearFold();
 }
 buildYearSlider();
 yearBox.addEventListener('input', (e) => {
@@ -3799,6 +3814,11 @@ yearBox.addEventListener('input', (e) => {
 });
 yearBox.addEventListener('click', (e) => {
   const t = e.target as Element;
+  if (t.closest('.ey-fold')) {
+    yearsOpen = !yearsOpen;
+    paintYearFold();
+    return;
+  }
   if (t.closest('[data-bg]')) {
     bgOn = !bgOn;
     buildYearSlider();
