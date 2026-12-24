@@ -63,6 +63,8 @@ export interface BuilderHost {
   /** 他站得住：國館外面、不是房子、水、作品的牆 */
   ok(p: Pt): boolean;
   floor(p: Pt): number;
+  /** 車子快撞到他（地球的叫車）：這一格退到哪裡；不用退是 null */
+  aside?(p: Pt, dt: number): Pt | null;
   /** 離 p 最近、他站得住的國館外面 */
   outsideNear(p: Pt): Pt | null;
   ll(p: Pt): [number, number];
@@ -278,6 +280,8 @@ export function createBuilder(h: BuilderHost): Builder {
   let youAt: Pt | null = null;
   let stillAt = 0;
   let grow = 1;
+  /** 正在讓車子過 */
+  let hopping = false;
   let lookAt = -Infinity;
   let state: WoofBuilderState = h.first;
   let closed = false;
@@ -349,6 +353,13 @@ export function createBuilder(h: BuilderHost): Builder {
       grow = Math.min(1, grow + dt * 4);
       moving = true;
     }
+    // 車子快撞到他：往旁邊退開，小跳步
+    const away = h.aside?.(at, dt) ?? null;
+    if (away) at = away;
+    if (away || hopping) moving = true;
+    if (hopping && !away) h.redrawMaps();
+    hopping = !!away;
+    if (away) up = 0.09 * Math.abs(Math.sin(now / 70));
     const site = busy() && job()?.build ? h.frame(job()!.build!) : null;
     const face = site?.c ?? y;
     if (gap(face, at) > 0.3) {

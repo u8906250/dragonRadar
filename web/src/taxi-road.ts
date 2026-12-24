@@ -804,3 +804,84 @@ export function exitSpot(q: Pose, off: (p: Pt) => number, stand: (p: Pt) => bool
       }
   return road;
 }
+
+// ---- 車子快撞到人：人先退開一點（2026-12-24 使用者說「車子如果撞到自己或是小幫手 自己或是小幫手被撞到前要稍微退開」）
+/** 離車身不到這麼近算會撞到；退到離車身這麼遠（公尺） */
+export const DODGE_NEAR = 0.35;
+export const DODGE_M = 0.8;
+/** 看車子接下來幾秒會開到哪裡 */
+const DODGE_S = 1.1;
+
+/** p 在車子的前面多遠、右邊多遠（從車子中間量） */
+const inCar = (q: Pose, p: Pt): Pt => {
+  const d: Pt = [p[0] - q.at[0], p[1] - q.at[1]];
+  return [Math.sin(q.h) * d[0] + Math.cos(q.h) * d[1], Math.cos(q.h) * d[0] - Math.sin(q.h) * d[1]];
+};
+/** p 離車身多遠（公尺；在車身裡面是負的） */
+export function carGap(q: Pose, p: Pt): number {
+  const [a, r] = inCar(q, p);
+  const [x, y] = [Math.abs(a) - CAR_L / 2, Math.abs(r) - CAR_W / 2];
+  return x < 0 && y < 0 ? Math.max(x, y) : Math.hypot(Math.max(0, x), Math.max(0, y));
+}
+/** 車子現在和接下來一秒多會開過的地方，每公尺一個；照 path 走的（s 是走到哪）不會超過終點，你開的照現在的方向盤。停著的是空的 */
+export function sweep(d: Drive, path?: TaxiPath, s = 0): Pose[] {
+  if (Math.abs(d.v) < 0.05) return [];
+  const n = Math.ceil(Math.abs(d.v) * DODGE_S + 0.8);
+  const out: Pose[] = [{ at: d.at, h: d.h }];
+  if (path) {
+    for (let i = 1; i <= n && s + i - 1 < path.len; i++) out.push(poseOn(path, Math.min(path.len, s + i)));
+    return out;
+  }
+  const m = Math.sign(d.v);
+  const bend = (Math.tan(d.steer) / WHEEL_BASE) * m;
+  let q = out[0];
+  for (let i = 1; i <= n; i++) {
+    const f = fwd(q.h + bend / 2);
+    q = { at: [q.at[0] + f[0] * m, q.at[1] + f[1] * m], h: q.h + bend };
+    out.push(q);
+  }
+  return out;
+}
+/** p 離車子會開過的地方多遠 */
+export const laneGap = (lane: Pose[], p: Pt): number => lane.reduce((m, q) => Math.min(m, carGap(q, p)), Infinity);
+/**
+ * 站在 p 會不會被撞到：會的話往旁邊退到哪裡、走多快（公尺／秒，車子越快到就越快）；不會就是 null。
+ * 往近的那一邊退，差不多近就退到人行道那邊（off 是離馬路多遠）；兩邊都站不了人就不動
+ */
+export function dodge(lane: Pose[], v: number, p: Pt, off: (p: Pt) => number, stand: (p: Pt) => boolean): { to: Pt; speed: number } | null {
+  const first = lane.findIndex((q) => carGap(q, p) < DODGE_NEAR);
+  if (first < 0) return null;
+  // 車子開到哪裡的時候 p 就在旁邊
+  let by = lane[first];
+  for (const q of lane) if (carGap(q, p) < DODGE_NEAR && Math.abs(inCar(q, p)[0]) < Math.abs(inCar(by, p)[0])) by = q;
+  const [r, right] = [inCar(by, p)[1], fwd(by.h + Math.PI / 2)];
+  let best: { to: Pt; move: number; cost: number } | null = null;
+  for (const side of [1, -1])
+    for (const m of [DODGE_M, DODGE_M + 0.5, DODGE_M + 1, 0.5]) {
+      const move = side * (CAR_W / 2 + m) - r;
+      const to: Pt = [p[0] + right[0] * move, p[1] + right[1] * move];
+      const cost = Math.abs(move) + (off(to) > 0 ? 0 : 1) + (laneGap(lane, to) < 0.45 ? 3 : 0) + (m < DODGE_M ? 0.8 : 0);
+      if ((best && cost >= best.cost) || !stand(to) || !stand([(p[0] + to[0]) / 2, (p[1] + to[1]) / 2])) continue;
+      best = { to, move: Math.abs(move), cost };
+    }
+  if (!best) return null;
+  return { to: best.to, speed: Math.max(1.8, Math.min(10, best.move / Math.max(0.12, (first / Math.max(0.1, Math.abs(v))) * 0.7))) };
+}
+/** 一個人（你、小幫手）退開：開始退就退到定位，車子過了也不會停在一半 */
+export class Aside {
+  private go: { to: Pt; speed: number } | null = null;
+  stop(): void {
+    this.go = null;
+  }
+  /** 這一格退到哪裡；不用退是 null */
+  step(p: Pt, dt: number, lane: Pose[], v: number, off: (p: Pt) => number, stand: (p: Pt) => boolean): Pt | null {
+    if (lane.length) this.go = dodge(lane, v, p, off, stand) ?? this.go;
+    if (!this.go) return null;
+    const { to, speed } = this.go;
+    const d = Math.hypot(to[0] - p[0], to[1] - p[1]);
+    const k = d > 1e-6 ? Math.min(1, (speed * dt) / d) : 1;
+    const q: Pt = [p[0] + (to[0] - p[0]) * k, p[1] + (to[1] - p[1]) * k];
+    if (k === 1 || !stand(q)) this.go = null;
+    return k === 1 || stand(q) ? q : null;
+  }
+}

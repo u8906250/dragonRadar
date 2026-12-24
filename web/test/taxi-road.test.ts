@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
-import { autoSpeed, badness, CAR_W, curbSide, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, sideOf, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
+import { Aside, autoSpeed, badness, CAR_L, CAR_W, carGap, curbSide, dodge, DODGE_M, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, laneGap, poseOn, rideZoom, sideOf, stepKmh, sweep, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
 import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
@@ -439,5 +439,107 @@ describe('拉近到車裡（2026-12-22 使用者說「車子有辦法拉近視�
     expect(Math.min(...cams.filter((c) => c > 0))).toBe(5.5);
     expect(cams.filter((c, i) => i && (c === 0) !== (cams[i - 1] === 0))).toHaveLength(1);
     expect(rideZoom(z.v, 0.05).cam).toBe(0);
+  });
+});
+
+describe('車子快撞到人：人先退開一點（2026-12-24 使用者說的）', () => {
+  const yes = (): boolean => true;
+  const road = (p: Pt): number => Math.max(0, Math.abs(p[0]) - 6);
+  /** 開到底（或 secs 秒）：人一路上離車身最近多遠、總共退了幾公尺 */
+  const run = (next: (dt: number) => { d: Drive; lane: ReturnType<typeof sweep> } | null, p0: Pt, off: (p: Pt) => number, stand: (p: Pt) => boolean = yes, dt = 1 / 30): { min: number; moved: number; at: Pt } => {
+    const who = new Aside();
+    let [p, min, moved] = [p0, Infinity, 0];
+    for (let i = 0; i < 3000; i++) {
+      const c = next(dt);
+      if (!c) break;
+      const q = who.step(p, dt, c.lane, c.d.v, off, stand);
+      if (q) {
+        moved += Math.hypot(q[0] - p[0], q[1] - p[1]);
+        p = q;
+      }
+      min = Math.min(min, carGap(c.d, p));
+    }
+    return { min, moved, at: p };
+  };
+  /** 你開的：油門、方向盤固定 */
+  const drive = (d0: Drive, gas: number, turn: number, secs: number, max = DRIVE_MAX) => {
+    let [d, t] = [d0, 0];
+    return (dt: number) => ((t += dt) > secs ? null : ((d = driveStep(d, gas, turn, dt, max, () => 0, never)), { d, lane: sweep(d) }));
+  };
+
+  it('離車身多遠：車頭前面、旁邊、裡面', () => {
+    const q = { at: [0, 0] as Pt, h: Math.PI / 2 };
+    expect(carGap(q, [CAR_L / 2 + 1, 0])).toBeCloseTo(1);
+    expect(carGap(q, [0, -CAR_W / 2 - 0.5])).toBeCloseTo(0.5);
+    expect(carGap(q, [0, 0])).toBeLessThan(0);
+  });
+  it('站在路中間：往近的那一邊退一點點，剛好讓車子過去；差不多近就退到人行道那邊', () => {
+    const lane = sweep({ at: [4.5, 0], h: 0, v: 10, steer: 0 });
+    const left = dodge(lane, 10, [3.6, 8], road, yes)!;
+    expect(left.to[0]).toBeCloseTo(4.5 - CAR_W / 2 - DODGE_M);
+    expect(left.to[1]).toBeCloseTo(8);
+    expect(dodge(lane, 10, [4.4, 8], road, yes)!.to[0]).toBeGreaterThan(6);
+    // 那一邊是牆：退到另一邊；兩邊都不行就不動
+    expect(dodge(lane, 10, [3.6, 8], road, (p) => p[0] > 3.2)!.to[0]).toBeGreaterThan(6);
+    expect(dodge(lane, 10, [3.6, 8], road, never)).toBeNull();
+  });
+  it('旁邊、後面、停著的車、還很遠的不用退', () => {
+    const d = { at: [0, 0] as Pt, h: 0, v: 5, steer: 0 };
+    for (const p of [[CAR_W / 2 + 0.5, 3], [0, -CAR_L / 2 - 0.5], [0, 30]] as Pt[]) expect(dodge(sweep(d), 5, p, road, yes)).toBeNull();
+    expect(sweep({ ...d, v: 0 })).toEqual([]);
+  });
+  it('你開車：20 到 120 公里、打方向盤、倒車都碰不到人，只退一兩步', () => {
+    for (const kmh of [20, 50, 80, 120])
+      for (const x of [-1, -0.4, 0, 0.4, 1])
+        for (const dt of [1 / 60, 1 / 20]) {
+          const v = kmh / 3.6;
+          const r = run(drive({ at: [0, 0], h: 0, v, steer: 0 }, 1, 0, 4, v), [x, 50], road, yes, dt);
+          expect(r.min).toBeGreaterThan(0.05);
+          expect(r.moved).toBeLessThan(2.2);
+        }
+    // 從停著開始往前、往後
+    for (const [gas, y] of [[1, 4], [-1, -4]]) {
+      const r = run(drive({ at: [0, 0], h: 0, v: 0, steer: 0 }, gas, 0, 4), [0.3, y], road);
+      expect(r.min).toBeGreaterThan(0.05);
+      expect(r.moved).toBeGreaterThan(0.5);
+    }
+    // 轉彎：站在車子會彎過去的地方
+    for (const turn of [-1, 1]) {
+      const d0: Drive = { at: [0, 0], h: 0, v: 6, steer: 0 };
+      let d = d0;
+      for (let i = 0; i < 45; i++) d = driveStep(d, 0.4, turn, 1 / 30, 8, () => 0, never);
+      const r = run(drive(d0, 0.4, turn, 4, 8), d.at, road);
+      expect(r.min).toBeGreaterThan(0.05);
+      expect(r.moved).toBeGreaterThan(0.3);
+    }
+  });
+  it('真的馬路：叫的車開過來，站在路上的人都來得及退開；停下來的地方前面不用退', () => {
+    let n = 0;
+    for (const r of roads.filter((x) => x.cls !== 'v' && x.pts.length > 1)) {
+      const [a, b] = [r.pts[0], r.pts[1]];
+      const h = Math.atan2(b[0] - a[0], b[1] - a[1]);
+      const d = r.w / 2 + 1.5;
+      const p: Pt = [(a[0] + b[0]) / 2 + Math.cos(h) * d, (a[1] + b[1]) / 2 - Math.sin(h) * d];
+      if (n >= 60 || R.off(p) < 1) continue;
+      const path = R.hail(p);
+      if (!path || path.len < 40) continue;
+      n++;
+      for (const back of [5, 20]) {
+        let s = Math.max(0, path.len - 60);
+        let v = 9;
+        const spot = poseOn(path, path.len - back).at;
+        const res = run((dt) => {
+          v = autoSpeed(path, s, v, dt, true);
+          s = Math.min(path.len, s + Math.max(v, 0.15) * dt);
+          return s >= path.len - 0.02 ? null : { d: { ...poseOn(path, s), v, steer: 0 }, lane: sweep({ ...poseOn(path, s), v, steer: 0 }, path, s) };
+        }, spot, (q) => R.off(q));
+        expect(res.min).toBeGreaterThan(0.05);
+        expect(res.moved).toBeLessThan(3.5);
+      }
+      const end = poseOn(path, path.len);
+      const front: Pt = [end.at[0] + Math.sin(end.h) * (CAR_L / 2 + 0.8), end.at[1] + Math.cos(end.h) * (CAR_L / 2 + 0.8)];
+      expect(laneGap(sweep({ ...poseOn(path, path.len - 2), v: 2, steer: 0 }, path, path.len - 2), front)).toBeGreaterThan(0.35);
+    }
+    expect(n).toBeGreaterThan(30);
   });
 });
