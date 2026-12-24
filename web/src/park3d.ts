@@ -754,7 +754,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       <button type="button" class="p3d-feed" hidden></button>
     </div>
     <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
-    <div class="p3d-speed" role="group" aria-label="上限速度：最快開多快"><button type="button" class="p3d-slower" aria-label="上限慢一點">−</button><b aria-live="polite"><i>上限速度</i><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="上限快一點">＋</button></div>
+    <div class="p3d-speed"><div class="p3d-now"><i>目前速度</i><strong>0</strong><small>km/h</small></div><div class="p3d-limit" role="group" aria-label="上限速度：最快開多快"><button type="button" class="p3d-slower" aria-label="上限慢一點">−</button><b aria-live="polite"><i>上限速度</i><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="上限快一點">＋</button></div></div>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
       <!-- 爬 101（2026-12-22）：走到 101 的牆邊、平台的牆邊或外緣才出現；爬的時候是「放手」，滑下去的時候是「抓住」 -->
@@ -4557,9 +4557,17 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   const topSpeed = (): number => kmh / 3.6;
   function showSpeed(): void {
-    $('.p3d-speed span').textContent = String(kmh);
+    $('.p3d-limit span').textContent = String(kmh);
     $<HTMLButtonElement>('.p3d-slower').disabled = kmh === TAXI_KMH[0];
     $<HTMLButtonElement>('.p3d-faster').disabled = kmh === TAXI_KMH[TAXI_KMH.length - 1];
+  }
+  /** 右下角的目前速度（2026-12-24 使用者說「也顯示目前速度」）：數字有變才改；倒車也寫多快 */
+  let nowKmh = 0;
+  function showNow(v: number): void {
+    const k = Math.round(Math.abs(v) * 3.6);
+    if (k === nowKmh) return;
+    nowKmh = k;
+    $('.p3d-now strong').textContent = String(k);
   }
   function setSpeed(d: number): void {
     kmh = stepKmh(kmh, d);
@@ -4660,6 +4668,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (t.mode === 'go') t.car.fade(Math.min(1, (t.path.len - t.s) / 30));
     const [y, tilt] = carSlope(t.at);
     t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door * t.side, nightNow, y, tilt);
+    if (t.mode === 'ride') showNow(t.at.v);
     if (t.mode !== 'wait') lane = t.mode === 'ride' ? sweep(t.at, t.auto?.path, t.auto?.s) : sweep(t.at, t.path, t.s);
     return moving;
   }

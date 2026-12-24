@@ -2905,15 +2905,21 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-dest[hidden] { display: none; }
 .p3d.p3d-riding .p3d-taxi { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 /* 調速度（2026-12-23）：在車上才有，「下車」「選目的地」上面 */
-.p3d-speed { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(106px + env(safe-area-inset-bottom)); display: none; align-items: stretch; height: 44px; border: 2px solid #15171c; border-radius: 999px; overflow: hidden; background: rgba(244, 239, 230, 0.95); color: #15171c; box-shadow: 2px 2px 0 #15171c; -webkit-user-select: none; user-select: none; }
+.p3d-speed { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(106px + env(safe-area-inset-bottom)); display: none; flex-direction: column; border: 2px solid #15171c; border-radius: 22px; overflow: hidden; background: #15171c; color: #15171c; box-shadow: 2px 2px 0 #15171c; line-height: 1; font-variant-numeric: tabular-nums; -webkit-user-select: none; user-select: none; }
 .p3d.p3d-riding .p3d-speed { display: flex; }
-.p3d-speed button { font: inherit; font-size: 24px; font-weight: 700; line-height: 1; width: 44px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; touch-action: manipulation; }
-.p3d-speed button:active { background: #ecd08f; }
-.p3d-speed button:disabled { opacity: 0.3; cursor: default; background: none; }
-/* 上面寫「上限速度」（2026-12-24 使用者說「右下顯示速度註明是上限速度」：不是現在開多快），下面數字和單位同一行 */
-.p3d-speed b { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; gap: 2px 3px; width: 80px; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
-.p3d-speed i { flex: 0 0 100%; font-style: normal; font-size: 10.5px; text-align: center; opacity: 0.8; }
+.p3d-speed i { font-style: normal; font-size: 10.5px; font-weight: 700; opacity: 0.8; }
 .p3d-speed small { font-size: 10px; font-weight: 700; opacity: 0.7; }
+/* 上面深色的是目前速度（2026-12-24 使用者說「也顯示目前速度」），下面淺色的是上限速度（同一天說「右下顯示速度註明是上限速度」）；數字的寬度固定，變快變慢不會左右跳 */
+.p3d-now { display: flex; align-items: baseline; justify-content: center; gap: 5px; padding: 7px 0 6px; color: #f4efe6; }
+.p3d-now strong { min-width: 2.1em; text-align: right; font-size: 25px; font-weight: 800; }
+.p3d-limit { display: flex; align-items: stretch; height: 42px; background: #f4efe6; }
+.p3d-limit button { font: inherit; font-size: 24px; font-weight: 700; line-height: 1; width: 44px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; touch-action: manipulation; }
+.p3d-limit button:active { background: #ecd08f; }
+.p3d-limit button:disabled { opacity: 0.3; cursor: default; background: none; }
+.p3d-limit b { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; gap: 2px 3px; width: 80px; font-size: 18px; }
+.p3d-limit i { flex: 0 0 100%; text-align: center; }
+/* 手機橫著拿：上面是小地圖，速度放到「下車」「目的地」左邊 */
+@media (orientation: landscape) and (max-height: 460px) { .p3d-speed { right: calc(182px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); } }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-speed, .p3d.p3d-flying .p3d-speed, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }
