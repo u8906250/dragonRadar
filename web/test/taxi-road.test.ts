@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import X from '../public/earth3d/xinyi.json';
-import { autoSpeed, badness, CAR_W, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
+import { autoSpeed, badness, CAR_W, curbSide, DRIVE_FAST, DRIVE_MAX, driveStep, exitSpot, HAIL_M, poseOn, rideZoom, sideOf, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiRoad } from '../src/taxi-road';
 import { decodeQ, Grid, inRing, type Pt } from '../src/woof-land';
 
 /** 叫車（2026-12-22 使用者說的）：真的馬路（OpenStreetMap，國館到 101） */
@@ -379,6 +379,47 @@ describe('自己開', () => {
     expect(p[1]).toBeCloseTo(0, 6);
     expect(exitSpot({ at: [4, 0], h: 0 }, off, (q) => q[0] < 0)![0]).toBeLessThan(0);
     expect(exitSpot({ at: [4, 0], h: 0 }, off, never)).toBeNull();
+  });
+});
+
+describe('開哪一邊的門（2026-12-24 使用者說「靠哪邊停車就開那邊的門」）', () => {
+  const off = (p: Pt): number => Math.max(0, Math.abs(p[0]) - 6);
+  it('靠右停開右邊、靠左停開左邊；車頭朝哪裡都一樣；停在正中間照你站的那一邊', () => {
+    expect([curbSide({ at: [4.5, 0], h: 0 }, off), curbSide({ at: [-4.5, 0], h: 0 }, off)]).toEqual([1, -1]);
+    expect([curbSide({ at: [4.5, 0], h: Math.PI }, off), curbSide({ at: [-4.5, 0], h: Math.PI }, off)]).toEqual([-1, 1]);
+    expect([curbSide({ at: [0, 0], h: 0 }, off, 1), curbSide({ at: [0, 0], h: 0 }, off, -1)]).toEqual([1, -1]);
+    expect([sideOf({ at: [0, 0], h: 0 }, [2, 1]), sideOf({ at: [0, 0], h: 0 }, [-2, 1]), sideOf({ at: [0, 0], h: Math.PI }, [2, 1])]).toEqual([1, -1, -1]);
+  });
+  it('單行道你站哪一邊就靠哪一邊停、開那一邊的門，下車也站在那一邊', () => {
+    const one = new TaxiRoads([{ cls: 't', w: 8, two: false, pts: [[-300, 0], [300, 0]] }]);
+    for (const y of [6, -6]) {
+      const path = one.hail([50, y])!;
+      const end = poseOn(path, path.len);
+      const side = curbSide(end, (p) => one.off(p));
+      expect(side).toBe(sideOf(end, [50, y]));
+      expect(sideOf(end, exitSpot(end, (p) => one.off(p), () => true, side)!)).toBe(side);
+    }
+  });
+  it('真的馬路：開門那一邊 1 公尺外就是路邊（小巷子從對向來的，靠你對面停就開對面）', () => {
+    let [n, curb] = [0, 0];
+    for (const r of roads.filter((x) => x.cls !== 'v' && x.pts.length > 1)) {
+      const [a, b] = [r.pts[0], r.pts[1]];
+      const h = Math.atan2(b[0] - a[0], b[1] - a[1]);
+      for (const s of [1, -1]) {
+        const d = (r.w / 2 + 1.5) * s;
+        const p: Pt = [(a[0] + b[0]) / 2 + Math.cos(h) * d, (a[1] + b[1]) / 2 - Math.sin(h) * d];
+        if (n >= 400 || R.off(p) < 1) continue;
+        const path = R.hail(p);
+        if (!path) continue;
+        const end = poseOn(path, path.len);
+        const side = curbSide(end, (q) => R.off(q), sideOf(end, p));
+        const m = (CAR_W / 2 + 1) * side;
+        n++;
+        if (R.off([end.at[0] + Math.cos(end.h) * m, end.at[1] - Math.sin(end.h) * m]) > 0) curb++;
+      }
+    }
+    expect(n).toBeGreaterThan(100);
+    expect(curb / n).toBeGreaterThan(0.95);
   });
 });
 

@@ -339,7 +339,7 @@ export interface Taxi3d {
   group: THREE.Group;
   /** 儀表台的螢幕：時速、自動開到哪裡、還有多遠 */
   screen(kmh: number, to: string, left: string, max?: number): void;
-  /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1，往右邊那一扇）、晚上多暗；y 地面多高、tilt 車頭往上多少（坡上） */
+  /** 放在哪裡（公尺）、面向、前輪轉多少、這一格走了多遠（輪子轉）、門開多少（0～1 是右邊那一扇、0～-1 是左邊那一扇）、晚上多暗；y 地面多高、tilt 車頭往上多少（坡上） */
   pose(at: [number, number], h: number, steer: number, rolled: number, door: number, night: number, y?: number, tilt?: number): void;
   /** 0 看不見～1（開走的時候慢慢不見） */
   fade(a: number): void;
@@ -540,9 +540,10 @@ export function buildTaxi(): Taxi3d {
         w.w.rotation.x = -spin;
         if (w.front) w.turn.rotation.y = -steer;
       }
-      const e = door * door * (3 - 2 * door);
+      const o = Math.abs(door);
+      const e = o * o * (3 - 2 * o);
       for (const d of doors) {
-        const k = d.side === 1 ? e : 0;
+        const k = d.side * door > 0 ? e : 0;
         d.hinge.rotation.set(-0.5 * k, 0, 1.05 * k * d.side);
       }
       skin.envMapIntensity = cap.envMapIntensity = 1 - 0.78 * night;

@@ -771,12 +771,31 @@ function driveBit(d: Drive, gas: number, turn: number, dt: number, max: number, 
   return { at: d.at, h: d.h, v: 0, steer, hit: true };
 }
 
-/** 下車站哪裡：靠人行道的右邊先找，再左邊、後面（站得住、盡量不在馬路上） */
-export function exitSpot(q: Pose, off: (p: Pt) => number, stand: (p: Pt) => boolean): Pt | null {
+/** 哪一邊：1 右邊、-1 左邊 */
+export type Side = 1 | -1;
+/** p 在車子的哪一邊 */
+export const sideOf = (q: Pose, p: Pt): Side => (Math.cos(q.h) * (p[0] - q.at[0]) - Math.sin(q.h) * (p[1] - q.at[1]) < 0 ? -1 : 1);
+/** 車子靠哪一邊停：車頭、中間、車尾往兩邊量到馬路邊，近的那一邊；差不多近的（車子在中間）照 same */
+export function curbSide(q: Pose, off: (p: Pt) => number, same: Side = 1): Side {
+  const [f, r] = [fwd(q.h), fwd(q.h + Math.PI / 2)];
+  const gap = (side: Side): number => {
+    let sum = 0;
+    for (const a of [-1.4, 0, 1.4]) {
+      let d = CAR_W / 2;
+      while (d < 14 && off([q.at[0] + f[0] * a + r[0] * d * side, q.at[1] + f[1] * a + r[1] * d * side]) <= 0) d += 0.2;
+      sum += d / 3;
+    }
+    return sum;
+  };
+  const more = gap(1) - gap(-1);
+  return Math.abs(more) < 0.3 ? same : more < 0 ? 1 : -1;
+}
+/** 下車站哪裡：先找 first 那一邊，再另一邊、後面（站得住、盡量不在馬路上） */
+export function exitSpot(q: Pose, off: (p: Pt) => number, stand: (p: Pt) => boolean, first: Side = 1): Pt | null {
   const [f, r] = [fwd(q.h), fwd(q.h + Math.PI / 2)];
   let road: Pt | null = null;
   for (let d = CAR_W / 2 + 0.7; d <= 14; d += 0.6)
-    for (const side of [1, -1])
+    for (const side of [first, -first])
       for (const a of [0, 1.5, -1.5, 3, -3]) {
         const p: Pt = [q.at[0] + r[0] * d * side + f[0] * a, q.at[1] + r[1] * d * side + f[1] * a];
         if (!stand(p)) continue;

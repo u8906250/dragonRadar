@@ -34,7 +34,7 @@ import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
 import { FramePace } from './frame-pace';
 import { GrassTiles } from './grass-tiles';
 import { EARTH_PLACES, layoutMap, placeAt, type EarthPlace, type PlaceMark } from './earth-places';
-import { autoSpeed, badness, DRIVE_FAST, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type TaxiPath } from './taxi-road';
+import { autoSpeed, badness, curbSide, DRIVE_FAST, driveStep, exitSpot, poseOn, RIDE_CAM, rideZoom, sideOf, stepKmh, TAXI_KMH, TAXI_KMH_0, TaxiRoads, type Drive, type Side, type TaxiPath } from './taxi-road';
 import { buildTaxi, CABIN_EYE, CABIN_EYE_TALL, prepareTaxi, type Taxi3d } from './taxi3d';
 import { atEdge, climbStep, fallStep, grab, leap as leapOff, groundBelow, LEDGES, place as holdAt, tangent, toLocal, walkLedge, type Hold } from './tower101';
 import { altOf, azOf, boneMoonEnu, CONSTELLATIONS, type Enu, moonEnu, moonLit, skyLook, starEnu, sunEnu } from './sky';
@@ -3780,7 +3780,7 @@ export function openPark3D(o: Park3DOptions): () => void {
    * come 開過來、wait 停在旁邊等你、ride 你在開（out：按了下車，煞車、開門）、go 下車後自己開走。怎麼開在 taxi-road.ts、樣子在 taxi3d.ts。
    * auto：你在地圖上選了目的地（to），車子自動開過去（2026-12-22 使用者說「叫車後 能否指定地圖的位置 自動開過去？」）；推方向就換你開
    */
-  let taxi: { car: Taxi3d; mode: 'come' | 'wait' | 'ride' | 'go'; at: Drive; path: TaxiPath; s: number; door: number; since: number; out: boolean; from: Pt; auto: { path: TaxiPath; s: number; to: Pt; name: string } | null } | null = null;
+  let taxi: { car: Taxi3d; mode: 'come' | 'wait' | 'ride' | 'go'; at: Drive; path: TaxiPath; s: number; door: number; side: Side; since: number; out: boolean; from: Pt; auto: { path: TaxiPath; s: number; to: Pt; name: string } | null } | null = null;
   const riding = (): boolean => taxi?.mode === 'ride';
   let holdFace = NaN;
   let climbed = 0;
@@ -4447,7 +4447,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (closed || world !== 'earth' || flight) return;
       dropTaxi();
       const at = poseOn(path, 0);
-      taxi = { car: buildTaxi(), mode: 'come', at: { ...at, v: 9, steer: 0 }, path, s: 0, door: 0, since: performance.now(), out: false, from: pos, auto: null };
+      taxi = { car: buildTaxi(), mode: 'come', at: { ...at, v: 9, steer: 0 }, path, s: 0, door: 0, side: 1, since: performance.now(), out: false, from: pos, auto: null };
       scene.add(taxi.car.group);
       renderer.compile(taxi.car.group, camera, scene);
       msg('車子來了，停下來就可以上車', 5000);
@@ -4516,10 +4516,17 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     drawMaps(true);
   }
-  /** 車子停好、門開了：站到人行道，車子等一下自己開走 */
+  /** 開哪一邊的門（2026-12-24 使用者說「靠哪邊停車就開那邊的門」）：靠路邊那一邊；下車的時候那一邊站不了人（牆），就開站得了的那一邊 */
+  function doorSide(t: NonNullable<typeof taxi>): Side {
+    if (t.mode === 'wait') return curbSide(t.at, offRoad, sideOf(t.at, pos));
+    const side = curbSide(t.at, offRoad);
+    const p = exitSpot(t.at, offRoad, (q) => standOk(q), side);
+    return p ? sideOf(t.at, p) : side;
+  }
+  /** 車子停好、門開了：從開門那一邊站到人行道，車子等一下自己開走 */
   function getOff(): void {
     const t = taxi!;
-    const p = exitSpot(t.at, offRoad, (q) => standOk(q));
+    const p = exitSpot(t.at, offRoad, (q) => standOk(q), t.side);
     t.out = false;
     if (!p) return msg('這裡下不了車，再往前開一點', 4000);
     leaveCar();
@@ -4630,6 +4637,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     const near = Math.hypot(pos[0] - t.at.at[0], pos[1] - t.at.at[1]) < BOARD_M + 1;
     const open = t.mode === 'wait' ? near : t.mode === 'ride' ? t.out && t.at.v === 0 : t.mode === 'go' && now - t.since < 900;
+    if (open && t.door === 0) t.side = doorSide(t);
     const door = Math.max(0, Math.min(1, t.door + (open ? dt : -dt) * 1.7));
     const moving = door !== t.door || t.mode === 'come' || t.mode === 'go' || t.at.v !== 0;
     t.door = door;
@@ -4637,7 +4645,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 開走的最後 30 公尺慢慢不見
     if (t.mode === 'go') t.car.fade(Math.min(1, (t.path.len - t.s) / 30));
     const [y, tilt] = carSlope(t.at);
-    t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door, nightNow, y, tilt);
+    t.car.pose(t.at.at, t.at.h, t.at.steer, rolled, door * t.side, nightNow, y, tilt);
     return moving;
   }
   /** 地圖上自動開的路線：還沒走的那一段橘色的線，最後一個圓點 */
@@ -6916,7 +6924,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         himAt: () => curBuilder()?.spot() ?? null,
         climb: () => (hold ? { ...hold, ...holdAt(hold), label: climbShown } : { label: climbShown }),
         climbPress: () => climbPress(),
-        taxi: () => (taxi ? { mode: taxi.mode, ...taxi.at, s: taxi.s, len: taxi.path.len, door: taxi.door, off: taxiRoads?.off(taxi.at.at), label: taxiShown, auto: taxi.auto && { s: taxi.auto.s, len: taxi.auto.path.len, end: taxi.auto.path.pts[taxi.auto.path.pts.length - 1] } } : { label: taxiShown }),
+        taxi: () => (taxi ? { mode: taxi.mode, ...taxi.at, s: taxi.s, len: taxi.path.len, door: taxi.door, side: taxi.side, you: sideOf(taxi.at, pos), off: taxiRoads?.off(taxi.at.at), label: taxiShown, auto: taxi.auto && { s: taxi.auto.s, len: taxi.auto.path.len, end: taxi.auto.path.pts[taxi.auto.path.pts.length - 1] } } : { label: taxiShown }),
         taxiPress: () => taxiPress(),
         kmh: () => kmh,
         issuePins: () => civic?.group.children.filter((c) => c instanceof THREE.Sprite).map((c) => c.visible),
