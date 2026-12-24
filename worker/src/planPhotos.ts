@@ -45,11 +45,13 @@ export interface PhotoCredit {
   text: string;
   url: string;
 }
-const CREDIT_URL_RE = /^https:\/\/commons\.wikimedia\.org\/wiki\/File:[^\s"'<>]{1,400}$/;
+const CREDIT_URL_RE = /^https:\/\/commons\.wikimedia\.org\/wiki\/File:[^\s"'<>]{1,900}$/;
 function readCredit(v: unknown): PhotoCredit | null {
   const c = v as { text?: unknown; url?: unknown } | null | undefined;
   const text = typeof c?.text === 'string' ? c.text.replace(/\s+/g, ' ').trim() : '';
-  if (!text || typeof c?.url !== 'string' || !CREDIT_URL_RE.test(c.url)) return null;
+  if (v === undefined || v === null) return null;
+  // 默默不存的話，照片會沒有標作者就放出去
+  if (!text || typeof c?.url !== 'string' || !CREDIT_URL_RE.test(c.url)) throw new ReportError(400, '照片來源要有作者、授權和 Wikimedia Commons 的檔案頁');
   return { text: [...text].slice(0, 200).join(''), url: c.url };
 }
 

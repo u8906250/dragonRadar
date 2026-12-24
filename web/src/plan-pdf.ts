@@ -307,21 +307,24 @@ export async function planPdf(p: PdfPlan, load: (id: string) => Promise<ImageBit
       });
     });
   }
-  const small: Array<{ text: string; url?: string }> = [
-    ...(p.roads ? [{ text: '時間和路線照 OpenStreetMap 的路算；搭車沒有算塞車和等車，尖峰時間要多抓一點。', url: 'https://www.openstreetmap.org/copyright' }] : []),
-    ...(p.credits.length > 0 ? [{ text: '照片來源（點了看原圖和授權）：' }] : []),
-    ...p.credits,
-  ];
-  small.forEach((x) => {
-    const k = para(x.text, 8, WIDTH, { color: SOFT });
-    blocks.push({
-      h: k.h + 1,
-      draw: (y, links) => {
-        k.draw(LEFT, y);
-        if (x.url) links.push({ x: LEFT, y, w: WIDTH, h: k.h, url: x.url });
-      },
-    });
-  });
+  /** 最後的小字：幾欄並排，有網址的可以點 */
+  const small = (list: Array<{ text: string; url?: string }>, size: number, cols: number): void => {
+    const w = WIDTH / cols;
+    for (let i = 0; i < list.length; i += cols) {
+      const row = list.slice(i, i + cols).map((x) => ({ ...x, ink: para(x.text, size, w - (cols > 1 ? 8 : 0), { color: SOFT }) }));
+      blocks.push({
+        h: Math.max(...row.map((x) => x.ink.h)) + 1,
+        draw: (y, links) =>
+          row.forEach((x, k) => {
+            x.ink.draw(LEFT + k * w, y);
+            if (x.url) links.push({ x: LEFT + k * w, y, w: w - 4, h: x.ink.h, url: x.url });
+          }),
+      });
+    }
+  };
+  if (p.roads) small([{ text: '時間和路線照 OpenStreetMap 的路算；搭車沒有算塞車和等車，尖峰時間要多抓一點。', url: 'https://www.openstreetmap.org/copyright' }], 8, 1);
+  if (p.credits.length > 0) small([{ text: '照片來源（前面是第幾天-第幾站；點了看原圖和授權）：' }], 8, 1);
+  small(p.credits, 7, 3);
 
   const plan = paginate(blocks, PAGE_H - TOP - BOTTOM);
   const pages: PdfPage[] = [];

@@ -690,9 +690,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         }),
       );
       const all = clocks(p);
-      /** 每一張照片第一次出現在哪一站（來源那一段用） */
+      /** 每一張照片第一次出現在第幾天的第幾站，跟雷達上的編號一樣（來源那一段用） */
       const from = new Map<string, string>();
-      for (const s of p.stops) for (const id of s.photos) if (!from.has(id)) from.set(id, s.name);
+      for (const s of p.stops) for (const id of s.photos) if (!from.has(id)) from.set(id, `${s.day}-${stopsOfDay(p.stops, s.day).indexOf(s) + 1}`);
       const blob = await planPdf(
         {
           title: p.title,
@@ -714,7 +714,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
               leg: legOf.get(s.id) ?? '',
             })),
           })),
-          credits: [...from].flatMap(([id, name]) => (p.credits?.[id] ? [{ text: `${name}：${p.credits[id].text}`, url: p.credits[id].url }] : [])),
+          credits: [...from].flatMap(([id, at]) => (p.credits?.[id] ? [{ text: `${at}　${p.credits[id].text}`, url: p.credits[id].url }] : [])),
           roads: [...legOf.values()].some((x) => /約 /.test(x)),
         },
         async (id) => {

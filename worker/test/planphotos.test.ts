@@ -65,8 +65,10 @@ describe('規劃的照片', () => {
   it('照片來源：只有管理者能寫、要是維基共享資源的頁面；看規劃、公開的都帶著', async () => {
     const credit = { text: 'Ann／CC BY-SA 4.0', url: 'https://commons.wikimedia.org/wiki/File:A.jpg' };
     const put = async (c: unknown, admin: boolean) => (await addPlanPhoto(env, { photo: JPEG, credit: c }, 'ip', 'me', admin, T0)).id;
-    const [a, b, c] = [await put(credit, true), await put(credit, false), await put({ ...credit, url: 'https://x.example/File:A.jpg' }, true)];
-    const plan = await save(body([[a, b, c]], { public: true }));
+    const [a, b] = [await put(credit, true), await put(credit, false)];
+    // 不合格的要說，不能默默沒標作者
+    expect(await status(put({ ...credit, url: 'https://x.example/File:A.jpg' }, true))).toBe(400);
+    const plan = await save(body([[a, b]], { public: true }));
     expect(plan.credits).toEqual({ [a]: credit });
     expect((await getPlan(env, plan.id, 'friend', false)).credits).toEqual({ [a]: credit });
     const [e] = await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 });
