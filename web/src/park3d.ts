@@ -3751,13 +3751,21 @@ export function openPark3D(o: Park3DOptions): () => void {
     root.querySelector('.p3d-compass')?.classList.remove('on');
   };
   let saved = '';
+  const spotKey = (at: Pt): string => `${world},${at[0].toFixed(2)},${at[1].toFixed(2)},${yaw.toFixed(2)},${pitch.toFixed(2)}`;
   const remember = (): void => {
+    // 地球的街道還沒載入好（畫面暗著，不知道站不站得住）：不記，才不會蓋掉上次的位置
+    if (earthCover && world === 'earth') return;
     // 在 101 上：記 101 底下那一面牆外面的地上（下次從那裡開始）
     const at = hold ? groundBelow(hold) : pos;
-    const key = `${world},${at[0].toFixed(2)},${at[1].toFixed(2)},${yaw.toFixed(2)},${pitch.toFixed(2)}`;
+    const key = spotKey(at);
     if (key === saved) return;
     saved = key;
     saveSpot(world, ll(at[0], at[1]), yaw, pitch);
+  };
+  /** 街道載入失敗、先回國館：上次的位置留著，走動了才記新的 */
+  const backToStart = (): void => {
+    pos = en(START);
+    saved = spotKey(pos);
   };
   let rememberedAt = 0;
   const keys = new Set<string>();
@@ -5331,6 +5339,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     let at: Pt = to === 'woof' ? stairsFront() : en(START);
     let face: [number, number] = to === 'woof' ? [Math.atan2(-out[0], -out[1]), 0] : [(START_HEADING * Math.PI) / 180, -0.05];
     pendingSpot = null;
+    let out3d = false;
     if (sp) {
       const p = en(sp.at);
       const q = inside(p, outline) || (to === 'woof' && city) ? nearestStand(p) : null;
@@ -5339,11 +5348,16 @@ export function openPark3D(o: Park3DOptions): () => void {
         // 國館外面：先站在那裡（畫面暗著），那幾塊載入了再確認站不站得住
         [at, face] = [p, [sp.yaw, sp.pitch]];
         pendingSpot = sp;
+      } else {
+        // 地球的國館外面：一樣先站在那裡、畫面暗著，等那附近的街道（2026-12-24；原本會變成國館的入口）
+        [at, face] = [p, [sp.yaw, sp.pitch]];
+        out3d = true;
       }
     }
     pos = at;
     pendingFrom = pos;
     if (pendingSpot && city) coverCity();
+    if (out3d) coverEarth();
     [yaw, pitch] = face;
     eyeFloor = NaN;
     turf.reset();
@@ -5643,7 +5657,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (!earthCover || !earthCity || world !== 'earth') return;
     if (now > earthWaitTo) {
       earthCover = false;
-      pos = en(START);
+      backToStart();
       eyeFloor = NaN;
       fadeIn = performance.now();
       msg('國館外面的街道載入失敗，先回到國館', 5000);
@@ -5723,7 +5737,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         // 在國館裡就不打擾（走不出去而已）；上次停在外面的回國館的起點
         if (!earthCover) return;
         earthCover = false;
-        pos = en(START);
+        backToStart();
         fadeIn = performance.now();
         msg('國館外面的街道載入失敗，先回到國館', 5000);
       })

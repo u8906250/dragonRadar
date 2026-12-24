@@ -1662,18 +1662,11 @@ const in3DArea = (ev: { lat: number; lng: number }): boolean => inEarth3D(ev.lat
 const inHelpArea = (ev: { lat: number; lng: number }): boolean => inBox(toEN(ev.lat, ev.lng), CIVIC_HELP_BOX);
 
 /**
- * 按 3D 從哪裡開始（2026-12-23 大安區、信義區做好了）：雷達中間在走得到的範圍裡、而且離上次進 3D 的時候挪了 NEAR_MOVED_KM 以上，
- * 從那附近的路上開始；沒挪的話接著上次停的地方
+ * 按 3D 從哪裡開始：上次在地球 3D 離開的地方（2026-12-24 使用者說「進地圖的位置 跟上次離開的時候不同」：
+ * 原本雷達中間挪了 150 公尺以上就改從那附近開始）；從來沒進過的，雷達中間在走得到的範圍裡就從那附近的路上開始
  */
-const LS_3D_FROM = 'dr.park3dFrom';
-const NEAR_MOVED_KM = 0.15;
 function nearFor3D(): { lat: number; lng: number } | undefined {
-  if (!inEarth3D(origin.lat, origin.lng)) return undefined;
-  const was = /^(-?[\d.]+),(-?[\d.]+)$/.exec(lsGet(LS_3D_FROM) ?? '');
-  const here = { lat: origin.lat, lng: origin.lng };
-  if (was && haversineKm(here, { lat: Number(was[1]), lng: Number(was[2]) }) < NEAR_MOVED_KM) return undefined;
-  lsSet(LS_3D_FROM, `${here.lat.toFixed(5)},${here.lng.toFixed(5)}`);
-  return here;
+  return !lsGet('dr.park3dEarth') && inEarth3D(origin.lat, origin.lng) ? { lat: origin.lat, lng: origin.lng } : undefined;
 }
 
 /** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
