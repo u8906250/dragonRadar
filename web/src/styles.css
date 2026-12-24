@@ -2910,8 +2910,10 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-speed button { font: inherit; font-size: 24px; font-weight: 700; line-height: 1; width: 44px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; touch-action: manipulation; }
 .p3d-speed button:active { background: #ecd08f; }
 .p3d-speed button:disabled { opacity: 0.3; cursor: default; background: none; }
-.p3d-speed b { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 44px; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
-.p3d-speed small { font-size: 10px; font-weight: 700; opacity: 0.7; margin-top: 2px; }
+/* 上面寫「上限速度」（2026-12-24 使用者說「右下顯示速度註明是上限速度」：不是現在開多快），下面數字和單位同一行 */
+.p3d-speed b { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; gap: 2px 3px; width: 80px; font-size: 18px; line-height: 1; font-variant-numeric: tabular-nums; }
+.p3d-speed i { flex: 0 0 100%; font-style: normal; font-size: 10.5px; text-align: center; opacity: 0.8; }
+.p3d-speed small { font-size: 10px; font-weight: 700; opacity: 0.7; }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-speed, .p3d.p3d-flying .p3d-speed, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }

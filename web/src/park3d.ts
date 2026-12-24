@@ -754,7 +754,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       <button type="button" class="p3d-feed" hidden></button>
     </div>
     <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
-    <div class="p3d-speed" role="group" aria-label="最快開多快"><button type="button" class="p3d-slower" aria-label="慢一點">−</button><b aria-live="polite"><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="快一點">＋</button></div>
+    <div class="p3d-speed" role="group" aria-label="上限速度：最快開多快"><button type="button" class="p3d-slower" aria-label="上限慢一點">−</button><b aria-live="polite"><i>上限速度</i><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="上限快一點">＋</button></div>
     <!-- 跳、蹲下（2026-12-14）：標記的面板打開時收起來（CSS） -->
     <div class="p3d-acts">
       <!-- 爬 101（2026-12-22）：走到 101 的牆邊、平台的牆邊或外緣才出現；爬的時候是「放手」，滑下去的時候是「抓住」 -->

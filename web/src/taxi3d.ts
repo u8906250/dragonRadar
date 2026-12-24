@@ -430,7 +430,7 @@ export function buildTaxi(): Taxi3d {
     g.fillText(String(kmh), 256, to ? 158 : 200);
     g.fillStyle = '#8f99a6';
     g.font = font(30, 500);
-    g.fillText(max ? `km/h・最快 ${max}` : 'km/h', 256, to ? 200 : 246);
+    g.fillText(max ? `km/h・上限 ${max}` : 'km/h', 256, to ? 200 : 246);
     if (to) {
       g.fillStyle = '#232a33';
       g.fillRect(0, 226, 512, 94);
