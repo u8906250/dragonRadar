@@ -1185,9 +1185,9 @@ export function modelLabel(model: string): string {
  * （各雷達的 schema 有 maxItems 這些 Claude 的結構化輸出不一定收）；說明很長、每則都一樣，標成可以快取（太短不夠快取的話不會快取，也不多收錢）。
  * Claude 不收溫度（Haiku 4.5 送了回 400）；Haiku 4.5 也不收努力程度，Sonnet、Opus 這些新模型預設會先想一想，努力程度設低（只是抽資料）
  */
-async function runClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens = 4000): Promise<string> {
+async function runClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens = 4000, waitMs?: number): Promise<string> {
   try {
-    const text = await askClaude(env, model, messages, maxTokens);
+    const text = await askClaude(env, model, messages, maxTokens, waitMs);
     await noteClaude(env, null);
     return text;
   } catch (e) {
@@ -1197,9 +1197,9 @@ async function runClaude(env: Env, model: string, messages: Array<{ role: 'syste
   }
 }
 
-async function askClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens: number): Promise<string> {
+async function askClaude(env: Env, model: string, messages: Array<{ role: 'system' | 'user'; content: string }>, maxTokens: number, waitMs?: number): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not set');
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, timeout: 60_000 });
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: waitMs ? 0 : 1, timeout: waitMs ?? 60_000 });
   const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const res = await client.messages.create({
     model,
@@ -1263,9 +1263,9 @@ export async function runModel(env: Env, model: string, text: string, postedAt: 
 /**
  * 問一個小問題、回一個小 JSON 物件（2026-12-03 店家自動分細類用，storeSubs.ts）：跟判讀一樣照 AI_MODEL、AI_MODEL_FALLBACK 的順序問，
  * 第一個回得出 JSON 物件的就用。說明、回答都短（maxTokens 是 Claude 的上限；Workers AI 的 gpt-oss 會先想一下，給多一點）。
- * 都失敗（連線、模型壞掉、回的不是 JSON）丟錯
+ * 都失敗（連線、模型壞掉、回的不是 JSON）丟錯。waitMs：回答很長的（planText.ts）等久一點、不重試，直接換備用
  */
-export async function askModelJson(env: Env, system: string, user: string, schema: object, maxTokens = 200): Promise<{ value: Record<string, unknown>; model: string }> {
+export async function askModelJson(env: Env, system: string, user: string, schema: object, maxTokens = 200, waitMs?: number): Promise<{ value: Record<string, unknown>; model: string }> {
   const models = [env.AI_MODEL, env.AI_MODEL_FALLBACK].filter((m, i, a): m is string => !!m && a.indexOf(m) === i);
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [
     { role: 'system', content: system },
@@ -1275,7 +1275,7 @@ export async function askModelJson(env: Env, system: string, user: string, schem
   for (const m of models) {
     try {
       let raw: unknown;
-      if (isClaude(m)) raw = await runClaude(env, m, messages, maxTokens);
+      if (isClaude(m)) raw = await runClaude(env, m, messages, maxTokens, waitMs);
       else {
         const ai = env.AI as unknown as AiRunner;
         const max = Math.max(maxTokens, 1200);

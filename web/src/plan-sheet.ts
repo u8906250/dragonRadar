@@ -3,23 +3,29 @@
  * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
  * 兩站之間寫搭車、走路多久，可以手動選哪一種，雷達上沿著路畫（legs.ts，2026-12-23 使用者說的）；每一站最多 3 張照片。
  * 「播放行程」照順序走一遍（plan-play.ts）；寫了幾點到、停留多久的往下推下一站幾點到，趕不上的標出來（plan-clock.ts）。
+ * 貼上整份行程的文字（plan-paste.ts）、設定住宿（每天從飯店出發、回飯店）、待辦清單（看的時候也可以打勾）：2026-12-24 使用者說都做。
  * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
  */
-import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, uploadPlanPhoto } from './api';
+import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, tickPlanTodo, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
 import { createLegs, legBy, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
+import { createPaste, type Paste } from './plan-paste';
 import { createPlayer, type Mover, type Player } from './plan-play';
 import {
+  addStop,
   dateOfDay,
   dayColor,
   draftWorth,
+  dueText,
   emptyPlan,
+  type Hotel,
+  hotelsIn,
   mergeDayNotes,
   moveStop,
   newStopId,
@@ -30,8 +36,10 @@ import {
   type PlanBody,
   type PlanDraft,
   type PlanStop,
+  type PlanTodo,
   readDraft,
   setDays,
+  setHotel,
   spanText,
   STAY_MINS,
   STOP_PHOTOS_MAX,
@@ -41,6 +49,8 @@ import {
   stopsOfDay,
   todayOf,
   toDay,
+  TODO_MAX,
+  TODOS_MAX,
   typeOfKind,
   writeDraft,
 } from './plans';
@@ -128,6 +138,12 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   /** 播放行程；播到第幾天（雷達只畫那一天） */
   let player: Player | null = null;
   let playDay = 1;
+  /** 正在貼文字 */
+  let paste: Paste | null = null;
+  /** 設定住宿打開著：第幾晚到第幾晚 */
+  let hotel: { from: number; to: number } | null = null;
+  /** 編輯時待辦清單打開著（平常收起來，才不會把「加一站」推很遠） */
+  let todosOpen = false;
   /** 儲存時指出來的問題 */
   let bad: { sel: string; text: string } | null = null;
 
@@ -177,7 +193,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       .map((p) => `<button type="button" class="chip small${p.on ? ' on' : ''}" data-act="by" data-by="${p.by}" aria-pressed="${p.on}">${p.label}${p.time ? ` ${p.time}` : ''}</button>`)
       .join('')}</span><span>${esc(x.detail)}</span>`;
   }
-  const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] ? `<li class="ps-leg" data-leg="${stops[i].id}">${legHtml(stops[i], stops[i + 1])}</li>` : '');
+  /** 連著兩站是同一個地方（那天還沒排別的，早上出發、晚上回來都是飯店）不寫路上多久 */
+  const leg = (stops: PlanStop[], i: number): string => (stops[i + 1] && haversineKm(stops[i], stops[i + 1]) > 0.03 ? `<li class="ps-leg" data-leg="${stops[i].id}">${legHtml(stops[i], stops[i + 1])}</li>` : '');
 
   // ---- 幾點到、趕不趕得上（2026-12-23） ----
 
@@ -293,6 +310,73 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       ? `<label>第 ${d} 天的備註（選填）<textarea data-daynote="${d}" rows="2" maxlength="${DAY_NOTE_MAX}" placeholder="例如：早點出門、穿長褲進寺廟">${esc(dayNote(p, d))}</textarea></label>`
       : '';
 
+  // ---- 待辦清單（2026-12-24） ----
+
+  const todosOf = (p: PlanBody): PlanTodo[] => (p.todos ?? []).filter((t) => t.text.trim());
+  function todosHtml(p: PlanBody): string {
+    const list = todosOf(p);
+    if (list.length === 0) return '';
+    const left = list.filter((t) => !t.done).length;
+    // 自己的規劃才打得了勾（預覽還沒存，也不行）
+    const can = !preview && !!view?.mine;
+    return `<details class="ps-todos"${left > 0 ? ' open' : ''}><summary>待辦清單<small>${left > 0 ? `還有 ${left} 件` : '都好了'}</small></summary><ul>${list
+      .map((t) => {
+        const due = dueText(t.due, new Date());
+        return `<li class="${t.done ? 'done' : ''}"><label><input type="checkbox" data-tick="${t.id}"${t.done ? ' checked' : ''}${can ? '' : ' disabled'}><span>${esc(t.text)}${due.text ? `<small${due.late && !t.done ? ' class="late"' : ''}>${due.text}</small>` : ''}</span></label></li>`;
+      })
+      .join('')}</ul></details>`;
+  }
+  /** 看的時候打勾：直接存，不用打開修改 */
+  async function tick(id: string, done: boolean): Promise<void> {
+    const v = view;
+    if (!v) return;
+    const set = (todos: PlanTodo[]): void => {
+      v.todos = todos;
+      // 同一個規劃改到一半的草稿也打勾，存的時候才不會蓋回去
+      const d = readDraft();
+      if (d?.base === v.id && d.plan.todos) writeDraft({ ...d, plan: { ...d.plan, todos: d.plan.todos.map((t) => ({ ...t, done: todos.find((x) => x.id === t.id)?.done ?? t.done })) } });
+      if (view === v && !draft && !player) render(`[data-tick="${id}"]`);
+    };
+    const was = v.todos ?? [];
+    set(was.map((t) => (t.id === id ? { ...t, done } : t)));
+    const r = await tickPlanTodo(v.id, id, done, h.admin());
+    if (r.ok) return;
+    set((v.todos ?? []).map((t) => (t.id === id ? { ...t, done: !done } : t)));
+    h.banner(r.message, 4000);
+  }
+  function todosForm(p: PlanBody): string {
+    const list = p.todos ?? [];
+    return `<details class="ps-todos ps-todo-edit"${todosOpen ? ' open' : ''}><summary>待辦清單<small>${list.length > 0 ? `${list.length} 件` : '要預訂、要準備的（選填）'}</small></summary>${list
+      .map(
+        (t) => `<div class="ps-todo" data-todo="${t.id}"><input type="checkbox" data-t="done" aria-label="做好了"${t.done ? ' checked' : ''}><input type="text" data-t="text" maxlength="${TODO_MAX}" value="${esc(t.text)}" placeholder="例如：預訂大象保護區" aria-label="要做什麼"><input type="date" data-t="due" value="${t.due ?? ''}" aria-label="什麼時候要做（選填）"><button type="button" class="chip small" data-act="untodo" aria-label="拿掉${esc(t.text) || '這一件'}">✕</button></div>`,
+      )
+      .join('')}${list.length < TODOS_MAX ? '<button type="button" class="chip" data-act="todo">＋加一件</button>' : ''}</details>`;
+  }
+
+  // ---- 住宿（2026-12-24）：每天從飯店出發、回飯店 ----
+
+  function hotelHtml(p: PlanBody): string {
+    if (!hotel) return '';
+    const nights = p.days - 1;
+    const pick = (f: 'from' | 'to', on: number): string => `<select data-hotel="${f}" aria-label="${f === 'from' ? '從第幾晚' : '到第幾晚'}">${Array.from({ length: nights }, (_, i) => `<option value="${i + 1}"${i + 1 === on ? ' selected' : ''}>第 ${i + 1} 晚</option>`).join('')}</select>`;
+    const had = hotelsIn(p.stops);
+    return `<div class="ps-hotel"><p class="ps-label">選飯店，每天自動加上「從飯店出發」「回飯店」。中途換飯店的，改成第幾晚再選一次。</p>
+      ${nights > 1 ? `<p class="ps-nights">${pick('from', hotel.from)}到${pick('to', hotel.to)}</p>` : ''}
+      ${had.length > 0 ? `<p class="ps-hotels">${had.map((x, i) => `<button type="button" class="chip" data-act="usehotel" data-i="${i}">${esc(x.name)}</button>`).join('')}</p>` : ''}
+      <input type="text" class="ps-hotel-search" enterkeyhint="search" autocomplete="off" aria-label="找飯店" placeholder="飯店名稱，或貼 Google 地圖連結"><ul class="place-hits" hidden></ul></div>`;
+  }
+  function stayAt(at: Hotel): void {
+    if (!draft || !hotel) return;
+    const { from, to } = hotel;
+    const r = setHotel(draft.plan.stops, at, from, to, draft.plan.days);
+    hotel = null;
+    edit({ stops: r.stops }, '[data-act="hotel"]');
+    fit();
+    const nights = from === to ? `第 ${from} 晚` : `第 ${from}～${to} 晚`;
+    if (r.full.length > 0) h.banner(`第 ${r.full.join('、')} 天已經滿 ${PLAN_DAY_STOPS} 站，飯店加不進去，先移掉一站再設定一次`, 6000);
+    else h.banner(r.changed > 0 ? `${nights}住「${at.name}」，加好了` : `${nights}本來就是「${at.name}」`, 3500);
+  }
+
   /** 站名選得起來：那一列不用 button，button 裡的字選不起來（複製標題、複製名稱的按鈕 2026-12-23 使用者說不需要） */
   function viewHtml(p: PlanBody): string {
     const all = clocks(p);
@@ -324,7 +408,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
+      ${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${p.stops.length > 1 ? '<p class="ps-play"><button type="button" class="btn" data-act="play">▶ 播放行程</button></p>' : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -374,15 +458,17 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '規劃行程'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body ps-edit">
       ${resumed ? '<p class="ps-resume">接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button></p>' : ''}
+      <p class="ps-tools"><button type="button" class="chip" data-act="paste">貼上文字變成行程</button></p>
       <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
       <div class="ps-two"><label>幾天<select data-f="days">${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === p.days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}</select></label>
       <label>出發日期（選填）<input type="date" data-f="startDate" value="${p.startDate ?? ''}"></label></div>
       <label>整個行程的備註（選填）<textarea data-f="note" rows="3" maxlength="${PLAN_NOTE_MAX}" placeholder="例如：換泰銖、買網卡、帶轉接頭">${esc(p.note ?? '')}</textarea></label>
+      ${todosForm(p)}
       <div class="ps-add">
         <label>加一站${p.days > 1 ? `，排在<select data-f="addDay" aria-label="加到哪一天">${Array.from({ length: p.days }, (_, i) => `<option value="${i + 1}"${i + 1 === day ? ' selected' : ''}>第 ${i + 1} 天</option>`).join('')}</select>` : ''}
-        <input type="text" class="ps-search" enterkeyhint="search" autocomplete="off" placeholder="景點、餐廳、飯店名稱，或地址"></label>
+        <input type="text" class="ps-search" enterkeyhint="search" autocomplete="off" placeholder="名稱、地址，或貼 Google 地圖連結"></label>
         <ul class="place-hits" hidden></ul>
-        <button type="button" class="chip" data-act="spot">在雷達上點位置</button><small class="muted">也可以直接點雷達上的景點加進來</small>
+        <button type="button" class="chip" data-act="spot">在雷達上點位置</button>${p.days > 1 ? `<button type="button" class="chip${hotel ? ' on' : ''}" data-act="hotel" aria-expanded="${!!hotel}">設定住宿</button>` : ''}<small class="muted">也可以直接點雷達上的景點加進來</small>${hotelHtml(p)}
       </div>
       ${list}${legNote(p)}
       <label class="ps-public"><input type="checkbox" data-f="public"${p.public ? ' checked' : ''}><span><b>公開</b><small>${p.public ? '大家在景點雷達上看得到，不會顯示出發日期' : '現在不公開，只有拿到連結的人看得到'}</small></span></label>
@@ -395,7 +481,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   /** focus：畫好後游標放在哪（同一個按鈕按了會重畫，鍵盤的位置要留著） */
   function render(focus = ''): void {
     const p = plan();
-    if (!p || player) return;
+    if (!p || player || paste) return;
     const top = sheet.scrollTop;
     const search = sheet.querySelector<HTMLInputElement>('.ps-search')?.value ?? '';
     sheet.innerHTML = editing() ? editHtml(p) : viewHtml(p);
@@ -407,6 +493,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       input.value = search;
       wirePlaceSearch({ input, list: sheet.querySelector('.place-hits')!, near: h.center, sights: h.sights, pick: add });
     }
+    const inn = sheet.querySelector<HTMLInputElement>('.ps-hotel-search');
+    // 在別的城市也找得到：照已經排的站附近找
+    if (inn) wirePlaceSearch({ input: inn, list: inn.nextElementSibling as HTMLUListElement, near: () => p.stops[0] ?? h.center(), pick: (x) => stayAt({ name: [...(x.name || '飯店')].slice(0, 40).join(''), place: x.place === x.name ? '' : [...x.place].slice(0, 100).join(''), lat: x.lat, lng: x.lng }) });
     sheet.scrollTop = top;
     if (focus) {
       const el = sheet.querySelector<HTMLElement>(focus);
@@ -464,7 +553,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     picked = s.id;
     // 沒有名稱的（在雷達上點的）直接打開來寫；其他的接著加下一站
     openStop = s.name ? null : s.id;
-    edit({ stops: sorted([...p.stops, s]) }, s.name ? '.ps-search' : '[data-s="name"]');
+    edit({ stops: addStop(p.stops, s) }, s.name ? '.ps-search' : '[data-s="name"]');
     fit();
   }
 
@@ -499,6 +588,33 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         h.changed();
       },
     });
+  }
+
+  // ---- 貼上文字變成行程（2026-12-24） ----
+
+  function openPaste(): void {
+    if (!draft || busy) return;
+    openStop = hotel = bad = null;
+    paste = createPaste({
+      sheet,
+      plan: () => draft!.plan,
+      center: h.center,
+      sights: h.sights,
+      done: (r) => {
+        endPaste();
+        sheet.scrollTop = 0;
+        if (r) {
+          todosOpen = false;
+          edit(r.plan, '[data-f="title"]');
+          fit();
+          h.banner(r.text, 7000);
+        } else render('[data-act="paste"]');
+      },
+    });
+  }
+  function endPaste(): void {
+    paste?.stop();
+    paste = null;
   }
 
   // ---- 播放行程（2026-12-23） ----
@@ -613,6 +729,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   function startEdit(d: PlanDraft, isResumed: boolean): void {
     seq++;
     endPlay();
+    endPaste();
+    hotel = null;
+    todosOpen = false;
     draft = { base: d.base, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
     view = null;
     preview = false;
@@ -638,6 +757,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (!active()) return;
     seq++;
     endPlay();
+    endPaste();
+    hotel = null;
     const left = draft !== null && touched && draftWorth(draft.plan);
     // 只是打開來看、沒改的不留草稿
     if (draft && !touched) writeDraft(null);
@@ -665,9 +786,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     edit: () => {
       if (!view || !mayDiscard(view.id)) return;
       const d = readDraft();
-      const { title, days, startDate, note, dayNotes, stops } = view;
-      if (d?.base === view.id) startEdit(d, true);
-      else startEdit({ base: view.id, plan: { title, days, startDate, note, dayNotes, public: view.public, stops } }, false);
+      const { title, days, startDate, note, dayNotes, todos, stops } = view;
+      // 有待辦清單以前存的草稿：待辦用存好的
+      if (d?.base === view.id) startEdit({ ...d, plan: { ...d.plan, todos: d.plan.todos ?? todos } }, true);
+      else startEdit({ base: view.id, plan: { title, days, startDate, note, dayNotes, todos, public: view.public, stops } }, false);
     },
     preview: () => {
       preview = true;
@@ -687,6 +809,26 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       if (!window.confirm('要丟掉還沒存的，重新開始嗎？')) return;
       writeDraft(null);
       startEdit({ base: null, plan: emptyPlan() }, false);
+    },
+    paste: openPaste,
+    hotel: () => {
+      if (!draft) return;
+      hotel = hotel ? null : { from: 1, to: draft.plan.days - 1 };
+      render(hotel ? '.ps-hotel-search' : '[data-act="hotel"]');
+    },
+    usehotel: (_id, el) => {
+      const at = draft && hotelsIn(draft.plan.stops)[Number(el.dataset.i)];
+      if (at) stayAt(at);
+    },
+    todo: () => {
+      if (!draft) return;
+      todosOpen = true;
+      const id = newStopId();
+      edit({ todos: [...(draft.plan.todos ?? []), { id, text: '', due: null, done: false }] }, `[data-todo="${id}"] [data-t="text"]`);
+    },
+    untodo: (_id, el) => {
+      const id = el.closest<HTMLElement>('[data-todo]')?.dataset.todo;
+      if (draft) edit({ todos: (draft.plan.todos ?? []).filter((t) => t.id !== id) }, '[data-act="todo"]');
     },
     spot: () => {
       pickSpot(h.center(), '這一站', 'other', (at) => {
@@ -775,6 +917,22 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     e.preventDefault();
     ACTS.go(stopId(t), t);
   });
+  // 收合待辦（toggle 不冒泡，用捕捉）
+  sheet.addEventListener(
+    'toggle',
+    (e) => {
+      const d = e.target as HTMLDetailsElement;
+      if (d.classList.contains('ps-todo-edit')) todosOpen = d.open;
+    },
+    true,
+  );
+  // 待辦按 Enter 接著寫下一件
+  sheet.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.dataset.t !== 'text' || e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    if (t.value.trim() && (draft?.plan.todos?.length ?? 0) < TODOS_MAX) ACTS.todo(null, t);
+  });
   // 照片打不開（草稿放太久，伺服器上的已經刪掉）：寫出來，不要留一個破圖
   sheet.addEventListener('error', (e) => (e.target as Element).closest('.ps-photo')?.classList.add('gone'), true);
   // 打開一站時貼上複製的圖片（跟漂流瓶一樣；剪貼簿裡也有文字的照樣貼字）
@@ -793,6 +951,11 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (t.dataset.f === 'title') draft.plan.title = t.value;
     else if (t.dataset.daynote) draft.plan.dayNotes = Array.from({ length: draft.plan.days }, (_, i) => (i + 1 === Number(t.dataset.daynote) ? t.value || null : (draft!.plan.dayNotes?.[i] ?? null)));
     else if (t.dataset.f === 'note') draft.plan.note = t.value || null;
+    else if (t.dataset.t) {
+      const id = t.closest<HTMLElement>('[data-todo]')?.dataset.todo;
+      const patch = t.dataset.t === 'done' ? { done: t.checked } : t.dataset.t === 'due' ? { due: t.value || null } : { text: t.value };
+      draft.plan.todos = (draft.plan.todos ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x));
+    }
     else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {
       const id = stopId(t);
       const key = t.dataset.s as 'name' | 'what' | 'note';
@@ -802,7 +965,18 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   });
   sheet.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.dataset.tick) {
+      void tick(t.dataset.tick, t.checked);
+      return;
+    }
     if (!draft) return;
+    if (t.dataset.hotel && hotel) {
+      const n = Number(t.value);
+      // 開始比結束晚：一起移
+      hotel = t.dataset.hotel === 'from' ? { from: n, to: Math.max(n, hotel.to) } : { from: Math.min(n, hotel.from), to: n };
+      render(`[data-hotel="${t.dataset.hotel}"]`);
+      return;
+    }
     if (t.type === 'file') {
       void addPhotos(stopId(t)!, [...(t.files ?? [])]);
       return;
@@ -824,6 +998,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         return;
       }
       day = Math.min(day, days);
+      hotel = null;
       edit({ days, stops, dayNotes }, '[data-f="days"]');
     } else if (f === 'startDate') edit({ startDate: t.value || null }, '[data-f="startDate"]');
     else if (f === 'addDay') day = Number(t.value);
@@ -865,6 +1040,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         return false;
       }
       endPlay();
+      endPaste();
       draft = null;
       preview = false;
       view = { ...r.data, stops: sorted(r.data.stops) };

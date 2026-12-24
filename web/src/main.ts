@@ -13007,7 +13007,7 @@ function wireSightAdd(): void {
     on: () => !!mod.sights,
     pick: (p) => {
       if (!name.value.trim()) name.value = p.name;
-      input.value = p.place || p.name;
+      input.value = p.place || p.name || `${p.lat}, ${p.lng}`;
       const type = shopForm.querySelector<HTMLInputElement>(`input[name="shop-type"][value="${typeOfKind(p.kind, p.name)}"]`);
       if (type && (shopForm.querySelector<HTMLInputElement>('input[name="shop-type"]:checked')?.value ?? 'other') === 'other') type.checked = true;
       setShopSpot({ lat: p.lat, lng: p.lng, place: input.value });

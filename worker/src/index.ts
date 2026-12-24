@@ -41,9 +41,11 @@ import { addUserKeyword, listActiveKeywords, listAllKeywords, MAX_ACTIVE_KEYWORD
 import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
+import { mapLink } from './mapLink';
 import { routeLegs } from './route-time';
 import { addPlanPhoto, planPhoto, purgePlanPhotos } from './planPhotos';
-import { createPlan, deletePlan, getPlan, myPlans, purgePlans, updatePlan } from './plans';
+import { planFromText } from './planText';
+import { createPlan, deletePlan, getPlan, myPlans, purgePlans, tickTodo, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
 import { BOOK_TYPES } from './books';
@@ -205,6 +207,11 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 全螢幕雷達的搜尋地址（只查台灣）：lat、lng 是畫面中心，只取 0.5 度的格子讓近的排前面
   if (req.method === 'GET' && path === '/api/geo-search') {
     return jsonResponse({ hits: await searchPlaces(env, url.searchParams.get('q') ?? '', num(url.searchParams.get('lat')), num(url.searchParams.get('lng')), await ipHash(env, req), now) });
+  }
+
+  // 找地點的框貼的 Google 地圖短連結（mapLink.ts）：{ url }（POST：連結不會留在網址的紀錄裡）
+  if (req.method === 'POST' && path === '/api/map-link') {
+    return jsonResponse({ spot: await mapLink(env, (await readJson<{ url?: unknown }>(req)).url, await ipHash(env, req), now) }, 200, { 'cache-control': 'no-store' });
   }
 
   // 3D 國館的標記（管理者標的路燈、長椅…）：大家都看得到，只有種類、位置、面向
@@ -575,6 +582,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (body?.public === true) assertReportsOpen(env, 'sights');
     return jsonResponse(await createPlan(env, body, await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
   }
+  // 貼上的行程文字讀成每天每一站（planText.ts），不存：{ text }
+  if (path === '/api/plan-text' && req.method === 'POST') {
+    return jsonResponse(await planFromText(env, await readJson(req), await ipHash(env, req), now), 200, { 'cache-control': 'no-store' });
+  }
   // 規劃每一站的照片（planPhotos.ts）：上傳一張拿一個代碼，存規劃時放進那一站
   if (path === '/api/plan-photos' && req.method === 'POST') {
     return jsonResponse(await addPlanPhoto(env, await readJson(req), await ipHash(env, req), await deviceId(env, req), isAdmin(req, env), now), 201);
@@ -590,6 +601,9 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     if (body?.public === true) assertReportsOpen(env, 'sights');
     return jsonResponse(await updatePlan(env, planMatch[1], body, await deviceId(env, req), isAdmin(req, env), now));
   }
+  // 看規劃時打勾待辦：{ id, done }
+  const todoMatch = /^\/api\/plans\/([A-Za-z0-9]{10,16})\/todo$/.exec(path);
+  if (todoMatch && req.method === 'POST') return jsonResponse(await tickTodo(env, todoMatch[1], await readJson(req), await deviceId(env, req), isAdmin(req, env)));
   if (planMatch && req.method === 'DELETE') return jsonResponse(await deletePlan(env, planMatch[1], await deviceId(env, req), isAdmin(req, env)));
 
   // 店家營業時間錯誤直接改：{ hours }，自己回報的那家或管理者才可以

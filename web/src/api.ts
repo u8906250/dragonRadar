@@ -1,5 +1,7 @@
 import type { AdminPending } from './admin-news';
-import type { Plan, PlanBody, PlanSummary } from './plans';
+import type { MapSpot } from './map-link';
+import type { TextPlan } from './plan-locate';
+import type { Plan, PlanBody, PlanSummary, PlanTodo } from './plans';
 import type { LatLng } from './geo';
 import type { LegBy, LegReply } from './road-leg';
 import type { CustomType } from './topic-icons';
@@ -148,6 +150,17 @@ export async function searchPlaces(q: string, near: LatLng | null): Promise<Resu
     const j = (await r.json().catch(() => ({}))) as { hits?: PlaceHit[]; error?: string };
     if (!r.ok) return { ok: false, message: j.error ?? `查詢失敗（${r.status}）`, status: r.status };
     return { ok: true, data: j.hits ?? [] };
+  } catch {
+    return { ok: false, message: '連線失敗，請稍後再試' };
+  }
+}
+
+/** 手機分享的 Google 地圖短連結是哪個地點（worker/src/mapLink.ts） */
+export async function fetchMapLink(url: string): Promise<Result<MapSpot>> {
+  try {
+    const r = await fetch(`${API_BASE}/api/map-link`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+    const j = (await r.json().catch(() => ({}))) as { spot?: MapSpot; error?: string };
+    return r.ok && j.spot ? { ok: true, data: j.spot } : { ok: false, message: j.error ?? `查詢失敗（${r.status}）`, status: r.status };
   } catch {
     return { ok: false, message: '連線失敗，請稍後再試' };
   }
@@ -372,6 +385,18 @@ export const fetchMyPlans = (): Promise<Result<{ plans: PlanSummary[] }>> => pla
 export const fetchPlan = (id: string, adminToken?: string): Promise<Result<Plan>> => planReq(`/${id}`, 'GET', null, adminToken);
 /** 存規劃：id 是 null 就新增；note 是要跟使用者說的（例如沒公開的原因） */
 export const savePlan = (id: string | null, body: PlanBody, adminToken?: string): Promise<Result<{ plan: Plan; note: string | null }>> => planReq(id ? `/${id}` : '', 'POST', body, adminToken);
+/** 貼上的行程文字讀成每天每一站（worker/src/planText.ts）；半分鐘左右 */
+export async function readPlanText(text: string): Promise<Result<TextPlan>> {
+  try {
+    const r = await fetch(`${API_BASE}/api/plan-text`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = (await r.json().catch(() => ({}))) as TextPlan & { error?: string };
+    return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `讀取失敗（${r.status}），請再試一次`, status: r.status };
+  } catch {
+    return { ok: false, message: '連線失敗，請稍後再試（文字還在）' };
+  }
+}
+/** 看規劃時打勾一件待辦 */
+export const tickPlanTodo = (id: string, todo: string, done: boolean, adminToken?: string): Promise<Result<{ todos: PlanTodo[] }>> => planReq(`/${id}/todo`, 'POST', { id: todo, done }, adminToken);
 export const deletePlan = (id: string, adminToken?: string): Promise<Result<{ ok: true }>> => planReq(`/${id}`, 'DELETE', null, adminToken);
 
 /** 管理者在回報問題直接改（2026-11-30）：標題／店名、活動類型（名稱）、時間（unix 秒，end null 是沒寫結束）、下架 */

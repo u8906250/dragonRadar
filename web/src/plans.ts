@@ -2,6 +2,7 @@
  * 景點雷達自己排的規劃（2026-12-23 使用者說景點雷達新增手動增加、想手動新增清邁的活動規劃，可以決定要不要公開）：
  * 這裡是不碰畫面的部分（型別、每天的顏色、排順序、草稿）；編輯、檢視畫面在 plan-sheet.ts，伺服器在 worker/src/plans.ts
  */
+import { haversineKm, type LatLng } from './geo';
 
 /** 跟伺服器一樣的上限（worker/src/plans.ts） */
 export const PLAN_DAYS_MAX = 7;
@@ -9,6 +10,8 @@ export const PLAN_DAY_STOPS = 10;
 export const STOP_PHOTOS_MAX = 3;
 export const PLAN_NOTE_MAX = 500;
 export const DAY_NOTE_MAX = 300;
+export const TODOS_MAX = 30;
+export const TODO_MAX = 80;
 
 export interface PlanStop {
   id: string;
@@ -30,6 +33,14 @@ export interface PlanStop {
   /** 照片的代碼（api.ts planPhotoUrl） */
   photos: string[];
 }
+/** 待辦清單的一件（預訂、填入境卡…；2026-12-24 使用者說四個功能都做） */
+export interface PlanTodo {
+  id: string;
+  text: string;
+  /** 什麼時候要做 YYYY-MM-DD；沒寫是 null */
+  due: string | null;
+  done: boolean;
+}
 export interface PlanBody {
   title: string;
   days: number;
@@ -39,6 +50,8 @@ export interface PlanBody {
   note?: string | null;
   /** 每一天的備註（第 1 天在最前面）；以前存的草稿沒有 */
   dayNotes?: Array<string | null>;
+  /** 待辦清單（公開的不顯示）；以前存的草稿沒有：不送，伺服器留著原本的 */
+  todos?: PlanTodo[];
   public: boolean;
   stops: PlanStop[];
 }
@@ -114,6 +127,74 @@ export function mergeDayNotes(notes: Array<string | null> | undefined, days: num
   return [...last].length > DAY_NOTE_MAX ? null : [...list.slice(0, days - 1), last || null];
 }
 
+// ---- 住宿：每天從飯店出發、回飯店（2026-12-24） ----
+
+export interface Hotel extends LatLng {
+  name: string;
+  place: string;
+}
+/** 名稱一樣，或位置幾乎一樣（同一間在雷達上點了兩次） */
+const HOTEL_KM = 0.03;
+export const HOTEL_BACK = '回飯店';
+export const HOTEL_OUT = '從飯店出發';
+const sameHotel = (s: PlanStop, h: Hotel): boolean => s.type === 'hotel' && (s.name === h.name || haversineKm(s, h) < HOTEL_KM);
+/** 規劃裡已經有的飯店（同一間只列一次） */
+export function hotelsIn(stops: PlanStop[]): Hotel[] {
+  const out: Hotel[] = [];
+  for (const s of stops) if (s.type === 'hotel' && s.name && !out.some((h) => sameHotel(s, h))) out.push({ name: s.name, place: s.place, lat: s.lat, lng: s.lng });
+  return out;
+}
+/**
+ * 第 from～to 晚住這間：那天最後一站是它、隔天第一站也是它。已經是的不動；原本住別間的換成這間（時間、寫的字、照片留著）。
+ * full 是滿 10 站加不進去的那幾天
+ */
+export function setHotel(stops: PlanStop[], h: Hotel, from: number, to: number, days: number): { stops: PlanStop[]; changed: number; full: number[] } {
+  const byDay = Array.from({ length: days }, (_, i) => stopsOfDay(stops, i + 1));
+  const full = new Set<number>();
+  let changed = 0;
+  const add = (day: number, end: 'first' | 'last'): void => {
+    const list = byDay[day - 1];
+    if (list.length >= PLAN_DAY_STOPS) {
+      full.add(day);
+      return;
+    }
+    const s: PlanStop = { id: newStopId(), day, name: h.name, type: 'hotel', lat: h.lat, lng: h.lng, place: h.place, time: null, stay: null, what: end === 'first' ? HOTEL_OUT : HOTEL_BACK, note: null, by: null, photos: [] };
+    if (end === 'first') list.unshift(s);
+    else list.push(s);
+    changed++;
+  };
+  /** 那天從第 i 站開始，跟 old 同一間的都換成這間 */
+  const swap = (day: number, i: number, end: number, old: PlanStop): void => {
+    const was: Hotel = { name: old.name, place: old.place, lat: old.lat, lng: old.lng };
+    byDay[day - 1] = byDay[day - 1].map((s, k) => {
+      if (k < i || k > end || !sameHotel(s, was)) return s;
+      changed++;
+      return { ...s, name: h.name, place: h.place, lat: h.lat, lng: h.lng };
+    });
+  };
+  const last = Math.min(to, days - 1);
+  for (let n = from; n <= last; n++) {
+    // 晚上回來。早上也是從這間出發的那天要有兩站（出發、回來）
+    const list = byDay[n - 1];
+    const end = list[list.length - 1];
+    const out = n > from ? 1 : 0;
+    if (!end || end.type !== 'hotel' || list.length <= out) add(n, 'last');
+    else if (!sameHotel(end, h)) swap(n, n > 1 && list.length > 1 ? 1 : 0, list.length - 1, end);
+    // 隔天早上出發
+    const next = byDay[n][0];
+    if (next?.type !== 'hotel') add(n + 1, 'first');
+    else if (!sameHotel(next, h)) swap(n + 1, 0, 0, next);
+  }
+  return { stops: byDay.flat(), changed, full: [...full] };
+}
+/** 新的一站接在那天最後；那天最後是「回飯店」的放在它前面 */
+export function addStop(stops: PlanStop[], s: PlanStop): PlanStop[] {
+  const list = stopsOfDay(stops, s.day);
+  const last = list[list.length - 1];
+  if (s.type === 'hotel' || list.length < 2 || last.type !== 'hotel' || !(last.what?.includes('回') || sameHotel(list[0], last))) return sorted([...stops, s]);
+  return sorted(stops.flatMap((x) => (x === last ? [s, x] : [x])));
+}
+
 /** 裝置的今天（在清邁就是清邁的日期）YYYY-MM-DD */
 export const localDate = (now: Date): string => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 const dayNo = (iso: string): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
@@ -122,6 +203,12 @@ export function todayOf(p: Pick<PlanBody, 'startDate' | 'days'>, now: Date): num
   if (!p.startDate) return null;
   const d = dayNo(localDate(now)) - dayNo(p.startDate) + 1;
   return d >= 1 && d <= p.days ? d : null;
+}
+/** 待辦的日期：「12/31（週四）」，今天的、過了的另外說；沒寫日期是空字串 */
+export function dueText(due: string | null, now: Date): { text: string; late: boolean } {
+  if (!due) return { text: '', late: false };
+  const left = dayNo(due) - dayNo(localDate(now));
+  return { text: `${dateOfDay(due, 1)}${left === 0 ? '・今天' : left < 0 ? '・過了' : ''}`, late: left <= 0 };
 }
 /** 第幾天是幾月幾號「1/15（週五）」；沒寫出發日期是空字串 */
 export function dateOfDay(startDate: string | null, day: number): string {
@@ -161,7 +248,7 @@ export function typeOfKind(kind: string, name = ''): string {
   if (/夜市|市集|老街|walking street|night (?:market|bazaar)/i.test(name)) return 'street';
   if (KIND_TYPE[kind]) return KIND_TYPE[kind];
   // 自己打的、種類分不出來的照名稱
-  return kind !== '路' && /飯店|酒店|旅館|旅店|民宿|青旅|hotel|hostel|resort|guest ?house/i.test(name) ? 'hotel' : 'other';
+  return kind !== '路' && /飯店|酒店|旅館|旅店|民宿|青旅|hotel|hometel|hostel|resort|guest ?house/i.test(name) ? 'hotel' : 'other';
 }
 
 export const newStopId = (): string => {
@@ -169,7 +256,7 @@ export const newStopId = (): string => {
   return [...b].map((x) => (x % 36).toString(36)).join('');
 };
 
-export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], public: false, stops: [] });
+export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], todos: [], public: false, stops: [] });
 
 /** 還沒存的規劃（只留在這個瀏覽器）：base 是在改哪一個（新的是 null） */
 export interface PlanDraft {
@@ -194,4 +281,4 @@ export function writeDraft(d: PlanDraft | null): void {
   }
 }
 /** 空白的（沒寫名稱、沒有站）不用留 */
-export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || p.stops.length > 0;
+export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || !!p.todos?.some((t) => t.text.trim()) || p.stops.length > 0;

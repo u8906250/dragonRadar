@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { FoundPlace } from '../src/find';
+import { alike, createFinder, landmark, mergeText, type Placed, type TextPlan, type TextStop } from '../src/plan-locate';
+import { emptyPlan, type PlanStop } from '../src/plans';
+import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
+import { TW_POIS } from '../src/pois-tw';
+
+/** 貼上文字變成行程：找位置、放進規劃（2026-12-24） */
+const CM = { lat: 18.79, lng: 98.98 };
+const data = { counties: [], towns: [], pois: [...TW_POIS, ...CHIANG_MAI_POIS] };
+const ts = (day: number, name: string, more: Partial<TextStop> = {}): TextStop => ({ day, time: null, stay: null, name, type: 'other', what: null, note: null, find: [], ...more });
+const hit = (name: string, lat: number, lng: number, kind = '景點'): FoundPlace => ({ name, area: '泰國', kind, lat, lng, km: 1 });
+
+describe('名稱對不對得上', () => {
+  it('拼法差一點的算同一個', () => {
+    for (const [h, w] of [['Khao Soy Mae Sai', 'Khao Soi Mae Sai'], ['Buatong Waterfall', 'Bua Thong Waterfall'], ['Old Chiang Mai Cultural Center', 'Old Chiangmai Cultural Center'], ['ChangChill Elephant Sanctuary', 'ChangChill'], ['臺北101', '台北 101']]) expect(alike(h, w), `${h} / ${w}`).toBe(true);
+  });
+  it('只是有點像的不算', () => {
+    for (const [h, w] of [['Doi Khao Kwai Soi 1', 'Khao Soi Mae Sai'], ['Chiang Mai', 'Chiang Mai Night Bazaar'], ['Wat Umong', 'Wat Phra Singh'], ['Ban Nong Bua', 'Bua Tong'], ['', 'A']]) expect(alike(h, w), `${h} / ${w}`).toBe(false);
+  });
+});
+
+describe('找位置', () => {
+  it('網頁裡的地標：中文、英文別名都認得；同名的用那一天的城市附近的', () => {
+    expect(landmark(['帕辛寺 Wat Phra Singh', 'Wat Phra Singh'], data, CM)).toMatchObject({ lat: 18.78859 });
+    expect(landmark(['素帖寺', 'Wat Phra That Doi Suthep'], data, CM)).toMatchObject({ lat: 18.80501, place: '泰國 清邁' });
+    expect(landmark(['清邁機場'], data, { lat: 25.03, lng: 121.56 })).toBeNull();
+    expect(landmark(['清邁機場'], data, null)).not.toBeNull();
+  });
+  const finder = (replies: Record<string, FoundPlace[] | number>, have: PlanStop[] = []) => {
+    const asked: string[] = [];
+    const f = createFinder({
+      data,
+      near: () => CM,
+      known: () => true,
+      have,
+      search: async (q) => {
+        asked.push(q);
+        const r = replies[q] ?? [];
+        return typeof r === 'number' ? { ok: false, status: r, message: '太多次' } : { ok: true, data: r };
+      },
+    });
+    return { f, asked };
+  };
+  it('名稱對不上的不用，換下一個名稱再問；同一個地方只問一次', async () => {
+    const { f, asked } = finder({ 'Khao Soi Mae Sai': [hit('Doi Khao Kwai Soi 1', 19.89, 99.82, '路')], 'Khao Soy Mae Sai': [hit('Khao Soy Mae Sai', 18.7996, 98.9752, '餐廳')] });
+    const s = ts(1, 'Khao Soi Mae Sai', { find: ['Khao Soi Mae Sai', 'Khao Soy Mae Sai'] });
+    expect(await f.find(s)).toMatchObject({ lat: 18.7996 });
+    await f.find({ ...s, day: 3 });
+    expect(asked).toEqual(['Khao Soi Mae Sai', 'Khao Soy Mae Sai']);
+  });
+  it('用當地文字查到、比不出來的：標成請確認；太遠的不要', async () => {
+    const { f } = finder({ น้ำตกบัวตอง: [hit('Buatong Falls', 19.068, 99.0795)], ไกล: [hit('Far Away', 7.8, 98.3)] });
+    expect(await f.find(ts(4, '黏黏瀑布', { find: ['Sticky Waterfall', 'น้ำตกบัวตอง'] }))).toMatchObject({ lat: 19.068, unsure: true });
+    expect(await f.find(ts(4, '遠的', { find: ['ไกล'] }))).toBeNull();
+  });
+  it('規劃裡已經有的同一間飯店：用它的位置', async () => {
+    const { f, asked } = finder({}, [{ ...ts(1, 'Baannalin Hometel'), id: 'h', lat: 18.7947, lng: 98.9819, place: '', by: null, photos: [] }]);
+    expect(await f.find(ts(2, 'Baannalin Hometel', { type: 'hotel', find: ['Baannalin Hometel'] }))).toMatchObject({ lat: 18.7947 });
+    expect(asked).toEqual([]);
+  });
+  it('查太多次：後面的不再問，說原因', async () => {
+    const { f, asked } = finder({ A1: 429 });
+    await f.find(ts(1, '甲店', { find: ['A1', 'A2'] }));
+    await f.find(ts(1, '乙店', { find: ['B1'] }));
+    expect(asked).toEqual(['A1']);
+    expect(f.stopped()).toBe('太多次');
+  });
+});
+
+describe('放進規劃', () => {
+  const text: TextPlan = { title: '清邁兩天', days: 2, startDate: '2027-01-03', note: '帶現金', dayNotes: ['早點睡', null], todos: [{ text: '填 TDAC', due: '2026-12-31' }], stops: [], near: [CM, CM] };
+  const at = { ...CM, place: '泰國 清邁' };
+  const put = (day: number, name: string, more: Partial<Placed> = {}): Placed => ({ ...ts(day, name), at, ...more });
+  it('空的規劃：名稱、天數、日期、備註、待辦都帶進去；沒有位置的寫在當天的備註', () => {
+    const r = mergeText(emptyPlan(), text, [put(1, 'A', { time: '09:00', stay: 60 }), put(1, '午餐', { at: null, time: '12:00', what: '吃麵' }), put(2, 'B')], new Set([1, 2]));
+    expect(r.plan).toMatchObject({ title: '清邁兩天', days: 2, startDate: '2027-01-03', note: '帶現金', dayNotes: ['早點睡\n還沒有位置的：\n12:00 午餐：吃麵', null], public: false });
+    expect(r.plan.stops.map((s) => [s.day, s.name, s.time, s.stay])).toEqual([[1, 'A', '09:00', 60], [2, 'B', null, null]]);
+    expect(r.plan.todos).toMatchObject([{ text: '填 TDAC', due: '2026-12-31', done: false }]);
+    expect(r).toMatchObject({ added: 2, noted: 1, lost: [] });
+  });
+  it('已經有的規劃：只放勾的那幾天，原本的名稱、日期、備註、那天的站都不動；一樣的待辦不重複', () => {
+    const first = mergeText(emptyPlan(), text, [put(1, 'A')], new Set([1])).plan;
+    const mine = { ...first, title: '我的', note: '我的備註', startDate: '2027-02-01' };
+    const r = mergeText(mine, text, [put(1, 'A2'), put(2, 'B')], new Set([2]));
+    expect(r.plan).toMatchObject({ title: '我的', startDate: '2027-02-01', note: '我的備註\n\n帶現金' });
+    expect(r.plan.stops.map((s) => s.name)).toEqual(['A', 'B']);
+    expect(r.plan.stops[0].id).toBe(first.stops[0].id);
+    expect(r.plan.todos).toHaveLength(1);
+  });
+  it('一天超過 10 站：放不下的寫進備註；備註也滿了就說出來', () => {
+    const many = Array.from({ length: 12 }, (_, i) => put(1, `第${i + 1}站`));
+    const r = mergeText(emptyPlan(), text, many, new Set([1]));
+    expect(r).toMatchObject({ added: 10, noted: 2 });
+    expect(r.plan.dayNotes?.[0]).toContain('第12站');
+    const full = mergeText({ ...emptyPlan(), dayNotes: ['字'.repeat(299)] }, text, [put(1, '午餐', { at: null })], new Set([1]));
+    expect(full.lost).toEqual(['午餐']);
+    expect(full.plan.dayNotes?.[0]).toHaveLength(299);
+  });
+});

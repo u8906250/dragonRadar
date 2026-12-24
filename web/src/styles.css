@@ -3596,6 +3596,44 @@ path.map-canal-flow { --p: 14px; }
 .ps-public span { display: flex; flex-direction: column; font-size: 15px; }
 .ps-public small { color: var(--muted); font-size: 13px; }
 .ps-resume { font-size: 14px; }
+/* 待辦清單、設定住宿、貼上文字變成行程（2026-12-24，plan-sheet.ts、plan-paste.ts） */
+.ps-tools { margin: 0 0 10px; }
+.ps-todos { margin: 0 0 12px; padding: 4px 12px; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); }
+.ps-todos summary { padding: 8px 0; font-size: 15px; font-weight: 700; cursor: pointer; }
+.ps-todos summary small { margin-left: 8px; font-weight: 500; color: var(--muted); }
+.ps-todos ul { list-style: none; margin: 0 0 6px; padding: 0; }
+.ps-todos label { display: flex; align-items: flex-start; gap: 10px; min-height: 40px; padding: 8px 0; font-size: 15px; cursor: pointer; }
+.ps-todos input[type='checkbox'] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
+.ps-todos input:disabled { cursor: default; }
+.ps-todos span { min-width: 0; overflow-wrap: anywhere; }
+.ps-todos span small { margin-left: 8px; color: var(--muted); font-size: 13px; }
+.ps-todos small.late { color: var(--text); padding: 1px 8px; border-radius: 999px; background: rgba(224, 49, 49, 0.18); font-weight: 700; }
+.ps-todos .done span { color: var(--muted); text-decoration: line-through; }
+.ps-todo-edit > .chip { margin: 0 0 10px; }
+.ps-add > .chip { margin-right: 6px; }
+.ps-todo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; margin-bottom: 10px; }
+.ps-todo input[type='date'] { grid-column: 2; grid-row: 2; }
+.ps-todo .chip { min-width: 40px; min-height: 40px; }
+.ps-hotel { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--muted); }
+.ps-hotel p { margin: 0 0 8px; }
+.ps-nights { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.ps-nights select { margin: 0; }
+.ps-hotels { display: flex; flex-wrap: wrap; gap: 6px; }
+.pt-sum { padding: 8px 12px; border-radius: 10px; background: rgba(127, 127, 127, 0.12); font-size: 14px; }
+.ps-edit .pt-day { flex-direction: row; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 15px; font-weight: 700; color: var(--text); cursor: pointer; }
+.pt-day input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.pt-day i { width: 12px; height: 12px; border-radius: 50%; }
+.pt-day small { margin-left: 8px; font-weight: 500; color: var(--muted); }
+.pt-list { list-style: none; margin: 0; padding: 0; }
+.pt-list.off { opacity: 0.45; }
+.pt-row { padding: 6px 8px; border-left: 4px solid transparent; border-radius: 0 8px 8px 0; }
+.pt-row.none, .pt-row.unsure { border-left-color: var(--accent); background: rgba(127, 127, 127, 0.1); margin-bottom: 4px; }
+.pt-line { display: flex; align-items: center; gap: 6px; }
+.pt-line .ps-text { flex: 1; font-size: 15px; }
+.pt-line .chip { flex: none; min-width: 40px; min-height: 40px; }
+.pt-row.none .pt-where, .pt-row.unsure .pt-where { color: var(--text); font-weight: 700; }
+.pt-find { margin: 6px 0; }
+.pt-find .place-hits { margin-top: 6px; }
 .sheet-body .ps-bad { padding: 8px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); font-size: 14px; }
 .plan-mine { margin: 0 0 8px; font-size: 15px; }
 .plan-mine span { display: block; margin-top: 2px; white-space: pre-wrap; font-size: 14px; }

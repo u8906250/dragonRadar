@@ -31,6 +31,9 @@ export const STOP_NOTE_MAX = 200;
 export const PLAN_NOTE_MAX = 500;
 /** 每一天的備註 */
 export const DAY_NOTE_MAX = 300;
+/** 待辦清單最多幾件、一件最多幾個字 */
+export const TODOS_MAX = 30;
+export const TODO_MAX = 80;
 /** 一個人最多留幾個規劃 */
 export const PLANS_MAX = 30;
 /** 同一個網路一小時最多新增幾個；一個規劃一天最多存幾次 */
@@ -63,6 +66,14 @@ export interface PlanStop {
   /** 照片的代碼（planPhotos.ts），照放的順序 */
   photos: string[];
 }
+/** 待辦清單的一件（預訂、填入境卡…） */
+export interface PlanTodo {
+  id: string;
+  text: string;
+  /** 什麼時候要做 YYYY-MM-DD；沒寫是 null */
+  due: string | null;
+  done: boolean;
+}
 export interface PlanInput {
   title: string;
   days: number;
@@ -71,12 +82,15 @@ export interface PlanInput {
   note: string | null;
   /** 每一天的備註（第 1 天在最前面，跟天數一樣多） */
   dayNotes: Array<string | null>;
+  /** 待辦清單；null 是沒有送（還沒更新的網頁），原本的留著 */
+  todos: PlanTodo[] | null;
   public: boolean;
   stops: PlanStop[];
 }
 /** 給網頁的規劃 */
 export interface PlanOut extends PlanInput {
   id: string;
+  todos: PlanTodo[];
   /** 公開後雷達上那則的貼文 id（清單上的規劃對得起來）；沒公開是 null */
   postId: string | null;
   /** 是不是自己建的（或管理者）：能改、能刪 */
@@ -103,6 +117,7 @@ interface PlanRow {
   start_date: string | null;
   note: string | null;
   day_notes: string | null;
+  todos: string | null;
   stops: string;
   public: number;
   checked: string | null;
@@ -114,6 +129,8 @@ interface PlanRow {
 /** 連結的 id：16 個英數字；公開的代碼短一點、只有小寫（長度不一樣，不會搞混） */
 export const PLAN_ID_RE = /^[A-Za-z0-9]{16}$/;
 const PUB_ID_RE = /^[a-z0-9]{10}$/;
+/** 每一站、每一件待辦的代碼（網頁產生的） */
+const STOP_ID_RE = /^[a-z0-9]{4,12}$/;
 function randomText(n: number, chars: string): string {
   let out = '';
   while (out.length < n) {
@@ -144,6 +161,23 @@ export function validDate(v: unknown): string | null {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
   const t = Date.parse(`${v}T00:00:00Z`);
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v ? v : null;
+}
+
+/** 待辦清單：空白的拿掉 */
+function readTodos(v: unknown): PlanTodo[] | null {
+  if (!Array.isArray(v)) return null;
+  const ids = new Set<string>();
+  const out = v.flatMap((x): PlanTodo[] => {
+    const t = (x ?? {}) as Record<string, unknown>;
+    const text = line(t.text, TODO_MAX, '每一件待辦');
+    if (!text) return [];
+    let id = typeof t.id === 'string' && STOP_ID_RE.test(t.id) ? t.id : '';
+    if (!id || ids.has(id)) id = randomText(8, LOWER);
+    ids.add(id);
+    return [{ id, text, due: validDate(t.due), done: t.done === true }];
+  });
+  if (out.length > TODOS_MAX) throw new ReportError(400, `待辦清單最多 ${TODOS_MAX} 件`);
+  return out;
 }
 
 /** 檢查、整理送來的規劃：每一站要有名稱和位置；照第幾天排（同一天照送來的順序） */
@@ -178,7 +212,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
     if (time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new ReportError(400, `「${name}」的時間看不懂`);
     const stay = s.stay == null ? null : Number(s.stay);
     if (stay !== null && !(Number.isInteger(stay) && stay >= 1 && stay <= 1440)) throw new ReportError(400, `「${name}」停留多久看不懂`);
-    let id = typeof s.id === 'string' && /^[a-z0-9]{4,12}$/.test(s.id) ? s.id : '';
+    let id = typeof s.id === 'string' && STOP_ID_RE.test(s.id) ? s.id : '';
     if (!id || ids.has(id)) id = randomText(8, LOWER);
     ids.add(id);
     // 同一張只放在一站
@@ -202,7 +236,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
   });
   for (let d = 1; d <= days; d++) if (stops.filter((s) => s.day === d).length > PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站（第 ${d} 天超過了）`);
   stops.sort((a, c) => a.day - c.day);
-  return { title, days, startDate, note, dayNotes, public: b.public === true, stops };
+  return { title, days, startDate, note, dayNotes, todos: readTodos(b.todos), public: b.public === true, stops };
 }
 
 async function readBody(env: Env, body: unknown): Promise<PlanInput> {
@@ -214,9 +248,12 @@ async function readBody(env: Env, body: unknown): Promise<PlanInput> {
 
 /** 之前存的沒有 by、photos */
 const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as PlanStop[]).map((s) => ({ ...s, by: s.by ?? null, photos: s.photos ?? [], stay: s.stay ?? null }));
+const todosOf = (r: { todos: string | null }): PlanTodo[] => JSON.parse(r.todos ?? '[]') as PlanTodo[];
+/** 存的格式；null 是沒有送，不動原本的 */
+const todosText = (t: PlanTodo[] | null): string | null => (t ? JSON.stringify(t) : null);
 const photosOf = (stops: PlanStop[]): string[] => stops.flatMap((s) => s.photos);
 function outOf(r: PlanRow, mine: boolean): PlanOut {
-  return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, dayNotes: dayNotesOf(r), public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
+  return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, dayNotes: dayNotesOf(r), todos: todosOf(r), public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
 }
 
 /** 我建的規劃，最近改的在前 */
@@ -448,10 +485,10 @@ export async function createPlan(env: Env, body: unknown, ip: string, device: st
   if (!admin && (await count(env, 'SELECT COUNT(*) AS n FROM sight_plans WHERE ip_hash = ? AND created_at > ?', [ip, now - 3600])) >= NEW_PER_HOUR) throw new ReportError(429, '這一個小時新增太多規劃了，等一下再存（內容還留在這個瀏覽器）');
   p.stops = await ownPhotos(env, p.stops, device, null);
   const row = await env.DB.prepare(
-    `INSERT INTO sight_plans (id, pub_id, device_id, ip_hash, title, days, start_date, note, day_notes, stops, public, saves, saves_day, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?) RETURNING *`,
+    `INSERT INTO sight_plans (id, pub_id, device_id, ip_hash, title, days, start_date, note, day_notes, todos, stops, public, saves, saves_day, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?) RETURNING *`,
   )
-    .bind(randomText(16, `${LOWER}ABCDEFGHIJKLMNOPQRSTUVWXYZ`), randomText(10, LOWER), device, ip, p.title, p.days, p.startDate, p.note, dayNotesText(p), JSON.stringify(p.stops), dayOf(now), now, now)
+    .bind(randomText(16, `${LOWER}ABCDEFGHIJKLMNOPQRSTUVWXYZ`), randomText(10, LOWER), device, ip, p.title, p.days, p.startDate, p.note, dayNotesText(p), todosText(p.todos), JSON.stringify(p.stops), dayOf(now), now, now)
     .first<PlanRow>();
   if (!row) throw new Error('sight_plans insert returned nothing');
   await linkPhotos(env, row.id, device, photosOf(p.stops));
@@ -470,14 +507,31 @@ export async function updatePlan(env: Env, id: string, body: unknown, device: st
   if (!admin && r.saves_day === day && r.saves >= SAVES_PER_DAY) throw new ReportError(429, '今天存太多次了，明天再改（內容還留在這個瀏覽器）');
   p.stops = await ownPhotos(env, p.stops, device, r.id);
   const row = await env.DB.prepare(
-    `UPDATE sight_plans SET title = ?, days = ?, start_date = ?, note = ?, day_notes = ?, stops = ?, saves = CASE WHEN saves_day = ? THEN saves + 1 ELSE 1 END, saves_day = ?, updated_at = ? WHERE id = ? RETURNING *`,
+    `UPDATE sight_plans SET title = ?, days = ?, start_date = ?, note = ?, day_notes = ?, todos = COALESCE(?, todos), stops = ?, saves = CASE WHEN saves_day = ? THEN saves + 1 ELSE 1 END, saves_day = ?, updated_at = ? WHERE id = ? RETURNING *`,
   )
-    .bind(p.title, p.days, own ? p.startDate : r.start_date, p.note, dayNotesText(p), JSON.stringify(p.stops), day, day, now, r.id)
+    .bind(p.title, p.days, own ? p.startDate : r.start_date, p.note, dayNotesText(p), todosText(p.todos), JSON.stringify(p.stops), day, day, now, r.id)
     .first<PlanRow>();
   if (!row) throw new ReportError(404, GONE);
   await linkPhotos(env, r.id, r.device_id, photosOf(p.stops));
   const done = await applyPublic(env, row, p, now);
   return { plan: outOf(done.row, true), note: done.note };
+}
+
+/** 看規劃時直接打勾一件待辦（不用打開修改）：只動那一件，建立的人或管理者 */
+export async function tickTodo(env: Env, id: string, body: unknown, device: string | null, admin: boolean): Promise<{ todos: PlanTodo[] }> {
+  const b = (body ?? {}) as { id?: unknown; done?: unknown };
+  // 兩台同時按：照最新的那份再改一次
+  for (let i = 0; i < 3; i++) {
+    const r = await rowOf(env, id, admin);
+    if (!admin && (!device || r.device_id !== device)) throw new ReportError(403, '只有建立的人可以打勾');
+    const todos = todosOf(r);
+    const t = todos.find((x) => x.id === b.id);
+    if (!t) throw new ReportError(404, '這件待辦已經改過了，請重新整理');
+    t.done = b.done === true;
+    const w = await env.DB.prepare('UPDATE sight_plans SET todos = ? WHERE id = ? AND todos = ?').bind(JSON.stringify(todos), r.id, r.todos).run();
+    if (w.meta.changes) return { todos };
+  }
+  throw new ReportError(503, '剛好有別的裝置在改，請再按一次');
 }
 
 /** 刪掉規劃：公開過的那份、照片也一起刪 */

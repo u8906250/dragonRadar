@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { dateOfDay, dayMark, mergeDayNotes, moveStop, type PlanStop, setDays, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
+import { addStop, dateOfDay, dayMark, dueText, hotelsIn, mergeDayNotes, moveStop, type PlanStop, setDays, setHotel, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, stay: null, what: null, note: null, by: null, photos: [] });
@@ -120,4 +120,52 @@ describe('清邁地標的其他說法', () => {
     expect(find('Sunday walking')).toBe('週日夜市');
     expect(fold('Night Bazaar')).toBe('nightbazaar');
   });
+});
+
+describe('設定住宿（2026-12-24）：每天從飯店出發、回飯店', () => {
+  const A = { name: 'A 飯店', place: '泰國 清邁', lat: 18.79, lng: 98.98 };
+  const B = { name: 'B 飯店', place: '泰國 清邁', lat: 18.7, lng: 98.9 };
+  const ho = (id: string, day: number, h = A, what: string | null = null): PlanStop => ({ ...s(id, day), type: 'hotel', name: h.name, lat: h.lat, lng: h.lng, what });
+  const show = (stops: PlanStop[]): string => [1, 2, 3].map((d) => stops.filter((x) => x.day === d).map((x) => (x.type === 'hotel' ? x.name[0] : x.id)).join(' ')).join(' | ');
+  it('每天頭尾加上；第一天早上、最後一天晚上不加；再按一次不會重複', () => {
+    const r = setHotel([s('a1', 1), s('a2', 1), s('b1', 2), s('c1', 3)], A, 1, 2, 3);
+    expect(show(r.stops)).toBe('a1 a2 A | A b1 A | A c1');
+    expect(r.stops.filter((s) => s.type === 'hotel').map((s) => s.what)).toEqual(['回飯店', '從飯店出發', '回飯店', '從飯店出發']);
+    const again = setHotel(r.stops, A, 1, 2, 3);
+    expect(again.changed).toBe(0);
+    expect(again.stops).toEqual(r.stops);
+  });
+  it('已經自己加過的不動：入住、晚上回來', () => {
+    const mine = [s('a1', 1), ho('h1', 1, A, 'check in'), s('a2', 1), ho('h2', 1, A, '走路回飯店')];
+    expect(show(setHotel(mine, A, 1, 2, 3).stops)).toBe('a1 A a2 A | A A | A');
+    // 第一天到了就入住、還沒排別的：那一站就是
+    expect(show(setHotel([s('a1', 1), ho('h1', 1)], A, 1, 1, 2).stops)).toBe('a1 A | A | ');
+  });
+  it('中途換飯店：後面幾晚換成另一間，前面的、早上從舊的出發都留著，時間也留著', () => {
+    const one = setHotel([s('a1', 1), ho('h1', 1), s('a2', 1), s('b1', 2), s('c1', 3)], A, 1, 2, 3).stops.map((x) => (x.type === 'hotel' ? { ...x, time: '08:00' } : x));
+    const r = setHotel(one, B, 2, 2, 3);
+    expect(show(r.stops)).toBe('a1 A a2 A | A b1 B | B c1');
+    expect(r.stops.every((s) => s.type !== 'hotel' || s.time === '08:00')).toBe(true);
+    expect(show(setHotel(one, B, 1, 2, 3).stops)).toBe('a1 B a2 B | B b1 B | B c1');
+  });
+  it('那天滿 10 站：說是哪一天', () => {
+    const many = Array.from({ length: 10 }, (_, i) => s(`x${i}`, 2));
+    const r = setHotel([s('a1', 1), ...many], A, 1, 2, 3);
+    expect(r.full).toEqual([2]);
+    expect(show(r.stops).split(' | ')[2]).toBe('A');
+  });
+  it('之後加的站放在「回飯店」前面；剛入住的那一站後面照樣接著加', () => {
+    const r = setHotel([s('a1', 1), s('b1', 2)], A, 1, 2, 3).stops;
+    expect(show(addStop(r, s('b2', 2)))).toBe('a1 A | A b1 b2 A | A');
+    expect(show(addStop([s('a1', 1), ho('h1', 1, A, 'check in')], s('a2', 1)))).toBe('a1 A a2 |  | ');
+    expect(hotelsIn([...r, ho('h9', 3, B)]).map((h) => h.name)).toEqual(['A 飯店', 'B 飯店']);
+  });
+});
+
+it('待辦的日期：今天、過了的標出來', () => {
+  const now = new Date(2026, 11, 31, 9);
+  expect(dueText('2026-12-31', now)).toEqual({ text: '12/31（週四）・今天', late: true });
+  expect(dueText('2027-01-05', now)).toEqual({ text: '1/5（週二）', late: false });
+  expect(dueText('2026-12-30', now)).toEqual({ text: '12/30（週三）・過了', late: true });
+  expect(dueText(null, now).text).toBe('');
 });

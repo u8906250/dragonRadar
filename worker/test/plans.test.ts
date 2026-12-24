@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
 import { listEvents, takeDown } from '../src/events';
 import { abroadCell, photonHits } from '../src/geo-search';
-import { createPlan, deletePlan, getPlan, myPlans, PLAN_ID_RE, PLANS_MAX, purgePlans, readPlan, updatePlan, validDate } from '../src/plans';
+import { createPlan, deletePlan, getPlan, myPlans, PLAN_ID_RE, PLANS_MAX, purgePlans, readPlan, tickTodo, TODOS_MAX, updatePlan, validDate } from '../src/plans';
 import { ReportError } from '../src/reports';
 import { abroadOf, addFoodShop } from '../src/shops';
 
@@ -200,6 +200,37 @@ describe('公開的規劃', () => {
     expect((await env.DB.prepare('SELECT ip_hash FROM sight_plans').first<{ ip_hash: string | null }>())?.ip_hash).toBeNull();
     expect(await purgePlans(env, T0 + 366 * 86400, T0)).toBe(1);
     expect(await status(getPlan(env, plan.id, ME, false))).toBe(404);
+  });
+});
+
+describe('待辦清單（2026-12-24）', () => {
+  const todos = [{ id: 'todo1', text: ' 預訂  ChangChill ', due: '2027-01-05', done: false }, { id: 'todo2', text: '填 TDAC', due: null, done: false }, { id: 'todo3', text: '  ' }];
+  it('整理：空白的拿掉、日期要真的有；太多、太長不收', async () => {
+    const { plan } = await createPlan(env, body({ todos }), 'ip', ME, false, T0);
+    expect(plan.todos).toEqual([{ id: 'todo1', text: '預訂 ChangChill', due: '2027-01-05', done: false }, { id: 'todo2', text: '填 TDAC', due: null, done: false }]);
+    expect(await status(createPlan(env, body({ todos: Array.from({ length: TODOS_MAX + 1 }, () => ({ text: 'x' })) }), 'ip', ME, false, T0))).toBe(400);
+    expect(await status(createPlan(env, body({ todos: [{ text: 'x'.repeat(81) }] }), 'ip', ME, false, T0))).toBe(400);
+  });
+  it('沒有送（還沒更新的網頁）：留著原本的；送空的才是清掉', async () => {
+    const { plan } = await createPlan(env, body({ todos }), 'ip', ME, false, T0);
+    expect((await updatePlan(env, plan.id, body(), ME, false, T0)).plan.todos).toHaveLength(2);
+    expect((await updatePlan(env, plan.id, body({ todos: [] }), ME, false, T0)).plan.todos).toEqual([]);
+    expect((await createPlan(env, body(), 'ip', ME, false, T0)).plan.todos).toEqual([]);
+  });
+  it('看的時候打勾：只有建立的人和管理者；只動那一件', async () => {
+    const { plan } = await createPlan(env, body({ todos }), 'ip', ME, false, T0);
+    expect((await tickTodo(env, plan.id, { id: 'todo2', done: true }, ME, false)).todos.map((t) => t.done)).toEqual([false, true]);
+    expect((await getPlan(env, plan.id, null, false)).todos.map((t) => t.done)).toEqual([false, true]);
+    expect(await status(tickTodo(env, plan.id, { id: 'todo1', done: true }, 'other', false))).toBe(403);
+    expect(await status(tickTodo(env, plan.id, { id: 'todo1', done: true }, null, false))).toBe(403);
+    expect(await status(tickTodo(env, plan.id, { id: 'nope', done: true }, ME, false))).toBe(404);
+    await Promise.all(['todo1', 'todo2'].map((id) => tickTodo(env, plan.id, { id, done: id === 'todo1' }, ME, false)));
+    expect((await getPlan(env, plan.id, ME, false)).todos.map((t) => t.done)).toEqual([true, false]);
+  });
+  it('公開的看不到待辦', async () => {
+    await createPlan(env, body({ public: true, todos }), 'ip', ME, false, T0);
+    expect(JSON.stringify(await onRadar())).not.toMatch(/ChangChill|TDAC/);
+    expect(JSON.stringify((await env.DB.prepare('SELECT * FROM posts').all()).results)).not.toMatch(/ChangChill|TDAC/);
   });
 });
 

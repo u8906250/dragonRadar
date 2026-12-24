@@ -39,7 +39,8 @@ const CACHE_VERSION = 'v7';
 const HIT_TTL_SEC = 7 * 86400;
 const MISS_TTL_SEC = 86400;
 /** 沒快取的查詢：每個 IP 每小時、全部每分鐘（Photon、Nominatim 是免費的公用服務） */
-export const SEARCH_PER_IP_HOUR = 60;
+/** 貼上文字變成行程一次會查三、四十個地方（2026-12-24 從 60 放寬） */
+export const SEARCH_PER_IP_HOUR = 100;
 export const SEARCH_PER_MIN = 40;
 /** 同名的地點這麼近就當成同一個（公車站、月台、出口） */
 const SAME_KM = 0.5;
@@ -293,7 +294,7 @@ async function nominatim(env: Env, q: string, abroad: { lat: number; lng: number
 }
 
 /** 真的去查（沒快取）：算次數，超過就擋 */
-async function countSearch(env: Env, ip: string, now: number): Promise<void> {
+export async function countSearch(env: Env, ip: string, now: number): Promise<void> {
   const hour = Math.floor(now / 3600);
   const minute = Math.floor(now / 60);
   const bump = (k: string, until: number) =>
