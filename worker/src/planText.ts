@@ -149,7 +149,21 @@ export function readTextPlan(raw: Record<string, unknown>, now: number): TextPla
   const lastDay = Math.max(...stops.map((s) => s.day));
   const days = Math.min(PLAN_DAYS_MAX, Math.max(lastDay, Number.isInteger(raw.days) ? Number(raw.days) : 1));
   const startDate = dateFrom(raw.start, today, raw.weekday);
-  const dayNotes = Array.from({ length: days }, (_, i) => cut(list(raw.day_notes).filter((n) => Number(n.day) === i + 1).flatMap((n) => cut(n.text, DAY_NOTE_MAX) ?? []).join('\n'), DAY_NOTE_MAX));
+  // 每天的備註裡寫的日期不是那一天（「1/13 起可以填 TDAC」放在第 3 天）：出發前（兩個月內）的是待辦，別天的移到那一天；更早的不像日期，照 AI 放的
+  const early: Array<Record<string, unknown>> = [];
+  const notes = list(raw.day_notes).flatMap((n) => {
+    const s = cut(n.text, DAY_NOTE_MAX);
+    if (!s) return [];
+    const md = startDate ? /(?:^|[^\d/])(\d{1,2}\/\d{1,2})(?![\d/])/.exec(s)?.[1] : undefined;
+    const at = md ? dueBefore(md, today, startDate, days) : null;
+    const nth = at && startDate ? Math.round((Date.parse(at) - Date.parse(startDate)) / DAY) + 1 : null;
+    if (nth !== null && nth < 1 && nth > -60 && !s.includes('\n')) {
+      early.push({ text: s, due: md });
+      return [];
+    }
+    return [{ day: nth !== null && nth >= 1 && nth <= days ? nth : Number(n.day), s }];
+  });
+  const dayNotes = Array.from({ length: days }, (_, i) => cut(notes.filter((n) => n.day === i + 1).map((n) => n.s).join('\n'), DAY_NOTE_MAX));
   const near = Array.from({ length: days }, (_, i) => {
     const a = list(raw.areas).find((x) => Array.isArray(x.days) && x.days.map(Number).includes(i + 1)) ?? list(raw.areas)[0];
     const [lat, lng] = [Number(a?.lat), Number(a?.lng)];
@@ -161,7 +175,7 @@ export function readTextPlan(raw: Record<string, unknown>, now: number): TextPla
     startDate,
     note: cut(raw.note, PLAN_NOTE_MAX),
     dayNotes,
-    todos: list(raw.todos)
+    todos: [...list(raw.todos), ...early]
       .flatMap((t) => {
         const text = one(t.text, TODO_MAX);
         // 待辦多半在出發前：從出發那天往前找最近的那一次

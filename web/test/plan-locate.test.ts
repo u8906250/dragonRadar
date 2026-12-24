@@ -19,7 +19,7 @@ describe('名稱對不對得上', () => {
     for (const [h, w] of [['Doi Khao Kwai Soi 1', 'Khao Soi Mae Sai'], ['Chiang Mai', 'Chiang Mai Night Bazaar'], ['Wat Umong', 'Wat Phra Singh'], ['Ban Nong Bua', 'Bua Tong'], ['', 'A']]) expect(alike(h, w), `${h} / ${w}`).toBe(0);
   });
   it('名字太短、只是裡面有：可能是別的', () => {
-    for (const [h, w] of [['嘉義市孔廟', '孔廟'], ['文章牛肉湯安平總店', '牛肉湯']]) expect(alike(h, w), `${h} / ${w}`).toBe(1);
+    for (const [h, w] of [['台南孔子廟', '台南孔廟'], ['嘉義市孔廟', '孔廟'], ['文章牛肉湯安平總店', '牛肉湯']]) expect(alike(h, w), `${h} / ${w}`).toBe(1);
   });
   it('照什麼名稱查：台灣先用原本的中文；英文店名照抄；沒有店名的不查', () => {
     const tn = { lat: 23, lng: 120.21 };
@@ -69,6 +69,17 @@ describe('找位置', () => {
     const { f } = finder({ 'Khao Soi Nimman': [hit('Khao Soi Nimman', 18.8, 98.967, '餐廳')], 牛肉湯: [hit('六千牛肉湯', 18.8, 98.96, '餐廳')] });
     expect((await f.find(ts(1, 'Khao Soi Nimman')))?.unsure).toBeUndefined();
     expect(await f.find(ts(1, '牛肉湯'))).toMatchObject({ unsure: true });
+  });
+  it('名稱一樣但在別的縣市：先找近的，沒有才請看一下', async () => {
+    const far = hit('Doi Pui', 19.689, 99.765, '山');
+    const a = finder({ 'Doi Pui': [far, hit('Doi Pui', 18.8155, 98.8855, '山')] });
+    expect(await a.f.find(ts(2, 'Doi Pui', { find: ['Doi Pui'] }))).toEqual({ lat: 18.8155, lng: 98.8855, place: '泰國' });
+    const b = finder({ 'Doi Pui': [far] });
+    expect(await b.f.find(ts(2, 'Doi Pui', { find: ['Doi Pui'] }))).toMatchObject({ lat: 19.689, unsure: true });
+  });
+  it('改了名字的飯店：查到的是旅館就請看一下', async () => {
+    const { f } = finder({ 'Le Meridien Chiang Mai': [hit('Chiang Mai Marriott Hotel', 18.784, 99.0, '旅館')] });
+    expect(await f.find(ts(1, 'Le Meridien Chiang Mai', { type: 'hotel', find: ['Le Meridien Chiang Mai'] }))).toMatchObject({ lat: 18.784, unsure: true });
   });
   it('規劃裡已經有的同一間飯店：用它的位置', async () => {
     const { f, asked } = finder({}, [{ ...ts(1, 'Baannalin Hometel'), id: 'h', lat: 18.7947, lng: 98.9819, place: '', by: null, photos: [] }]);

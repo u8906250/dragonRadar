@@ -35,6 +35,8 @@ export interface Spot extends LatLng {
 }
 
 const FAR_KM = 150;
+/** 名稱一樣、離那天的城市這麼遠：可能是別的縣市同名的（「孔廟」），請使用者看一下 */
+const NEAR_KM = 40;
 /** 只留字和數字（「Wat Pha Lat」「wat-phalat」一樣） */
 export const squash = (s: string): string => fold(s).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 const latin = (s: string): boolean => /^[a-z0-9]+$/.test(s);
@@ -60,6 +62,8 @@ export function alike(hit: string, want: string): 0 | 1 | 2 {
   if (w.length >= min && h.includes(w)) return w.length >= clear || w.length >= h.length * 0.7 ? 2 : 1;
   // 查到的比較短：只差一點的才算（「Chiang Mai」不是「Chiang Mai Night Bazaar」）
   if (h.length >= min && w.includes(h) && h.length >= w.length * 0.6) return 2;
+  // 中間多一個字（「台南孔廟」和「台南孔子廟」）
+  if (!latin(w) && w.length >= 4 && h.length === w.length + 1 && [...h].some((_, i) => h.slice(0, i) + h.slice(i + 1) === w)) return 1;
   return latin(h) && latin(w) && Math.min(h.length, w.length) >= 8 && edits(h, w) <= Math.max(h.length, w.length) * 0.15 ? 2 : 0;
 }
 
@@ -114,7 +118,7 @@ export function createFinder(o: { data: LocalData; near: (day: number) => LatLng
     if (mine) return { lat: mine.lat, lng: mine.lng, place: mine.place };
     const poi = landmark(names, o.data, o.known(s.day) ? near : null);
     if (poi) return poi;
-    let maybe: Spot | null = null;
+    let maybe: { spot: Spot; km: number } | null = null;
     for (const q of queriesOf(s, near)) {
       if (down) break;
       const r = await o.search(q, near);
@@ -123,17 +127,21 @@ export function createFinder(o: { data: LocalData; near: (day: number) => LatLng
         if (r.status === 429) down = r.message;
         continue;
       }
-      const hits = r.data.filter((h) => haversineKm(h, near) < FAR_KM || !o.known(s.day));
-      const spot = (h: FoundPlace): Spot => ({ lat: h.lat, lng: h.lng, place: h.area });
-      const how = (h: FoundPlace): number => Math.max(...names.map((n) => (squash(h.name) === squash(n) ? 3 : LOOSE.has(h.kind) ? 0 : alike(h.name, n))));
-      // 同一批裡一模一樣的優先；AI 沒說是哪裡的，要一模一樣才放心
-      const hit = hits.find((h) => how(h) === 3) ?? (s.find.length > 0 ? hits.find((h) => how(h) === 2) : undefined);
-      if (hit) return spot(hit);
-      // 只是可能的先記著；用當地文字查、回的是英文名的比不出來，也算可能
-      const first = hits.find((h) => how(h) > 0) ?? (latin(squash(q)) ? undefined : hits.find((h) => !LOOSE.has(h.kind) && latin(squash(h.name))));
-      if (first) maybe ??= { ...spot(first), unsure: true };
+      const list = r.data
+        .map((h) => {
+          const same = Math.max(...names.map((n) => (squash(h.name) === squash(n) ? 3 : LOOSE.has(h.kind) ? 0 : alike(h.name, n))));
+          return { h, same, km: o.known(s.day) ? haversineKm(h, near) : 0 };
+        })
+        .filter((x) => x.km < FAR_KM)
+        .sort((x, y) => y.same - x.same || x.km - y.km);
+      // AI 沒說是哪裡的：一模一樣、名字夠長（不是「牛肉湯」）才放心
+      const sure = list.find((x) => x.km < NEAR_KM && (s.find.length > 0 ? x.same >= 2 : x.same === 3 && squash(x.h.name).length >= (latin(squash(x.h.name)) ? 8 : 4)));
+      if (sure) return { lat: sure.h.lat, lng: sure.h.lng, place: sure.h.area };
+      // 只是可能的先記著最近的：比不出來的（用當地文字查、回的是英文名）、改了名字的飯店也算
+      const odd = r.data.find((h) => (s.type === 'hotel' && h.kind === '旅館') || (!latin(squash(q)) && latin(squash(h.name)) && !LOOSE.has(h.kind)));
+      for (const x of list) if ((x.same > 0 || x.h === odd) && (!maybe || x.km < maybe.km)) maybe = { spot: { lat: x.h.lat, lng: x.h.lng, place: x.h.area, unsure: true }, km: x.km };
     }
-    return maybe;
+    return maybe?.spot ?? null;
   }
   return {
     find: async (s) => {

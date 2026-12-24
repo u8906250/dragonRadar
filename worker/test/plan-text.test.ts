@@ -25,6 +25,12 @@ describe('日期', () => {
   });
 });
 
+it('放錯天的備註：寫的日期在出發前是待辦，是別天的移過去，沒寫日期的照 AI 說的', () => {
+  const p = read({ days: 4, start: '1/16', weekday: 6, day_notes: [{ day: 3, text: '1/13 起可以填 TDAC' }, { day: 1, text: '1/17 早點起床' }, { day: 2, text: '2/3 的店沒開' }, { day: 4, text: '退房' }], stops: [{ day: 1, name: 'A' }] })!;
+  expect(p.dayNotes).toEqual([null, '1/17 早點起床\n2/3 的店沒開', null, '退房']);
+  expect(p.todos).toEqual([{ text: '1/13 起可以填 TDAC', due: '2027-01-13' }]);
+});
+
 describe('AI 回的整理成規劃', () => {
   it('停留多久用結束時間算；認不得的類型是其他；太長的切掉', () => {
     const p = read({ days: 2, stops: [{ day: 1, time: '9:30', until: '15:30', name: 'ChangChill', type: 'park', find: ['ChangChill', 'ChangChill', ''] }, { day: 2, time: '25:00', name: '字'.repeat(60), type: 'xxx', what: '逛\n街', note: 'null' }] })!;

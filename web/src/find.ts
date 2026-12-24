@@ -48,6 +48,7 @@ export const CM_ALIASES: Record<string, string[]> = {
   柴迪隆寺: ['契迪龍寺', '聖隆骨寺', '大佛塔', 'Wat Chedi Luang'],
   '素帖寺（雙龍寺）': ['素帖山雙龍寺', '雙龍寺', 'Wat Phra That Doi Suthep'],
   素帖山: ['Doi Suthep'],
+  'MAYA 購物中心': ['Maya', 'Maya 百貨', 'Maya 商場', 'Maya Lifestyle Shopping Center'],
   清曼寺: ['Wat Chiang Man'],
   松德寺: ['Wat Suan Dok'],
   柴尤寺: ['七塔寺', 'Wat Chet Yot', 'Wat Jed Yod'],
