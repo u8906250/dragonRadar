@@ -10550,7 +10550,7 @@ function renderModuleList(): void {
     return li;
   };
   for (const m of listed.filter((x) => !OTHER_MODULES.includes(x.id))) moduleList.appendChild(item(m));
-  // 其他雷達（景點、寵物友善、書店、美食、工作、羽球）：收在最下面，點了展開
+  // 其他雷達（寵物友善、書店、美食、工作、羽球）：收在最下面，點了展開
   const others = listed.filter((x) => OTHER_MODULES.includes(x.id));
   if (others.length === 0) return;
   const open = otherModulesOpen || others.some((m) => m.id === mod.id);
