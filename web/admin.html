@@ -64,8 +64,6 @@
     .wish-parent summary { cursor: pointer; }
     .wish-parent div { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
     .ts-tag { display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; white-space: nowrap; }
-    #mi-form { flex-wrap: wrap; align-items: center; margin-top: 10px; }
-    #mi-form .wish-reply { flex: 1 1 260px; width: auto; margin-top: 0; }
     .wish-reply { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; resize: vertical; margin-top: 8px; }
     .pin-mark-label { font-size: 12px; font-weight: 700; padding: 0 6px; }
     [hidden] { display: none !important; }
@@ -124,15 +122,6 @@
       </div>
       <ul id="iu-list" class="list" aria-live="polite"></ul>
       <p id="iu-msg" class="msg err" aria-live="polite"></p>
-
-      <h2 id="merge-issues">合併市政問題</h2>
-      <p class="meta">公民雷達上講同一件事、卻分成好幾個點的（同一則貼文寫好幾個地點，或好幾則貼文講同一個問題）：勾「合併」選要合的，再選「留這個點」（最主要的地點），可以順便寫合併後的標題，按「合併」。留下的那一點卡片會列出其他地點；其他點下架；別則貼文的變成留下那一點的一則後續進度（連到它的原文），附在其他點的後續進度也搬過來。下架的點不會自己回來，合錯了要重新回報。</p>
-      <ul id="mi-list" class="list" aria-live="polite"></ul>
-      <div id="mi-form" class="row" hidden>
-        <input id="mi-title" class="wish-reply" maxlength="40" placeholder="合併後的標題（選填，沒寫照留下那一點的標題）" aria-label="合併後的標題">
-        <button type="button" class="btn primary" id="mi-go" disabled>合併</button>
-      </div>
-      <p id="mi-msg" class="msg err" aria-live="polite"></p>
 
       <h2 id="taipai-words">台派用詞</h2>
       <p class="meta">台派雷達判成台派的依據（例如「挺台」「飄帶」）。新的說法先照判讀放上雷達、列在這裡等你決定：按「採用」會寫進判讀說明，之後貼文寫到就算台派；按「不算台派」，之後只靠這個說法判成台派的，改成送到上面的「台派店家待審核」（已經放上雷達的店家不動）。意思跟採用的詞一樣的說法也按採用。這裡只列還沒決定的，採用、不算的收在下面。</p>
@@ -609,69 +598,6 @@
       }
     });
 
-    // 合併市政問題（2026-12-14 使用者說管理頁加一個合併市政問題的按鈕）：勾要合的、選留哪一點，POST /api/admin/events/:留下的/merge
-    let miRows = [];
-    function miRow(u) {
-      return `<li class="fb"><div class="fb-head"><span><label><input type="checkbox" data-mi-pick="${u.id}"> 合併</label> <label><input type="radio" name="mi-keep" value="${u.id}"> 留這個點</label></span><span>第 ${u.id} 則・${when(u.postedAt)} 的貼文</span></div>
-        <div><b>${esc(u.title)}</b>${u.closed ? ' <span class="tag">已結案</span>' : ''}</div>
-        <div class="muted">${esc(u.placeText)}${u.morePlaces.length ? `（另外 ${u.morePlaces.length} 個地點：${esc(u.morePlaces.join('、'))}）` : ''}</div>
-        <div class="muted">${u.permalink ? `<a href="${esc(u.permalink)}" target="_blank" rel="noopener noreferrer nofollow">${u.username ? `@${esc(u.username)} 的貼文` : '原貼文'}</a>` : esc(u.postId)}</div></li>`;
-    }
-    const miPicked = () => [...document.querySelectorAll('[data-mi-pick]:checked')].map((x) => Number(x.dataset.miPick));
-    const miKeep = () => Number(document.querySelector('[name="mi-keep"]:checked')?.value || 0);
-    function miSync() {
-      const picked = miPicked();
-      const keep = miKeep();
-      const go = $('#mi-go');
-      go.disabled = picked.length < 2 || !picked.includes(keep);
-      go.textContent = picked.length < 2 ? '合併（至少勾兩個）' : !picked.includes(keep) ? '合併（選要留哪一點）' : `合併 ${picked.length} 個，留第 ${keep} 則`;
-    }
-    async function loadIssues() {
-      $('#mi-msg').textContent = '';
-      try {
-        miRows = (await api('/api/admin/issues')).issues;
-        $('#mi-list').innerHTML = miRows.length ? miRows.map(miRow).join('') : '<li class="empty">公民雷達上沒有市政問題</li>';
-        $('#mi-form').hidden = miRows.length < 2;
-        $('#mi-title').value = '';
-        miSync();
-      } catch (e) {
-        if (!e.auth) $('#mi-msg').textContent = e.message;
-      }
-    }
-    $('#mi-list').addEventListener('change', (e) => {
-      const t = e.target;
-      // 選了留這個點就一起勾合併；拿掉合併的勾，留這個點也拿掉
-      if (t.name === 'mi-keep') {
-        const box = document.querySelector(`[data-mi-pick="${t.value}"]`);
-        if (box) box.checked = true;
-      } else if (t.dataset.miPick && !t.checked) {
-        const r = document.querySelector(`[name="mi-keep"][value="${t.dataset.miPick}"]`);
-        if (r) r.checked = false;
-      }
-      miSync();
-    });
-    $('#mi-go').addEventListener('click', async () => {
-      const keep = miKeep();
-      const ids = miPicked().filter((id) => id !== keep);
-      const k = miRows.find((x) => x.id === keep);
-      const title = $('#mi-title').value.trim();
-      if (!k || ids.length === 0) return;
-      const names = ids.map((id) => miRows.find((x) => x.id === id)?.title || `第 ${id} 則`).join('、');
-      if (!confirm(`把「${names}」合進「${title || k.title}」？其他點會下架。`)) return;
-      $('#mi-go').disabled = true;
-      $('#mi-msg').textContent = '';
-      try {
-        const r = await api(`/api/admin/events/${keep}/merge`, { method: 'POST', body: JSON.stringify({ ids, ...(title ? { title } : {}) }) });
-        await loadIssues();
-        $('#mi-msg').textContent = `合好了：留第 ${r.kept} 則，合進 ${r.merged} 個點${r.movedUpdates ? `，搬了 ${r.movedUpdates} 則後續進度` : ''}。`;
-        $('#mi-msg').classList.remove('err');
-      } catch (err) {
-        $('#mi-msg').classList.add('err');
-        $('#mi-msg').textContent = err.message;
-        miSync();
-      }
-    });
-
     // 台派店家的補充貼文（2026-12-13）：等審核的通過、不通過；處理過的刪掉、改成通過
     let tsScope = 'pending';
     const TS_STATUS = { pending: '等審核', approved: '算進分數', rejected: '沒通過' };
@@ -873,7 +799,6 @@
       void loadWishes();
       void loadIssueUpdates();
       void loadSupports();
-      void loadIssues();
       void loadRejects();
       void loadCountries();
       $('#list-msg').textContent = '';
