@@ -1,13 +1,13 @@
 /**
  * 播放行程（2026-12-23 使用者同意做）：小車、走路的小人在雷達上沿著路線從第一站走到最後，到站停一下，卡片寫這一站要做什麼、照片、當下幾點。
- * 可以暫停、上一站、下一站。畫面停在看得到這一段路的大小，不追著車跑（手機才不會卡）；雷達飛過去的時候先等。
+ * 可以暫停、上一站、下一站、切換哪一天（播完一天接著下一天），下面的進度條可以拖（2026-12-24 使用者說的）。畫面停在看得到這一段路的大小，不追著車跑（手機才不會卡）；雷達飛過去的時候先等。
  * 自己按了才播，電腦設了減少動態效果也照樣動（跟其他自己按的移動一樣）
  */
 import { bearingDeg, type LatLng } from './geo';
 import { alongLine } from './flow';
 import type { LegGo } from './legs';
 import { clockText, type StopClock } from './plan-clock';
-import { type PlanStop, spanText } from './plans';
+import { dayColor, type PlanStop, spanText } from './plans';
 
 /** 雷達上會動的那一個：turn 是往哪邊走（方位），parked 是停在站上（畫在圖示旁邊），going 是正在走（腳才動） */
 export interface Mover {
@@ -30,7 +30,9 @@ export interface PlayHooks {
   /** 整個行程、第幾天的備註（沒寫是空字串）：播的時候放在卡片上面、預設收起來（2026-12-23 使用者說的） */
   note: string;
   dayNote: (day: number) => string;
+  /** 每一天的站；從 from 那天開始播 */
   stops: PlayStop[];
+  from: number;
   go: (a: PlanStop, b: PlanStop) => LegGo;
   clock: (id: string) => StopClock | null;
   /** 編號的小圓點 */
@@ -51,6 +53,8 @@ export interface Player {
   /** 上一站（-1）、下一站（1） */
   skip: (dir: -1 | 1) => void;
   jump: (id: string) => void;
+  /** 換到那一天，從第一站播 */
+  day: (d: number) => void;
   stop: () => void;
 }
 
@@ -71,6 +75,21 @@ export function stepsOf(stops: PlayStop[]): Step[] {
   });
 }
 
+/** 進度條（一天一條）：每一步幾毫秒，現在第 i 步播了 t 毫秒 → 0～1 */
+export function barAt(ms: number[], i: number, t: number): number {
+  const sum = (l: number[]): number => l.reduce((a, b) => a + b, 0);
+  return Math.min(1, (sum(ms.slice(0, i)) + Math.min(t, ms[i] ?? 0)) / Math.max(1, sum(ms)));
+}
+/** 拖到 0～1 的哪裡 → 第幾步、播了幾毫秒 */
+export function seekIn(ms: number[], f: number): { i: number; t: number } {
+  let left = Math.min(1, Math.max(0, f)) * ms.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < ms.length - 1; i++) {
+    if (left < ms[i]) return { i, t: left };
+    left -= ms[i];
+  }
+  return { i: ms.length - 1, t: Math.min(left, ms[ms.length - 1]) };
+}
+
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 /** 走這一段的快慢：起步、到站慢一點，中間一樣快 */
 export function glide(u: number): number {
@@ -83,7 +102,10 @@ const WAIT_MS = 8000;
 
 export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   const steps = stepsOf(h.stops);
-  let at = 0;
+  const dayOf = (s: Step): number => (s.kind === 'stop' ? s.s : s.b).day;
+  const firstOf = (d: number): number => steps.findIndex((s) => dayOf(s) === d);
+  const days = [...new Set(steps.map(dayOf))];
+  let at = Math.max(0, firstOf(h.from));
   let t = 0;
   let waited = 0;
   let playing = true;
@@ -95,14 +117,16 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
 
   root.innerHTML = `<div class="sheet-head"><div class="sheet-title"><strong>${esc(h.title || '播放行程')}</strong><span class="sheet-meta pp-where"></span></div><button type="button" class="chip" data-act="playend">結束播放</button></div>
     <div class="sheet-body pp">
-      <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><time class="pp-clock"></time></div>
-      <div class="pp-bar" aria-hidden="true"><i></i></div>
+      ${days.length > 1 ? `<div class="pp-days" role="group" aria-label="播哪一天">${days.map((d) => `<button type="button" class="chip small" data-act="playday" data-d="${d}">第 ${d} 天</button>`).join('')}</div>` : ''}
       <details class="pp-notes" hidden><summary>備註</summary><div></div></details>
       <div class="pp-now" tabindex="0" role="group" aria-label="現在這一站"></div>
+      <div class="pp-foot"><div class="pp-seek"><span class="pp-ticks" aria-hidden="true"></span><input type="range" min="0" max="1000" step="1" value="0" aria-label="播到哪裡"></div>
+      <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><time class="pp-clock"></time></div></div>
       <span class="sr-only" role="status"></span>
     </div>`;
   const $ = <T extends HTMLElement>(q: string): T => root.querySelector<T>(q)!;
-  const [where, toggleBtn, clockEl, bar, now, say] = [$('.pp-where'), $('.pp-toggle'), $('.pp-clock'), $('.pp-bar i'), $('.pp-now'), $('[role="status"]')];
+  const [where, toggleBtn, clockEl, now, say, seekBox, ticks] = [$('.pp-where'), $('.pp-toggle'), $('.pp-clock'), $('.pp-now'), $('[role="status"]'), $('.pp-seek'), $('.pp-ticks')];
+  const bar = $<HTMLInputElement>('.pp-seek input');
   const notes = $<HTMLDetailsElement>('.pp-notes');
   const [prevBtn, nextBtn] = [$<HTMLButtonElement>('[data-act="playprev"]'), $<HTMLButtonElement>('[data-act="playnext"]')];
 
@@ -126,6 +150,60 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     const s = steps[at];
     return !s ? 0 : s.kind === 'stop' ? stopMs(s.s.stop) : (leg?.ms ?? 4000);
   }
+
+  // ---- 進度條：一天一條 ----
+
+  /** 現在這一天是 steps 的第幾步開始、每一步幾毫秒 */
+  let span: { from: number; ms: number[] } = { from: 0, ms: [1] };
+  /** 正在拖：放開後要不要接著播 */
+  let scrub: { resume: boolean } | null = null;
+  function measure(): void {
+    const d = dayOf(steps[cur()]);
+    const from = firstOf(d);
+    const ms = steps.filter((s) => dayOf(s) === d).map((s) => (s.kind === 'stop' ? stopMs(s.s.stop) : legMs(h.go(s.a.stop, s.b.stop).min)));
+    span = { from, ms };
+    ticks.innerHTML = ms.flatMap((_, i) => (steps[from + i].kind === 'stop' ? `<i style="--x:${barAt(ms, i, 0).toFixed(4)}"></i>` : [])).join('');
+    seekBox.style.setProperty('--c', dayColor(d));
+    for (const b of root.querySelectorAll<HTMLElement>('.pp-days [data-d]')) {
+      const on = Number(b.dataset.d) === d;
+      if (on && !b.classList.contains('on')) b.parentElement!.scrollLeft = b.offsetLeft - b.parentElement!.offsetLeft - 60;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+  function seek(f: number): void {
+    if (!scrub) {
+      scrub = { resume: playing || done() };
+      playing = false;
+      buttons();
+      // 開始拖：雷達先看得到這一天全部，拖的時候不再飛來飛去
+      h.frame(h.stops.filter((x) => x.day === dayOf(steps[cur()])).map((x) => x.stop));
+    }
+    const to = seekIn(span.ms, f);
+    if (span.from + to.i !== at) {
+      at = span.from + to.i;
+      enter('seek');
+    }
+    t = to.t;
+    draw();
+  }
+  function endSeek(): void {
+    if (!scrub) return;
+    const { resume } = scrub;
+    scrub = null;
+    if (leg) h.frame(leg.go.points);
+    go(resume);
+  }
+  bar.addEventListener('input', () => seek(Number(bar.value) / 1000));
+  // 拖回原來的地方不會有 change，放開手也要算
+  for (const e of ['change', 'pointerup', 'pointercancel']) bar.addEventListener(e, endSeek);
+  // 左右鍵換站，不要一格一格走
+  bar.addEventListener('keydown', (e) => {
+    const dir = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    skip(dir);
+  });
 
   /** 上面的備註換成這一天的：展開、收起來照使用者按的；這天和整個行程都沒寫就不顯示 */
   let notesDay = 0;
@@ -152,8 +230,8 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     const s = steps[i - 1]?.kind === 'leg' ? steps[i - 1] : steps[i + 1];
     return s?.kind === 'leg' ? h.go(s.a.stop, s.b.stop).look : 'walk';
   }
-  /** 進到這一步：卡片、雷達換過去；jumped 是自己跳過來的 */
-  function enter(jumped = false): void {
+  /** 進到這一步：卡片、雷達換過去；jump 是自己跳過來的，seek 是拖進度條（雷達不飛） */
+  function enter(how: 'play' | 'jump' | 'seek' = 'play'): void {
     t = 0;
     waited = 0;
     leg = null;
@@ -170,7 +248,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       look = lookAt(at);
       h.at(s.s);
       // 一天的開頭：先看得到這一天全部
-      if (s.s.i === 1 || jumped) h.frame(h.stops.filter((x) => x.day === s.s.day).map((x) => x.stop));
+      if (how === 'jump' || (how === 'play' && s.s.i === 1)) h.frame(h.stops.filter((x) => x.day === s.s.day).map((x) => x.stop));
       const c = h.clock(stop.id);
       const late = c?.late;
       const when = [c?.arrive != null ? `${stop.time && !late ? '' : '約 '}${clockText(c.arrive)} 到` : '', stop.stay ? `停留 ${spanText(stop.stay)}` : ''].filter(Boolean).join('・');
@@ -179,13 +257,15 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     } else {
       h.at(s.b);
       paintLeg(s);
-      h.frame(leg!.go.points);
+      if (how !== 'seek') h.frame(leg!.go.points);
       say.textContent = `${leg!.go.label || '前往'}到${s.b.stop.name}`;
     }
     now.scrollTop = 0;
     const p = stopAt();
     paintNotes(p.day);
     where.textContent = `${h.days > 1 ? `第 ${p.day} 天・` : ''}第 ${p.i}／${p.n} 站`;
+    bar.setAttribute('aria-valuetext', `${where.textContent} ${p.stop.name}`);
+    measure();
     buttons();
     draw();
   }
@@ -194,10 +274,11 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     now.innerHTML = `<p class="pp-name">${h.mark(s.b)}<b>${esc(leg!.go.label || '前往')}到${esc(s.b.stop.name)}</b></p><p>${esc(leg!.go.text)}</p>`;
   }
   function draw(): void {
-    const total = steps.length;
     const s = steps[at];
     const k = s ? Math.min(1, t / dur()) : 1;
-    bar.style.width = `${((Math.min(at + k, total) / total) * 100).toFixed(1)}%`;
+    const f = s ? barAt(span.ms, at - span.from, t) : 1;
+    seekBox.style.setProperty('--p', f.toFixed(4));
+    if (!scrub) bar.value = String(Math.round(f * 1000));
     if (s?.kind === 'leg' && leg) {
       const go = glide(k);
       const { xs, ys, cum, cos } = leg.line;
@@ -225,7 +306,10 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       if (s.kind === 'leg' && leg?.go.waiting && waited < WAIT_MS) {
         waited += dt;
         paintLeg(s);
-        if (!leg.go.waiting) h.frame(leg.go.points);
+        if (!leg.go.waiting) {
+          measure();
+          h.frame(leg.go.points);
+        }
       } else t += dt;
     }
     if (t >= dur()) {
@@ -250,8 +334,18 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   function to(i: number): void {
     const over = done();
     at = i;
-    enter(true);
+    scrub = null;
+    enter('jump');
     go(playing || over);
+  }
+
+  function skip(dir: -1 | 1): void {
+    if (dir > 0) {
+      const i = steps.findIndex((s, k) => k > at && s.kind === 'stop');
+      if (i >= 0) to(i);
+      return;
+    }
+    for (let i = cur() - 1; i >= 0; i--) if (steps[i].kind === 'stop') return to(i);
   }
 
   enter();
@@ -259,16 +353,13 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   return {
     toggle: () => (done() ? to(0) : go(!playing)),
     pause: () => !done() && go(false),
-    skip: (dir) => {
-      if (dir > 0) {
-        const i = steps.findIndex((s, k) => k > at && s.kind === 'stop');
-        if (i >= 0) to(i);
-        return;
-      }
-      for (let i = cur() - 1; i >= 0; i--) if (steps[i].kind === 'stop') return to(i);
-    },
+    skip,
     jump: (id) => {
       const i = steps.findIndex((s) => s.kind === 'stop' && s.s.stop.id === id);
+      if (i >= 0) to(i);
+    },
+    day: (d) => {
+      const i = firstOf(d);
       if (i >= 0) to(i);
     },
     stop: () => {

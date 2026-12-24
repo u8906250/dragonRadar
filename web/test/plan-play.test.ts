@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LatLng } from '../src/geo';
 import { legGo, type LegState, type LegStop } from '../src/legs';
 import { clockText, dayClock, type Travel } from '../src/plan-clock';
-import { glide, legMs, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
+import { barAt, glide, legMs, seekIn, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
 import { type PlanStop, spanText } from '../src/plans';
 
 /** 播放行程、檢查時間（2026-12-23） */
@@ -82,6 +82,11 @@ describe('播放', () => {
     expect(total).toBeLessThan(75_000);
     expect(stopMs({ name: 'x', what: null, note: '字'.repeat(200), photos: ['a', 'b', 'c'] })).toBe(9000);
     expect([legMs(0), legMs(600), legMs(null)].every((ms) => ms >= 2600 && ms <= 6500)).toBe(true);
+  });
+  it('進度條：走到哪裡、拖到哪裡是同一個地方', () => {
+    const ms = [3000, 5000, 2000];
+    expect([barAt(ms, 0, 0), barAt(ms, 1, 0), barAt(ms, 1, 2500), barAt(ms, 2, 9999)]).toEqual([0, 0.3, 0.55, 1]);
+    expect([0, 0.3, 0.55, 1, -1, 2].map((f) => seekIn(ms, f))).toEqual([{ i: 0, t: 0 }, { i: 1, t: 0 }, { i: 1, t: 2500 }, { i: 2, t: 2000 }, { i: 0, t: 0 }, { i: 2, t: 2000 }]);
   });
   it('起步、到站慢一點，從頭走到尾', () => {
     const at = Array.from({ length: 21 }, (_, i) => glide(i / 20));

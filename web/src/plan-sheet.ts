@@ -19,6 +19,7 @@ import { createPaste, type Paste } from './plan-paste';
 import { createPlayer, type Mover, type Player } from './plan-play';
 import {
   addStop,
+  creditAttrs,
   dateOfDay,
   dayColor,
   draftWorth,
@@ -248,12 +249,14 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   }
   /** 哪幾站正在上傳幾張 */
   const uploading = new Map<string, number>();
+  /** 照片的來源（開放授權的） */
+  const creditOf = (id: string) => view?.credits?.[id];
   function photosHtml(s: PlanStop, edit: boolean): string {
     const wait = edit ? (uploading.get(s.id) ?? 0) : 0;
     const pics = s.photos
       .map(
         (id, i) =>
-          `<span class="ps-photo"><button type="button" data-act="photo" aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(s.name)}的照片" loading="lazy"></button>${
+          `<span class="ps-photo"><button type="button" data-act="photo" aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(s.name)}的照片" loading="lazy"${creditAttrs(creditOf(id))}></button>${
             edit ? `<button type="button" class="ps-photo-x" data-act="unphoto" data-photo="${id}" aria-label="拿掉第 ${i + 1} 張照片">✕</button>` : ''
           }</span>`,
       )
@@ -413,7 +416,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       <div class="sheet-actions">${
         preview
           ? `<button type="button" class="btn primary" data-act="save">儲存</button><button type="button" class="btn" data-act="unpreview">回去改</button>`
-          : `<button type="button" class="btn primary" data-act="share">分享連結</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
+          : `<button type="button" class="btn primary" data-act="share">分享連結</button><button type="button" class="btn" data-act="pdf"${pdfBusy ? ' disabled' : ''}>${pdfBusy ? '匯出中…' : '匯出 PDF'}</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
       }</div></div>`;
   }
 
@@ -619,17 +622,17 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 播放行程（2026-12-23） ----
 
-  /** 看「全部」的播每一天，看某一天的只播那天 */
+  /** 看某一天的從那天開始播，播完接著下一天（2026-12-24 使用者說的）；裡面可以切換哪一天 */
   function play(): void {
     const p = plan();
     if (!p || editing() || player) return;
-    const days = Array.from({ length: p.days }, (_, i) => i + 1).filter((d) => day === 0 || d === day);
-    const stops = days.flatMap((d) => stopsOfDay(p.stops, d).map((stop, i, list) => ({ stop, day: d, i: i + 1, n: list.length })));
+    const stops = Array.from({ length: p.days }, (_, i) => i + 1).flatMap((d) => stopsOfDay(p.stops, d).map((stop, i, list) => ({ stop, day: d, i: i + 1, n: list.length })));
     if (stops.length < 2) {
-      h.banner('這天只有一站，加到兩站以上就可以播放', 3500);
+      h.banner('只有一站，加到兩站以上就可以播放', 3500);
       return;
     }
-    playDay = stops[0].day;
+    // 選的那天沒有站：從後面最近的一天開始
+    playDay = (stops.find((s) => s.day >= day) ?? stops[0]).day;
     sheet.scrollTop = 0;
     // 開始播就先畫第一站，畫面跟著換成那一天
     const hooks = {
@@ -638,6 +641,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       note: p.note?.trim() ?? '',
       dayNote: (d: number) => dayNote(p, d).trim(),
       stops,
+      from: playDay,
       go: (a: PlanStop, b: PlanStop) => legGo(a, b, legs),
       clock: (id: string) => clocks(p).get(id) ?? null,
       mark: (s: { stop: PlanStop; i: number }) => num(p, s.stop, s.i - 1),
@@ -651,12 +655,86 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         h.changed();
       },
     };
-    player = { toggle: () => {}, pause: () => {}, skip: () => {}, jump: () => {}, stop: () => {} };
+    player = { toggle: () => {}, pause: () => {}, skip: () => {}, jump: () => {}, day: () => {}, stop: () => {} };
     player = createPlayer(sheet, hooks);
   }
   function endPlay(): void {
     player?.stop();
     player = null;
+  }
+
+  // ---- 匯出 PDF（2026-12-24 使用者說的） ----
+
+  let pdfBusy = false;
+  function paintPdf(): void {
+    const b = sheet.querySelector<HTMLButtonElement>('[data-act="pdf"]');
+    if (!b) return;
+    b.disabled = pdfBusy;
+    b.textContent = pdfBusy ? '匯出中…' : '匯出 PDF';
+  }
+  /** 整個規劃（不管現在看哪一天）；在瀏覽器裡做好直接下載 */
+  async function exportPdf(): Promise<void> {
+    const p = view;
+    if (!p || pdfBusy) return;
+    pdfBusy = true;
+    paintPdf();
+    try {
+      const { pdfName, planPdf } = await import('./plan-pdf');
+      const pairs = p.stops.flatMap((s, i) => (p.stops[i + 1]?.day === s.day && haversineKm(s, p.stops[i + 1]) > 0.03 ? [[s, p.stops[i + 1]] as const] : []));
+      // 路上多久還在查：最多等 8 秒
+      for (let i = 0; i < 40 && pairs.some(([a, b]) => legGo(a, b, legs).waiting); i++) await new Promise((r) => setTimeout(r, 200));
+      const legOf = new Map(
+        pairs.map(([a, b]) => {
+          const go = legGo(a, b, legs);
+          return [a.id, go.waiting ? '' : [go.label, go.text].filter(Boolean).join(' ')];
+        }),
+      );
+      const all = clocks(p);
+      /** 每一張照片第一次出現在哪一站（來源那一段用） */
+      const from = new Map<string, string>();
+      for (const s of p.stops) for (const id of s.photos) if (!from.has(id)) from.set(id, s.name);
+      const blob = await planPdf(
+        {
+          title: p.title,
+          sub: daysText(p),
+          note: p.note?.trim() ?? '',
+          todos: todosOf(p).map((t) => ({ text: t.text, due: dueText(t.due, new Date()).text.split('・')[0], done: t.done })),
+          days: Array.from({ length: p.days }, (_, i) => i + 1).map((d) => ({
+            head: `第 ${d} 天${p.startDate ? `　${dateOfDay(p.startDate, d)}` : ''}`,
+            color: dayColor(d),
+            note: dayNote(p, d).trim(),
+            stops: stopsOfDay(p.stops, d).map((s, i) => ({
+              mark: String(i + 1),
+              time: atText(s, all.get(s.id)).trim(),
+              name: s.name,
+              what: s.what ?? '',
+              stay: s.stay ? `停留 ${spanText(s.stay)}` : '',
+              note: s.note ?? '',
+              photos: s.photos,
+              leg: legOf.get(s.id) ?? '',
+            })),
+          })),
+          credits: [...from].flatMap(([id, name]) => (p.credits?.[id] ? [{ text: `${name}：${p.credits[id].text}`, url: p.credits[id].url }] : [])),
+          roads: [...legOf.values()].some((x) => /約 /.test(x)),
+        },
+        async (id) => {
+          const r = await fetch(planPhotoUrl(id));
+          return r.ok ? createImageBitmap(await r.blob()) : null;
+        },
+      );
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = pdfName(p.title);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      h.banner('PDF 做好了，已經開始下載', 3500);
+    } catch (e) {
+      console.warn('plan pdf', e);
+      h.banner('PDF 做不出來，請再試一次', 4000);
+    } finally {
+      pdfBusy = false;
+      paintPdf();
+    }
   }
 
   function problem(p: PlanBody): { sel: string; text: string; stop?: string } | null {
@@ -872,12 +950,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       player?.pause();
       h.showPhoto(img);
     },
+    pdf: () => void exportPdf(),
     play,
     playtoggle: () => player?.toggle(),
     playprev: () => player?.skip(-1),
     playnext: () => player?.skip(1),
+    playday: (_id, el) => player?.day(Number(el.dataset.d)),
     playend: () => {
       endPlay();
+      // 只看某一天的，結束後看播到的那天
+      if (day > 0) day = playDay;
       sheet.scrollTop = 0;
       render('[data-act="play"]');
       h.changed();

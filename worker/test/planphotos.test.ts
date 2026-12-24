@@ -53,11 +53,25 @@ describe('規劃的照片', () => {
     const plan = await save(body([[id], []]));
     expect((await getPlan(env, plan.id, 'friend', false)).stops.map((s) => s.photos)).toEqual([[id], []]);
   });
-  it('一站最多 3 張，同一張只放一站，奇怪的代碼不收', async () => {
+  it('一站最多 3 張、不重複；同一張可以放在好幾站（飯店），奇怪的代碼不收', async () => {
     const ids = [await up(), await up(), await up(), await up()];
     expect(await status(save(body([ids])))).toBe(400);
     const plan = await save(body([[ids[0], ids[0], '../x'], [ids[0], ids[1]]]));
-    expect(plan.stops.map((s) => s.photos)).toEqual([[ids[0]], [ids[1]]]);
+    expect(plan.stops.map((s) => s.photos)).toEqual([[ids[0]], [ids[0], ids[1]]]);
+    // 從一站拿掉，另一站還在用：照片留著
+    await updatePlan(env, plan.id, body([[], [ids[0]]]), 'me', false, T0);
+    expect([await code(ids[0]), await code(ids[1])]).toEqual([200, 404]);
+  });
+  it('照片來源：只有管理者能寫、要是維基共享資源的頁面；看規劃、公開的都帶著', async () => {
+    const credit = { text: 'Ann／CC BY-SA 4.0', url: 'https://commons.wikimedia.org/wiki/File:A.jpg' };
+    const put = async (c: unknown, admin: boolean) => (await addPlanPhoto(env, { photo: JPEG, credit: c }, 'ip', 'me', admin, T0)).id;
+    const [a, b, c] = [await put(credit, true), await put(credit, false), await put({ ...credit, url: 'https://x.example/File:A.jpg' }, true)];
+    const plan = await save(body([[a, b, c]], { public: true }));
+    expect(plan.credits).toEqual({ [a]: credit });
+    expect((await getPlan(env, plan.id, 'friend', false)).credits).toEqual({ [a]: credit });
+    const [e] = await listEvents(env, { module: 'sights', now: T0 + 60, radiusKm: 20_000, horizonSec: 86400 });
+    const p = (e.extra as { plan: { photos: string[]; credits: Record<string, unknown> } }).plan;
+    expect(p.credits).toEqual({ [p.photos[0]]: credit });
   });
   it('色情暴力的不收，AI 連不上請人稍後再放', async () => {
     expect(await status(up('me', 'sexual'))).toBe(422);

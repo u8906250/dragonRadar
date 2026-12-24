@@ -13,7 +13,7 @@ import { classify, MODERATION_LABEL } from './bottles';
 import { loadCustomTypes } from './customTypes';
 import type { Env } from './env';
 import { insertPlanned, storePost } from './events';
-import { deletePlanPhotos, hidePhotos, linkPhotos, ownPhotos, PHOTO_ID_RE, publicPhotos, STOP_PHOTOS_MAX } from './planPhotos';
+import { creditsOf, deletePlanPhotos, hidePhotos, linkPhotos, ownPhotos, type PhotoCredit, PHOTO_ID_RE, publicPhotos, STOP_PHOTOS_MAX } from './planPhotos';
 import { ReportError } from './reports';
 import { abroadOf } from './shops';
 import { sightTypes } from './sights';
@@ -96,6 +96,8 @@ export interface PlanOut extends PlanInput {
   /** 是不是自己建的（或管理者）：能改、能刪 */
   mine: boolean;
   updatedAt: number;
+  /** 照片的來源（開放授權的才有）：照片代碼 → 作者、授權 */
+  credits?: Record<string, PhotoCredit>;
 }
 export interface PlanSummary {
   id: string;
@@ -199,7 +201,6 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
   if (raw.length === 0) throw new ReportError(400, '至少要加一站');
   if (raw.length > PLAN_DAYS_MAX * PLAN_DAY_STOPS) throw new ReportError(400, `一天最多 ${PLAN_DAY_STOPS} 站`);
   const ids = new Set<string>();
-  const seen = new Set<string>();
   const stops = raw.map((x, i): PlanStop => {
     const s = (x ?? {}) as Record<string, unknown>;
     const name = line(s.name, STOP_NAME_MAX, '每一站的名稱');
@@ -216,7 +217,8 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
     if (!id || ids.has(id)) id = randomText(8, LOWER);
     ids.add(id);
     // 同一張只放在一站
-    const photos = (Array.isArray(s.photos) ? s.photos : []).filter((x): x is string => typeof x === 'string' && PHOTO_ID_RE.test(x) && !seen.has(x) && !!seen.add(x));
+    // 同一張可以放在好幾站（每天都回的飯店）
+    const photos = [...new Set((Array.isArray(s.photos) ? s.photos : []).filter((x): x is string => typeof x === 'string' && PHOTO_ID_RE.test(x)))];
     if (photos.length > STOP_PHOTOS_MAX) throw new ReportError(400, `一站最多 ${STOP_PHOTOS_MAX} 張照片`);
     return {
       id,
@@ -251,10 +253,13 @@ const stopsOf = (r: { stops: string }): PlanStop[] => (JSON.parse(r.stops) as Pl
 const todosOf = (r: { todos: string | null }): PlanTodo[] => JSON.parse(r.todos ?? '[]') as PlanTodo[];
 /** 存的格式；null 是沒有送，不動原本的 */
 const todosText = (t: PlanTodo[] | null): string | null => (t ? JSON.stringify(t) : null);
-const photosOf = (stops: PlanStop[]): string[] => stops.flatMap((s) => s.photos);
+const photosOf = (stops: PlanStop[]): string[] => [...new Set(stops.flatMap((s) => s.photos))];
 function outOf(r: PlanRow, mine: boolean): PlanOut {
   return { id: r.id, title: r.title, days: r.days, startDate: r.start_date, note: r.note, dayNotes: dayNotesOf(r), todos: todosOf(r), public: !!r.public, postId: r.public ? postIdOf(r.pub_id) : null, stops: stopsOf(r), mine, updatedAt: r.updated_at };
 }
+
+/** 有寫來源的照片（開放授權的）一起帶出去，網頁才能標 */
+const withCredits = async (env: Env, p: PlanOut): Promise<PlanOut> => ({ ...p, credits: await creditsOf(env, p.id) });
 
 /** 我建的規劃，最近改的在前 */
 export async function myPlans(env: Env, device: string | null): Promise<PlanSummary[]> {
@@ -280,7 +285,7 @@ async function rowOf(env: Env, id: string, admin: boolean): Promise<PlanRow> {
 
 export async function getPlan(env: Env, id: string, device: string | null, admin: boolean): Promise<PlanOut> {
   const r = await rowOf(env, id, admin);
-  return outOf(r, admin || (!!device && r.device_id === device));
+  return withCredits(env, outOf(r, admin || (!!device && r.device_id === device)));
 }
 
 // ---- 公開：放到雷達上（events） ----
@@ -379,11 +384,13 @@ async function publish(env: Env, row: Pick<PlanRow, 'id' | 'pub_id'>, p: PlanInp
       continue;
     }
     const abroad = abroadOf(s.place);
-    const photos = s.photos.flatMap((x) => pics.get(x) ?? []);
+    const shots = s.photos.flatMap((x) => pics.get(x) ?? []);
+    const photos = shots.map((x) => x.code);
+    const credits = Object.fromEntries(shots.flatMap((x) => (x.credit ? [[x.code, x.credit]] : [])));
     const extra = JSON.stringify({
       ...storeExtra(s.type, null, sightTypes()),
       // 行程的備註只放在第一站、每天的備註放在那天的第一站（每一站都放會重複很多次）。不放出發日期（使用者確認過的：公開的不顯示哪天出發）
-      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.stay ? { stay: s.stay } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}), ...(p.dayNotes[s.day - 1] && !noted.has(s.day) ? { dayNote: p.dayNotes[s.day - 1] } : {}) },
+      plan: { title: p.title, n: i + 1, sid: s.id, days: p.days, day: s.day, i: nth, ...(s.time ? { time: s.time } : {}), ...(s.stay ? { stay: s.stay } : {}), ...(s.what ? { what: s.what } : {}), ...(s.note ? { note: s.note } : {}), ...(photos.length > 0 ? { photos } : {}), ...(Object.keys(credits).length > 0 ? { credits } : {}), ...(p.note && shown === 0 ? { about: p.note } : {}), ...(p.dayNotes[s.day - 1] && !noted.has(s.day) ? { dayNote: p.dayNotes[s.day - 1] } : {}) },
     });
     noted.add(s.day);
     if (e) {
@@ -493,7 +500,7 @@ export async function createPlan(env: Env, body: unknown, ip: string, device: st
   if (!row) throw new Error('sight_plans insert returned nothing');
   await linkPhotos(env, row.id, device, photosOf(p.stops));
   const r = await applyPublic(env, row, p, now);
-  return { plan: outOf(r.row, true), note: r.note };
+  return { plan: await withCredits(env, outOf(r.row, true)), note: r.note };
 }
 const dayOf = (now: number): number => Math.floor((now + 8 * 3600) / 86400);
 
@@ -514,7 +521,7 @@ export async function updatePlan(env: Env, id: string, body: unknown, device: st
   if (!row) throw new ReportError(404, GONE);
   await linkPhotos(env, r.id, r.device_id, photosOf(p.stops));
   const done = await applyPublic(env, row, p, now);
-  return { plan: outOf(done.row, true), note: done.note };
+  return { plan: await withCredits(env, outOf(done.row, true)), note: done.note };
 }
 
 /** 看規劃時直接打勾一件待辦（不用打開修改）：只動那一件，建立的人或管理者 */

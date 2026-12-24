@@ -55,7 +55,13 @@ export interface PlanBody {
   public: boolean;
   stops: PlanStop[];
 }
+/** 照片來源（開放授權的才有）：作者、授權，原本的頁面 */
+export interface PhotoCredit {
+  text: string;
+  url: string;
+}
 export interface Plan extends PlanBody {
+  credits?: Record<string, PhotoCredit>;
   id: string;
   postId: string | null;
   mine: boolean;
@@ -259,6 +265,13 @@ export const newStopId = (): string => {
 export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], todos: [], public: false, stops: [] });
 
 /** 還沒存的規劃（只留在這個瀏覽器）：base 是在改哪一個（新的是 null） */
+/** 照片來源放在 <img> 上，放大時顯示（main.ts showPhotosOf） */
+export function creditAttrs(c: PhotoCredit | undefined): string {
+  if (!c) return '';
+  const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  return ` data-credit="${esc(c.text)}" data-credit-url="${esc(c.url)}"`;
+}
+
 export interface PlanDraft {
   base: string | null;
   plan: PlanBody;

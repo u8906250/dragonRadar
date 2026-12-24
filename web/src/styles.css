@@ -2479,6 +2479,8 @@ path.map-seam-walkers { --p: 15px; }
 .photo-strip::-webkit-scrollbar { display: none; }
 .photo-strip > div { flex: 0 0 100%; display: grid; place-items: center; padding: 0 4px; scroll-snap-align: center; scroll-snap-stop: always; }
 .photo-strip .photo-big { max-height: 68vh; box-shadow: none; }
+.photo-credit { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: #fff; text-align: center; overflow-wrap: anywhere; }
+.photo-credit a { color: inherit; }
 .photo-nav { display: flex; align-items: center; gap: 14px; color: #fff; font-weight: 700; }
 .photo-nav .chip { min-width: 52px; min-height: 44px; justify-content: center; font-size: 22px; line-height: 1; }
 
@@ -3552,10 +3554,27 @@ path.map-canal-flow { --p: 14px; }
 .pp-ctl .chip:disabled { opacity: 0.35; cursor: default; }
 .pp-toggle { min-width: 84px; justify-content: center; }
 .pp-clock { margin-left: auto; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.pp-bar { height: 6px; margin: 12px 0; border-radius: 3px; background: rgba(127, 127, 127, 0.25); overflow: hidden; }
-.pp-bar i { display: block; width: 0; height: 100%; background: var(--accent); }
+/* 哪一天（一排，太多就左右滑） */
+.pp-days { display: flex; gap: 5px; margin: 0 0 4px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: none; }
+.pp-days .chip { flex: none; min-height: 40px; padding-inline: 9px; }
+/* 進度條（一天一條）和按鈕在最下面，備註展開時也看得到 */
+.pp-foot { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); margin: 0 -16px calc(-16px - env(safe-area-inset-bottom)); padding: 2px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--panel); }
+.pp-seek { --p: 0; --c: var(--accent); --thumb: 22px; position: relative; height: 40px; }
+.pp-seek::before, .pp-seek::after { content: ''; position: absolute; left: calc(var(--thumb) / 2); top: 17px; height: 6px; border-radius: 3px; pointer-events: none; }
+.pp-seek::before { right: calc(var(--thumb) / 2); background: rgba(127, 127, 127, 0.3); }
+.pp-seek::after { width: calc((100% - var(--thumb)) * var(--p)); background: var(--c); }
+.pp-ticks { position: absolute; z-index: 1; inset: 0 calc(var(--thumb) / 2); pointer-events: none; }
+.pp-ticks i { position: absolute; left: calc(100% * var(--x)); top: 14px; width: 12px; height: 12px; margin-left: -6px; border: 2px solid var(--c); border-radius: 50%; background: var(--panel); box-sizing: border-box; }
+.pp-seek input { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; touch-action: none; }
+.pp-seek input::-webkit-slider-runnable-track { height: 40px; background: none; }
+.pp-seek input::-moz-range-track { height: 40px; background: none; }
+.pp-seek input::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: 9px; border: var(--border-w) solid var(--line); border-radius: 50%; background: var(--c); }
+.pp-seek input::-moz-range-thumb { width: 22px; height: 22px; border: var(--border-w) solid var(--line); border-radius: 50%; background: var(--c); box-sizing: border-box; }
 .pp-when { color: var(--muted); font-weight: 600; }
-.pp-now { height: 165px; overflow-y: auto; }
+.pp-now { height: 196px; overflow-y: auto; }
+/* 照片排一排，三張剛好 */
+.pp-now .ps-photos { flex-wrap: nowrap; gap: 8px; margin: 8px 0 4px; overflow-x: auto; }
+.pp-now .ps-photo { flex: none; width: 112px; height: 84px; }
 /* 播放時的備註：在上面、預設收起來 */
 .pp-notes { margin: 0 0 8px; }
 .pp-notes summary { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; list-style: none; }

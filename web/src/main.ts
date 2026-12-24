@@ -2,7 +2,7 @@ import './styles.css';
 import type { Mover } from './plan-play';
 import type { PlanRadarView, PlanSheet } from './plan-sheet';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
-import { dateOfDay, dayColor, type PlanDraft, type PlanSummary, readDraft, dayMark, spanText, todayOf, typeOfKind } from './plans';
+import { creditAttrs, dateOfDay, dayColor, type PhotoCredit, type PlanDraft, type PlanSummary, readDraft, dayMark, spanText, todayOf, typeOfKind } from './plans';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
 import { countPending, freshText, freshTotal, LS_ADMIN_SEEN, pendingKeys, readSeen } from './admin-news';
 import { fetchAdminPending, accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport, planPhotoUrl, sightPhotoUrl } from './api';
@@ -603,6 +603,8 @@ interface PlanStopInfo {
   note: string | null;
   /** 公開的照片代碼 */
   photos: string[];
+  /** 照片來源（開放授權的才有） */
+  credits: Record<string, PhotoCredit>;
   /** 整個行程的備註（只在第一站） */
   about: string | null;
   /** 這一天的備註（只在那天的第一站） */
@@ -614,7 +616,7 @@ function planOf(ev: { extra?: Record<string, unknown> | null }): PlanStopInfo | 
   if (!p || typeof p.title !== 'string' || typeof p.n !== 'number') return null;
   const num = (v: unknown): number | null => (typeof v === 'number' ? v : null);
   const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
-  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), stay: num(p.stay), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], about: text(p.about), dayNote: text(p.dayNote) };
+  return { title: p.title, n: p.n, of: text(p.of), days: num(p.days) ?? 1, day: num(p.day), i: num(p.i), time: text(p.time), stay: num(p.stay), what: text(p.what), note: text(p.note), photos: Array.isArray(p.photos) ? p.photos.filter((x): x is string => typeof x === 'string' && /^[a-z0-9]{20}$/.test(x)) : [], credits: (p.credits ?? {}) as Record<string, PhotoCredit>, about: text(p.about), dayNote: text(p.dayNote) };
 }
 /** 雷達、卡片上這一站的編號：自己排的好幾天的寫「2-1」（第 2 天第 1 站），其他照順序 */
 const planMark = (p: PlanStopInfo): string => (p.day !== null && p.i !== null ? dayMark(p.day, p.i, p.days) : String(p.n));
@@ -651,7 +653,7 @@ function planBoxHtml(ev: EventOut, items: Item[]): string {
   return `<div class="plan-box"><p class="plan-head">景點規劃：<b>${esc(me.title)}</b>・${me.day !== null && me.days > 1 ? `第 ${me.day} 天第 ${me.i} 站（${me.days} 天 ${stops.length} 站）` : `第 ${me.n} 站（${stops.length} 站）`}</p>${about ? `<p class="ps-about">${esc(about)}</p>` : ''}${dayNote ? `<p class="ps-about">${me.days > 1 ? `第 ${me.day} 天：` : ''}${esc(dayNote)}</p>` : ''}${
     me.time || me.stay || me.what || me.note ? `<p class="plan-mine">${[me.time ? `<time>${esc(me.time)}</time>` : '', me.what ? `<b>${esc(me.what)}</b>` : '', me.stay ? `停留 ${spanText(me.stay)}` : ''].filter(Boolean).join(' ')}${me.note ? `<span>${esc(me.note)}</span>` : ''}</p>` : ''
   }${
-    me.photos.length > 0 ? `<div class="ps-photos">${me.photos.map((id, i) => `<span class="ps-photo"><button type="button" data-plan-photo aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(titleOf(ev))}的照片" loading="lazy"></button></span>`).join('')}</div>` : ''
+    me.photos.length > 0 ? `<div class="ps-photos">${me.photos.map((id, i) => `<span class="ps-photo"><button type="button" data-plan-photo aria-label="放大第 ${i + 1} 張照片"><img src="${esc(planPhotoUrl(id))}" alt="${esc(titleOf(ev))}的照片" loading="lazy"${creditAttrs(me.credits[id])}></button></span>`).join('')}</div>` : ''
   }<ol class="plan-stops">${stops
     .map((s) => {
       const on = s.ev.id === ev.id;
@@ -6077,14 +6079,16 @@ function fillPhotos(root: Element, here?: BottleHere): void {
 }
 
 /** 點了照片：放大看 */
-function showPhoto(src: string, alt = '瓶子裡的照片'): void {
-  overlay('photo-view', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="${esc(alt)}" /><button type="button" class="chip" data-close>關閉</button></div>`);
+function showPhoto(src: string, alt = '瓶子裡的照片', credit = ''): void {
+  overlay('photo-view', `<div class="tc-box photo-box"><img class="photo-big" src="${esc(src)}" alt="${esc(alt)}" />${credit}<button type="button" class="chip" data-close>關閉</button></div>`);
 }
+/** 開放授權的照片要標作者、授權（2026-12-24） */
+const creditHtml = (img: HTMLImageElement): string => (img.dataset.credit && /^https:\/\/commons\.wikimedia\.org\//.test(img.dataset.creditUrl ?? '') ? `<p class="photo-credit">照片：<a href="${esc(img.dataset.creditUrl!)}" target="_blank" rel="noopener noreferrer">${esc(img.dataset.credit)}</a></p>` : '');
 /** 點了規劃某一站的照片：放大看，那一站超過一張的可以左右滑、按 ‹ ›、鍵盤左右鍵切換（2026-12-23 使用者說的） */
 function showPhotosOf(img: HTMLImageElement): void {
   // 打不開的不放
   const all = [...(img.closest('.ps-photos')?.querySelectorAll('img') ?? [])].filter((x) => x === img || !x.complete || x.naturalWidth > 0);
-  if (all.length < 2) return showPhoto(img.src, img.alt);
+  if (all.length < 2) return showPhoto(img.src, img.alt, creditHtml(img));
   const key = (e: KeyboardEvent): void => {
     const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     if (!dir) return;
@@ -6092,7 +6096,7 @@ function showPhotosOf(img: HTMLImageElement): void {
     e.stopPropagation();
     go(at + dir);
   };
-  const slides = all.map((x) => `<div><img class="photo-big" src="${esc(x.src)}" alt="${esc(x.alt)}" /></div>`).join('');
+  const slides = all.map((x) => `<div><img class="photo-big" src="${esc(x.src)}" alt="${esc(x.alt)}" />${creditHtml(x)}</div>`).join('');
   const el = overlay(
     'photo-view',
     `<div class="tc-box photo-box"><div class="photo-strip">${slides}</div><div class="photo-nav"><button type="button" class="chip" aria-label="上一張">‹</button><span role="status"></span><button type="button" class="chip" aria-label="下一張">›</button></div><button type="button" class="chip" data-close>關閉</button></div>`,
