@@ -16,6 +16,11 @@
     input[type='password'] { font: inherit; font-size: 16px; flex: 1 1 200px; min-width: 0; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; }
     .msg { font-size: 14px; color: #5d5850; margin: 8px 0 0; }
     .msg.err { color: #b3261e; font-weight: 700; }
+    /* 還沒處理的有幾則、幾則新的（2026-12-24），點了到那一區 */
+    .pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 0; font-size: 14px; }
+    .pending b { flex: 1 0 100%; font-size: 16px; }
+    .pending a { padding: 4px 12px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; color: var(--ink); text-decoration: none; }
+    .pending a.new { background: #ffe08a; font-weight: 700; }
     .tabs { display: flex; gap: 8px; margin: 20px 0 12px; }
     .tabs .btn[aria-selected='true'] { background: var(--ink); color: var(--cream); }
     .tabs #clear-resolved { margin-left: auto; }
@@ -91,7 +96,8 @@
         <button type="button" class="btn" id="logout">登出</button>
       </div>
       <p id="push-msg" class="msg" aria-live="polite"></p>
-      <div class="tabs" role="tablist">
+      <p id="pending" class="pending" aria-live="polite" hidden></p>
+      <div class="tabs" role="tablist" id="feedback">
         <button type="button" class="btn" role="tab" data-status="open" aria-selected="true">未處理</button>
         <button type="button" class="btn" role="tab" data-status="resolved" aria-selected="false">已處理</button>
         <button type="button" class="btn" id="clear-resolved" hidden>清空</button>
@@ -168,6 +174,7 @@
 <script type="module">
   import { pinPicker } from './src/pin-picker';
   import { CUSTOM_ICONS, glyphSvg, registerCustomTypes, typeColor } from './src/topic-icons';
+  import { countPending, freshTotal, LS_ADMIN_SEEN, pendingKeys, readSeen } from './src/admin-news';
 
   (() => {
     const PROD_API = 'https://dragon-radar.happybadminton.workers.dev';
@@ -215,6 +222,8 @@
       const j = await r.json().catch(() => ({}));
       if (r.status === 401) throw Object.assign(new Error('token 不對'), { auth: true });
       if (!r.ok) throw new Error(j.error || `錯誤 ${r.status}`);
+      // 處理掉一則：最上面的數字跟著改
+      if (opts.method === 'POST' && !path.includes('/push/')) void loadPending();
       return j;
     }
 
@@ -790,7 +799,28 @@
       }
     });
 
+    /**
+     * 最上面寫還沒處理的有幾則、幾則新的（2026-12-24 使用者說的），點了到那一區。新的＝打開這頁之前還沒看過的；
+     * 列出來就算看過了，雷達頁不再跳橫幅
+     */
+    const seenBefore = readSeen(ls.get(LS_ADMIN_SEEN));
+    async function loadPending() {
+      try {
+        const p = await api('/api/admin/pending');
+        const list = countPending(p, seenBefore);
+        const n = freshTotal(list);
+        $('#pending').hidden = !list.length;
+        $('#pending').innerHTML = `<b>${n ? `有 ${n} 則新的` : '沒有新的，還沒處理的有'}</b>${list
+          .map((c) => `<a href="#${c.at}"${c.fresh ? ' class="new"' : ''}>${c.label} ${c.n} 則${c.fresh && c.fresh < c.n ? `（${c.fresh} 則新的）` : ''}</a>`)
+          .join('')}`;
+        ls.set(LS_ADMIN_SEEN, JSON.stringify(pendingKeys(p)));
+      } catch {
+        // 讀不到就不寫：下面各區照樣列
+      }
+    }
+
     async function load() {
+      void loadPending();
       // 新增的類型先讀（改類型的選單、類型名稱要用）
       await loadTypes();
       void loadTags();

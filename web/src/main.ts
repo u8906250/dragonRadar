@@ -4,7 +4,8 @@ import type { PlanRadarView, PlanSheet } from './plan-sheet';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import { dateOfDay, dayColor, type PlanDraft, type PlanSummary, readDraft, dayMark, spanText, todayOf, typeOfKind } from './plans';
 import { FITBUS_MS_PER_M, hqDenseKm, hqMotionKm, HQ_NET_LABEL_KM, HQ_SAIL_MS, HQ_STAR_MS, HQ_VOYAGE_MS, RAINBOW_EVERY_MS, voyagePhase, voyageTimeOf } from './flow';
-import { accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport, planPhotoUrl, sightPhotoUrl } from './api';
+import { countPending, freshText, freshTotal, LS_ADMIN_SEEN, pendingKeys, readSeen } from './admin-news';
+import { fetchAdminPending, accountToken, addIssueUpdate, closeIssue, deleteIssueUpdate, copyStoreTo, addKeyword, cachedNickname, deletePushSubscription, locateFeedbackPlace, moveEvent, createCustomType, addFoodShop, addSight, fetchMyPlans, fixEventTime, fixEventTitle, fixEventTopic, fixStoreHours, fixStoreTags, fixStoreType, removeSightPhoto, takeDownEvent, sendFeedback, type FeedbackKind, fetchPushKey, savePushSubscription, confirmReport, editReport, locatePlace, rejectReport, reviewReport, supplementReport, supportStore, deleteBottle, dropBottle, readBottle, type BottleHere, fetchBottleInfo, fetchBottlePhoto, fetchBottleProof, fetchBottles, fetchWoofBottles, rememberBottlePhoto, uncollectLetter, verifyBottleProof, fetchEvents, MAX_AHEAD_DAYS, fetchHealth, fetchJudgeInfo, type JudgeInfo, fetchNightVenues, type NightVenue, fetchKeywords, fetchMyBottles, fetchMyReports, fetchRoutes, pickBottle, reportBottle, submitLink, withdrawReport, planPhotoUrl, sightPhotoUrl } from './api';
 import { compassSupported, startCompass } from './compass';
 import { inEarth3D } from './earth-area';
 import { bearingDeg, compassLabel, cutAtBox, cutLines, destination, formatKm, haversineKm, lookFrom, outsideBox, ringBox, ringHas, splitAntimeridian, simplifyLatLng, taiwanRadiusKm, unitVectors, type GeoBox, type LatLng, type RegionMap } from './geo';
@@ -6418,6 +6419,31 @@ function updateBottleNews(): void {
   }
 }
 
+/**
+ * 回報管理有幾則新的（2026-12-24 使用者說「管理回報如果有新的 請在管理員進到頁面時顯示有幾則新的」）：存過管理 token 的
+ * 一進來就問，跳橫幅（點了到回報管理）、清單最下面的「管理回報」也寫；放著切回來時，又多了才再跳一次
+ */
+const adminTold = new Set<string>();
+/** 橫幅寫著新回報到什麼時候（毫秒） */
+let adminBannerUntil = 0;
+const ADMIN_BANNER_MS = 10_000;
+async function checkAdminNews(): Promise<void> {
+  const token = lsGet(LS_ADMIN_TOKEN);
+  const p = token ? await fetchAdminPending(token) : null;
+  if (!p) return;
+  const seen = readSeen(lsGet(LS_ADMIN_SEEN));
+  const list = countPending(p, seen);
+  const n = freshTotal(list);
+  $('#admin-link').textContent = n > 0 ? `管理回報（${n} 則新的）` : '管理回報';
+  const untold = pendingKeys(p).filter((k) => !seen.has(k) && !adminTold.has(k));
+  const text = freshText(list);
+  if (text && untold.length) {
+    adminBannerUntil = Date.now() + ADMIN_BANNER_MS;
+    showBanner(bannerEl, text, ADMIN_BANNER_MS, () => (location.href = 'admin.html'));
+  }
+  for (const k of untold) adminTold.add(k);
+}
+
 /** 丟過瓶子才去問（打開網頁、回到網頁時） */
 async function checkBottleNews(): Promise<void> {
   if (!bottlesOn() || !lsGet(LS_BOTTLE_DROPPED)) return;
@@ -10383,7 +10409,10 @@ function startGeolocation(): void {
       setOrigin(lastGps);
     },
     () => {
-      if (origin.source === 'default') showBanner(bannerEl, '還沒取得位置，先以台北車站為中心。按右上「定位」可重試。', 3500);
+      // 管理者的「有幾則新的」正在顯示：等它收起來再寫，不要蓋掉
+      window.setTimeout(() => {
+        if (origin.source === 'default') showBanner(bannerEl, '還沒取得位置，先以台北車站為中心。按右上「定位」可重試。', 3500);
+      }, Math.max(0, adminBannerUntil - Date.now()));
     },
     { enableHighAccuracy: true, maximumAge: 15_000, timeout: 15_000 },
   );
@@ -13618,6 +13647,7 @@ function wireControls(): void {
     if (taps.length >= 5) location.href = 'admin.html';
   });
   $('#admin-link').hidden = !lsGet(LS_ADMIN_TOKEN);
+  void checkAdminNews();
   // 道具欄：跟卡冊分開，也在選單裡（之後會有更多道具）
   $('#items-btn').addEventListener('click', () => openItems());
   // 願望（v1.636 從道具欄獨立出來）：許願、我的願望
@@ -13796,7 +13826,12 @@ function wireControls(): void {
     if (document.visibilityState === 'visible' && nowSec() - lastFetchAt > STALE_ON_SHOW_SEC) {
       void refresh();
       void checkBottleNews();
+      void checkAdminNews();
     }
+  });
+  // 從回報管理按上一頁回來（瀏覽器直接還原原本的畫面，不會重新載入）：剛看過的不再算新的
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) void checkAdminNews();
   });
 }
 

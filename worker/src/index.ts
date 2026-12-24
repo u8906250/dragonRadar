@@ -26,6 +26,7 @@ import { askAdvice, decideAdvice, listAdvice, rateAdvice, removeAdvice } from '.
 import { addPhotos, askBuilder, builderState, checkText, purgeWoofJobs, startBuilder, stopBuilder } from './woofBuilder';
 import { addBuild, buildVersions, inspectLand, listBuilds, ownBuildAct, removeBuild, restoreBuild, setBuildPublic, updateBuild } from './woofbuilds';
 import { addParkMark, deleteParkMark, listParkMarks, listPublicParkMarks, parseParkMark, updateParkMark } from './parkmarks';
+import { adminPending } from './adminPending';
 import { adminLocate, applyFeedback, FEEDBACK_TOPICS, clearResolvedFeedback, deleteAdminSubscription, listFeedback, locateForFeedback, moveEventPlace, newTimes, notifyAdmins, purgeFeedback, saveAdminSubscription, setFeedbackStatus, setStoreHoursDirect, removeSightPhotoDirect, setStoreTagsDirect, setStoreTypeDirect, submitFeedback } from './feedback';
 import { moduleOf } from './modules';
 import { shareInfo } from './share';
@@ -1300,6 +1301,9 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
       : await env.DB.prepare('SELECT * FROM posts ORDER BY fetched_at DESC LIMIT 100').all();
     return jsonResponse({ posts: r.results.map((p) => ({ ...p, extraction: safeParse(p.extraction as string | null) })) });
   }
+
+  // 還沒處理的有哪些（只有編號）：管理者打開雷達、回報管理時算有幾則新的（2026-12-24）
+  if (req.method === 'GET' && path === '/api/admin/pending') return jsonResponse(await adminPending(env));
 
   // 許願：列表（scope=open 待處理、done 結案的）、改進度和回覆（{ status?, reply? }，不通過、做不出來會退順幣）
   // 台派雷達：等判斷的店家、判斷 { action: 'approve' | 'refuse', reason? }

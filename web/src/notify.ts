@@ -54,9 +54,9 @@ export function beep(style: SoundStyle = 'beep'): void {
 let bannerTimer: number | undefined;
 /**
  * 通知橫幅：ms 毫秒後自己收起來，點一下也收起來；左右滑可以拿掉（滑超過寬度的三分之一或快速一甩就往那邊滑出去，
- * 不然彈回來；按著的時候不會自己收起來，放開再重新算）
+ * 不然彈回來；按著的時候不會自己收起來，放開再重新算）。onTap：點了收起來以外還要做的事
  */
-export function showBanner(el: HTMLElement, text: string, ms = 2500): void {
+export function showBanner(el: HTMLElement, text: string, ms = 2500, onTap?: () => void): void {
   el.textContent = text;
   el.hidden = false;
   el.style.transition = el.style.transform = el.style.opacity = '';
@@ -107,7 +107,9 @@ export function showBanner(el: HTMLElement, text: string, ms = 2500): void {
   el.onpointerup = end;
   el.onpointercancel = end;
   el.onclick = () => {
-    if (!moved) hide();
+    if (moved) return;
+    hide();
+    onTap?.();
   };
   later();
 }

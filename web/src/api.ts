@@ -1,3 +1,4 @@
+import type { AdminPending } from './admin-news';
 import type { Plan, PlanBody, PlanSummary } from './plans';
 import type { LatLng } from './geo';
 import type { LegBy, LegReply } from './road-leg';
@@ -275,6 +276,16 @@ async function deviceJson<T>(path: string, method = 'GET', body?: unknown, retri
     return { ok: true, data: j };
   } catch {
     return (await again()) ?? { ok: false, message: '連線失敗，請稍後再試' };
+  }
+}
+
+/** 管理者還沒處理的回報（各區的編號；2026-12-24）；token 不對、連不上回 null */
+export async function fetchAdminPending(adminToken: string): Promise<AdminPending | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/admin/pending`, { headers: { authorization: `Bearer ${adminToken}` } });
+    return r.ok ? ((await r.json()) as AdminPending) : null;
+  } catch {
+    return null;
   }
 }
 
