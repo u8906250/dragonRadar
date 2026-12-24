@@ -57,16 +57,17 @@ const prompt = (): string => `你把使用者貼的旅遊行程文字，拆成�
 }
 
 stops：
-- 照文字的順序，一個地方一站。連續幾列都在同一個地方，合成一站（時間用第一列的）。一列寫了好幾個不同的地方（「藝術村＋悟孟寺」），分開成好幾站，時間只寫在第一個。
+- 照文字的順序，一個地方一站。連續幾列都在同一個地方，合成一站（時間用第一列的）。一列寫了好幾個不同的地方，一定要分開成好幾站，時間只寫在第一個：「藝術村＋悟孟寺」「塔佩門、契迪龍寺」「One Nimman、Maya 百貨」都是兩站。
 - 飯店：每次回去、從那裡出發都是一站，type 是 hotel，名稱用飯店的名字（文字別的地方寫的也算）。
 - 只有交通的（搭車、搭 Grab、包車出發）不是一站，寫進它要到的那一站的 what。
 - 在前一站那裡就能做的（逛夜市時「吃晚餐」「腳底按摩」），寫進前一站的 what，不要多一站。沒寫是哪一家的用餐、按摩，又不在前一站的，自己一站，find 省略。
-- time：幾點到，24 小時「HH:MM」。until：寫了結束時間才有（「09:30–15:30」的 15:30）。
-- name：${STOP_NAME_MAX} 字以內，照文字寫的。what：要做什麼，${STOP_WHAT_MAX} 字以內。note：其他說明，沒有就省略。不要同一句寫兩次。
+- time：幾點到，24 小時「HH:MM」。until：寫了結束時間才有（「09:30–15:30」的 15:30）。mins：文字寫了待多久才有，幾分鐘（「大約逛一小時」是 60）。
+- name：${STOP_NAME_MAX} 字以內，照文字寫的。what：文字寫的要做什麼，${STOP_WHAT_MAX} 字以內，沒寫就省略（不要自己補「參觀」「逛街」）。note：其他說明，沒有就省略。不要同一句寫兩次。
 - type 只能是：${Object.entries(sightTypes()).map(([k, v]) => `${k}（${v}）`).join('、')}。
-- find：拿去地圖上找這個地方的名稱，1～3 個。國外的先寫當地通用的英文正式名稱，再寫當地文字；台灣的寫中文正式名稱。不要加說明，不要寫地址，不確定是哪裡就省略。
+- find：拿去地圖上找這個地方的名稱，1～3 個。有名字的地方（景點、店、飯店、機場、車站）每一站都要寫，重複出現的也要；只有「午餐」「牛肉湯」「按摩」這種沒有店名的才省略。國外的先寫當地通用的英文名稱，再寫當地文字；台灣的只寫中文名稱，不要翻成英文。文字寫的就是英文店名，照抄。不要加說明，不要寫地址，不要自己編名字。
 
-todos：文字列出要先預訂、要先辦、要準備、要記得帶的，一件一筆，${TODO_MAX} 字以內；due 是那件事的截止或開始日期，文字有寫才有。寫進 todos 的不要再寫進 note。
+todos：文字列出要先預訂、要先辦（簽證、入境卡、買票）、要準備、要記得帶的，一件一筆，${TODO_MAX} 字以內；due 是那件事的截止或開始日期，文字有寫才有（「1/13 起可以填 TDAC」是 1/13）。寫進 todos 的不要再寫進 note、day_notes。
+day_notes：文字寫在那一天、但不屬於哪一站的才放；整份文字最後列的注意事項放 note 或 todos。
 areas：每一天在哪個城市，寫城市中心的緯度、經度。`;
 
 const obj = { type: 'object' };
@@ -115,25 +116,38 @@ export function dateFrom(v: unknown, from: number, weekday?: unknown): string | 
   return (wd >= 1 && wd <= 7 ? all.find((d) => (new Date(d).getUTCDay() || 7) === wd) : undefined) ?? all[0] ?? null;
 }
 
+/** 還是寫成「A、B」一站的拆開；要查的名稱分不出是誰的，第二個以後用自己的名字查 */
+function split(s: Record<string, unknown>): Array<Record<string, unknown>> {
+  const names = typeof s.name === 'string' && !/[（(]/.test(s.name) ? s.name.split('、').map((x) => x.trim()) : [];
+  if (names.length < 2 || names.some((x) => x.length < 2)) return [s];
+  const { day, type } = s;
+  return names.map((name, i) => (i === 0 ? { ...s, name, until: undefined, find: [] } : { day, type, name }));
+}
+
 /** AI 回的 → 規劃的格式；一站都沒有是 null */
 export function readTextPlan(raw: Record<string, unknown>, now: number): TextPlan | null {
   const types = sightTypes();
   const today = (now + 8 * 3600) * 1000;
+  const last = new Map<number, string>();
   const stops = list(raw.stops)
+    .flatMap(split)
     .slice(0, STOPS_MAX)
     .flatMap((s): TextStop[] => {
       const name = one(s.name, STOP_NAME_MAX);
       const day = Number(s.day);
       if (!name || !Number.isInteger(day) || day < 1 || day > PLAN_DAYS_MAX) return [];
-      const time = clock(s.time);
+      // 一列拆成好幾站的，時間只留在第一個
+      const at = clock(s.time);
+      const time = at !== last.get(day) ? at : null;
+      if (at) last.set(day, at);
       const until = clock(s.until);
-      const stay = time && until ? (minOf(until) - minOf(time) + 1440) % 1440 : 0;
+      const stay = time && until ? (minOf(until) - minOf(time) + 1440) % 1440 : Math.round(Number(s.mins)) || 0;
       const find = (Array.isArray(s.find) ? s.find : []).flatMap((x) => one(x, 80) ?? []);
       return [{ day, time, stay: stay > 0 && stay <= 1080 ? stay : null, name, type: typeof s.type === 'string' && s.type in types ? s.type : 'other', what: one(s.what, STOP_WHAT_MAX), note: cut(s.note, STOP_NOTE_MAX), find: [...new Set(find)].slice(0, 3) }];
     });
   if (stops.length === 0) return null;
-  const last = Math.max(...stops.map((s) => s.day));
-  const days = Math.min(PLAN_DAYS_MAX, Math.max(last, Number.isInteger(raw.days) ? Number(raw.days) : 1));
+  const lastDay = Math.max(...stops.map((s) => s.day));
+  const days = Math.min(PLAN_DAYS_MAX, Math.max(lastDay, Number.isInteger(raw.days) ? Number(raw.days) : 1));
   const startDate = dateFrom(raw.start, today, raw.weekday);
   const dayNotes = Array.from({ length: days }, (_, i) => cut(list(raw.day_notes).filter((n) => Number(n.day) === i + 1).flatMap((n) => cut(n.text, DAY_NOTE_MAX) ?? []).join('\n'), DAY_NOTE_MAX));
   const near = Array.from({ length: days }, (_, i) => {

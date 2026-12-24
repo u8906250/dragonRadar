@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FoundPlace } from '../src/find';
-import { alike, createFinder, landmark, mergeText, type Placed, type TextPlan, type TextStop } from '../src/plan-locate';
+import { alike, createFinder, landmark, mergeText, queriesOf, type Placed, type TextPlan, type TextStop } from '../src/plan-locate';
 import { emptyPlan, type PlanStop } from '../src/plans';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
 import { TW_POIS } from '../src/pois-tw';
@@ -13,10 +13,21 @@ const hit = (name: string, lat: number, lng: number, kind = '景點'): FoundPlac
 
 describe('名稱對不對得上', () => {
   it('拼法差一點的算同一個', () => {
-    for (const [h, w] of [['Khao Soy Mae Sai', 'Khao Soi Mae Sai'], ['Buatong Waterfall', 'Bua Thong Waterfall'], ['Old Chiang Mai Cultural Center', 'Old Chiangmai Cultural Center'], ['ChangChill Elephant Sanctuary', 'ChangChill'], ['臺北101', '台北 101']]) expect(alike(h, w), `${h} / ${w}`).toBe(true);
+    for (const [h, w] of [['Khao Soy Mae Sai', 'Khao Soi Mae Sai'], ['Buatong Waterfall', 'Bua Thong Waterfall'], ['Old Chiang Mai Cultural Center', 'Old Chiangmai Cultural Center'], ['ChangChill Elephant Sanctuary', 'ChangChill'], ['臺北101', '台北 101']]) expect(alike(h, w), `${h} / ${w}`).toBe(2);
   });
   it('只是有點像的不算', () => {
-    for (const [h, w] of [['Doi Khao Kwai Soi 1', 'Khao Soi Mae Sai'], ['Chiang Mai', 'Chiang Mai Night Bazaar'], ['Wat Umong', 'Wat Phra Singh'], ['Ban Nong Bua', 'Bua Tong'], ['', 'A']]) expect(alike(h, w), `${h} / ${w}`).toBe(false);
+    for (const [h, w] of [['Doi Khao Kwai Soi 1', 'Khao Soi Mae Sai'], ['Chiang Mai', 'Chiang Mai Night Bazaar'], ['Wat Umong', 'Wat Phra Singh'], ['Ban Nong Bua', 'Bua Tong'], ['', 'A']]) expect(alike(h, w), `${h} / ${w}`).toBe(0);
+  });
+  it('名字太短、只是裡面有：可能是別的', () => {
+    for (const [h, w] of [['嘉義市孔廟', '孔廟'], ['文章牛肉湯安平總店', '牛肉湯']]) expect(alike(h, w), `${h} / ${w}`).toBe(1);
+  });
+  it('照什麼名稱查：台灣先用原本的中文；英文店名照抄；沒有店名的不查', () => {
+    const tn = { lat: 23, lng: 120.21 };
+    expect(queriesOf(ts(1, '林百貨', { find: ['Hayashi Department Store', '林百貨'] }), tn)).toEqual(['林百貨', 'Hayashi Department Store']);
+    expect(queriesOf(ts(1, '素帖寺', { find: ['Wat Phra That Doi Suthep'] }), CM)).toEqual(['Wat Phra That Doi Suthep', '素帖寺']);
+    expect(queriesOf(ts(1, 'Khao Soi Nimman'), CM)).toEqual(['Khao Soi Nimman']);
+    expect(queriesOf(ts(1, '週六夜市（Wualai Walking Street）'), CM)).toEqual(['週六夜市', 'Wualai Walking Street']);
+    for (const n of ['午餐', '腳底按摩', '吃晚餐', '飯店']) expect(queriesOf(ts(1, n), CM), n).toEqual([]);
   });
 });
 
@@ -53,6 +64,11 @@ describe('找位置', () => {
     const { f } = finder({ น้ำตกบัวตอง: [hit('Buatong Falls', 19.068, 99.0795)], ไกล: [hit('Far Away', 7.8, 98.3)] });
     expect(await f.find(ts(4, '黏黏瀑布', { find: ['Sticky Waterfall', 'น้ำตกบัวตอง'] }))).toMatchObject({ lat: 19.068, unsure: true });
     expect(await f.find(ts(4, '遠的', { find: ['ไกล'] }))).toBeNull();
+  });
+  it('AI 沒給名稱的用自己的名字查：一模一樣才放心，其他的請看一下', async () => {
+    const { f } = finder({ 'Khao Soi Nimman': [hit('Khao Soi Nimman', 18.8, 98.967, '餐廳')], 牛肉湯: [hit('六千牛肉湯', 18.8, 98.96, '餐廳')] });
+    expect((await f.find(ts(1, 'Khao Soi Nimman')))?.unsure).toBeUndefined();
+    expect(await f.find(ts(1, '牛肉湯'))).toMatchObject({ unsure: true });
   });
   it('規劃裡已經有的同一間飯店：用它的位置', async () => {
     const { f, asked } = finder({}, [{ ...ts(1, 'Baannalin Hometel'), id: 'h', lat: 18.7947, lng: 98.9819, place: '', by: null, photos: [] }]);

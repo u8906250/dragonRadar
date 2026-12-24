@@ -32,6 +32,10 @@ describe('AI 回的整理成規劃', () => {
     expect(p.stops[1]).toMatchObject({ time: null, stay: null, type: 'other', what: '逛 街', note: null });
     expect([...p.stops[1].name]).toHaveLength(40);
   });
+  it('「A、B」拆成兩站，時間只留第一個；寫了待多久的', () => {
+    const p = read({ days: 1, stops: [{ day: 1, time: '17:00', name: '塔佩門、柴迪隆寺', type: 'history', find: ['Tha Phae Gate'], what: '走路逛' }, { day: 1, time: '17:00', name: '孔廟', mins: 60 }, { day: 1, time: '18:00', name: '夜市（吃的、喝的）' }] })!;
+    expect(p.stops.map((s) => [s.name, s.time, s.stay, s.what, s.find])).toEqual([['塔佩門', '17:00', null, '走路逛', []], ['柴迪隆寺', null, null, null, []], ['孔廟', null, 60, null, []], ['夜市（吃的、喝的）', '18:00', null, null, []]]);
+  });
   it('天數照最後一站；沒名稱、超過 7 天的站不要；一站都沒有是 null', () => {
     expect(read({ days: 1, stops: [{ day: 3, name: 'A' }, { day: 9, name: 'B' }, { day: 1, name: ' ' }] })).toMatchObject({ days: 3, stops: [{ name: 'A' }], dayNotes: [null, null, null] });
     expect(read({ days: 3, stops: [] })).toBeNull();
