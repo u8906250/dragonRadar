@@ -462,6 +462,8 @@ export interface Civic3D {
   refresh(): void;
   /** 打開這一則的卡片（沒放上去回傳 false） */
   open(id: number): boolean;
+  /** 收起卡片 */
+  close(): void;
   dispose(): void;
 }
 
@@ -693,6 +695,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       for (const u of m.under) u.color.setHex(UNDER_COLOR).multiplyScalar(1 - night * 0.8);
       return true;
     },
+    close,
     dispose() {
       card.remove();
     },

@@ -2967,6 +2967,9 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-civic a { color: #1a5fb4; }
 .p3d-c-meta { color: #5d5850; font-size: 13px; }
 .p3d-c-note { font-size: 13px; }
+/* 雷達上的點的卡片（radar-spots3d.ts，2026-12-24）：營業中綠色、休息中灰色 */
+.p3d-s-line { font-weight: 700; color: #1f7a43; }
+.p3d-s-line.pale { color: #6c675d; }
 .p3d:has(.p3d-civic:not([hidden])) .p3d-acts, .p3d:has(.p3d-civic:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-civic { display: none; }
 @media (pointer: coarse) { .p3d-civic { right: 8px; bottom: calc(16px + env(safe-area-inset-bottom)); width: calc(100% - 16px); max-height: calc(100% - 200px); } }
 

@@ -17,6 +17,8 @@ export interface EarthPlace {
   go: Pt;
   /** 走路時瞬間移動到哪裡（沒寫就是 go） */
   stand?: Pt;
+  /** 瞬間移動過去的時候面向哪裡（雷達上的點：店的招牌） */
+  face?: Pt;
   kind: PlaceKind;
   /** 1 一直寫、2 拉近一點、3 再拉近才寫 */
   rank: 1 | 2 | 3;

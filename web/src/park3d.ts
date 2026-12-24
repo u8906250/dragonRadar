@@ -45,6 +45,8 @@ import type { Builder, BuilderHost, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { inBox, type Box, type ParkMap } from './woof-land';
 import type { Civic3D } from './civic3d';
+import { clip, mergeSpots, SPOT_MODULES, type RadarSpot } from './radar-spots';
+import type { SpotMark, Spots3D } from './radar-spots3d';
 import type { EarthCell, EarthCity, EarthIndex } from './earth-city3d';
 import { drifting, setWaterTime } from './water3d';
 import { inLake, Wildlife } from './park-wildlife';
@@ -1084,6 +1086,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   let earthCover = false;
   /** 公民雷達的市政問題（2026-12-21 使用者說整合進 3D，先做信義區行人遮陽傘；civic3d.ts）：跟地球的街道一起載入 */
   let civic: Civic3D | null = null;
+  /** 雷達上的點（2026-12-24 使用者說把大安區、信義區雷達上的點標進 3D；radar-spots3d.ts）：店面前面的招牌、地圖上的圖示 */
+  let spots: Spots3D | null = null;
   /**
    * 地球的市政提案（2026-12-22 使用者說小幫手替市政問題想辦法、蓋出來、大家評分、管理員決定；woof-build3d.ts 畫）：跟市政問題一起讀。
    * 同一則問題的提案可以重疊，一次只畫一個（自己換過的、採用的、分數高的、新的）
@@ -4851,6 +4855,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     const him = bd?.pick(ray) ?? null;
     // 地球：點到市政問題（頭上的圖示、遮陽傘、施工圍籬）打開卡片；前面擋著提案的點提案
     const issue = world === 'earth' && civic?.group.visible ? civic.pick(ray) : null;
+    // 雷達上的點：點到招牌打開卡片
+    const shop = world === 'earth' && spots?.group.visible ? spots.pick(ray) : null;
+    if (shop && shop.distance < Math.min(issue?.distance ?? Infinity, hit?.distance ?? Infinity, work?.distance ?? Infinity, him ?? Infinity)) return shop.open();
     if (issue && (issue.top || issue.distance < Math.min(250, hit?.distance ?? Infinity, work?.distance ?? Infinity))) return issue.open();
     if (bd && him !== null && him < Math.min(80, hit?.distance ?? Infinity, work?.distance ?? Infinity)) return bd.open();
     if (tapSeat(ray, Math.min(hit?.distance ?? Infinity, work?.distance ?? Infinity))) return;
@@ -5101,6 +5108,70 @@ export function openPark3D(o: Park3DOptions): () => void {
       }
     }
   }
+  /** 大地圖上畫出來的點（CSS 像素）：點得到 */
+  let spotHits: Array<{ x: number; y: number; r: number; spot: RadarSpot }> = [];
+  /**
+   * 地圖上標雷達上的點：小地圖畫圓圈裡的小圖示；大地圖拉遠是小圓點、拉近是圖示、再拉近寫名字（不疊在一起）。休息中的淡一點，跟雷達一樣
+   */
+  function drawSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, ring = false): void {
+    if (!ring) spotHits = [];
+    if (world !== 'earth' || !spots) return;
+    const css = mpp * dpr;
+    const size = (ring ? 13 : css > 5 ? 6 : css > 2.2 ? 13 : 18) * dpr;
+    const shown: Array<{ m: SpotMark; x: number; y: number }> = [];
+    for (const m of spots.marks()) {
+      const [x, y] = [S / 2 + (m.at[0] - c[0]) / mpp, S / 2 - (m.at[1] - c[1]) / mpp];
+      if (ring ? Math.hypot(x - S / 2, y - S / 2) > S / 2 - 8 * dpr : x < -size || y < -size || x > S + size || y > S + size) continue;
+      shown.push({ m, x, y });
+    }
+    // 開著的畫在上面
+    shown.sort((a, b) => Number(b.m.pale) - Number(a.m.pale));
+    g.save();
+    for (const { m, x, y } of shown) {
+      g.globalAlpha = m.pale ? 0.5 : 1;
+      if (size > 8 * dpr) g.drawImage(m.icon, x - size / 2, y - size / 2, size, size);
+      else {
+        g.beginPath();
+        g.arc(x, y, size / 2, 0, Math.PI * 2);
+        g.fillStyle = m.color;
+        g.fill();
+      }
+      if (!ring) spotHits.push({ x: x / dpr, y: y / dpr, r: Math.max(9, size / dpr / 2 + 3), spot: m.spot });
+    }
+    g.globalAlpha = 1;
+    if (!ring && css < 1) {
+      g.font = `700 ${11 * dpr}px system-ui, sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.lineJoin = 'round';
+      const busy: Box[] = shown.map(({ x, y }) => [x - size / 2, y - size / 2, x + size / 2, y + size / 2]);
+      for (const { m, x, y } of [...shown].reverse()) {
+        const text = clip(m.spot.ev.title, 9);
+        const w = g.measureText(text).width / 2 + 2 * dpr;
+        const ty = y + size / 2 + 8 * dpr;
+        const b: Box = [x - w, ty - 6 * dpr, x + w, ty + 6 * dpr];
+        if (busy.some((k) => b[0] < k[2] && b[2] > k[0] && b[1] < k[3] && b[3] > k[1])) continue;
+        busy.push(b);
+        g.lineWidth = 3 * dpr;
+        g.strokeStyle = 'rgba(255,255,255,0.92)';
+        g.strokeText(text, x, ty);
+        g.fillStyle = m.pale ? '#7c766b' : '#2b2722';
+        g.fillText(text, x, ty);
+      }
+    }
+    g.restore();
+  }
+  /** 點到大地圖上雷達的點：瞬間移動到店門口、開車開到店前面 */
+  function spotAt(x: number, y: number): EarthPlace | null {
+    let best: { d: number; spot: RadarSpot } | null = null;
+    for (const h of spotHits) {
+      const d = Math.hypot(h.x - x, h.y - y);
+      if (d <= h.r && (!best || d <= best.d)) best = { d, spot: h.spot };
+    }
+    if (!best || !spots) return null;
+    const { go, stand, face } = spots.way(best.spot);
+    return { name: best.spot.ev.title, at: best.spot.home, go, stand, face, kind: 'shop', rank: 3 };
+  }
   /** 小地圖的底圖（地球）：哪一份地圖、中間在哪裡 */
   const miniBase = { cv: document.createElement('canvas'), c: [0, 0] as Pt, of: null as unknown };
   function drawMaps(force = false): void {
@@ -5134,6 +5205,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       } else mp.drawMap(g, pos, mpp, S, S);
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawRoute(g, pos, (2 * MINI_M) / S, S, dpr);
+      drawSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
       if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9], ...issueBoxes(pos, (2 * MINI_M) / css, css)]).places, dpr);
       drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawTaxiSpot(g, pos, (2 * MINI_M) / S, S, dpr);
@@ -5210,6 +5282,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       const lay = layoutMap(bigView.c, bigView.mpp, css, css, false, busy);
       drawRoadMarks(g, lay.roads, dpr);
       drawRoute(g, bigView.c, mpp, S, dpr);
+      drawSpots(g, bigView.c, mpp, S, dpr);
       drawPlaceMarks(g, (bigMarks = lay.places), dpr);
     }
     drawIssueSpots(g, bigView.c, mpp, S, dpr);
@@ -5384,7 +5457,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   function tapBig(x: number, y: number): void {
     if (teleporting || flight) return;
     const p = bigAt(x, y);
-    if (world === 'earth') return tapEarth(p, placeAt(bigMarks, x, y));
+    if (world === 'earth') return tapEarth(p, placeAt(bigMarks, x, y) ?? spotAt(x, y));
     if (!city) return;
     if (city.isSea(p)) return msg('那裡是海，換一個地方');
     if (!window.confirm(`花 ${TELEPORT_COST} 枚順幣瞬間移動到這裡？`)) return;
@@ -5433,7 +5506,11 @@ export function openPark3D(o: Park3DOptions): () => void {
       teleporting = false;
       if (!res.ok) return msg(res.message, 5000);
       teleportFlash();
-      window.setTimeout(() => earthArrive(to), 380);
+      window.setTimeout(() => {
+        // 過去看一家店：面向它的招牌
+        if (place?.face) [yaw, pitch] = [Math.atan2(place.face[0] - to[0], place.face[1] - to[1]), 0.12];
+        earthArrive(to);
+      }, 380);
     });
   }
   /** 換到哪一邊（一開始、搭火箭到了）：汪星有荒廢的街道（第一次才載入）、整個畫面彎、霧比較遠、草地；地球照舊 */
@@ -5459,6 +5536,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     mapBtn.hidden = !mapOf();
     bigMap.hidden = true;
     if (civic) civic.group.visible = !woof;
+    if (spots) spots.group.visible = !woof;
+    if (woof) spots?.close();
     drawMaps(true);
     // 標題都叫「3D」（汪星 v1.815、地球 2026-12-21 使用者說的；2026-12-22 起不顯示，styles.css .p3d-title）
     $<HTMLElement>('.p3d-title').textContent = '3D';
@@ -5612,8 +5691,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     const base = import.meta.env.BASE_URL;
     const get = <T,>(path: string): Promise<T> => fetch(`${base}earth3d/${path}`).then((r) => (r.ok ? (r.json() as Promise<T>) : Promise.reject(new Error(String(r.status)))));
-    void Promise.all([import('./earth-city3d'), get<EarthIndex>('index.json'), import('./civic3d')])
-      .then(([m, data, cm]) => {
+    void Promise.all([import('./earth-city3d'), get<EarthIndex>('index.json'), import('./civic3d'), import('./radar-spots3d')])
+      .then(([m, data, cm, sm]) => {
         if (closed) return;
         earthCity = m.buildEarthCity({
           data,
@@ -5629,6 +5708,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         scene.add(earthCity.group);
         issueView = cm.issueView;
         loadCivic(cm);
+        loadSpots(sm);
         void startProposals();
         attrib.hidden = world !== 'woof' && !earthCity;
         mapBtn.hidden = !mapOf();
@@ -5689,7 +5769,10 @@ export function openPark3D(o: Park3DOptions): () => void {
       root,
       anisotropy: ANISO,
       floor: (p) => earthCity?.heightAt(p) ?? 0,
-      onOpen: () => keys.clear(),
+      onOpen: () => {
+        keys.clear();
+        spots?.close();
+      },
       // 市政提案：卡片列出這一則的提案、點「看」換成畫那一個並打開小幫手的面板（評分）、「請小幫手想辦法」
       proposals: {
         here: (at) => inBox(at, HELPER_BOX),
@@ -5739,6 +5822,41 @@ export function openPark3D(o: Park3DOptions): () => void {
         dirty = true;
       })
       .catch((e: unknown) => console.warn('civic issues', e));
+  }
+  /** 雷達上的點（radar-spots3d.ts）：每個雷達抓一次（跟雷達同一份），大安區、信義區和國館裡的標上去；哪個雷達讀不到就少那幾個 */
+  function loadSpots(sm: typeof import('./radar-spots3d')): void {
+    const ec = earthCity!;
+    const s = sm.createSpots3d({
+      root,
+      land: {
+        roads: ec.roads,
+        ready: (p, m) => ec.ready(p, m),
+        inBuilding: (p) => ec.inBuilding(p),
+        sees: (a, b) => ec.sees(a, b),
+        floor: (p) => floorAt(p),
+        free: (p) => (canStand(p) ? p : (nearestStand(p) ?? p)),
+      },
+      onOpen: () => {
+        keys.clear();
+        civic?.close();
+      },
+      onChange: () => {
+        dirty = true;
+        drawMaps(true);
+      },
+    });
+    s.group.visible = world === 'earth';
+    scene.add(s.group);
+    spots = s;
+    const w = ec.bounds;
+    const mid = ll((w[0] + w[2]) / 2, (w[1] + w[3]) / 2);
+    const km = Math.hypot(w[2] - w[0], w[3] - w[1]) / 2000;
+    void Promise.all(SPOT_MODULES.map(async (m) => [m, await fetchEvents({ lat: mid[0], lng: mid[1] }, km, [], m).catch(() => [])] as const)).then((lists) => {
+      if (closed) return;
+      s.set(mergeSpots(lists, Date.now() / 1000, (p) => inside(p, outline) || ec.inReach(p)));
+      drawMaps(true);
+      dirty = true;
+    });
   }
   /** 別人請小幫手蓋的、還沒公開的（管理者才有） */
   let asked: WoofBuild[] = [];
@@ -6807,6 +6925,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       renderer.compile(scene, camera);
     } else if (warmed && !taxiReady) taxiReady = prepareTaxi(3);
     if (civic?.update(nightNow, camera.position, earthCity?.sees)) dirty = true;
+    if (world === 'earth' && !flight && !earthCover && spots?.update(now, camera, [root.clientWidth, root.clientHeight])) dirty = true;
     if (updateBuilds()) dirty = true;
     const cb = curBuilds();
     if (cb?.group.visible && cb.animate({ ms: Date.now(), dt, you: pos, eye: camera.position.y, camera, night: nightNow, pal: pal ? [pal.at[0], pal.at[1], pal.z + 0.32] : null })) dirty = true;
@@ -6933,6 +7052,8 @@ export function openPark3D(o: Park3DOptions): () => void {
         climbTo: (th: number, z: number) => startClimb({ on: 'wall', th, z }),
         ledgeTo: (i: number, p: Pt) => startClimb({ on: 'ledge', i, p }),
         face: (y: number, pt: number) => ((yaw = y), (pitch = pt), (dirty = true)),
+        spots: () => ({ marks: spots?.marks().map((m) => ({ key: m.spot.key, at: m.at, pale: m.pale, radars: m.spot.radars, ...spots!.way(m.spot) })) ?? [], shown: spots?.group.children.filter((c) => c.visible).map((c) => c.renderOrder) ?? [] }),
+        spotCard: (key: string) => spots?.open(key) ?? false,
         issueCard: (id: number) => civic?.open(id) ?? false,
         stand: (p: Pt, z: number, y: number, pt = 0) => (dropHold(), dropTaxi(), (pos = p), (feetY = eyeFloor = z), (yaw = y), (pitch = pt), (dirty = true)),
       },
@@ -6953,6 +7074,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (pal) o.onDogHome?.();
     builder?.dispose();
     earthBuilder?.dispose();
+    spots?.dispose();
     dropTaxi();
     cancelAnimationFrame(frame);
     clearTimeout(hintTimer);
