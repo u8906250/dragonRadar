@@ -2756,13 +2756,62 @@ const exactStoreName = (a: string, b: string): boolean => {
   return [...k].length >= 2 && k === storeKey(b);
 };
 
+/**
+ * 台派雷達：兩個店名都寫了同一個分店，前面一個是另一個的開頭（「牛下來 寧夏店」和「牛下來牛滷飯店 寧夏店」），是同一家
+ * （2026-12-25 使用者說牛下來沒有判讀出重複：誰也不包含誰）。分店名要用空白、括號、「－」隔開，才知道從哪裡開始；有一邊隔開就好
+ */
+export function sameBranch(a: string, b: string): boolean {
+  const branch = (t: string): string => storeKey(/[\s(（|｜·・\-－–—]([^\s()（）|｜·・\-－–—]{1,8}店)[)）]?\s*$/.exec(t.trim())?.[1] ?? '');
+  const [x, y] = [storeKey(a), storeKey(b)];
+  return [branch(a), branch(b)].some((k) => {
+    if (!k || !x.endsWith(k) || !y.endsWith(k)) return false;
+    const [short, long] = [x.slice(0, -k.length), y.slice(0, -k.length)].sort((p, q) => p.length - q.length);
+    return brandLong(short) && long.startsWith(short);
+  });
+}
+/** 店名夠不夠長，可以只看開頭認出是同一家：4 個字，或 3 個中文字（「牛下來」；「厝邊」「CUP」不夠） */
+const brandLong = (k: string): boolean => [...k].length >= NAME_ONLY_MIN || /^\p{Script=Han}{3}$/u.test(k);
+/** 台派雷達，不比位置也算同一家的：店名一樣，或同一個分店 */
+const sameTitle = (a: string, b: string): boolean => exactStoreName(a, b) || sameBranch(a, b);
+/** 台派雷達的 sameStoreName：3 個中文字的店名，另一個以它開頭也算（「牛下來」和「牛下來牛滷飯店 寧夏店」）；景點不行（「大稻埕」和「大稻埕戲苑」） */
+export function sameTaipaiName(a: string, b: string): boolean {
+  if (sameStoreName(a, b) || sameBranch(a, b)) return true;
+  const [short, long] = [storeKey(a), storeKey(b)].sort((p, q) => p.length - q.length);
+  return brandLong(short) && long.startsWith(short);
+}
+
+/** 很多店都有的字、地名：比店名有沒有一段一樣之前先拿掉，不然附近兩家咖啡店、兩家「大稻埕…」會被當成同一家 */
+const COMMON_HAN =
+  /咖啡[廳館店]?|珈琲|喫茶|(?:二手|獨立)?書店|書[房屋]|冊店|餐酒館|餐廳|食堂|小吃|早午餐|早餐|甜點|烘焙|麵包|麵[店館]|飯店|酒吧|茶[館屋]|飲料|花[藝店]|選物|眼鏡|光學|美[髮甲容睫]|髮[廊型]|瑜[伽珈]|健身|工作室|教室|專[賣門]店|有限公司|企業社|[總本分]店|門市|店|[台新]北市?|桃園|新竹|台[中南東]市?|高雄|基隆|宜蘭|花蓮|大稻埕|西門町|[^街路]{2}[街路]|夜市|市場|商圈/gu;
+const COMMON_LATIN = /\b(?:coffee|caf[eé]|kaffe|roasters?|studio|bar|bistro|kitchen|restaurant|bakery|dessert|books?|bookstore|shop|store|house|salon|hair|nails?|florist|space|lab|the|and|taipei|taiwan)\b/g;
+/** 店名裡認得出是哪一家的字：有中文名稱的只看中文 */
+function nameCore(title: string): string {
+  const t = title.normalize('NFKC').toLowerCase().replace(/臺/g, '台').replace(/\([^)]*\)/g, ' ').replace(COMMON_LATIN, ' ');
+  const han = t.replace(/[^\p{Script=Han}]/gu, '').replace(COMMON_HAN, '');
+  return [...han].length >= 2 ? han : storeKey(t).replace(COMMON_HAN, '');
+}
+/**
+ * 台派雷達：地點跟店名一起看（2026-12-25 使用者說的）。位置在附近（約 500 m：貼文常常只寫「寧夏夜市」，離店家 250 m）時店名不用整個包含：
+ * 拿掉通用的字之後一樣（「杏源咖啡」和「杏源珈琲 Sing yuan coffee」），或開頭 3 個中文字一樣（「牛下來滷肉飯」和「牛下來牛滷飯店」）；
+ * 位置幾乎一樣（約 50 m）時，哪一段 3 個中文字一樣都算（「叄拾捌號咖啡店」和「參拾捌號咖啡」）。
+ * away 是離多遠（度，經緯度差比較大的那個）
+ */
+export function alikeNearby(a: string, b: string, away: number): boolean {
+  const [x, y] = [nameCore(a), nameCore(b)];
+  if (x.length < 2 || y.length < 2) return false;
+  // 只剩 2 個字的（「厝邊」）要在約 150 m 內
+  if (x === y) return brandLong(x) || away <= DUP_DEG;
+  const runs = Array.from({ length: Math.max(0, x.length - 2) }, (_, i) => x.slice(i, i + 3)).filter((r) => /^\p{Script=Han}{3}$/u.test(r));
+  return away <= TYPO_NEAR_DEG ? runs.some((r) => y.includes(r)) : runs.length > 0 && x.startsWith(runs[0]) && y.startsWith(runs[0]);
+}
+
 /** 台派雷達：店名一個包含另一個，多近算同一家（約 500 m，2026-12-16 使用者說 150 m 可以再拉大一點；當時雷達上這種的最近也離 2 km） */
 const TAIPAI_NAME_DEG = 0.0045;
 
 /**
  * 同一個雷達上同一家店（約 150 m 內、店名一樣或一個包含另一個），不算這則貼文自己的；台派雷達、書店雷達各放各的。
  * 台派雷達（2026-12-16 使用者說店名一樣應該可以直接判斷重複）：店名一樣就算，不管多遠；一個包含另一個的放寬到約 500 m
- * （超過 150 m 的，短的那個至少 4 個字才算）。真的是另一家分店，回報的人把店名加上分店名就放得上去。
+ * （超過 150 m 的，短的那個至少 4 個字、或 3 個中文字開頭才算，sameTaipaiName）。真的是另一家分店，回報的人把店名加上分店名就放得上去。
  * module 沒給就照這則貼文的雷達（貼文還沒寫進去時要給，例如市民之夜的店家先試放）
  */
 export async function findSameStore(env: Env, title: string, lat: number, lng: number, postId: string, module?: ModuleId): Promise<number | null> {
@@ -2780,7 +2829,8 @@ export async function findSameStore(env: Env, title: string, lat: number, lng: n
   if (byName) return byName.id;
   if (taipai) {
     const same =
-      nearestStore(stores.filter((r) => exactStoreName(title, r.title)), at) ?? nearestStore(stores.filter((r) => within(r, at, TAIPAI_NAME_DEG) && sameStoreName(title, r.title)), at);
+      nearestStore(stores.filter((r) => sameTitle(title, r.title)), at) ?? nearestStore(stores.filter((r) => within(r, at, TAIPAI_NAME_DEG) && sameTaipaiName(title, r.title)), at) ??
+      nearestStore(stores.filter((r) => within(r, at, TAIPAI_NAME_DEG) && alikeNearby(title, r.title, Math.max(Math.abs(r.lat! - lat), Math.abs(r.lng! - lng)))), at);
     if (same) return same.id;
   }
   if (near.length === 0) return null;
@@ -2806,7 +2856,7 @@ export const farApart = (a: LatLng, b: LatLng): boolean => !within(a, b, DUP_DEG
 async function findSameTitleStore(env: Env, title: string, postId: string): Promise<number | null> {
   const m = await moduleOfPost(env, postId);
   if (m !== 'taipai') return null;
-  return (await radarStores(env, postId, m)).find((r) => exactStoreName(title, r.title))?.id ?? null;
+  return (await radarStores(env, postId, m)).find((r) => sameTitle(title, r.title))?.id ?? null;
 }
 
 /** 店名只差一個字也算同一家的距離（約 50 m，同一個地址查出來的位置） */
@@ -2860,7 +2910,7 @@ export async function findSameStoreByName(env: Env, title: string, postId: strin
   const stores = await radarStores(env, postId, module);
   const same = module === 'taipai' ? stores.find((r) => exactStoreName(title, r.title)) : undefined;
   if (same) return same.id;
-  const hits = stores.filter((r) => sameStoreName(title, r.title));
+  const hits = stores.filter((r) => (module === 'taipai' ? sameTaipaiName : sameStoreName)(title, r.title));
   return hits.length === 1 ? hits[0].id : null;
 }
 

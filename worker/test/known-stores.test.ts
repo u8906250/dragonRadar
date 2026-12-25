@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { elsewhere, markKnownStores } from '../src/reports';
-import { insertPlanned, oneTypoApart, sameStoreName, type PlanItem } from '../src/events';
+import { alikeNearby, insertPlanned, oneTypoApart, sameBranch, sameStoreName, type PlanItem } from '../src/events';
 
 /** 假的 D1：雷達上同一個雷達的店家（沒寫位置的跟 store() 同一個地方）；reporting 是回報的那則貼文（標的帳號） */
 function envWith(
@@ -181,5 +181,70 @@ describe('台派雷達店名一樣就是重複', () => {
     expect(elsewhere(plan, marked, [{ id: 2011, ...near }])).toEqual({});
     expect(elsewhere({ items: [store('失戀排行榜', { lat: null, lng: null })] }, marked, [{ id: 2011, ...at(3000) }])).toEqual({});
     expect(elsewhere(plan, plan.items, [{ id: 2011, ...at(3000) }])).toEqual({});
+  });
+});
+
+/** 2026-12-25 使用者說牛下來沒有判讀出重複：雷達上是「牛下來牛滷飯店 寧夏店」，貼文只寫「牛下來」 */
+describe('台派雷達的簡稱、分店', () => {
+  const other = { id: 'link-DhBeef00001.taipai', module: 'taipai' };
+  const beef = { id: 2757, title: '牛下來牛滷飯店 寧夏店', lat: 25.0574111, lng: 121.5172258 };
+  const at = (m: number) => ({ lat: beef.lat + m / 111000, lng: beef.lng });
+  const nowhere = { lat: null, lng: null };
+  const dup = async (title: string, o: Parameters<typeof store>[1], radar: Parameters<typeof envWith>[0] = [beef], p = other) => (await markKnownStores(envWith(radar).env, p, [store(title, o)]))[0].reason;
+
+  it('finds the store by its short name, with no place, an area only or a rough spot nearby', async () => {
+    for (const title of ['牛下來', '牛下來 寧夏店', '牛下來寧夏店', '牛下來（寧夏店）', '牛下來 牛滷飯', '牛下來牛滷飯 寧夏店']) {
+      expect([title, await dup(title, nowhere)]).toEqual([title, 'duplicate_of_2757']);
+      expect([title, await dup(title, { approx_area: '大同區' })]).toEqual([title, 'duplicate_of_2757']);
+      expect([title, await dup(title, at(20))]).toEqual([title, 'duplicate_of_2757']);
+      expect([title, await dup(title, at(400))]).toEqual([title, 'duplicate_of_2757']);
+    }
+    expect((await markKnownStores(envWith([beef]).env, other, [{ group: 0, plan: null, reason: 'no_place', storeTitle: '牛下來' }]))[0].reason).toBe('duplicate_of_2757');
+  });
+  it('keeps other branches and other shops', async () => {
+    for (const [title, o] of [
+      ['牛下來', at(3000)],
+      ['牛下來 士林店', at(3000)],
+      ['牛下來 士林店', nowhere],
+      ['牛下', nowhere],
+      ['寧夏店', nowhere],
+      ['下來牛', at(400)],
+      ['好牛 寧夏店', at(400)],
+    ] as const)
+      expect([title, await dup(title, o)]).toEqual([title, 'planned']);
+    // 兩家分店都在雷達上，只寫簡稱分不出是哪一家
+    expect(await dup('牛下來', nowhere, [beef, { id: 9, title: '牛下來 士林店' }])).toBe('planned');
+    expect(sameBranch('CUP 信義店', 'CUPCAKE 信義店')).toBe(false);
+    expect(sameBranch('小茶 總店', '小茶圈 總店')).toBe(false);
+  });
+  it('does not loosen the other radars', async () => {
+    expect(await dup('大稻埕', nowhere, [{ id: 1, title: '大稻埕戲苑' }], { id: 'link-X.sights', module: 'sights' })).toBe('planned');
+  });
+  it('looks at the place and the name together: nearby, part of the name is enough', async () => {
+    // 不同的寫法：在附近就是同一家，離遠了、沒有位置就不猜
+    for (const title of ['牛下來 Niu Xia Lai', '牛下來滷肉飯', '牛下來台式滷飯（台派）']) {
+      expect([title, await dup(title, at(100))]).toEqual([title, 'duplicate_of_2757']);
+      expect([title, await dup(title, at(400))]).toEqual([title, 'duplicate_of_2757']);
+      expect([title, await dup(title, at(3000))]).toEqual([title, 'planned']);
+    }
+    expect(alikeNearby('杏源咖啡', '杏源珈琲Sing yuan coffee', 0.001)).toBe(true);
+    expect(alikeNearby('OA咖啡', 'OA STUDIO & CAFE', 0.001)).toBe(true);
+    expect(alikeNearby('杏源咖啡', '杏源珈琲Sing yuan coffee', 0.004)).toBe(false);
+    expect(alikeNearby('叄拾捌號咖啡店', '參拾捌號咖啡', 0)).toBe(true);
+    expect(alikeNearby('叄拾捌號咖啡店', '參拾捌號咖啡', 0.001)).toBe(false);
+  });
+  it('does not mix up neighbours that only share common words or the name of the area', () => {
+    for (const [a, b] of [
+      ['萩眠咖啡', '小莊園咖啡'],
+      ['前衛光學有限公司', '明亮眼鏡有限公司'],
+      ['MAQ（已包場）', '小Ｋ咖啡b&b (已包場）'],
+      ['大稻埕咖啡', '大稻埕茶行'],
+      ['迪化街二手書店', '迪化街選物'],
+      ['台北好書店', '台北花藝'],
+      ['boven 雜誌圖書館', 'boven cafe'],
+      ['瞳咖啡 See You Coffee', '爐鍋咖啡'],
+      ['咖啡', '咖啡店'],
+    ])
+      expect([a, b, alikeNearby(a, b, 0)]).toEqual([a, b, false]);
   });
 });
