@@ -2308,6 +2308,70 @@ export async function mergeIssues(env: Env, keepId: number, ids: number[], title
 }
 
 /**
+ * 台派雷達重複的店家合成一家（2026-12-25 使用者說 OA咖啡、參拾捌號咖啡、杏源咖啡各有兩筆，都合併）：留 keepId 那一家（店名、地點、營業時間照它的），
+ * 其他家的貼文、和它們審核通過的補充貼文都算進留下那家的台派分數，標籤照補充貼文的規則補上，然後下架（ended_reason merged）。
+ * 搬了哪些補充貼文記在下架那一筆的 extra.merged_to，要還原照著搬回去。dry 只回傳會怎樣，不寫進去
+ */
+export async function mergeStores(env: Env, keepId: number, ids: number[], dry: boolean, now: number): Promise<{ kept: number; title: string; merged: number[]; posts: string[]; movedSupports: number[]; tagsAdded: string[]; score: number; dry: boolean }> {
+  const all = [...new Set([keepId, ...ids])];
+  const { results: rows } = await env.DB.prepare(
+    `SELECT e.id, e.post_id, e.kind, e.title, e.place_text, e.extra, p.module, p.permalink, p.username, p.posted_at, p.text FROM events e JOIN posts p ON p.id = e.post_id
+      WHERE e.id IN (${all.map(() => '?').join(',')}) AND e.status IN ('upcoming', 'active')`,
+  )
+    .bind(...all)
+    .all<{ id: number; post_id: string; kind: string; title: string; place_text: string; extra: string | null; module: string | null; permalink: string | null; username: string | null; posted_at: number; text: string | null }>();
+  const keep = rows.find((r) => r.id === keepId);
+  if (!keep) throw new Error('找不到要留下的那一家，可能已經下架了');
+  const others = rows.filter((r) => r.id !== keepId);
+  if (others.length === 0 || others.length !== all.length - 1) throw new Error('要合併的店家有的找不到（可能已經下架了）');
+  if (rows.some((r) => moduleOf(r.module) !== 'taipai' || r.kind !== 'store' || isPlanStop(r.extra))) throw new Error('只能合併台派雷達的店家');
+  const supportsAt = async (r: { post_id: string; place_text: string }): Promise<Array<{ id: number; support_id: string }>> =>
+    (
+      await env.DB.prepare("SELECT id, support_id FROM taipai_supports WHERE post_id = ? AND place_key = ? AND status IN ('pending', 'approved') ORDER BY id")
+        .bind(r.post_id, placeKeyOf(r.place_text))
+        .all<{ id: number; support_id: string }>()
+    ).results;
+  const keepKey = placeKeyOf(keep.place_text);
+  const had = await supportsAt(keep);
+  // 同一則貼文只算一次：留下那家原本的貼文、已經補充過的不再加
+  const counted = new Set([keep.post_id, ...had.map((s) => s.support_id)]);
+  const posts: string[] = [];
+  const movedSupports: number[] = [];
+  const writes: D1PreparedStatement[] = [];
+  for (const o of others) {
+    const moved: number[] = [];
+    for (const s of await supportsAt(o)) {
+      if (counted.has(s.support_id)) continue;
+      counted.add(s.support_id);
+      moved.push(s.id);
+      writes.push(env.DB.prepare('UPDATE taipai_supports SET post_id = ?, place_key = ?, event_id = ?, store_title = ? WHERE id = ?').bind(keep.post_id, keepKey, keepId, keep.title, s.id));
+    }
+    movedSupports.push(...moved);
+    if (o.permalink && !counted.has(o.post_id)) {
+      counted.add(o.post_id);
+      posts.push(o.post_id);
+      writes.push(
+        env.DB.prepare(
+          `INSERT INTO taipai_supports (post_id, place_key, event_id, store_title, support_id, permalink, username, text, word, posted_at, status, device, ip, created_at, reviewed_at, tags, unsure)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'approved', NULL, NULL, ?, ?, ?, NULL)`,
+        ).bind(keep.post_id, keepKey, keepId, keep.title, o.post_id, o.permalink, o.username, [...(o.text ?? '')].slice(0, 1000).join('') || null, o.posted_at, now, now, JSON.stringify(tagsOf(o.extra))),
+      );
+    }
+    writes.push(
+      env.DB.prepare("UPDATE events SET status = 'ended', ended_reason = 'merged', extra = json_set(COALESCE(NULLIF(extra, ''), '{}'), '$.merged_to', json(?)), updated_at = ? WHERE id = ?").bind(JSON.stringify({ id: keepId, supports: moved }), now, o.id),
+    );
+  }
+  writes.push(env.DB.prepare('UPDATE events SET updated_at = ? WHERE id = ?').bind(now, keepId));
+  const have = tagsOf(keep.extra);
+  const tagsAdded = await newStoreTags(env, have, keep.title, others.flatMap((o) => tagsOf(o.extra)));
+  if (!dry) {
+    await env.DB.batch(writes);
+    if (tagsAdded.length > 0) await setStoreTags(env, keepId, [...have, ...tagsAdded], now);
+  }
+  return { kept: keepId, title: keep.title, merged: others.map((o) => o.id), posts, movedSupports, tagsAdded, score: 1 + had.length + movedSupports.length + posts.length, dry };
+}
+
+/**
  * 還原合併（2026-12-15 使用者說把合併的市政問題還原）：ids 是當初併進 keepId、已經下架（ended_reason merged）的點，放回雷達（編號、標題、結案照舊）。
  * 留下的那一點拿掉它們的地點、拿掉合併時自動加的那則後續進度（addMergedPost）；合併時搬走的後續進度沒記原本是誰的，
  * 由 updates 指定（{ 點的編號: [後續進度的編號] }），沒指定的留在原地。先全部檢查過才一次寫進去，有一筆不對就都不動

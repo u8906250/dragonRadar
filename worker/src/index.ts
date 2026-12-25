@@ -2,7 +2,7 @@ import { getAccessToken, makeClient, saveAccessToken } from './client';
 import type { Env } from './env';
 import { purgeMoves, putMove, takeMove } from './siteMove';
 import { fetchProfileMeta, fetchThreadsProfile } from './sources/profile';
-import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, unmergeIssues, updateLifecycle, type EventRow, type PostRow } from './events';
+import { DEFAULT_DURATION_SEC, ENDED_WORDS, MAX_FUTURE_SEC, MIN_CONFIDENCE, SPOT_MAX_DAYS, extendOpenSpots, getEvent, getPost, ingestAll, ingestKeyword, clearEventSnapshots, listEvents, locatePlaceForEvent, mergeIssues, mergeStores, moduleSpec, dropBacklogCopies, processBacklog, processPost, relocateApprox, relocateRouteStops, planPost, reprocessPost, OPEN_END_SEC, setEventTime, setManualTitle, setIssueClosed, setStoreHours, setStoreType, setTopic, storePost, takeDown, unmergeIssues, updateLifecycle, type EventRow, type PostRow } from './events';
 import { cleanTopic, normalizeExtraction, runModel } from './extract';
 import { geocode } from './geocode';
 import { ingestNews, NEWS_FEEDS } from './sources/news';
@@ -1016,6 +1016,17 @@ async function handleAdmin(req: Request, env: Env, ctx: ExecutionContext, path: 
     if (ids.length === 0) throw new HttpError(400, 'ids 要是要合併進來的點的編號');
     if (title && [...title].length > 40) throw new HttpError(400, '標題要 1 到 40 個字');
     return jsonResponse(await mergeIssues(env, Number(mergeMatch[1]), ids, title || null, now).catch((e: Error) => {
+      throw new HttpError(400, e.message);
+    }));
+  }
+
+  // 台派雷達重複的店家合成一家（2026-12-25）：{ ids: [要併進來、下架的店家編號], dry? }，留網址上的那一家（events.ts mergeStores）
+  const mergeStoreMatch = /^\/api\/admin\/events\/(\d+)\/merge-stores$/.exec(path);
+  if (req.method === 'POST' && mergeStoreMatch) {
+    const body = await readJson<{ ids?: unknown; dry?: unknown }>(req);
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x > 0).slice(0, 10) : [];
+    if (ids.length === 0) throw new HttpError(400, 'ids 要是要合併進來的店家編號');
+    return jsonResponse(await mergeStores(env, Number(mergeStoreMatch[1]), ids, body.dry === true, now).catch((e: Error) => {
       throw new HttpError(400, e.message);
     }));
   }
