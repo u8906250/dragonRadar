@@ -904,6 +904,8 @@ radar.onPreviewDrag = (i, at) => {
   else if (markCard) placeMark(p);
   else void movePin(i, p);
 };
+// 打開規劃時點路線：切到那一天；正在雷達上選位置時照舊是點位置
+radar.onRouteTap = (days) => !bottlePick && !spotPick && !evMove && !markCard && (planUi?.tapRoute(days) ?? false);
 // 在汪星上選瞬間移動的地方（v1.819）
 radar.onSpaceTap = (at) => {
   if (woofPick) pickWoofAt(at);
@@ -4909,7 +4911,7 @@ function render(): void {
   const planRoutes: RadarRoute[] = planOpening
     ? []
     : planView
-    ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: l.road } : {}) }))
+    ? planView.lines.map((l) => ({ ...planLine(`plan-open-${l.id}`, l.points, l.color), ...(l.road ? { state: 'live' as const, road: l.road } : {}), ...(l.faint ? { faint: true } : {}), ...(l.day ? { day: l.day } : {}) }))
     : planGroups(drawn).flatMap((g) => {
         const days = new Map<number, Item[]>();
         for (const s of g.stops) {

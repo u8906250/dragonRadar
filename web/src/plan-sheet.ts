@@ -48,6 +48,7 @@ import {
   STOP_PHOTOS_MAX,
   sorted,
   dayMark,
+  dayTapped,
   DAY_NOTE_MAX,
   stopMapUrl,
   stopsOfDay,
@@ -98,7 +99,8 @@ export interface PlanSheetHooks {
 /** 雷達要畫的 */
 export interface PlanRadarView {
   stops: Array<{ stop: PlanStop; mark: string; color: string; selected: boolean }>;
-  lines: Array<PlanLine & { color: string }>;
+  /** faint：不是正在看的那一天；day：點了切到第幾天（只有一天、正在編輯的沒有） */
+  lines: Array<PlanLine & { color: string; faint: boolean; day?: number }>;
   /** 編輯時雷達上原本的景點照樣畫（點了可以加進來）；檢視時只畫這個規劃 */
   others: boolean;
 }
@@ -119,6 +121,8 @@ export interface PlanSheet {
   radarView: (at: LatLng, km: number) => PlanRadarView | null;
   /** 點了雷達上規劃的第幾站（radarView 的順序） */
   tapStop: (i: number) => void;
+  /** 點了雷達上的路線（那裡有哪幾天的，近的在前面）：切到那一天，雷達不動；沒切是 false */
+  tapRoute: (days: number[]) => boolean;
   /** 點了雷達上原本的景點：編輯時問要不要加 */
   tapSight: (p: PickedPlace) => void;
 }
@@ -522,6 +526,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   // ---- 加、移、改 ----
 
   const shown = (p: PlanBody): PlanStop[] => (player ? stopsOfDay(p.stops, playDay) : editing() || day === 0 ? p.stops : stopsOfDay(p.stops, day));
+  /** 正在看、正在播第幾天；0 是全部（編輯時也是） */
+  const focusDay = (): number => (player ? playDay : editing() ? 0 : day);
   /** 目前看的那幾站都看得到 */
   function fit(): void {
     const p = plan();
@@ -1213,12 +1219,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         inDay.set(s.day, i);
         return { stop: s, mark: dayMark(s.day, i, p.days), color: dayColor(s.day), selected: s.id === picked };
       });
-      const lines = list.flatMap((s, i) => {
-        const next = list[i + 1];
+      // 每一天的路線都畫（2026-12-25 使用者說的）：正在看的那天最後畫、蓋在上面，其他天的淡淡的；站只畫正在看的
+      const on = focusDay();
+      const all = p.stops.flatMap((s, i) => {
+        const next = p.stops[i + 1];
         if (next?.day !== s.day) return [];
         const by = legBy(s, next, legs);
-        return legLines(`${s.id}-${next.id}`, s, next, legs.get(by, s, next), by, at, km).map((l) => ({ ...l, color: dayColor(s.day) }));
+        const mine = { color: dayColor(s.day), faint: on > 0 && s.day !== on, ...(p.days > 1 && !editing() ? { day: s.day } : {}) };
+        return legLines(`${s.id}-${next.id}`, s, next, legs.get(by, s, next), by, at, km).map((l) => ({ ...l, ...mine }));
       });
+      const lines = [...all.filter((l) => l.faint), ...all.filter((l) => !l.faint)];
       return { stops, lines, others: editing() };
     },
     tapStop: (i) => {
@@ -1233,6 +1243,21 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       if (editing()) openStop = s.id;
       render(`[data-id="${s.id}"] .ps-main`);
       h.changed();
+    },
+    tapRoute: (days) => {
+      const d = active() && !editing() && !paste ? dayTapped(days, focusDay()) : null;
+      if (d === null) return false;
+      if (player) player.day(d);
+      else {
+        day = d;
+        picked = null;
+        render(`[data-day="${d}"]`);
+        // 那一天的行程捲上來看得到
+        const tabs = sheet.querySelector('.ps-tabs');
+        if (tabs) sheet.scrollTop += tabs.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 12;
+        h.changed();
+      }
+      return true;
     },
     tapSight: (at) => {
       if (!editing()) return;

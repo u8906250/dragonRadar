@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { addStop, dateOfDay, dayMark, dueText, hotelsIn, mergeDayNotes, moveStop, type PlanStop, setDays, setHotel, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
+import { addStop, dateOfDay, dayMark, dayTapped, dueText, hotelsIn, mergeDayNotes, moveStop, type PlanStop, setDays, setHotel, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, stay: null, what: null, note: null, by: null, photos: [] });
@@ -168,4 +168,15 @@ it('待辦的日期：今天、過了的標出來', () => {
   expect(dueText('2027-01-05', now)).toEqual({ text: '1/5（週二）', late: false });
   expect(dueText('2026-12-30', now)).toEqual({ text: '12/30（週三）・過了', late: true });
   expect(dueText(null, now).text).toBe('');
+});
+
+it('在地圖上點路線切到哪一天：近的優先，疊在一起再點一次換下一天', () => {
+  expect(dayTapped([], 0)).toBe(null);
+  expect(dayTapped([3], 0)).toBe(3);
+  expect(dayTapped([4, 1], 2)).toBe(4);
+  // 正在看的那天：沒有別天就不動
+  expect(dayTapped([2], 2)).toBe(null);
+  expect(dayTapped([1, 5, 4], 1)).toBe(4);
+  expect(dayTapped([1, 5, 4], 4)).toBe(5);
+  expect(dayTapped([1, 5, 4], 5)).toBe(1);
 });

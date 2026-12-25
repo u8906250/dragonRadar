@@ -389,6 +389,12 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 /* 走路：一顆一顆的圓點 */
 .radar .route-road.walk { stroke-width: 6px; stroke-dasharray: 0.1px 10px; }
 .radar .route-road-edge.walk { stroke-width: 9px; stroke-dasharray: 0.1px 10px; }
+/* 選了某一天：其他天的路線淡一點、細一點（2026-12-25 使用者說的）；點了切到那一天 */
+.radar .route.faint { opacity: 0.38; }
+.radar .route-road.faint { stroke-width: 3.5px; }
+.radar .route-road.walk.faint { stroke-width: 4.5px; }
+.radar .route-road-edge.faint { stroke-width: 6px; stroke-opacity: 0.4; }
+.radar .route-road-edge.pick { pointer-events: stroke; cursor: pointer; }
 /* 遊行的彩虹路線：六條由粗到細疊起來（紅在最外、紫在中間），還沒出發（點開才畫）淡一點 */
 .radar .route-rainbow path { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 /*

@@ -86,6 +86,10 @@ export interface RadarRoute {
   color?: string;
   /** 沿著路的路線（規劃兩站之間）：下面墊一條淺色的邊，跟地圖上的路分得開；搭車是實線、走路是圓點 */
   road?: 'car' | 'walk';
+  /** 不是正在看的那一天：畫淡、細一點（2026-12-25） */
+  faint?: boolean;
+  /** 點得到的路線（規劃的第幾天）：點了用 onRouteTap 告訴外面 */
+  day?: number;
   points: Array<{ bearing: number; distanceKm: number }>;
   /** 分開畫的幾段（遊行的北、南兩條路線同時走，各自從出發流到終點）；沒有就整條 points 一段 */
   parts?: Array<Array<{ bearing: number; distanceKm: number }>>;
@@ -1131,6 +1135,25 @@ function glyphImage(key: string, color: string, ready: () => void): string | nul
   return null;
 }
 
+/** 規劃的路線離點的地方多近算點到（螢幕像素）；兩天的路線疊在一起時差不到這麼多的都算 */
+const ROUTE_TAP_PX = 14;
+const ROUTE_SAME_PX = 4;
+/** 站的圖示看得到的大小（圓的半徑，加一點邊）；點在圖示旁邊時要更準才算點路線 */
+const BLIP_SEEN_PX = 15;
+const ROUTE_BESIDE_PX = 6;
+/** 一點離一條折線多遠 */
+export function distToLine(at: { x: number; y: number }, pts: Array<{ x: number; y: number }>): number {
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = [pts[i - 1], pts[i]];
+    const [dx, dy] = [b.x - a.x, b.y - a.y];
+    const len = dx * dx + dy * dy;
+    const t = len > 0 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / len)) : 0;
+    best = Math.min(best, Math.hypot(at.x - a.x - dx * t, at.y - a.y - dy * t));
+  }
+  return best;
+}
+
 /** 兩組光點一樣嗎（照順序、每個欄位；淡的程度差不到 0.05 算一樣） */
 function sameItems(a: RadarItem[], b: RadarItem[]): boolean {
   if (a.length !== b.length) return false;
@@ -1282,6 +1305,10 @@ export class Radar {
   onPreviewDrag: ((i: number, at: { bearing: number; distanceKm: number }) => void) | null = null;
   /** 點一下雷達的空白處（不是光點、星星、瓶子…）：哪個方位、多遠（補充資料標位置時用） */
   onEmptyTap: ((at: { bearing: number; distanceKm: number }) => void) | null = null;
+  /** 點到規劃的路線（2026-12-25 使用者說直接在地圖點路線切換哪一天）：點的地方有哪幾天的路線，近的在前面；回傳 true 是處理了，不算點空白處 */
+  onRouteTap: ((days: number[]) => boolean) | null = null;
+  /** 剛點到路線：接著來的 click 不要再選到旁邊的站 */
+  private routeTapped = false;
   /** 太空裡點空白的地方（點在正中間那顆星球上也算）：離雷達正中間的方位、距離（v1.819 在汪星上選瞬間移動的地方） */
   onSpaceTap: ((at: { bearing: number; distanceKm: number }) => void) | null = null;
   private pinDrag: { id: number; i: number; g: SVGGElement; at: { x: number; y: number } | null } | null = null;
@@ -1829,13 +1856,18 @@ export class Radar {
     };
     const tap = (e: PointerEvent): void => {
       const hit = (e.target as Element).closest(TAP_TARGETS) as SVGElement | null;
+      const at = this.svgPoint(e.clientX, e.clientY);
+      if (at && this.onRouteTap && (!hit || this.besideBlip(e.target as Element, at)) && this.onRouteTap(this.routeDaysAt(at, hit ? ROUTE_BESIDE_PX : ROUTE_TAP_PX))) {
+        lastTap = null;
+        this.routeTapped = true;
+        return;
+      }
       // 點在正中間那顆星球上（例如在汪星上）：點了也不會飛到哪，算點在空白的地方
       if (hit && !(hit.matches('.space-hit') && this.isFocus(hit.dataset.body ?? ''))) {
         lastTap = null;
         return;
       }
       // 點空白處：告訴外面點在哪（補充資料在雷達上標位置）
-      const at = this.svgPoint(e.clientX, e.clientY);
       const geo = at ? this.geoOf(at) : null;
       if (geo) this.onEmptyTap?.(geo);
       else if (at && this.inSpace) this.onSpaceTap?.(this.offsetOf(at));
@@ -1855,6 +1887,7 @@ export class Radar {
         this.panStart = { x: e.clientX, y: e.clientY };
         this.panLast = this.panStart;
         downAt = e.timeStamp;
+        this.routeTapped = false;
         multi = false;
         resumed = false;
         pinchFling = null;
@@ -1939,7 +1972,7 @@ export class Radar {
     svg.addEventListener(
       'click',
       (e) => {
-        if (!this.justPanned) return;
+        if (!this.justPanned && !this.routeTapped) return;
         e.stopPropagation();
         e.preventDefault();
       },
@@ -3901,6 +3934,28 @@ export class Radar {
     return `${pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}Z`;
   }
 
+  /** 點在站的圖示旁邊（點得到的範圍比看得到的大），沒有真的點到哪個圖示：下面有路線就算點路線 */
+  private besideBlip(target: Element, at: { x: number; y: number }): boolean {
+    if (!target.matches('.blip .hit')) return false;
+    const r = BLIP_SEEN_PX * this.blipScale();
+    return ![...(this.blipBuilt?.at.values() ?? [])].some((p) => Math.hypot(p.x - at.x, p.y - at.y) < r);
+  }
+
+  /** 這一點附近有哪幾天的路線（SVG 座標）：最近的在前面；疊在一起的（差不到 ROUTE_SAME_PX）都算，離最近的遠一截的不算 */
+  private routeDaysAt(at: { x: number; y: number }, max: number): number[] {
+    if (this.inSpace || this.earthHidden) return [];
+    const k = this.squarePx > 0 ? SIZE / this.squarePx : 1;
+    const best = new Map<number, number>();
+    for (const r of this.routes) {
+      if (r.day === undefined) continue;
+      const pts = r.points.map((pt) => polar(pt.bearing - this.heading, this.ratio(pt.distanceKm) * (R - 8)));
+      const d = distToLine(at, pts) / k;
+      if (d <= max && d < (best.get(r.day) ?? Infinity)) best.set(r.day, d);
+    }
+    const near = [...best].sort((a, b) => a[1] - b[1]);
+    return near.filter(([, d]) => d <= near[0][1] + ROUTE_SAME_PX).map(([day]) => day);
+  }
+
   /** 路線畫在光點下面；超出範圍的部分被外圈裁掉 */
   private drawRoutes(): void {
     this.routeLayer.replaceChildren();
@@ -3936,9 +3991,9 @@ export class Radar {
         this.drawVoyageExtras(r);
       }
       else if (r.ocean) this.routeLayer.appendChild(el('path', { class: 'route-water', d }));
-      if (r.road) this.routeLayer.appendChild(el('path', { class: `route-road-edge${r.road === 'walk' ? ' walk' : ''}`, d }));
+      if (r.road) this.routeLayer.appendChild(el('path', { class: `route-road-edge${r.road === 'walk' ? ' walk' : ''}${r.faint ? ' faint' : ''}${r.day !== undefined ? ' pick' : ''}`, d }));
       if (!r.river) {
-        const line = el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}${r.road ? ` route-road ${r.road}` : ''}`, d });
+        const line = el('path', { class: `route route-${r.state}${r.ocean ? ' route-ocean-line' : ''}${r.road ? ` route-road ${r.road}` : ''}${r.faint ? ' faint' : ''}`, d });
         if (r.color) line.style.stroke = r.color;
         this.routeLayer.appendChild(line);
       }

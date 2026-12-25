@@ -86,6 +86,12 @@ export const spanText = (min: number): string => (min < 60 ? `${min} 分` : `${M
 
 /** 每一天的顏色（線、編號）：深色、淺色的雷達上都看得清楚，前三天差最多 */
 const DAY_COLORS = ['#e8590c', '#1c7ed6', '#2f9e44', '#ae3ec9', '#e03131', '#0c8599', '#9c6b1c'];
+/** 在地圖上點路線要切到哪一天（2026-12-25）：hits 是點到的幾天、近的在前面，cur 是正在看的（0 是全部）。好幾天的路線疊在一起，再點一次換下一天；只點到正在看的那天是 null */
+export function dayTapped(hits: number[], cur: number): number | null {
+  if (!hits.includes(cur)) return hits[0] ?? null;
+  const rest = hits.filter((d) => d !== cur).sort((a, b) => a - b);
+  return rest.find((d) => d > cur) ?? rest[0] ?? null;
+}
 export const dayColor = (day: number): string => DAY_COLORS[(day - 1) % DAY_COLORS.length];
 
 /** 雷達上的編號：好幾天的寫「2-1」（第 2 天第 1 站），只有一天的寫「1」；顏色之外也用字分得出是哪一天 */
