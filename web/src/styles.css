@@ -1650,10 +1650,10 @@ path.map-seam-walkers { --p: 15px; }
 /* 電腦：一般雷達照雷達那欄的寬縮；全螢幕（放大鏡跟標題列同一排）排不下時框放到那排下面 */
 @media (min-width: 900px) {
   .find-box { width: clamp(180px, calc(100vw - 660px), 300px); }
-  #app.full .find-box, #app.full.list-off .find-box { width: 300px; }
-}
-@media (min-width: 900px) and (max-width: 1249px) {
-  #app.full:not(.list-off) .find-box { position: absolute; top: calc(100% + 8px); right: 0; }
+  #app.full .find-box { width: var(--find-w, 300px); }
+  /* 全螢幕照實際寬度排（header-fit.ts）：排不下框放到下一排，再窄整組搬到下一排 */
+  #app.full[data-head='drop'] .find-box { position: absolute; top: calc(100% + 8px); right: var(--find-shift, 0px); }
+  #app.full.head-low #stage:has(#find-box:not([hidden])) .overlay-tl { top: calc(106px + env(safe-area-inset-top)); }
 }
 .find-head { margin: 6px 10px 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .find-head:first-child { margin-top: 2px; }
@@ -2154,10 +2154,9 @@ path.map-seam-walkers { --p: 15px; }
   #app.full .topbar { right: 380px; }
   #app.full #list-btn { display: inline-flex; align-items: center; }
   #app.full .panel { grid-row: 1; }
-  /* 定位、指北針跟標題列同一排，讓出標題列的道具、雷達、清單、⋯（v1.836 道具、雷達搬到標題列） */
-  #app.full .overlay-tr { top: calc(8px + env(safe-area-inset-top)); right: 256px; }
-  /* 標題列有 3D（2026-12-22 搬到道具左邊）：多讓 3D 那一格，不然跟定位疊在一起（使用者說的） */
-  #app.full:has(#park3d-btn:not([hidden])) .overlay-tr { right: 316px; }
+  /* 定位、指北針跟標題列同一排，讓出標題列的 3D、道具、雷達、清單、⋯（讓多寬照實際的量，header-fit.ts） */
+  #app.full .overlay-tr { top: calc(8px + env(safe-area-inset-top)); right: var(--head-right, 256px); }
+  #app.full[data-head='under'] .overlay-tr { top: calc(56px + env(safe-area-inset-top)); }
   .mini-compass { top: calc(58px + env(safe-area-inset-top)); }
   #app.full.list-off { grid-template-columns: minmax(0, 1fr); }
   #app.full.list-off .panel { display: none; }
@@ -3526,7 +3525,13 @@ path.map-canal-flow { --p: 14px; }
 .place-hit.more b { color: var(--accent); }
 .place-note { padding: 8px; font-size: 13px; color: var(--muted); }
 .plan-sheet .sheet-head { cursor: default; }
-.ps-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+/* 看哪一天：往下捲也留在面板最上面，切換比較快（2026-12-25 使用者說的）；一排，太多就左右滑 */
+.ps-tabs { position: sticky; top: -10px; z-index: 3; display: flex; gap: 5px; margin: 0 -16px 4px; padding: 8px 16px 6px; overflow-x: auto; scrollbar-width: none; background: var(--panel); }
+.ps-tabs .chip { flex: none; padding-inline: 9px; }
+.panel > .sheet .ps-tabs { top: 0; }
+@media (max-width: 899px) { .ps-tabs { gap: 4px; } .ps-tabs .chip { padding-inline: 7px; word-spacing: -0.12em; } }
+/* 捲到某一站時不要被上面那排蓋住 */
+.ps-main[role='button'] { scroll-margin-top: 64px; }
 .ps-day { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 15px; }
 .ps-day i { width: 12px; height: 12px; border-radius: 50%; }
 .ps-day small { font-weight: 500; color: var(--muted); }
@@ -3563,7 +3568,11 @@ path.map-canal-flow { --p: 14px; }
 .pp-ctl .chip { min-height: 44px; }
 .pp-ctl .chip:disabled { opacity: 0.35; cursor: default; }
 .pp-toggle { min-width: 84px; justify-content: center; }
+.pp-speed { min-width: 44px; padding-inline: 8px; font-variant-numeric: tabular-nums; }
 .pp-clock { margin-left: auto; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* 手機一排放得下（多了速度，2026-12-25） */
+@media (max-width: 430px) { .pp-ctl { gap: 5px; } .pp-ctl .chip { padding-inline: 8px; white-space: nowrap; } .pp-toggle { min-width: 64px; } .pp-speed { min-width: 44px; } }
+@media (max-width: 350px) { .pp-ctl { gap: 4px; } .pp-ctl .chip { padding-inline: 5px; font-size: 13px; } .pp-toggle { min-width: 56px; } .pp-clock { font-size: 17px; } }
 /* 哪一天（一排，太多就左右滑） */
 .pp-days { display: flex; gap: 5px; margin: 0 0 4px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: none; }
 .pp-days .chip { flex: none; min-height: 40px; padding-inline: 9px; }
@@ -3633,6 +3642,7 @@ path.map-canal-flow { --p: 14px; }
 .ps-todos { margin: 0 0 12px; padding: 4px 12px; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); }
 .ps-todos summary { padding: 8px 0; font-size: 15px; font-weight: 700; cursor: pointer; }
 .ps-todos summary small { margin-left: 8px; font-weight: 500; color: var(--muted); }
+.ps-todos summary .left { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #ffd8a8; color: #7a3a00; font-weight: 700; }
 .ps-todos ul { list-style: none; margin: 0 0 6px; padding: 0; }
 .ps-todos label { display: flex; align-items: flex-start; gap: 10px; min-height: 40px; padding: 8px 0; font-size: 15px; cursor: pointer; }
 .ps-todos input[type='checkbox'] { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }

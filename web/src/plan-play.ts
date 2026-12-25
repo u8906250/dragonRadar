@@ -40,8 +40,8 @@ export interface PlayHooks {
   /** 這一站的照片 */
   photos: (s: PlanStop) => string;
   move: (m: Mover | null) => void;
-  /** 雷達拉到看得到這些點（已經看得到、不會太小就不動） */
-  frame: (pts: LatLng[]) => void;
+  /** 雷達拉到看得到這些點（已經看得到、不會太小就不動）；加速時飛得也快一點 */
+  frame: (pts: LatLng[], speed: number) => void;
   /** 雷達正在飛過去 */
   flying: () => boolean;
   /** 換到這一站（雷達上亮起來、只畫這一天） */
@@ -53,6 +53,8 @@ export interface Player {
   /** 上一站（-1）、下一站（1） */
   skip: (dir: -1 | 1) => void;
   jump: (id: string) => void;
+  /** 換下一個速度：1、2、4 倍 */
+  faster: () => void;
   /** 換到那一天，從第一站播 */
   day: (d: number) => void;
   stop: () => void;
@@ -67,6 +69,10 @@ export function stopMs(s: Pick<PlanStop, 'name' | 'what' | 'note' | 'photos'>): 
 }
 /** 這一段走多久：路上越久越慢一點，最多 6.5 秒 */
 export const legMs = (min: number | null): number => (min === null ? 4000 : Math.min(6500, 2600 + 700 * Math.log2(1 + min / 5)));
+/** 播放速度：按一下換下一個（2026-12-25 使用者說播放新增加速）；結束再播照上次的速度，重新打開網頁回到 1 倍 */
+export const SPEEDS = [1, 2, 4];
+export const nextSpeed = (now: number): number => SPEEDS[(SPEEDS.indexOf(now) + 1) % SPEEDS.length];
+let speed = 1;
 /** 每一站、每一段照順序；不同天之間沒有路 */
 export function stepsOf(stops: PlayStop[]): Step[] {
   return stops.flatMap((s, i): Step[] => {
@@ -121,7 +127,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       <details class="pp-notes" hidden><summary>備註</summary><div></div></details>
       <div class="pp-now" tabindex="0" role="group" aria-label="現在這一站"></div>
       <div class="pp-foot"><div class="pp-seek"><span class="pp-ticks" aria-hidden="true"></span><input type="range" min="0" max="1000" step="1" value="0" aria-label="播到哪裡"></div>
-      <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><time class="pp-clock"></time></div></div>
+      <div class="pp-ctl"><button type="button" class="chip" data-act="playprev">上一站</button><button type="button" class="chip on pp-toggle" data-act="playtoggle"></button><button type="button" class="chip" data-act="playnext">下一站</button><button type="button" class="chip pp-speed" data-act="playspeed"></button><time class="pp-clock"></time></div></div>
       <span class="sr-only" role="status"></span>
     </div>`;
   const $ = <T extends HTMLElement>(q: string): T => root.querySelector<T>(q)!;
@@ -129,6 +135,9 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
   const bar = $<HTMLInputElement>('.pp-seek input');
   const notes = $<HTMLDetailsElement>('.pp-notes');
   const [prevBtn, nextBtn] = [$<HTMLButtonElement>('[data-act="playprev"]'), $<HTMLButtonElement>('[data-act="playnext"]')];
+
+  const speedBtn = $<HTMLButtonElement>('.pp-speed');
+  const frameTo = (pts: LatLng[]): void => h.frame(pts, speed);
 
   const done = (): boolean => at >= steps.length;
   /** 現在這一步；播完了是最後一站 */
@@ -141,6 +150,11 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     toggleBtn.textContent = done() ? '再播一次' : playing ? '暫停' : '繼續';
     prevBtn.disabled = !steps.some((s, i) => i < cur() && s.kind === 'stop');
     nextBtn.disabled = !steps.some((s, i) => i > at && s.kind === 'stop');
+  }
+  function paintSpeed(): void {
+    speedBtn.textContent = `${speed}×`;
+    speedBtn.classList.toggle('on', speed > 1);
+    speedBtn.title = speedBtn.ariaLabel = `播放速度 ${speed} 倍，按一下換 ${nextSpeed(speed)} 倍`;
   }
   function setClock(min: number | null): void {
     const text = min === null ? '' : clockText(min);
@@ -177,7 +191,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       playing = false;
       buttons();
       // 開始拖：雷達先看得到這一天全部，拖的時候不再飛來飛去
-      h.frame(h.stops.filter((x) => x.day === dayOf(steps[cur()])).map((x) => x.stop));
+      frameTo(h.stops.filter((x) => x.day === dayOf(steps[cur()])).map((x) => x.stop));
     }
     const to = seekIn(span.ms, f);
     if (span.from + to.i !== at) {
@@ -191,7 +205,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     if (!scrub) return;
     const { resume } = scrub;
     scrub = null;
-    if (leg) h.frame(leg.go.points);
+    if (leg) frameTo(leg.go.points);
     go(resume);
   }
   bar.addEventListener('input', () => seek(Number(bar.value) / 1000));
@@ -248,7 +262,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
       look = lookAt(at);
       h.at(s.s);
       // 一天的開頭：先看得到這一天全部
-      if (how === 'jump' || (how === 'play' && s.s.i === 1)) h.frame(h.stops.filter((x) => x.day === s.s.day).map((x) => x.stop));
+      if (how === 'jump' || (how === 'play' && s.s.i === 1)) frameTo(h.stops.filter((x) => x.day === s.s.day).map((x) => x.stop));
       const c = h.clock(stop.id);
       const late = c?.late;
       const when = [c?.arrive != null ? `${stop.time && !late ? '' : '約 '}${clockText(c.arrive)} 到` : '', stop.stay ? `停留 ${spanText(stop.stay)}` : ''].filter(Boolean).join('・');
@@ -257,7 +271,7 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     } else {
       h.at(s.b);
       paintLeg(s);
-      if (how !== 'seek') h.frame(leg!.go.points);
+      if (how !== 'seek') frameTo(leg!.go.points);
       say.textContent = `${leg!.go.label || '前往'}到${s.b.stop.name}`;
     }
     now.scrollTop = 0;
@@ -308,9 +322,9 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
         paintLeg(s);
         if (!leg.go.waiting) {
           measure();
-          h.frame(leg.go.points);
+          frameTo(leg.go.points);
         }
-      } else t += dt;
+      } else t += dt * speed;
     }
     if (t >= dur()) {
       at++;
@@ -348,9 +362,14 @@ export function createPlayer(root: HTMLElement, h: PlayHooks): Player {
     for (let i = cur() - 1; i >= 0; i--) if (steps[i].kind === 'stop') return to(i);
   }
 
+  paintSpeed();
   enter();
   go(true);
   return {
+    faster: () => {
+      speed = nextSpeed(speed);
+      paintSpeed();
+    },
     toggle: () => (done() ? to(0) : go(!playing)),
     pause: () => !done() && go(false),
     skip,

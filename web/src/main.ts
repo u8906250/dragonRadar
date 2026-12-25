@@ -20,6 +20,7 @@ import { slotsOn, storeWindow, tzOffsetSec } from './open-days';
 import { getModule, isSubOf, JOB_RISK_TEXT, JOB_SAFETY_TIPS, MEETUP_SAFETY_TIPS, MODULES, NOTICE_SAFETY_TIPS, OFFER_SAFETY_TIPS, OTHER_MODULES, RED_POODLE, SEEK_SAFETY_TIPS, subTypesFor, type ModuleDef, type ModuleId } from './modules';
 import { X_MAX_WEIGHT, xLength } from './xcount';
 import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from './find';
+import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
@@ -5588,18 +5589,18 @@ function kmToSee(pts: LatLng[], center: LatLng): number {
   const kx = 111.32 * Math.cos((center.lat * Math.PI) / 180);
   return radar.fitKm(pts.map((s): [number, number] => [(s.lng - center.lng) * kx, (s.lat - center.lat) * 110.574]));
 }
-function fitPoints(stops: LatLng[], room = 1): void {
+function fitPoints(stops: LatLng[], room = 1, speed = 1): void {
   if (radar.spaceMoved) radar.resetSpace();
   const center = midOf(stops);
-  zoomToKm(Math.max(0.5, kmToSee(stops, center) * room), { ...center, source: 'manual' });
+  zoomToKm(Math.max(0.5, kmToSee(stops, center) * room), { ...center, source: 'manual' }, speed);
 }
 /** 播放行程換一段：已經都看得到、也不會太小（最多比剛好大 4 倍）就不動，不然拉到剛好看得到 */
-function framePoints(pts: LatLng[]): void {
+function framePoints(pts: LatLng[], speed = 1): void {
   if (radar.spaceFocused || pts.length === 0) return;
   const best = Math.max(0.5, kmToSee(pts, midOf(pts)));
   if (!radar.spaceMoved && kmToSee(pts, origin) <= scaleKm * 1.02 && scaleKm <= best * 4) return;
   // 站的圖示、旁邊的車要留一點位置
-  fitPoints(pts, 1.15);
+  fitPoints(pts, 1.15, speed);
 }
 /** 播放行程的小車、小人現在在哪裡 */
 let mover: Mover | null = null;
@@ -10137,7 +10138,8 @@ const ZOOM_TO_MS: [number, number] = [500, 1600];
 /** 飛這麼遠（台灣島內最多約 400 km）途中不抓街道圖磚：從台北飛到巴黎會沿路抓三百多張，一閃就過（2026-12-19） */
 const FAR_FLIGHT_KM = 500;
 let flight: { frame: number; from: Origin; to: Origin | null; far: boolean } | null = null;
-function zoomToKm(km: number, to: Origin | null = null): void {
+/** speed：播放行程加速時飛得也快一點（4 倍時一半的時間，再快會頭暈） */
+function zoomToKm(km: number, to: Origin | null = null, speed = 1): void {
   landFlight();
   const total = Math.log(km / scaleKm);
   const from = origin;
@@ -10150,7 +10152,7 @@ function zoomToKm(km: number, to: Origin | null = null): void {
   }
   // 移了幾個雷達半徑（照比較近的範圍算）
   const radii = dist / Math.min(scaleKm, km);
-  const ms = Math.min(ZOOM_TO_MS[1], Math.max(ZOOM_TO_MS[0], 500 + 120 * Math.abs(total) + 250 * Math.min(radii, 4)));
+  const ms = Math.min(ZOOM_TO_MS[1], Math.max(ZOOM_TO_MS[0], 500 + 120 * Math.abs(total) + 250 * Math.min(radii, 4))) / Math.sqrt(speed);
   const t0 = performance.now();
   let went = 0;
   const f: NonNullable<typeof flight> = { frame: 0, from, to, far: dist > FAR_FLIGHT_KM };
@@ -13540,6 +13542,7 @@ function wireFullScreen(): void {
   if (FIRST_VISIT) lsSet(LS_FULL, '1');
   setFull(lsGet(LS_FULL) === '1' || FIRST_VISIT || nightToday(), true);
   setListOff(lsGet(LS_LIST_OFF) === '1');
+  watchHead(appEl);
   fullBtn.addEventListener('click', () => {
     const on = !appEl.classList.contains('full');
     lsSet(LS_FULL, on ? '1' : null);

@@ -70,7 +70,7 @@ export interface PlanSheetHooks {
   /** 雷達拉到這幾點剛好看得到 */
   fit: (pts: LatLng[]) => void;
   /** 播放行程：雷達拉到看得到這些點，已經看得到、不會太小就不動 */
-  frame: (pts: LatLng[]) => void;
+  frame: (pts: LatLng[], speed: number) => void;
   /** 雷達正在飛過去 */
   flying: () => boolean;
   /** 播放行程：小車、小人畫在哪裡 */
@@ -154,6 +154,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   let hotel: { from: number; to: number } | null = null;
   /** 編輯時待辦清單打開著（平常收起來，才不會把「加一站」推很遠） */
   let todosOpen = false;
+  /** 看的時候待辦清單打開著（預設收起來，2026-12-25 使用者說的；打勾重畫時照舊開著） */
+  let todosShown = false;
   /** 儲存時指出來的問題 */
   let bad: { sel: string; text: string } | null = null;
 
@@ -328,10 +330,13 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   function todosHtml(p: PlanBody): string {
     const list = todosOf(p);
     if (list.length === 0) return '';
-    const left = list.filter((t) => !t.done).length;
+    const left = list.filter((t) => !t.done);
+    const late = left.filter((t) => dueText(t.due, new Date()).late).length;
+    // 收起來也看得到還有幾件沒完成（2026-12-25 使用者說的）
+    const tip = left.length === 0 ? '<small>都完成了</small>' : `<small class="left">還有 ${left.length} 件沒完成${late > 0 ? `，${late} 件到期了` : ''}</small>`;
     // 自己的規劃才打得了勾（預覽還沒存，也不行）
     const can = !preview && !!view?.mine;
-    return `<details class="ps-todos"${left > 0 ? ' open' : ''}><summary>待辦清單<small>${left > 0 ? `還有 ${left} 件` : '都好了'}</small></summary><ul>${list
+    return `<details class="ps-todos"${todosShown ? ' open' : ''}><summary>待辦清單${tip}</summary><ul>${list
       .map((t) => {
         const due = dueText(t.due, new Date());
         return `<li class="${t.done ? 'done' : ''}"><label><input type="checkbox" data-tick="${t.id}"${t.done ? ' checked' : ''}${can ? '' : ' disabled'}><span>${esc(t.text)}${due.text ? `<small${due.late && !t.done ? ' class="late"' : ''}>${due.text}</small>` : ''}</span></label></li>`;
@@ -523,6 +528,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     h.changed();
   }
 
+  /** 換了一天：「第幾天」那排黏在面板最上面，那一天從它下面開始看；always 是在上面看待辦、備註時也捲下來（點雷達上的路線） */
+  function toDayTop(always: boolean): void {
+    const tabs = sheet.querySelector<HTMLElement>('.ps-tabs');
+    const first = tabs?.nextElementSibling;
+    if (!tabs || !first) return;
+    tabs.querySelector<HTMLElement>('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const top = sheet.scrollTop + first.getBoundingClientRect().top - sheet.getBoundingClientRect().top - sheet.clientTop - tabs.offsetHeight;
+    if (always || sheet.scrollTop > top) sheet.scrollTop = top;
+  }
+
   // ---- 加、移、改 ----
 
   const shown = (p: PlanBody): PlanStop[] => (player ? stopsOfDay(p.stops, playDay) : editing() || day === 0 ? p.stops : stopsOfDay(p.stops, day));
@@ -667,7 +682,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         h.changed();
       },
     };
-    player = { toggle: () => {}, pause: () => {}, skip: () => {}, jump: () => {}, day: () => {}, stop: () => {} };
+    player = { toggle: () => {}, pause: () => {}, skip: () => {}, jump: () => {}, faster: () => {}, day: () => {}, stop: () => {} };
     player = createPlayer(sheet, hooks);
   }
   function endPlay(): void {
@@ -912,6 +927,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     preview = false;
     view = { ...r.data, stops: sorted(r.data.stops) };
     picked = openStop = null;
+    todosShown = false;
     // 出發後打開先看今天的
     day = todayOf(view, new Date()) ?? 0;
     sheet.scrollTop = 0;
@@ -1047,6 +1063,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     playtoggle: () => player?.toggle(),
     playprev: () => player?.skip(-1),
     playnext: () => player?.skip(1),
+    playspeed: () => player?.faster(),
     playday: (_id, el) => player?.day(Number(el.dataset.d)),
     playend: () => {
       endPlay();
@@ -1076,6 +1093,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       day = Number(tab.dataset.day);
       picked = null;
       render(`[data-day="${day}"]`);
+      toDayTop(false);
       h.changed();
       fit();
       return;
@@ -1097,6 +1115,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     (e) => {
       const d = e.target as HTMLDetailsElement;
       if (d.classList.contains('ps-todo-edit')) todosOpen = d.open;
+      else if (d.classList.contains('ps-todos')) todosShown = d.open;
     },
     true,
   );
@@ -1252,9 +1271,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         day = d;
         picked = null;
         render(`[data-day="${d}"]`);
-        // 那一天的行程捲上來看得到
-        const tabs = sheet.querySelector('.ps-tabs');
-        if (tabs) sheet.scrollTop += tabs.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 12;
+        toDayTop(true);
         h.changed();
       }
       return true;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LatLng } from '../src/geo';
 import { legGo, type LegState, type LegStop } from '../src/legs';
 import { clockText, dayClock, type Travel } from '../src/plan-clock';
-import { barAt, glide, legMs, seekIn, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
+import { barAt, glide, legMs, nextSpeed, seekIn, SPEEDS, stepsOf, stopMs, type PlayStop } from '../src/plan-play';
 import { type PlanStop, spanText } from '../src/plans';
 
 /** 播放行程、檢查時間（2026-12-23） */
@@ -96,4 +96,8 @@ describe('播放', () => {
     expect(at[1] - at[0]).toBeLessThan(at[11] - at[10]);
   });
   it('停留多久的寫法', () => expect([45, 60, 90].map(spanText)).toEqual(['45 分', '1 小時', '1 小時 30 分']));
+});
+
+it('播放速度：1、2、4 倍輪著換', () => {
+  expect(SPEEDS.map(nextSpeed)).toEqual([2, 4, 1]);
 });
