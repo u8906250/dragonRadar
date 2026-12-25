@@ -3531,6 +3531,7 @@ path.map-canal-flow { --p: 14px; }
 .ps-stop.on { background: rgba(127, 127, 127, 0.12); }
 .ps-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
 .ps-row .chip { min-width: 40px; min-height: 40px; flex: none; }
+.ps-row .ps-map { align-self: flex-start; display: inline-flex; align-items: center; margin-top: 4px; text-decoration: none; }
 .ps-row .chip:disabled { opacity: 0.35; cursor: default; }
 .ps-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 44px; padding: 8px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .ps-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }

@@ -40,7 +40,7 @@ describe('匯出文字', () => {
   });
   it('人看得懂：每天、每一站、怎麼去、待辦', () => {
     expect(text.split('\n').slice(0, 3)).toEqual(['清邁五天四夜', '天數：3', '出發日期：2027/1/3']);
-    for (const s of ['☑ Agoda 會扣住宿費（期限 2026/12/31）', '第 1 天　1/3（週日）', '1. 16:00 清邁機場', '停留：1 小時 30 分', '↓ 走路 約 11 分・800 m', '2. 約 17:20 週日步行街 -> 塔佩門', '位置：18.766801, 98.962644（60 Mahidol Rd (T1), Mueang）']) expect(text).toContain(s);
+    for (const s of ['☑ Agoda 會扣住宿費（期限 2026/12/31）', '第 1 天　1/3（週日）', '1. 16:00 清邁機場', '停留：1 小時 30 分', '↓ 走路 約 11 分・800 m', '2. 約 17:20 週日步行街 -> 塔佩門', '位置：18.766801, 98.962644（60 Mahidol Rd (T1), Mueang）\nGoogle 地圖：https://www.google.com/maps/search/?api=1&query=18.766801%2C98.962644']) expect(text).toContain(s);
   });
   it('Windows 換行、每行前後多了空白也讀得回來', () => {
     expect(bare(back(text.split('\n').map((l) => `  ${l} `).join('\r\n')))).toEqual(bare(plan));
@@ -52,6 +52,9 @@ describe('匯出文字', () => {
       ['吃晚餐', '18:30', undefined, '記得訂位'],
     ]);
     expect(t.near[2]).toEqual(expect.objectContaining({ lat: 18.766801 }));
+  });
+  it('加連結以前匯出的文字也讀得回來', () => {
+    expect(bare(back(text.replace(/^Google 地圖：.*\n/gm, '')))).toEqual(bare(plan));
   });
   it('別的行程文字不當成這個格式，照舊給 AI 讀', () => {
     expect(textToPlan('Day 1 1/3（日）\n16:00 抵達清邁機場', types)).toBeNull();

@@ -5,7 +5,7 @@
  */
 import { haversineKm } from './geo';
 import { mergeText, type Placed, type TextPlan, type TextStop } from './plan-locate';
-import { DAY_NOTE_MAX, dateOfDay, PLAN_DAYS_MAX, PLAN_NOTE_MAX, type PlanBody, type PlanStop, spanText, stopsOfDay, TODO_MAX, TODOS_MAX } from './plans';
+import { DAY_NOTE_MAX, dateOfDay, PLAN_DAYS_MAX, PLAN_NOTE_MAX, type PlanBody, type PlanStop, spanText, stopMapUrl, stopsOfDay, TODO_MAX, TODOS_MAX } from './plans';
 
 type Types = Array<{ key: string; label: string }>;
 export interface TextHooks {
@@ -42,7 +42,7 @@ export function planToText(p: PlanBody, h: TextHooks): string {
       if (s.stay) out.push(`停留：${spanText(s.stay)}`);
       if (s.by) out.push(`交通：${BY[s.by]}`);
       if (s.note?.trim()) out.push(`備註：${many(s.note)}`);
-      out.push(`位置：${s.lat}, ${s.lng}${s.place ? `（${line(s.place)}）` : ''}`);
+      out.push(`位置：${s.lat}, ${s.lng}${s.place ? `（${line(s.place)}）` : ''}`, `Google 地圖：${stopMapUrl(s)}`);
     });
   }
   out.push('', '※ 整份複製，貼到景點雷達的「貼上文字變成行程」，就會變回行程（照片不在裡面）');
@@ -96,7 +96,8 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
     stops.push(stop);
   };
   for (const l of lines) {
-    if (!l || /^[↓→※]/.test(l) || l === '待辦清單') continue;
+    // Google 地圖連結是給人點的，位置看「位置」那一行
+    if (!l || /^[↓→※]/.test(l) || l === '待辦清單' || /^Google 地圖[：:]/.test(l)) continue;
     if (l.startsWith('｜')) {
       more(l.slice(1));
       continue;

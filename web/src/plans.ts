@@ -300,3 +300,6 @@ export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p
 
 /** 匯出的檔名：不能用的字換掉 */
 export const planFile = (title: string, ext: 'pdf' | 'txt'): string => `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || '行程'}.${ext}`;
+
+/** 每一站的 Google 地圖連結（2026-12-25 使用者說的）：用座標，開的就是雷達上標的那一點（用名稱找會開到同名的，「A -> B」這種也找不到） */
+export const stopMapUrl = (s: LatLng): string => `https://www.google.com/maps/search/?api=1&query=${s.lat}%2C${s.lng}`;

@@ -1,6 +1,6 @@
 /**
  * 規劃匯出 PDF（2026-12-24 使用者說的）：在瀏覽器裡把每一頁畫在畫布上，存成圖放進 PDF，按了直接下載。
- * 用圖是因為中文字型太大（好幾 MB）不能塞進檔案；所以 PDF 裡的字不能選取，連結（照片來源）可以點。
+ * 用圖是因為中文字型太大（好幾 MB）不能塞進檔案；所以 PDF 裡的字不能選取，連結（Google 地圖、照片來源）可以點。
  * 不經過伺服器。按了才載入（plan-sheet.ts）
  */
 export interface PdfStop {
@@ -12,6 +12,8 @@ export interface PdfStop {
   stay: string;
   note: string;
   photos: string[];
+  /** Google 地圖連結 */
+  map: string;
   /** 到下一站怎麼去；沒有下一站是空的 */
   leg: string;
 }
@@ -152,7 +154,9 @@ const WIDTH = PAGE_W - LEFT * 2;
 const IN = 30;
 const [PIC_W, PIC_H, PIC_GAP] = [112, 84, 8];
 const FONT = '"Noto Sans TC","PingFang TC","Microsoft JhengHei","Noto Sans CJK TC",system-ui,sans-serif';
-const [INK, SOFT, PALE] = ['#1c1c1c', '#666666', '#f1f1ee'];
+const [INK, SOFT, PALE, LINK] = ['#1c1c1c', '#666666', '#f1f1ee', '#1a5fb4'];
+/** 每一站右邊的「Google 地圖」 */
+const MAP_W = 62;
 /** 200 dpi */
 const SCALE = 200 / 72;
 
@@ -272,14 +276,17 @@ export async function planPdf(p: PdfPlan, load: (id: string) => Promise<ImageBit
     }
     d.stops.forEach((s, i) => {
       const w = WIDTH - IN;
-      const ink = [para([s.time, s.name].filter(Boolean).join('　'), 12.5, w, { bold: true }), para(s.what, 10.5, w), para(s.stay, 10, w, { color: SOFT }), para(s.note, 10, w, { color: SOFT })];
+      const ink = [para([s.time, s.name].filter(Boolean).join('　'), 12.5, w - MAP_W - 8, { bold: true }), para(s.what, 10.5, w), para(s.stay, 10, w, { color: SOFT }), para(s.note, 10, w, { color: SOFT })];
       const shots = (picks.get(s) ?? []).flatMap((id) => pics.get(id) ?? []);
       const text = high(ink);
+      const map = para('Google 地圖', 9.5, MAP_W, { color: LINK });
       const more = para(s.leg ? `↓ ${s.leg}` : '', 9.5, w, { color: SOFT });
       const pad = i === d.stops.length - 1 ? 18 : 8;
       blocks.push({
         h: text + (shots.length > 0 ? PIC_H + 8 : 0) + (more.h > 0 ? more.h + 4 : 0) + pad,
-        draw: (y) => {
+        draw: (y, links) => {
+          map.draw(PAGE_W - LEFT - MAP_W + 6, y + 2.5);
+          links.push({ x: PAGE_W - LEFT - MAP_W, y, w: MAP_W, h: 20, url: s.map });
           g.fillStyle = d.color;
           g.beginPath();
           g.arc(LEFT + 10, y + 9.5, 10, 0, Math.PI * 2);

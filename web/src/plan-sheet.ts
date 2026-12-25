@@ -49,6 +49,7 @@ import {
   sorted,
   dayMark,
   DAY_NOTE_MAX,
+  stopMapUrl,
   stopsOfDay,
   todayOf,
   toDay,
@@ -403,9 +404,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
             ? '<p class="muted ps-none">這天還沒排</p>'
             : `<ol class="ps-list">${stops
                 .map(
-                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-main" role="button" tabindex="0" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
+                  (s, i) => `<li class="ps-stop${s.id === picked ? ' on' : ''}" data-id="${s.id}"><div class="ps-row"><div class="ps-main" role="button" tabindex="0" data-act="go">${num(p, s, i)}<span class="ps-text"><b>${atHtml(s, all.get(s.id))}${esc(s.name)}</b>${
                     s.what ? `<span>${esc(s.what)}</span>` : ''
-                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></div>${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
+                  }${s.stay || s.place ? `<small>${esc([s.stay ? `停留 ${spanText(s.stay)}` : '', s.place].filter(Boolean).join('・'))}</small>` : ''}</span></div><a class="chip small ps-map" href="${stopMapUrl(s)}" target="_blank" rel="noopener noreferrer" title="在 Google 地圖打開" aria-label="在 Google 地圖打開：${esc(s.name)}">地圖</a></div>${lateHtml(s, all.get(s.id))}${s.note ? `<p class="ps-note">${esc(s.note)}</p>` : ''}${s.photos.length > 0 ? `<div class="ps-photos">${photosHtml(s, false)}</div>` : ''}</li>${leg(stops, i)}`,
                 )
                 .join('')}</ol>`
         }`;
@@ -746,6 +747,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
               stay: s.stay ? `停留 ${spanText(s.stay)}` : '',
               note: s.note ?? '',
               photos: s.photos,
+              map: stopMapUrl(s),
               leg: legOf.get(s.id) ?? '',
             })),
           })),
