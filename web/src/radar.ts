@@ -1225,6 +1225,8 @@ export class Radar {
   private readonly bottleBox: HTMLDivElement;
   private readonly bottleSquare: HTMLDivElement;
   private readonly glintSquare: HTMLDivElement;
+  /** 你的位置的藍點（v1.1157 使用者說地圖定位的藍點應該最上方）：疊在圖示、標題、圖釘、漂流瓶上面，不擋點擊；誤差圈、方向光束還是在主圖裡的光點下面 */
+  private readonly youTop: SVGSVGElement;
   /** 雷達的正方形幾像素 */
   private squarePx = 0;
   private resized = 0;
@@ -1423,6 +1425,7 @@ export class Radar {
     this.bottleSquare = document.createElement('div');
     this.bottleSquare.className = 'radar-square radar-flash-square';
     this.bottleBox.appendChild(this.bottleSquare);
+    this.youTop = layer('radar radar-layer radar-you');
     this.fxLayer = el('g', { class: 'fx' }) as SVGGElement;
     this.fx.appendChild(this.fxLayer);
     this.svg = el('svg', { viewBox: `0 0 ${SIZE} ${SIZE}`, class: 'radar radar-main', role: 'img', 'aria-label': '雷達畫面' });
@@ -1583,7 +1586,7 @@ export class Radar {
     const stack = document.createElement('div');
     stack.className = 'radar-stack';
     this.stack = stack;
-    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.bottleBox, this.glintBox);
+    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.bottleBox, this.glintBox, this.youTop);
     container.appendChild(stack);
     new ResizeObserver(([e]) => {
       const { width: w, height: h } = e.contentRect;
@@ -1679,7 +1682,7 @@ export class Radar {
   private applyView(): void {
     const [x0, y0, x1, y1] = viewRect();
     const vb = `${x0.toFixed(1)} ${y0.toFixed(1)} ${(x1 - x0).toFixed(1)} ${(y1 - y0).toFixed(1)}`;
-    for (const s of [this.base, this.sweepSvg, this.fx, this.svg]) s.setAttribute('viewBox', vb);
+    for (const s of [this.base, this.sweepSvg, this.fx, this.svg, this.youTop]) s.setAttribute('viewBox', vb);
     this.svg.querySelector('#rg-clip circle')?.setAttribute('r', String(this.fill ? 100000 : R));
     const face = this.base.querySelector('.face-fill');
     if (face) for (const [k, v] of Object.entries({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 })) face.setAttribute(k, v.toFixed(1));
@@ -3013,10 +3016,12 @@ export class Radar {
 
   /**
    * 全螢幕鋪滿時（正中間的點拿掉了）像 Google 地圖一樣畫你的位置：白邊的藍點、淡藍的誤差圈，
-   * 開了指北針再加一道朝手機方向的光（雷達跟著轉，所以一直朝上）。拖曳移開了就跟著地圖走，畫面外不畫；太空裡不畫
+   * 開了指北針再加一道朝手機方向的光（雷達跟著轉，所以一直朝上）。拖曳移開了就跟著地圖走，畫面外不畫；太空裡不畫。
+   * 藍點在最上面那一層（youTop），誤差圈、光束在光點下面（不把圖示染成藍的）
    */
   private drawYou(): void {
     this.youLayer.replaceChildren();
+    this.youTop.replaceChildren();
     const you = this.you;
     if (!you || !this.fill || this.inSpace) return;
     const angle = you.bearing - this.heading;
@@ -3025,7 +3030,8 @@ export class Radar {
     const p = r > 0 ? polar(angle, r) : { x: C, y: C };
     // 點、光束照螢幕像素畫（一個 SVG 單位是幾像素：短邊 = SIZE），裡面的形狀用 scale 縮回來
     const px = this.squarePx > 0 ? this.squarePx / SIZE : 1;
-    const g = el('g', { transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${(1 / px).toFixed(4)})` });
+    const transform = `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) scale(${(1 / px).toFixed(4)})`;
+    const g = el('g', { transform });
     // 誤差圈（像素）比白邊還小就不畫
     const acc = you.accuracyKm ? (you.accuracyKm / this.scaleKm) * (R - 8) * px : 0;
     if (acc > YOU_RING_PX + 1) g.appendChild(el('circle', { class: 'you-accuracy', r: acc.toFixed(1) }));
@@ -3036,12 +3042,10 @@ export class Radar {
       // 光束從點往外越來越淡（漸層的圓心在點上，照這一層的像素座標）
       g.appendChild(el('path', { class: 'you-beam', fill: 'url(#rg-you-beam)', d: `M 0 0 L ${ax} ${ay} A ${YOU_BEAM_PX} ${YOU_BEAM_PX} 0 0 1 ${bx} ${by} Z` }));
     }
-    g.appendChild(el('circle', { class: 'you-ring', r: YOU_RING_PX }));
-    g.appendChild(el('circle', { class: 'you-dot', r: YOU_DOT_PX }));
-    const title = el('title');
-    title.textContent = '你的位置';
-    g.appendChild(title);
     this.youLayer.appendChild(g);
+    const dot = el('g', { transform });
+    dot.append(el('circle', { class: 'you-ring', r: YOU_RING_PX }), el('circle', { class: 'you-dot', r: YOU_DOT_PX }));
+    this.youTop.appendChild(dot);
   }
 
   /** 搜尋到的地點（null 是拿掉針）：全螢幕鋪滿時才畫 */
