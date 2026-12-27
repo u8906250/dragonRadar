@@ -1,6 +1,7 @@
 import { MOVER_SVG } from './mover-svg';
 import type { BlipStyle, EventKind, Phase, SweepStyle } from './types';
 import { bottleSize } from './geo';
+import { BlipCanvas, type DotItem, type DotLook, pickDot, readLook } from './blip-canvas';
 import { glyphSvg, STORE_GLYPH_MIN_SCALE, storeColor, storeIconScale, subGlyph, topicGlyph, typeColor } from './topic-icons';
 import { DOME_SVG, idlePhase, isSceneKind, PATROL_SVG, sceneSvg, SCOOTER_SVG, SOCCER_SVG, TRUCK_SVG, WALKER_SVG, windSvg, type SceneKind } from './hq-scenes';
 import { alongLine, BOAT_SVG, crackSvg, FITBUS_BODY, FITBUS_SVG, hqMotionKm, HQ_NET_LABEL_KM, BIKE_SVG, HIKER_SVG, PETWALK_SVG, FISH_SVG, WETLAND_BIRDS, MUSIC_NOTES, bikePhase, fitbusPhase, fitbusStopSvg, cultureSvg, regrowSvg, serviceSvg, stitchSvg, BOAT_TITLE, boatPhase, fireworksSvg, FIREWORKS_MS, flowOut, HQ_VOYAGE_MS, RAINBOW_FLOW_TOTAL, RAINBOW_STAGGER_MS, riverHalfWidth, surge, SURGE_TOTAL, voyagePhase, voyageTimeOf } from './flow';
@@ -836,6 +837,8 @@ const BLIP_PX = 22;
 const BLIP_ACTIVE_PX = 26;
 /** 圓點在雷達座標裡的直徑（dot 的 r = 10） */
 const BLIP_UNITS = 20;
+/** 點光點旁邊多遠也算點到（光點自己的單位，圓是 10）：手指比圖示大 */
+const BLIP_HIT_R = 22;
 /** 標籤每行高度 */
 const LINE_PX = 14;
 /** 沒選到也寫的名稱（v1.917 全螢幕拉近時每個都寫）最多多寬（em，中文一個字 1），太長的寫前面幾個字加「…」；選到的照舊寫全名 */
@@ -858,6 +861,11 @@ function shortLabel(s: string): string {
 }
 /** 名稱寫在光點的哪一邊 */
 type LabelAt = 'above' | 'below' | 'right' | 'left';
+/** 名稱寫在光點的哪裡（光點自己的單位）：上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高） */
+function labelSpot(at: LabelAt, side: 'start' | 'middle' | 'end'): { dx: number; dy: number; anchor: 'start' | 'middle' | 'end' } {
+  const anchor = at === 'right' ? 'start' : at === 'left' ? 'end' : side;
+  return { anchor, dx: at === 'right' ? 13 : at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0, dy: at === 'below' ? 22 : at === 'above' ? -13 : 4 };
+}
 /** 建好的光點記著的：樣子、大小、名稱和小字（變了才改那一個，換邊只改位置，不重做） */
 interface BlipMeta {
   look: string;
@@ -880,6 +888,8 @@ interface BlipLook {
   shrink: number;
   big: number;
   img: string | null;
+  /** img 的畫布（店家整批畫時用） */
+  pic: HTMLCanvasElement | null;
   look: string;
 }
 
@@ -1109,6 +1119,8 @@ function layoutBlips(entries: LayoutEntry[], bs: number, screen: [number, number
 const GLYPH_IMG_PX = 96;
 /** 圖示＋顏色 → 圖片網址；'' 是畫圖中，null 是畫不出來（照舊用線條） */
 const glyphImgs = new Map<string, string | null>();
+/** 同一張圖的畫布（店家整批畫在畫布上時貼這個，blip-canvas.ts） */
+const glyphPics = new Map<string, HTMLCanvasElement>();
 function glyphImage(key: string, color: string, ready: () => void): string | null {
   const k = `${key}|${color}`;
   const got = glyphImgs.get(k);
@@ -1123,6 +1135,7 @@ function glyphImage(key: string, color: string, ready: () => void): string | nul
       const c = document.createElement('canvas');
       c.width = c.height = GLYPH_IMG_PX;
       c.getContext('2d')!.drawImage(img, 0, 0, GLYPH_IMG_PX, GLYPH_IMG_PX);
+      glyphPics.set(k, c);
       url = c.toDataURL('image/png');
     } catch {
       /* 瀏覽器不讓 SVG 畫進 canvas 再讀出來：直接用 SVG 圖片 */
@@ -1227,6 +1240,16 @@ export class Radar {
   private readonly glintSquare: HTMLDivElement;
   /** 你的位置的藍點（v1.1157 使用者說地圖定位的藍點應該最上方）：疊在圖示、標題、圖釘、漂流瓶上面，不擋點擊；誤差圈、方向光束還是在主圖裡的光點下面 */
   private readonly youTop: SVGSVGElement;
+  /** 店家的圓點、圖示、名稱（2026-12-27）：全螢幕、雷達上只有店家時整批畫在這張畫布上，在主圖上面，不擋點擊 */
+  private readonly blipCanvas = new BlipCanvas();
+  /** 畫布上面的東西：選到的那一家（亮環會動）、回報的位置、搜尋的針、播放的小車、火箭；空的地方不擋點擊 */
+  private readonly top: SVGSVGElement;
+  /** 用畫布時選到的那一家畫在這裡（沒用畫布時跟其他光點一起在 blipLayer） */
+  private readonly selLayer: SVGGElement;
+  /** 量樣子用的（blip-canvas.ts readLook）：接在文件上才讀得到 styles.css 的顏色，不顯示 */
+  private readonly probe: SVGGElement;
+  /** 雷達上只有店家（沒有活動、據點、規劃的站）：可以用畫布畫 */
+  private onlyStores = false;
   /** 雷達的正方形幾像素 */
   private squarePx = 0;
   private resized = 0;
@@ -1463,15 +1486,22 @@ export class Radar {
       <g class="blips"></g>
       <!-- 地標（星星）放在光點上面，疊在一起時也點得到 -->
       <g class="landmarks"></g>
-      <!-- 回報的位置在最上面（v1.699 可以拖：疊在星星、光點上也拖得到；不能拖的不擋點擊） -->
+      <g class="rose"></g>
+    `;
+    this.top = layer('radar radar-layer radar-top');
+    this.top.innerHTML = `
+      <g class="probe" style="display:none"></g>
+      <g class="sel-blip"></g>
+      <!-- 回報的位置在光點上面（v1.699 可以拖：疊在星星、光點上也拖得到；不能拖的不擋點擊） -->
       <g class="previews"></g>
       <!-- 搜尋到的地點（v1.785）：插一根針，在最上面 -->
       <g class="found"></g>
       <!-- 播放規劃時在路上走的小車、小人（2026-12-23） -->
       <g class="mover"></g>
       <g class="trip"></g>
-      <g class="rose"></g>
     `;
+    this.selLayer = this.top.querySelector('.sel-blip') as SVGGElement;
+    this.probe = this.top.querySelector('.probe') as SVGGElement;
     this.blipLayer = this.svg.querySelector('.blips') as SVGGElement;
     this.scaleLabels = this.svg.querySelector('.scale-labels') as SVGGElement;
     this.rings = this.svg.querySelector('.rings') as SVGGElement;
@@ -1490,9 +1520,9 @@ export class Radar {
     this.streetLayer = this.svg.querySelector('.streets > g') as SVGGElement;
     this.parkLayer = this.svg.querySelector('.park') as SVGGElement;
     this.metroLayer = this.svg.querySelector('.metro > g') as SVGGElement;
-    this.tripLayer = this.svg.querySelector('.trip') as SVGGElement;
+    this.tripLayer = this.top.querySelector('.trip') as SVGGElement;
     this.landmarkLayer = this.svg.querySelector('.landmarks') as SVGGElement;
-    this.previewLayer = this.svg.querySelector('.previews') as SVGGElement;
+    this.previewLayer = this.top.querySelector('.previews') as SVGGElement;
     this.placeLabelLayer = this.svg.querySelector('.place-labels') as SVGGElement;
     // 拖回報的位置：按在可以拖的標記上就不拖雷達（不往上傳），放開時換算成方位、距離
     this.previewLayer.addEventListener('pointerdown', (e) => {
@@ -1538,8 +1568,8 @@ export class Radar {
     this.previewLayer.addEventListener('pointercancel', endPinDrag);
     this.previewLayer.addEventListener('lostpointercapture', endPinDrag);
     this.youLayer = this.svg.querySelector('.you') as SVGGElement;
-    this.foundLayer = this.svg.querySelector('.found') as SVGGElement;
-    this.moverLayer = this.svg.querySelector('.mover') as SVGGElement;
+    this.foundLayer = this.top.querySelector('.found') as SVGGElement;
+    this.moverLayer = this.top.querySelector('.mover') as SVGGElement;
     this.bottleLayer = this.svg.querySelector('.bottles') as SVGGElement;
     this.bottleLayer.addEventListener('click', (e) => {
       const g = (e.target as Element).closest('.bottle') as SVGGElement | null;
@@ -1582,12 +1612,36 @@ export class Radar {
       const g = (e.target as Element).closest('.blip') as SVGGElement | null;
       if (g?.dataset.id) onSelect(Number(g.dataset.id), (g.dataset.group ?? '').split(',').map(Number).filter(Boolean));
     });
-    if (onZoom) this.wireZoom(onZoom);
     const stack = document.createElement('div');
     stack.className = 'radar-stack';
     this.stack = stack;
-    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.bottleBox, this.glintBox, this.youTop);
+    if (onZoom) this.wireZoom(onZoom);
+    // 店家畫在畫布上時沒有元素可以點：照點的位置自己找是哪一家（店家在主圖所有東西的上面，所以先看店家）
+    this.svg.addEventListener(
+      'click',
+      (e) => {
+        if (this.justPanned || this.routeTapped) return;
+        const h = this.storeAt(e.clientX, e.clientY);
+        if (!h) return;
+        e.stopPropagation();
+        onSelect(h.id, h.ids);
+      },
+      true,
+    );
+    // 滑鼠移到店家上：手指的游標、名稱（跟以前一樣）
+    this.svg.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || !this.blipCanvas.on) return;
+      const h = e.buttons ? null : this.storeAt(e.clientX, e.clientY);
+      this.svg.style.cursor = h ? 'pointer' : '';
+      if (stack.title !== (h?.tip ?? '')) stack.title = h?.tip ?? '';
+    });
+    stack.append(this.base, this.sweepBox, this.fx, this.flashBox, this.svg, this.blipCanvas.el, this.top, this.bottleBox, this.glintBox, this.youTop);
     container.appendChild(stack);
+    // 字型晚一點才載好：名稱的小圖重做
+    void document.fonts?.ready.then(() => {
+      this.blipCanvas.reset();
+      this.draw();
+    });
     new ResizeObserver(([e]) => {
       const { width: w, height: h } = e.contentRect;
       this.shown = w > 0;
@@ -1633,6 +1687,9 @@ export class Radar {
     const cls = `radar sweep-${s.sweep} blip-${s.blip}${s.rose ? ' has-rose' : ''}`;
     const live = this.svg.classList.contains('heading-live');
     this.svg.setAttribute('class', `${cls} radar-main${live ? ' heading-live' : ''}`);
+    this.top.setAttribute('class', `${cls} radar-layer radar-top`);
+    // 主題換了：店家的小圖照新的顏色重做
+    this.blipCanvas.reset();
     this.base.setAttribute('class', `${cls} radar-layer radar-base`);
     this.sweepSvg.setAttribute('class', `${cls} radar-sweep`);
     this.fx.setAttribute('class', `${cls} radar-layer radar-fx`);
@@ -1682,7 +1739,7 @@ export class Radar {
   private applyView(): void {
     const [x0, y0, x1, y1] = viewRect();
     const vb = `${x0.toFixed(1)} ${y0.toFixed(1)} ${(x1 - x0).toFixed(1)} ${(y1 - y0).toFixed(1)}`;
-    for (const s of [this.base, this.sweepSvg, this.fx, this.svg, this.youTop]) s.setAttribute('viewBox', vb);
+    for (const s of [this.base, this.sweepSvg, this.fx, this.svg, this.top, this.youTop]) s.setAttribute('viewBox', vb);
     this.svg.querySelector('#rg-clip circle')?.setAttribute('r', String(this.fill ? 100000 : R));
     const face = this.base.querySelector('.face-fill');
     if (face) for (const [k, v] of Object.entries({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 })) face.setAttribute(k, v.toFixed(1));
@@ -1859,6 +1916,10 @@ export class Radar {
     };
     const tap = (e: PointerEvent): void => {
       const hit = (e.target as Element).closest(TAP_TARGETS) as SVGElement | null;
+      if (this.storeAt(e.clientX, e.clientY)) {
+        lastTap = null;
+        return;
+      }
       const at = this.svgPoint(e.clientX, e.clientY);
       if (at && this.onRouteTap && (!hit || this.besideBlip(e.target as Element, at)) && this.onRouteTap(this.routeDaysAt(at, hit ? ROUTE_BESIDE_PX : ROUTE_TAP_PX))) {
         lastTap = null;
@@ -2043,7 +2104,8 @@ export class Radar {
     };
     window.addEventListener('scroll', moved, { capture: true, passive: true });
     window.addEventListener('resize', moved, { passive: true });
-    svg.addEventListener(
+    // 聽整個雷達的：滑鼠在圖釘上（主圖上面那一層）也能縮放
+    this.stack.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
@@ -2512,6 +2574,8 @@ export class Radar {
     if (key === this.itemsKey && sameItems(items, this.items)) return;
     this.itemsKey = key;
     this.items = items;
+    // 有活動（會閃、有還有多久的小字）、據點、旗子、規劃的站的照舊一個一個畫
+    this.onlyStores = items.length > 0 && items.every((it) => it.store && !it.flag && !it.spot && !it.badge && !it.gray && it.fade === undefined);
     this.routes = routes;
     this.draw();
   }
@@ -2918,6 +2982,13 @@ export class Radar {
     if (!m) return null;
     const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
     return { x: p.x, y: p.y };
+  }
+
+  /** 螢幕上這一點是畫布上的哪一家（沒用畫布、沒點到是 null） */
+  storeAt(clientX: number, clientY: number): { id: number; ids: number[]; tip: string } | null {
+    if (!this.blipCanvas.on) return null;
+    const p = this.svgPoint(clientX, clientY);
+    return p && pickDot(this.blipCanvas.hits, p, BLIP_HIT_R * this.blipScale());
   }
 
   /** SVG 座標 → 離正中間的方位、距離（太空裡不算） */
@@ -4879,7 +4950,7 @@ export class Radar {
       tabindex: 0,
       role: 'button',
     });
-    node.appendChild(el('circle', { class: 'hit', r: 22 }));
+    node.appendChild(el('circle', { class: 'hit', r: BLIP_HIT_R }));
     // 選到的那一則：外面一圈亮環（慢慢一明一暗），一眼看得出是哪一個
     if (it.selected) node.appendChild(el('circle', { class: 'sel-ring', r: 13 }));
     const body = el('g', { class: 'body' });
@@ -4940,8 +5011,9 @@ export class Radar {
     // 店家的細類（2026-12-03）：圖示畫細類的，顏色、大小照上面類型的
     const icon = glyph && storeColor(glyph) ? (subGlyph(it.sub) ?? glyph) : glyph;
     const img = icon && shrink >= STORE_GLYPH_MIN_SCALE ? glyphImage(icon, ink, () => this.draw()) : null;
-    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, !!it.gray, out, it.selected, it.flag ?? '', icon ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, img ?? '', it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
-    return { glyph: icon, tint, shrink, big, img, look };
+    const pic = img && icon ? (glyphPics.get(`${icon}|${ink}`) ?? null) : null;
+    const look = [it.kind, it.phase, it.store, it.spot, it.office, it.approx, !!it.gray, out, it.selected, it.flag ?? '', icon ?? '', tint ?? '', shrink >= STORE_GLYPH_MIN_SCALE, !!img, it.fade === undefined ? '' : it.fade.toFixed(2), this.fill].join('|');
+    return { glyph: icon, tint, shrink, big, img, pic, look };
   }
 
   /** 光點的大小（進行中大一點、店家拉遠跟著縮小）：變了才改，縮放中也跟著範圍慢慢變（v1.925） */
@@ -5017,6 +5089,8 @@ export class Radar {
     /** 建的時候每個光點的位置（id → 位置）：平移多少照現在的位置算 */
     at: Map<number, { x: number; y: number }>;
     placed: Array<{ left: number; right: number; top: number; bottom: number }>;
+    /** 畫面外多畫了多寬 */
+    margin: number;
   } | null = null;
   /** 建好的光點（每一則一個 <g>，id → 元素）：縮放中直接移它們 */
   private blipNodes = new Map<number, SVGGElement>();
@@ -5058,8 +5132,8 @@ export class Radar {
       !!shift &&
       built.k === k &&
       built.heading === this.heading &&
-      Math.hypot(dx, dy) < Math.min(PAN_REBUILD * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy), FLAT_PAN_KM * k);
-    const sliding = [this.blipLayer, this.fxLayer, this.bottleLayer, this.landmarkLayer];
+      Math.hypot(dx, dy) < Math.min(this.blipCanvas.on ? built.margin * 0.75 : PAN_REBUILD * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy), FLAT_PAN_KM * k);
+    const sliding = [this.blipLayer, this.selLayer, this.fxLayer, this.bottleLayer, this.landmarkLayer];
     // 縮放中（zoomMove）：光點沿用（v1.921 起不再每一格重建），合群、名稱每一格照現在的位置排（v1.926 使用者說名稱也在縮放的時候就排出來；
     // 名稱照縮放分段排、跨段才換，v1.928），新進畫面的馬上畫（v1.925）；掃描線的閃光、進行中的擴散圈、光點的前後順序停了 BLIP_SETTLE_MS 才重做
     const nowMs = performance.now();
@@ -5091,6 +5165,7 @@ export class Radar {
       for (const g of sliding) g.setAttribute('transform', t);
       const px = this.squarePx / SIZE;
       this.flashSquare.style.transform = this.bottleSquare.style.transform = `translate(${(dx * px).toFixed(2)}px, ${(dy * px).toFixed(2)}px)`;
+      if (this.blipCanvas.on) this.blipCanvas.slide(dx * px, dy * px);
       this.drawPlaceLabels(
         built.pos.map((p) => ({ x: p.x + dx, y: p.y + dy })),
         built.placed.map((b) => ({ left: b.left + dx, right: b.right + dx, top: b.top + dy, bottom: b.bottom + dy })),
@@ -5102,7 +5177,10 @@ export class Radar {
     this.blipPan = { dx: 0, dy: 0 };
     // 拖曳中重建：畫面外多畫一圈（滑進來用）
     // 縮放中畫面外多畫一點點（進來時不會突然冒出來）
-    const margin = !this.fill ? 0 : moving ? PAN_MARGIN * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy) : zoomMove ? 0.1 * Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy) : 0;
+    // 店家整批畫在畫布上（blip-canvas.ts）：一直多畫一圈，拖的時候整張平移；還有星星（總部、市民之夜）時照舊，星星要在光點上面
+    const canvas = this.fill && this.onlyStores && !this.inSpace && !this.earthHidden && this.squarePx > 0 && this.landmarks.length === 0 && !this.nightStars;
+    const short = Math.min(RADAR_VIEW.hx, RADAR_VIEW.hy);
+    const margin = !this.fill ? 0 : (canvas ? !zoomMove : moving) ? PAN_MARGIN * short : zoomMove ? 0.1 * short : 0;
     this.flashDirty = true;
     // 特效層、閃光層跟著主圖層整個重建（光點、瓶子、地標各自建它們的那一組）
     this.fxLayer.replaceChildren();
@@ -5169,9 +5247,20 @@ export class Radar {
       if (p) placed.push({ left: p.x + b[0], top: p.y + b[1], right: p.x + b[2], bottom: p.y + b[3] });
     }
     this.drawPlaceLabels([...pos.values()], placed);
-    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed };
+    this.blipBuilt = { k, heading: this.heading, pos: [...pos.values()], at: new Map([...pos].map(([id, p]) => [id, { x: p.x, y: p.y }])), placed, margin };
     // 光點沿用上次建的（v1.922 使用者選「停下來沿用原本的圖示」：以前每次重建把幾百個光點全部丟掉重做，放開手指後頓一下）：
     // 樣子（種類、階段、圖示、顏色、大小、選到…）一樣就只改位置、名稱、小字，不一樣才重做；順序有變才重排
+    // 換成（或換回）用畫布畫：原本的元素全部拿掉
+    if (canvas !== this.blipCanvas.on) {
+      this.blipLayer.replaceChildren();
+      this.selLayer.replaceChildren();
+      this.blipNodes.clear();
+      this.svg.style.cursor = this.stack.title = '';
+      if (!canvas) this.blipCanvas.off();
+    }
+    const host = canvas ? this.selLayer : this.blipLayer;
+    const dots: DotItem[] = [];
+    const samples = new Map<string, [RadarItem, BlipLook]>();
     const prevNodes = this.blipNodes;
     this.blipNodes = new Map();
     const order: SVGGElement[] = [];
@@ -5183,6 +5272,13 @@ export class Radar {
         const p = pos.get(it.id)!;
         const v = this.blipLook(it, p.out);
         const big = v.big;
+        if (canvas && !it.selected) {
+          const l = it === lead ? labelLines.get(it.id) : undefined;
+          dots.push({ look: v.look, x: p.x, y: p.y, big, glyph: v.pic, label: l ? { text: l.text, ...labelSpot(l.at, l.anchor) } : null });
+          samples.set(v.look, [it, v]);
+          if (it.glow && !p.out) this.drawGlow(it.glow, p, GLOW_R * bs * big);
+          continue;
+        }
         let node = prevNodes.get(it.id);
         let meta = node ? this.blipMeta.get(node) : undefined;
         if (!node || !meta || meta.look !== v.look) {
@@ -5203,7 +5299,8 @@ export class Radar {
         // 還有多久開始：寫在光點正下方，不跟著變淡；名稱寫在下方時不寫，免得疊在一起
         const badge = it === lead && it.badge && lbl?.at !== 'below' ? it.badge : '';
         // 上方、下方照左右位置對齊；右邊、左邊寫在光點旁邊（跟光點同高）
-        const anchor = lbl ? (lbl.at === 'right' ? 'start' : lbl.at === 'left' ? 'end' : lbl.anchor) : 'middle';
+        const spot = lbl ? labelSpot(lbl.at, lbl.anchor) : null;
+        const anchor = spot?.anchor ?? 'middle';
         const tip = g.length > 1 ? g.map((x) => x.label).join('、') : it.label;
         // 小字、名稱、滑鼠移過去的說明：變了才改那一個；名稱換邊只改位置、對齊，不重做（v1.928：縮放跨段時名稱會換邊）
         if (meta.badgeText !== badge) {
@@ -5217,7 +5314,7 @@ export class Radar {
           }
         }
         if (meta.badgeEl) meta.badgeEl.style.fill = it.badgeColor ?? '';
-        if (!lbl) {
+        if (!lbl || !spot) {
           if (meta.labelEl) {
             meta.labelEl.remove();
             meta.labelEl = null;
@@ -5230,10 +5327,9 @@ export class Radar {
           const key = `${lbl.at}|${anchor}`;
           if (meta.labelKey !== key) {
             meta.labelKey = key;
-            const x = lbl.at === 'right' ? 13 : lbl.at === 'left' ? -13 : anchor === 'end' ? 6 : anchor === 'start' ? -6 : 0;
             meta.labelEl.setAttribute('text-anchor', anchor);
-            meta.labelEl.setAttribute('x', String(x));
-            meta.labelEl.setAttribute('y', String(lbl.at === 'below' ? 22 : lbl.at === 'above' ? -13 : 4));
+            meta.labelEl.setAttribute('x', String(spot.dx));
+            meta.labelEl.setAttribute('y', String(spot.dy));
           }
           if (meta.labelText !== lbl.text) {
             meta.labelText = lbl.text;
@@ -5249,10 +5345,27 @@ export class Radar {
         this.blipNodes.set(it.id, node);
       }
     }
+    if (canvas) {
+      const unit = this.squarePx / SIZE;
+      this.blipCanvas.paint(this.boxPx, { unit, margin: margin * unit, bs, mid: C, moving: zoomMove }, dots, (d) => this.dotLook(...samples.get(d.look)!));
+      // 點的時候照這個找（選到的那一家也算）；名稱的方框跟著代表
+      this.blipCanvas.hits = groups.flatMap((g) => {
+        const lead = leaderOf(g);
+        const ids = g.map((x) => x.id);
+        const tip = g.map((x) => x.label).join('、');
+        // 看得到的圓（連底圈）多大
+        const r = BLIP_SEEN_PX * 0.8 * bs * Math.max(0.6, storeIconScale(this.scaleKm));
+        return g.map((it) => {
+          const p = pos.get(it.id)!;
+          const l = it === lead ? lay.labels.get(it.id) : undefined;
+          return { id: lead.id, ids, x: p.x, y: p.y, r, tip, box: l ? { left: p.x + l.box[0], top: p.y + l.box[1], right: p.x + l.box[2], bottom: p.y + l.box[3] } : null };
+        });
+      });
+    }
     if (zoomMove) {
       // 縮放中不重排（幾百個光點搬來搬去瀏覽器要重算）：新的加在最上面，畫面外的先藏起來，停了再整理
       for (const node of order) {
-        if (!node.isConnected) this.blipLayer.appendChild(node);
+        if (!node.isConnected) host.appendChild(node);
         else if (node.hasAttribute('display')) node.removeAttribute('display');
       }
       // 畫面外的留著（藏起來），回到畫面時沿用
@@ -5265,9 +5378,20 @@ export class Radar {
     }
     // 順序有變（或有新的、拿掉的）才重排；一樣就不動，瀏覽器不用重算
     for (const node of order) if (node.hasAttribute('display')) node.removeAttribute('display');
-    const kids = this.blipLayer.children;
+    const kids = host.children;
     let same = kids.length === order.length;
     for (let i = 0; same && i < order.length; i++) same = kids[i] === order[i];
-    if (!same) this.blipLayer.replaceChildren(...order);
+    if (!same) host.replaceChildren(...order);
+  }
+
+  /** 店家的一種樣子（畫布用）：照平常的做法建一個光點，讀出 styles.css 算好的顏色、粗細 */
+  private dotLook(it: RadarItem, v: BlipLook): DotLook {
+    const node = this.buildBlip(it, false, { ...v, big: 1, img: null });
+    node.querySelector('g.glyph')?.remove();
+    node.appendChild(el('text', { class: 'label' })).textContent = '名';
+    this.probe.replaceChildren(node);
+    const look = readLook(node);
+    this.probe.replaceChildren();
+    return look;
   }
 }

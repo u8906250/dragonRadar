@@ -260,7 +260,10 @@ a.chip { display: inline-flex; align-items: center; text-decoration: none; }
 .radar-stack > .radar-layer { position: absolute; inset: 0; pointer-events: none; }
 .radar-stack > .radar-main { position: relative; }
 /* 一直在動的兩層不加光暈濾鏡（每一格都要重算） */
-.radar.radar-sweep, .radar.radar-fx, .radar.radar-flashes, .radar.radar-you { filter: none; }
+.radar.radar-sweep, .radar.radar-fx, .radar.radar-flashes, .radar.radar-you, .radar.radar-top { filter: none; }
+/* 店家整批畫的畫布（blip-canvas.ts）：比雷達大一圈，拖的時候整張平移，交給顯示晶片 */
+.radar-stack > .radar-blips { inset: auto; will-change: transform; }
+.radar-blips[hidden] { display: none; }
 .radar-sweep-box { will-change: transform; }
 /* 閃光層：掃到時的光暈、亮環（一般的 div，只動 transform、opacity）；--u 是一個 SVG 單位幾像素（radar.ts 算） */
 .radar-square { position: absolute; }
@@ -1705,6 +1708,8 @@ path.map-seam-walkers { --p: 15px; }
 .muted { color: var(--muted); }
 .hint { padding: 0 16px 16px; margin: 0; font-size: 14px; line-height: 1.5; }
 .event-list { list-style: none; margin: 0; padding: 0 12px 12px; display: grid; grid-auto-rows: max-content; gap: 8px; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; min-height: 0; }
+/* 清單還沒做完時最下面的一條（main.ts moreList）：快滑到這裡就再補一批 */
+.list-tail { height: 1px; }
 .ev { padding: 12px 14px; border: var(--border-w) solid var(--line); border-radius: var(--card-radius); background: var(--card); box-shadow: var(--card-shadow); cursor: pointer; }
 .ev.selected { border-color: var(--highlight); }
 .ev-title { font-weight: 700; display: flex; align-items: center; gap: 8px; font-size: 15px; }

@@ -5236,7 +5236,64 @@ function beginSteps(): void {
   stepOrder = [...listOrder];
   stepFrom = { lat: origin.lat, lng: origin.lng };
 }
+/**
+ * 清單一次只做看得到的那幾張，往下滑快到底再補（2026-12-27 使用者說地圖要更順）：以前放開手指、縮放停了就把整份重做，
+ * 台派雷達六百張卡片全部重新排版，就算全螢幕看不到清單也一樣，會頓半秒以上
+ */
+const LIST_BATCH = 24;
+/** 還沒做的卡片（照順序） */
+let listRest: Array<() => HTMLElement> = [];
+/** 做了幾張；滑到現在的地方至少要幾張（重做時要做到這裡，不然會跳回上面） */
+let listBuilt = 0;
+let listNeed = 0;
+/** 清單看得到時捲到哪裡：手機打開詳細資料時清單已經收起來，那時候讀到的是 0 */
+let listTop = 0;
+/** 清單最下面看不見的一條：快滑到它就再補一批 */
+const listTail = document.createElement('li');
+listTail.className = 'list-tail';
+listTail.setAttribute('aria-hidden', 'true');
+const listWatch =
+  typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && moreList(LIST_BATCH), { root: listEl, rootMargin: '0px 0px 1200px 0px' })
+    : null;
+function moreList(n: number): void {
+  const add = document.createDocumentFragment();
+  for (const make of listRest.splice(0, listWatch ? n : Infinity)) {
+    add.appendChild(make());
+    listBuilt++;
+  }
+  listTail.remove();
+  listWatch?.unobserve(listTail);
+  listEl.appendChild(add);
+  if (listRest.length === 0) return;
+  listEl.appendChild(listTail);
+  // 重新看一次：補完還在畫面附近的話會再補
+  listWatch?.observe(listTail);
+}
+function fillList(cards: Array<() => HTMLElement>): void {
+  listRest = cards;
+  listBuilt = 0;
+  moreList(Math.max(LIST_BATCH, listNeed));
+}
+/** 別的內容要用清單的位置（選舉、藍綠分析）：還沒做的不要再補進來 */
+function stopList(): void {
+  listRest = [];
+  listTail.remove();
+  listWatch?.unobserve(listTail);
+}
+listEl.addEventListener(
+  'scroll',
+  () => {
+    // 藏起來時（打開詳細資料）瀏覽器會當成捲到 0，不算
+    if (listEl.clientHeight === 0) return;
+    listTop = listEl.scrollTop;
+    listNeed = listEl.scrollTop <= 0 ? 0 : Math.ceil((listBuilt * (listEl.scrollTop + 2 * listEl.clientHeight)) / Math.max(1, listEl.scrollHeight));
+  },
+  { passive: true },
+);
+
 function renderList(items: Item[], now: number): void {
+  stopList();
   if (mod.election) return renderElectionList();
   // 換到別的雷達：藍綠分析收起來
   if (bgOn) closeBg();
@@ -5330,37 +5387,35 @@ function renderList(items: Item[], now: number): void {
   }
   // 「日期」每個雷達都有，這一排一直顯示
   filterRow.hidden = false;
+  const cards: Array<() => HTMLElement> = [];
+  const divider = (text: string): void => {
+    cards.push(() => {
+      const d = document.createElement('li');
+      d.className = 'ev-divider';
+      d.textContent = text;
+      return d;
+    });
+  };
   if (online.length > 0) {
-    const d = document.createElement('li');
-    d.className = 'ev-divider';
-    d.textContent = `線上（${online.length}）`;
-    listEl.appendChild(d);
-    for (const it of online) listEl.appendChild(itemCard(it, now));
+    divider(`線上（${online.length}）`);
+    for (const it of online) cards.push(() => itemCard(it, now));
   }
   if (minePlans.length > 0 || draftPlan) {
-    const d = document.createElement('li');
-    d.className = 'ev-divider';
-    d.textContent = minePlans.length > 0 ? `我的規劃（${minePlans.length}）` : '我的規劃';
-    listEl.appendChild(d);
-    if (draftPlan) listEl.appendChild(draftCard(draftPlan));
-    for (const p of minePlans) listEl.appendChild(myPlanCard(p, unsaved?.base === p.id));
+    divider(minePlans.length > 0 ? `我的規劃（${minePlans.length}）` : '我的規劃');
+    if (draftPlan) cards.push(() => draftCard(draftPlan));
+    for (const p of minePlans) cards.push(() => myPlanCard(p, unsaved?.base === p.id));
   }
   if (otherPlans.length > 0) {
-    const d = document.createElement('li');
-    d.className = 'ev-divider';
-    d.textContent = `景點規劃（${otherPlans.length}）`;
-    listEl.appendChild(d);
-    for (const p of otherPlans) listEl.appendChild(planCard(p.g, p.inScope));
+    divider(`景點規劃（${otherPlans.length}）`);
+    for (const p of otherPlans) cards.push(() => planCard(p.g, p.inScope));
   }
   // 每一段的標題寫上數量，跟上面的摘要對得起來
   for (const sec of sections) {
     if (sec.rows.length === 0) continue;
-    const d = document.createElement('li');
-    d.className = 'ev-divider';
-    d.textContent = `${sec.title}（${sec.rows.length}）`;
-    listEl.appendChild(d);
-    for (const row of sec.rows) listEl.appendChild(row.route ? routeCard(row.route, row.phase, items, now) : itemCard(row.it, now));
+    divider(`${sec.title}（${sec.rows.length}）`);
+    for (const row of sec.rows) cards.push(() => (row.route ? routeCard(row.route, row.phase, items, now) : itemCard(row.it, now)));
   }
+  fillList(cards);
 }
 
 /** 清單卡片的時間：還沒開始的把「還有多久」加粗、換強調色 */
@@ -12337,7 +12392,7 @@ function wireTapOutside(): void {
       const moved = !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10;
       down = null;
       const t = e.target instanceof Element ? e.target : null;
-      if (moved || !t || t.closest(KEEP_OPEN)) return;
+      if (moved || !t || t.closest(KEEP_OPEN) || (t.closest('.radar-stack') && radar.storeAt(e.clientX, e.clientY))) return;
       // 詳細資料跟按「關閉」一樣：收起來、取消選取（雷達、地圖、清單上不再標著）
       for (const sheet of [detailEl, themeSheet, kwSheet]) {
         if (!sheet.hidden) sheet.querySelector<HTMLButtonElement>('[data-act="close"]')?.click();
@@ -13369,7 +13424,7 @@ function wirePanelDrag(): void {
     }
     if (!was) {
       listState = state;
-      listScroll = listEl.scrollTop;
+      listScroll = listTop;
     }
     setState('default');
   };
