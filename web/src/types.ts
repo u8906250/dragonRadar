@@ -279,6 +279,8 @@ export interface PreviewItem {
   untilOpen: boolean;
   days: number;
   lastStartAt: number;
+  /** 好幾天、每天同一個時段的活動合成一筆（web/src/edit-days.ts）：最後一天那一場的開始 */
+  lastAt?: number | null;
   /** 雷達上已經有這個據點：replace 同一個帳號，確認後以這則為準；attach 別人發的，確認後只附上去 */
   update?: { mode: 'replace' | 'attach'; title: string };
   /** 貼文沒寫地點，地點是從這些帳號（「@luguocafe」）的名稱、簡介推的 */
@@ -382,6 +384,8 @@ export interface EditItem {
   startAt: number | null;
   dateOnly?: boolean;
   endAt: number | null;
+  /** 好幾天、每天同一個時段的合成一場（web/src/edit-days.ts，2026-12-28）：最後一天那一場的開始；伺服器送來的還是一天一筆 */
+  lastAt?: number | null;
   place: string;
   lat: number | null;
   lng: number | null;
@@ -413,6 +417,8 @@ export interface EditInput {
   tags: string[];
   startAt: number;
   endAt: number | null;
+  /** 好幾天、每天同一個時段的：最後一天那一場的開始（伺服器拆成一天一場） */
+  lastAt?: number | null;
   place: string;
   lat: number | null;
   lng: number | null;
@@ -457,6 +463,8 @@ export interface FailedItem {
   dateOnly?: number;
   startAt?: number;
   endAt?: number;
+  /** 連續好幾天、原因一樣的合成一筆：最後一天那一場的開始 */
+  lastAt?: number | null;
   /** 沒寫結束時間（發完為止） */
   endOpen?: boolean;
   tz?: string | null;

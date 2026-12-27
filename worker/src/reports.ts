@@ -18,6 +18,7 @@ import { fetchPeatix, parsePeatixUrl, peatixPermalink, type PeatixLink } from '.
 import { fetchLuma, lumaPermalink, parseLumaUrl, type LumaLink } from './sources/luma';
 import { fetchKktix, isKktixMainUrl, kktixPermalink, parseKktixUrl, type KktixLink } from './sources/kktix';
 import { distKm } from './push';
+import { activityKey, expandDays, groupDays, MAX_DAYS, mergeDays } from '../../web/src/edit-days';
 import { fetchThreadsPost, parseThreadsUrl, resolveThreadsLink, shortcodeToUnix, UNREADABLE_POST, withLocationTag, type EmbedResult } from './sources/link';
 import { fetchProfilePage, parseThreadsProfileUrl, type ThreadsProfile } from './sources/profile';
 import { fetchYoutubePost, parseYoutubePostUrl, youtubePermalink, type YoutubeLink } from './sources/youtube';
@@ -334,6 +335,8 @@ export interface EditItem {
   startAt: number | null;
   dateOnly?: boolean;
   endAt: number | null;
+  /** 好幾天合成一場的（editSummary 比對用，送給網頁的還是一天一筆）：最後一天那一場的開始 */
+  lastAt?: number | null;
   place: string;
   lat: number | null;
   lng: number | null;
@@ -1529,6 +1532,8 @@ export async function supplementLink(env: Env, body: { postId?: unknown; token?:
 const EDITS_PER_POST = 10;
 // 車掃的站最多 20 個（跟判讀一樣）
 const MAX_EDIT_ITEMS = 20;
+/** 好幾天的活動拆成一天一場之後（2026-12-28），一則加起來最多幾場 */
+const MAX_EDIT_DAYS = 40;
 /** 一場活動最長多久（開始到結束）：v1.567 使用者說「活動持續三天以內」都要收（原本 24 小時，兩天的市集填不進去）；2026-12-22 使用者說改成 1 個月 */
 export const MAX_EDIT_SPAN_SEC = 31 * 86400;
 /** 活動頁的一場多長以內當成一場，更長的拆成每天一場（晚上休息的時候雷達才不會寫進行中） */
@@ -1581,7 +1586,7 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     const pinned = lat0 !== null && lng0 !== null;
     // 關鍵字：新版網頁一定送（全部拿掉是空的），舊版沒送就沿用判讀出來的
     const tags = Array.isArray(o.tags) ? { tags: cleanTags(o.tags.slice(0, 20)) } : {};
-    const own = { ...(ref !== null ? { ref } : {}), ...(kind ? { kind } : {}) };
+    const own: Pick<ManualActivity, 'ref' | 'kind' | 'lastAt'> = { ...(ref !== null ? { ref } : {}), ...(kind ? { kind } : {}) };
     if (isStore) {
       const storeType = isStoreTypeOf(module, o.storeType) ? o.storeType : 'other';
       // 細類（2026-12-03）：新版網頁一定送（不分是 null），不是這個類型的細類當成不分；舊版沒送是 undefined（沿用判讀出來的）
@@ -1597,6 +1602,15 @@ export function parseEditItems(raw: unknown, module: ModuleId = 'current', store
     const asJudged = endAt !== null && Number.isSafeInteger(endAt) && endAt > startAt && sameJudgedSpan(startAt, endAt, judged);
     if (workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt < 7 * 86400)) throw new ReportError(400, `${at}最後一天要在第一天之後，最多連續 7 天`);
     if (!workDays && endAt !== null && !asJudged && !(endAt > startAt && endAt - startAt <= MAX_EDIT_SPAN_SEC)) throw new ReportError(400, `${at}結束時間要在開始之後的 1 個月內`);
+    // 好幾天、每天同一個時段的活動（2026-12-28）：最後一天那一場的開始，跟第一天的時刻一樣
+    const last = !workDays && (module === 'current' || kind === 'activity') && o.lastAt !== undefined && o.lastAt !== null ? o.lastAt : null;
+    if (last !== null) {
+      const gap = Number.isSafeInteger(last) ? (last as number) - startAt : NaN;
+      if (!(gap >= 86400 && gap % 86400 === 0)) throw new ReportError(400, `${at}結束日期要在開始日期之後`);
+      if (gap / 86400 >= MAX_DAYS) throw new ReportError(400, `${at}一場活動最長 1 個月`);
+      if (endAt !== null && endAt - startAt >= 86400) throw new ReportError(400, `${at}每天的時段要在 24 小時內`);
+      own.lastAt = last as number;
+    }
     return { title, topic: cleanTopic(text(o.topic, 12)), ...tags, startAt, endAt, place, lat: pinned ? lat0 : null, lng: pinned ? lng0 : null, ...own };
   });
 }
@@ -1635,11 +1649,16 @@ export function editSummary(before: EditItem[], after: ManualActivity[], listed:
       if (hoursWord && (!b || (b.hours ?? null) !== (a.hours ?? null))) changes.push(a.hours ? `${hoursWord}「${a.hours}」` : `${hoursWord}（拿掉）`);
     } else if (a.kind === 'notice') {
       // 走失協尋、送養沒有時間
-    } else if (!b || b.dateOnly || b.startAt !== a.startAt || b.endAt !== a.endAt) {
+    } else if (!b || b.dateOnly || b.startAt !== a.startAt || b.endAt !== a.endAt || (b.lastAt ?? null) !== (a.lastAt ?? null)) {
       const tz = tzs[i] ?? null;
       // 找工作、寵物友善的照顧寵物：工作日期
       if (Array.isArray(days) ? days[i] : days) changes.push(`工作日期 ${whenText(a.startAt).split(' ')[0]}${a.endAt === null ? '' : `–${whenText(a.endAt).split(' ')[0]}`}`);
-      else changes.push(`時間 ${whenText(a.startAt, tz)}${a.endAt === null ? ' 開始' : `–${whenText(a.endAt, tz).split(' ')[1]}`}${tz ? '（當地時間）' : ''}`);
+      else {
+        const [d, from] = whenText(a.startAt, tz).split(' ');
+        // 一場就超過一天的（連續好幾天的營隊）：結束也寫日期
+        const to = a.endAt === null ? ' 開始' : `–${a.endAt - a.startAt >= 86400 ? whenText(a.endAt, tz) : whenText(a.endAt, tz).split(' ')[1]}`;
+        changes.push(`時間 ${d}${a.lastAt ? ` 到 ${whenText(a.lastAt, tz).split(' ')[0]} 每天` : ''} ${from}${to}${tz ? '（當地時間）' : ''}`);
+      }
     }
     if (!b || b.place !== a.place) changes.push(`地點「${a.place}」`);
     // 網頁沒動的那幾場也會帶現在的位置（2026-12-02 起，免得照地點文字重查跳走）：跟判讀結果不一樣才算標了位置
@@ -1660,7 +1679,9 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   assertEditable(post, '修改');
   const module = moduleOf(post.module);
   const stored = readPlan(post);
-  const parsed = parseEditItems(body.items, module, isStorePost(post), stored ? editItemsOf(stored.items, module) : []);
+  // 好幾天的活動表單上是一場（開始日期、結束日期）：拆成一天一場再排（2026-12-28），晚上休息時雷達才不會寫進行中
+  const parsed = expandDays(parseEditItems(body.items, module, isStorePost(post), stored ? editItemsOf(stored.items, module) : []));
+  if (parsed.length > MAX_EDIT_DAYS) throw new ReportError(400, `好幾天的活動一天算一場，加起來最多 ${MAX_EDIT_DAYS} 場，請把結束日期改早一點`);
   // 新版網頁填的是活動當地的時間：國外的換成當地時間的時間點（舊版網頁一律是台北時間）
   const acts = body.localTimes === true ? await atLocalTimes(env, parsed) : parsed;
   const times = await countSince(env, "SELECT COUNT(*) AS n FROM submissions WHERE post_id = ? AND result = '\"supplement\"'", [post.id]);
@@ -1677,7 +1698,12 @@ export async function editLink(env: Env, body: { postId?: unknown; token?: unkno
   const unit = items.some((it) => it.route) ? '站' : module === 'dog' || module === 'work' ? '筆' : module === 'sights' || module === 'party' ? '個' : isStorePost(post) ? '家' : '場';
   // 寵物友善每一筆的種類不一樣（2026-12-03）：照顧寵物才寫工作日期
   const days = module === 'dog' ? acts.map((a) => a.kind === 'job') : module === 'work';
-  const note = editSummary(stored ? editItemsOf(stored.items, module) : [], acts, items.map((it) => !!it.plan), unit, tzs, days, module === 'sights' ? '開放時間' : module === 'party' ? null : '營業時間', module === 'party' ? '標題' : '店名') ?? post.supplement ?? null;
+  // 比對改了哪些：同一場的連續幾天合成一場再比（跟表單一樣），不然結束日期往後一天會寫成多了一場
+  const merges = module === 'current' || module === 'dog';
+  const groups = merges ? groupDays(acts.map((a, i) => ({ ...a, days: a.kind === 'job', notice: a.kind === 'notice', tz: tzs[i] ?? null })), activityKey) : acts.map((_, i) => [i]);
+  const shown = groups.map((g) => (g.length > 1 ? { ...acts[g[0]], lastAt: acts[g[g.length - 1]].startAt } : acts[g[0]]));
+  const judged = stored ? editItemsOf(stored.items, module) : [];
+  const note = editSummary(merges ? mergeDays(judged, activityKey) : judged, shown, groups.map((g) => g.some((i) => !!items[i]?.plan)), unit, groups.map((g) => tzs[g[0]] ?? null), Array.isArray(days) ? groups.map((g) => days[g[0]]) : days, module === 'sights' ? '開放時間' : module === 'party' ? null : '營業時間', module === 'party' ? '標題' : '店名') ?? post.supplement ?? null;
   // 台派雷達：AI 沒判讀出台派店家的（看不出是台派、不是店家），自己填的也要管理者判斷才放上雷達
   const unsure = module === 'taipai' && (!stored || stored.early !== null);
   // 判讀出來的關鍵字：改過好幾次的，照第一次改之前的

@@ -25,6 +25,7 @@ import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
+import { activityKey, MAX_DAYS, mergeDays } from './edit-days';
 import { type RadarItem, DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
 import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
@@ -1038,8 +1039,7 @@ function mergeSessions(list: Item[], pool: Item[]): Item[] {
 }
 
 /** 卡片上的場次：「共 2 場：11/21（週六）、11/22（週日）15:00–17:00」；連續 3 天以上、時間都一樣寫「每天」 */
-function sessionsLine(it: Item, now: number): string {
-  const s = it.sessions ?? [];
+function sessionsLine(s: EventOut[], now: number): string {
   const day = (t: number): string => (taipeiDay(t) === taipeiDay(now) ? '今天' : dateFmt.format(new Date(t * 1000)));
   const hours = (ev: EventOut): string => (ev.allDay ? '' : ev.endOpen ? `${fmtTime(ev.startAt)} 開始` : `${fmtTime(ev.startAt)}–${endText(ev.startAt, ev.endAt, null)}`);
   const same = s.every((ev) => hours(ev) === hours(s[0]));
@@ -1050,20 +1050,24 @@ function sessionsLine(it: Item, now: number): string {
   return `共 ${s.length} 場：${s.map((ev) => `${day(ev.startAt)}${hours(ev) ? ` ${hours(ev)}` : ''}`).join('、')}`;
 }
 
+/** 詳細資料先列幾場 */
+const SESSIONS_SHOWN = 7;
 /** 詳細資料的場次：每一場一個按鈕，按了換成那一場（看的這一場按不了） */
 function sessionsHtml(it: Item, now: number): string {
   const s = it.sessions;
   if (!s) return '';
   const day = (t: number): string => (taipeiDay(t) === taipeiDay(now) ? '今天' : dateFmt.format(new Date(t * 1000)));
-  const btns = s
+  const list = s
     .map((ev) => {
       const label = `${day(ev.startAt)}${ev.allDay ? '' : ` ${fmtTime(ev.startAt)}${ev.endOpen ? ' 開始' : `–${endText(ev.startAt, ev.endAt, null)}`}`}`;
       return ev.id === it.ev.id
         ? `<button type="button" class="chip small on" aria-pressed="true" disabled>${esc(label)}</button>`
         : `<button type="button" class="chip small" data-select="${ev.id}">${esc(label)}</button>`;
-    })
-    .join('');
-  return `<div class="ev-sessions"><span class="muted">共 ${s.length} 場：</span>${btns}</div>`;
+    });
+  // 一個月的活動會有 31 場（2026-12-28）：先列幾場，其他收起來；看的那一場在後面就打開
+  const more = s.length > SESSIONS_SHOWN + 2 ? list.splice(SESSIONS_SHOWN) : [];
+  const open = s.findIndex((ev) => ev.id === it.ev.id) >= SESSIONS_SHOWN;
+  return `<div class="ev-sessions"><span class="muted">共 ${s.length} 場：</span>${list.join('')}${more.length ? `<details${open ? ' open' : ''}><summary>其他 ${more.length} 場</summary><div class="ev-sessions">${more.join('')}</div></details>` : ''}</div>`;
 }
 
 function computeItems(now: number): Item[] {
@@ -5433,7 +5437,7 @@ function itemCard(it: Item, now: number): HTMLLIElement {
   li.innerHTML = `
     <div class="ev-title"><span class="dot"></span><span class="kind-tag">${tagLabel(it)}</span>${esc(titleOf(it.ev))}${it.ev.item ? ` <span class="muted">· ${esc(it.ev.item)}</span>` : ''}${it.ev.kind === 'job' && jobRisky(it.ev) ? '<span class="risk-tag">⚠️ 注意</span>' : ''}${followed().length > 1 && it.ev.keyword ? `<span class="ev-kw">#${esc(it.ev.keyword)}</span>` : ''}</div>
     <div class="ev-meta">${isOnlineEv(it.ev) ? '<span class="online-tag">線上</span>沒有實體地點' : `${esc(placeLine(it.ev))} · ${it.ev.approxArea ? '約 ' : ''}${formatKm(it.distanceKm)} ${compassLabel(it.bearing)}`}</div>
-    <div class="ev-time">${it.spot ? `${esc(spotHours(it.spot.sessions))}・` : ''}${timeLineHtml(it, now)}</div>${it.sessions ? `<div class="ev-session-line">${esc(sessionsLine(it, now))}</div>` : ''}${shownTags(it.ev).length > 0 ? `<div class="ev-tagline">${tagsHtml(shownTags(it.ev))}</div>` : ''}`;
+    <div class="ev-time">${it.spot ? `${esc(spotHours(it.spot.sessions))}・` : ''}${timeLineHtml(it, now)}</div>${it.sessions ? `<div class="ev-session-line">${esc(sessionsLine(it.sessions, now))}</div>` : ''}${shownTags(it.ev).length > 0 ? `<div class="ev-tagline">${tagsHtml(shownTags(it.ev))}</div>` : ''}`;
   li.addEventListener('click', () => {
     beginSteps();
     select(it.ev.id);
@@ -11463,7 +11467,7 @@ function renderReportTips(): void {
     'YouTube 社群貼文：在貼文按「分享」複製連結（youtube.com/post/…）貼上，跟 Threads 貼文一樣判讀文字（圖片不讀）；只收社群貼文，影片不收。',
     'Peatix：貼活動頁的網址（peatix.com/event/…），開始時間、地點、位置照活動頁寫的；Peatix 的活動頁沒寫結束時間，雷達上顯示到開始後兩小時，需要的話按「補充資料」改。只收在台灣的實體活動（Peatix 的時間沒寫時區），線上的不收；活動頁刪除會自動下架。',
     '貼文寫了車掃、掃街、車隊，或騎車（順騎、單車）、健走，同一天又列了好幾站的，會合成一條路線：每一站從預計經過前 10 分鐘顯示到經過後 15 分鐘。各站沒寫時間、只寫出發時間的，照順序和距離推算（騎車時速 12 公里、健走 4 公里，每站停 10 分鐘），時間表寫「約」。只定位到鄉鎮區的站，要在雷達上標出位置才會放上雷達。',
-    '貼文沒寫或判讀錯的，可以在判讀結果按「補充資料」直接改活動內容、時間、地點，位置不對可以在雷達上標。連續好幾天的活動每天各算一場（最多 6 場）。貼文最好寫出門牌地址，定位才準。',
+    '貼文沒寫或判讀錯的，可以在判讀結果按「補充資料」直接改活動內容、時間、地點，位置不對可以在雷達上標。好幾天、每天同一個時段的活動合成一場，寫開始日期和結束日期；貼文寫很多天的只判讀前 6 天，可以自己改結束日期。貼文最好寫出門牌地址，定位才準。',
     `原貼文刪除或改成「結束了」，雷達${l ? ` ${l.recheckMin} 分鐘內` : ''}會自動下架。`,
   ];
   reportTips.innerHTML = tips.map((t) => `<li>${esc(t)}</li>`).join('');
@@ -11759,6 +11763,12 @@ function setReportBusy(busy: boolean, label = '判讀中…', trigger?: Element 
   }
 }
 
+/** 預覽的一筆拿來比是不是同一場的連續幾天：名稱、地點、種類、每天的時段都一樣；固定據點自己有寫每天，不合 */
+const previewDayKey = (p: PreviewItem): string | null =>
+  p.spot || (p.kind !== 'activity' && p.kind !== 'giveaway')
+    ? null
+    : JSON.stringify([p.kind, p.title, p.item, flatPlace(p.placeText), p.allDay, p.endOpen, p.extra, p.update, p.profileHint, (p.slots ?? []).map((s) => [s.startAt - p.startAt, s.endAt - p.startAt, s.endOpen])]);
+
 /** 預覽上的時間：固定據點寫每天幾點、從哪天起排幾天；一般的寫哪天幾點到幾點 */
 function previewWhen(p: PreviewItem): string {
   // 走失協尋、撿到、送養：沒有時間，寫刊登到哪天（走失、撿到 14 天，送養 30 天）
@@ -11779,10 +11789,15 @@ function previewWhen(p: PreviewItem): string {
     const range = p.untilOpen ? `${day(p.startAt)} 起${open}` : p.days > 1 ? `${day(p.startAt)} 到 ${day(p.lastStartAt)}，共 ${p.days} 天` : day(p.startAt);
     return `${weeklyText(p.weekdays) ?? '每天'} ${hours}・${range}`;
   }
-  if (p.allDay) return `${day(p.startAt)} 整天`;
-  if (slots) return `${day(p.startAt)} ${slots}`;
   // 國外的：寫當地時間
   const tz = localTz(p);
+  // 好幾天、每天同一個時段的（2026-12-28）
+  if (p.lastAt) {
+    const hours = p.allDay ? '整天' : (slots ?? `${fmtTimeTz(p.startAt, tz)}${p.endOpen ? ` 開始${open}` : `–${endText(p.startAt, p.endAt, tz)}`}`);
+    return `${fmtDateTz(p.startAt, tz)} 到 ${fmtDateTz(p.lastAt, tz)}，每天 ${hours}${tz ? '（當地時間）' : ''}`;
+  }
+  if (p.allDay) return `${day(p.startAt)} 整天`;
+  if (slots) return `${day(p.startAt)} ${slots}`;
   return `${fmtDateTz(p.startAt, tz)} ${fmtTimeTz(p.startAt, tz)}${p.endOpen ? ` 開始${open}` : `–${endText(p.startAt, p.endAt, tz)}`}${tz ? '（當地時間）' : ''}`;
 }
 
@@ -11925,6 +11940,9 @@ function exactAt(card: HTMLElement): LatLng | null {
  * 沒有的（貼文沒寫地點、查不到）照舊寫一段文字再判讀，不用從空白的表單填起
  */
 const useEditForm = (edit: EditItem[] | undefined): boolean => mod.current || (edit?.length ?? 0) > 0;
+/** 好幾天的活動、每天同一個時段的合成一場（2026-12-28 使用者說補充資料出現一場就好）：活動雷達、寵物友善的活動 */
+const mergesDays = (): boolean => mod.current || mod.id === 'dog';
+const editList = (edit: EditItem[] | undefined): EditItem[] => (mergesDays() ? mergeDays(edit ?? [], activityKey) : (edit ?? []));
 /** 找工作（寵物友善的照顧寵物也是）：補充資料的時間是工作期間（只有日期） */
 const editDays = (): boolean => mod.id === 'dog' || mod.id === 'work';
 /** 補充資料的「一場」：洋流是活動，其他雷達叫「一筆」 */
@@ -11979,7 +11997,10 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
   const end = endWall?.time ?? (noTime ? EDIT_DEFAULT_TIME[1] : '');
   // 跨天的（兩天的市集、跨夜到隔天早上的）結束日期跟開始不同才填；同一天、只跨過午夜到隔天清晨的留空（照舊自動算隔天）
   const overnight = !!(it?.startAt && it.endAt && it.endAt - it.startAt < 86400 && endWall && start && endWall.time <= start.time);
-  const endDate = endWall && start && endWall.date !== start.date && !overnight ? endWall.date : '';
+  const long = endWall && start && endWall.date !== start.date && !overnight ? endWall.date : '';
+  // 好幾天、每天同一個時段的：結束日期是最後一天（2026-12-28）
+  const endDate = it?.lastAt ? wallInput(it.lastAt, tz).date : long;
+  const activity = mode === 'time' && mergesDays();
   // 台派雷達、書店雷達的店家：類型、營業時間，沒有日期時間（寵物友善照這一筆是不是店家）
   const storeTypes = mode === 'store' ? (editTypes() ?? mod.shopTypes) : undefined;
   const notice = mode === 'notice';
@@ -11995,11 +12016,16 @@ function editCardHtml(it: EditItem | null, prevMode?: EditMode): string {
         <label>第一天<input type="date" name="date" value="${start?.date ?? ''}"></label>
         <label class="edit-enddate">最後一天<small>（做好幾天才填，最多 7 天）</small><input type="date" name="enddate" value="${it?.endAt ? (endWall?.date ?? '') : ''}"></label>
       </div>`
-    : `<div class="edit-row">
-        <label>日期<input type="date" name="date" value="${start?.date ?? ''}"></label>
+    : `<div class="edit-row${activity ? ' two-dates' : ''}">
+        ${activity
+          ? `<label>開始日期<input type="date" name="date" value="${start?.date ?? ''}"></label>
+        <label class="edit-enddate"><span>結束日期<small>（好幾天才填）</small></span><input type="date" name="enddate" value="${endDate}"></label>`
+          : `<label>日期<input type="date" name="date" value="${start?.date ?? ''}"></label>`}
         <label>開始<input type="time" name="start" value="${noTime ? EDIT_DEFAULT_TIME[0] : start.time}"${noTime ? ' data-guess' : ''}></label>
         <label>結束<input type="time" name="end" value="${end}"></label>
-        <label class="edit-enddate">結束日期<small>（跨好幾天才填，最多 1 個月）</small><input type="date" name="enddate" value="${endDate}"></label>
+        ${activity
+          ? `<label class="edit-daily" hidden><input type="checkbox" name="daily"${long ? ' data-set' : ' checked'}>每天都是這個時段<small>（連續不休息的，例如露營、營隊，不要勾）</small></label>`
+          : `<label class="edit-enddate">結束日期<small>（跨好幾天才填，最多 1 個月）</small><input type="date" name="enddate" value="${endDate}"></label>`}
       </div>
       <small class="muted">結束可以不填：只寫幾點開始，雷達上顯示到開始後兩小時。國外的${mod.current ? '活動' : ''}填當地時間。</small>`;
   return `<fieldset class="edit-item" data-mode="${mode}"${it?.ref !== undefined ? ` data-ref="${it.ref}"` : ''}>
@@ -12169,7 +12195,29 @@ function updatePinState(card: HTMLElement): void {
   if (unpin) unpin.hidden = !pin.pinned;
 }
 
+/**
+ * 「每天都是這個時段」（2026-12-28）：填了比開始日期晚的結束日期才出現。結束比開始早的（22:00 到隔天 04:00）多半是一路到結束那天，先不勾；
+ * 自己按過、判讀成連續好幾天的（data-set）就照那樣，不再自動改
+ */
+function wireDaily(card: HTMLElement): void {
+  const box = card.querySelector<HTMLInputElement>('[name="daily"]');
+  const label = box?.closest('label');
+  if (!box || !label) return;
+  const val = (name: string): string => card.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value ?? '';
+  const sync = (): void => {
+    label.hidden = !val('enddate') || val('enddate') <= val('date');
+    if (box.dataset.set === undefined) box.checked = !val('end') || val('end') > val('start');
+  };
+  for (const name of ['date', 'start', 'end', 'enddate']) card.querySelector(`[name="${name}"]`)?.addEventListener('input', sync);
+  box.addEventListener('change', () => (box.dataset.set = ''));
+  sync();
+}
+
 function wireEditCard(c: { postId: string; token: string }, card: HTMLElement, it: EditItem | null, form: HTMLFormElement): void {
+  // 判讀成好幾天、每天晚上到隔天凌晨的（20:00–02:00）：照判讀的勾著
+  const daily = card.querySelector<HTMLInputElement>('[name="daily"]');
+  if (daily && it?.lastAt) daily.dataset.set = '';
+  wireDaily(card);
   const found = it && it.lat !== null && it.lng !== null ? { lat: it.lat, lng: it.lng } : null;
   const pin: EditPin = { found, foundPlace: it?.place ?? '', approxArea: it?.approxArea ?? null, foundName: null, missed: null, pinned: null, title: it?.title ?? null, judged: it ? { startAt: it.startAt, endAt: it.endAt } : null };
   editPins.set(card, pin);
@@ -12265,6 +12313,9 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     // 跨好幾天的（v1.567 使用者說「活動持續三天以內」都要收）：照填的結束日期；沒填結束日期、結束比開始早：跨過午夜，是隔天
     const endDate = val('enddate');
     let endAt: number | null = null;
+    // 好幾天、每天同一個時段的（2026-12-28）：送第一天的時段和最後一天，伺服器拆成一天一場
+    const dailyBox = card.querySelector<HTMLInputElement>('[name="daily"]');
+    let lastAt: number | null = null;
     if (store || notice) {
       // 店家、走失協尋沒有結束時間
     } else if (days) {
@@ -12273,6 +12324,12 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
       if (endAt !== null && endAt < startAt) return `${at}最後一天要在第一天之後`;
       if (endAt === startAt) endAt = null;
       if (endAt !== null && endAt - startAt >= 7 * 86400 && !asJudged(card, startAt, endAt)) return `${at}最多連續 7 天，再長的雷達不收`;
+    } else if (dailyBox?.checked && endDate > val('date')) {
+      lastAt = tpeUnix(endDate, val('start'));
+      endAt = val('end') ? tpeUnix(val('date'), val('end')) : null;
+      if (lastAt === null) return `${at}日期或時間看不懂，請重新選`;
+      if (endAt !== null && endAt <= startAt) endAt += 86400;
+      if (lastAt - startAt >= MAX_DAYS * 86400) return `${at}一場活動最長 1 個月，再長的請分成幾場`;
     } else {
       if (endDate && !val('end')) return `${at}填了結束日期，也請填幾點結束`;
       endAt = val('end') ? tpeUnix(endDate || val('date'), val('end')) : null;
@@ -12300,7 +12357,7 @@ function readEditForm(form: HTMLFormElement): EditInput[] | string {
     const storeFields = store ? { hours: val('hours') || null, storeType, storeSub } : {};
     // 寵物友善：這一筆是哪一種（伺服器照這個排店家、活動、照顧寵物、走失協尋）
     const kindField = mod.id === 'dog' ? { kind: MODE_KIND[mode] } : {};
-    out.push({ title, topic, tags, startAt, endAt, place, lat: pinned?.lat ?? null, lng: pinned?.lng ?? null, ref: Number.isSafeInteger(ref) ? ref : null, ...storeFields, ...kindField });
+    out.push({ title, topic, tags, startAt, endAt, ...(lastAt !== null ? { lastAt } : {}), place, lat: pinned?.lat ?? null, lng: pinned?.lng ?? null, ref: Number.isSafeInteger(ref) ? ref : null, ...storeFields, ...kindField });
   }
   return out.length > 0 ? out : `至少要填一${editUnit()}`;
 }
@@ -12552,7 +12609,10 @@ function openForGaps(r: SubmitResult, hours: boolean): boolean {
  * 缺時間、地點直接打開補充資料的（openForGaps）回 true
  */
 function renderPreview(r: SubmitResult, { fly = true, edited = false } = {}): boolean {
-  const items = r.preview ?? [];
+  // 好幾天、每天同一個時段的合成一筆（2026-12-28，跟補充資料一樣）
+  const items = mergesDays() ? mergeDays(r.preview ?? [], previewDayKey) : (r.preview ?? []);
+  const failures = mergeFailures(r.failures ?? []);
+  const edit = editList(r.edit);
   const c = r.confirm;
   if (!c) return false;
   const dups = r.events.length
@@ -12601,12 +12661,12 @@ function renderPreview(r: SubmitResult, { fly = true, edited = false } = {}): bo
       .join('')}</ul>
     ${items.some((p) => p.lat !== null && p.lng !== null && p.kind !== 'notice') ? '<p class="muted sheet-note small">📍 位置可能不準，不對就把虛線圈拖到正確的地方</p>' : ''}
     ${judgeNoteHtml(r)}
-    ${dups}${supportOffersHtml(r)}${r.failures?.length ? `<p class="muted sheet-note">${r.failures.length > 1 ? `下面 ${r.failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(r.failures) ? '，知道的話可以在「補充資料」補上' : ''}：</p>${failuresHtml(r.failures)}` : ''}
+    ${dups}${supportOffersHtml(r)}${failures.length ? `<p class="muted sheet-note">${failures.length > 1 ? `下面 ${failures.length} 場` : '下面這場'}不會放上雷達${canFixByNote(failures) ? '，知道的話可以在「補充資料」補上' : ''}：</p>${failuresHtml(failures)}` : ''}
     ${review && !items.some((p) => p.lat !== null && p.lng !== null) ? '<p class="muted sheet-note">店家還沒有位置，請先在「補充資料」補上地址或在雷達上標出位置，再送給管理者判斷。</p>' : ''}
     <div class="sheet-actions">
       ${buttons}
     </div>
-    ${useEditForm(r.edit) ? `${editFormHtml(r.edit ?? [], true)}${mod.current ? '' : textSupplementHtml(r.supplement ?? '', true)}` : supplementFormHtml(r.supplement ?? '', true)}
+    ${useEditForm(r.edit) ? `${editFormHtml(edit, true)}${mod.current ? '' : textSupplementHtml(r.supplement ?? '', true)}` : supplementFormHtml(r.supplement ?? '', true)}
     <form class="preview-wrong" hidden>
       <textarea rows="2" maxlength="300" placeholder="${review ? '為什麼是台派店家？（選填，例如「老闆在店裡貼了支持台灣的貼紙」「店家有發飄帶」）' : '哪裡判斷錯了？（選填，例如「地點是文化路 140 號」「只有 10/21 一天」）'}" aria-label="${review ? '為什麼是台派店家' : '哪裡判斷錯了'}"></textarea>
       <div class="sheet-actions"><button type="submit" class="btn primary">${review ? '送出' : '送出，不放上雷達'}</button><button type="button" class="btn" data-act="back">回上一步</button></div>
@@ -12633,7 +12693,7 @@ function renderPreview(r: SubmitResult, { fly = true, edited = false } = {}): bo
     // 回報累計：每一則給順幣（新活動、新的台派店家 5 枚，其他一枚）、滿 5 則拿到古錐媽的肉乾卡
     void gotReward(res.data.reward, (msg) => showBanner(bannerEl, msg, 4500));
   });
-  if (useEditForm(r.edit)) wireEdit(c, r.edit ?? [], actions);
+  if (useEditForm(r.edit)) wireEdit(c, edit, actions);
   else wireSupplement(c, actions);
   // 定位到的直接標在雷達、地圖上（v1.683），移過去；可以直接拖到正確的位置（v1.686；v1.699 起在雷達上拖，不切到地圖；v1.715 起每個雷達都可以）
   // 走失協尋、撿到、送養只標到區（2026-12-03），不能拖
@@ -12761,7 +12821,20 @@ function resultGroups(list: EventOut[]): EventOut[][] {
     const k = ev.spot ? `spot|${spotKey(ev)}` : `${ev.post.id}|${ev.placeText}|${taipeiDay(ev.startAt)}`;
     groups.set(k, [...(groups.get(k) ?? []), ev]);
   }
-  return [...groups.values()];
+  // 同一場活動的好幾天（每天一個時段）列成一列（2026-12-28），寫「共 N 場：…」
+  const days = new Map<string, EventOut[]>();
+  const out: EventOut[][] = [];
+  for (const g of groups.values()) {
+    const ev = g[0];
+    const k = g.length === 1 && !ev.spot && ev.kind === 'activity' && !routeOf(ev) ? `${ev.post.id}|${ev.title}|${ev.placeText}` : null;
+    const same = k ? days.get(k) : undefined;
+    if (same) same.push(ev);
+    else {
+      out.push(g);
+      if (k) days.set(k, g);
+    }
+  }
+  return out;
 }
 
 const ACTIVITY_PART_TEXT: Record<'content' | 'place' | 'start', string> = { content: '活動內容', place: '地點', start: '開始時間（哪天幾點）' };
@@ -12773,7 +12846,7 @@ const missingText = (parts: Array<keyof typeof ACTIVITY_PART_TEXT>): string => p
 function failureReason(f: FailedItem): string {
   const tz = f.tz && f.tz !== 'Asia/Taipei' ? f.tz : null;
   const local = tz ? '（當地時間）' : '';
-  const at = (t: number): string => `${fmtDateTz(t, tz)} ${fmtTimeTz(t, tz)}${local}`;
+  const at = (t: number): string => `${fmtDateTz(t, tz)}${f.lastAt && t === f.startAt ? ` 到 ${fmtDateTz(f.lastAt, tz)} 每天` : ''} ${fmtTimeTz(t, tz)}${local}`;
   if (f.reason === 'incomplete') {
     return (f.missing ?? [])
       .map((p) =>
@@ -12803,6 +12876,10 @@ function failureReason(f: FailedItem): string {
   }
   return 'AI 不太確定這是可以到場參加的活動，或是內容、時間、地點讀得不確定';
 }
+
+/** 沒放上雷達的：同一場的連續幾天、原因一樣的合成一筆（2026-12-28） */
+const mergeFailures = (fails: FailedItem[]): FailedItem[] =>
+  mergesDays() ? mergeDays(fails, (f) => (f.title ? JSON.stringify([f.reason, f.title, f.place, f.missing, f.area, f.sameAs, f.selfPlace, f.endOpen]) : null)) : fails;
 
 /** 沒放上雷達的每一場：標題（沒有就寫第幾場）、地點、原因 */
 function failuresHtml(fails: FailedItem[]): string {
@@ -12939,7 +13016,8 @@ async function showReportResult(data: SubmitResult): Promise<void> {
   // 自己剛加入雷達的會出現在下面的「我的回報」，不再列一次；別人之前回報過的、附在據點的不在我的回報裡，照樣列
   const inMine = outcome === 'added' && !existed;
   // 洋流的活動：每一場沒放上雷達的原因（缺什麼、地點查不到、時間不對）
-  const fails = data.failures ?? [];
+  const fails = mergeFailures(data.failures ?? []);
+  const edit = editList(data.edit);
   const noneListed = outcome === 'not_listed' || outcome === 'no_place';
   const head = inMine
     ? '已加入雷達，可以在下面「我的回報」按「看」。'
@@ -12979,6 +13057,8 @@ async function showReportResult(data: SubmitResult): Promise<void> {
             : sw.noHours
         : ev.spot
         ? `${spotHours(g)}・${day(ev.startAt)}${taipeiDay(last.startAt) !== taipeiDay(ev.startAt) ? ` 到 ${day(last.startAt)}` : ''}${last.untilOpen ? openEndTail(last) : ''}`
+        : taipeiDay(last.startAt) !== taipeiDay(ev.startAt)
+          ? sessionsLine(g, nowSec())
         : ev.allDay
           ? `${day(ev.startAt)} ${allDayText(ev, false)}`
           : `${fmtDateTz(ev.startAt, localTz(ev))} ${g.map((x) => fmtTimeTz(x.startAt, localTz(ev))).join('、')}${localTz(ev) ? '（當地時間）' : ''}`;
@@ -12994,22 +13074,22 @@ async function showReportResult(data: SubmitResult): Promise<void> {
       !canSupplement
         ? ''
         : useEditForm(data.edit)
-          ? `${editFormHtml(data.edit ?? [], false)}${mod.current ? '' : textSupplementHtml(data.supplement ?? '', false)}`
+          ? `${editFormHtml(edit, false)}${mod.current ? '' : textSupplementHtml(data.supplement ?? '', false)}`
           : `${data.supplement ? `<p class="muted sheet-note">你補充的：${esc(data.supplement)}</p>` : ''}${supplementFormHtml(data.supplement ?? '', false)}`
     }${
       canRename
-        ? `<details class="related"><summary>地點不一樣，是另一家分店？</summary><p class="muted sheet-note">店名加上分店名（例如「公館店」）就能放上雷達。</p>${editFormHtml(data.edit ?? [], false)}</details>`
+        ? `<details class="related"><summary>地點不一樣，是另一家分店？</summary><p class="muted sheet-note">店名加上分店名（例如「公館店」）就能放上雷達。</p>${editFormHtml(edit, false)}</details>`
         : ''
     }`,
   );
   if (canSupplement && data.confirm) {
     if (useEditForm(data.edit)) {
-      wireEdit(data.confirm, data.edit ?? [], null);
+      wireEdit(data.confirm, edit, null);
       // 缺時間、地點的：標出缺的格子、捲過去（不是活動的表單是空白的，不標）
       if (outcome !== 'not_event') openForGaps(data, !mod.sights && !mod.issues);
     } else wireSupplement(data.confirm, null);
   }
-  if (canRename && data.confirm) wireEdit(data.confirm, data.edit ?? [], null);
+  if (canRename && data.confirm) wireEdit(data.confirm, edit, null);
   wireSupportOffers(data);
   for (const b of reportResult.querySelectorAll<HTMLButtonElement>('[data-id]')) {
     b.addEventListener('click', () => {

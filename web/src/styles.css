@@ -1813,6 +1813,9 @@ path.map-seam-walkers { --p: 15px; }
 /* 只有日期不同的好幾場合成一張卡片（v1.741）：卡片上一行列場次，詳細資料每一場一個按鈕 */
 .ev-session-line { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .ev-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; }
+.ev-sessions details { flex: 1 1 100%; }
+.ev-sessions summary { cursor: pointer; color: var(--muted); }
+.ev-sessions details .ev-sessions { margin: 6px 0 0; }
 .ev-sessions .chip.small.on { opacity: 1; background: var(--chip-primary-bg); border-color: var(--chip-primary-border); color: var(--chip-primary-text); cursor: default; }
 .legal-links { margin: 18px 0 0; font-size: 12px; color: var(--muted); }
 .legal-links a { color: var(--muted); }
@@ -2219,7 +2222,13 @@ path.map-seam-walkers { --p: 15px; }
 .edit-row label:first-child { grid-column: 1 / -1; }
 /* 結束日期（跨好幾天才填）：一整行 */
 .edit-row .edit-enddate { grid-column: 1 / -1; }
-.edit-row .edit-enddate small { font-weight: 400; opacity: 0.75; }
+.edit-row .edit-enddate small, .edit-row .edit-daily small { font-weight: 400; opacity: 0.75; }
+/* 活動：開始日期、結束日期並排（2026-12-28） */
+.edit-row.two-dates label:first-child, .edit-row.two-dates .edit-enddate { grid-column: auto; }
+.edit-row.two-dates input[type="date"], .edit-row.two-dates input[type="time"] { min-height: 42px; }
+/* 每天都是這個時段（2026-12-28）：填了結束日期才出現 */
+.edit-row .edit-daily { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 6px; color: var(--text); cursor: pointer; }
+.edit-row .edit-daily input { width: 18px; height: 18px; padding: 0; margin: 0; }
 .edit-item > small { color: var(--muted); font-size: 12px; margin-top: -4px; }
 .edit-pin { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .edit-pin-state { flex: 1 1 100%; font-size: 13px; color: var(--muted); }

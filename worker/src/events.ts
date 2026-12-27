@@ -1163,6 +1163,8 @@ export interface ManualActivity {
   tags?: string[];
   startAt: number;
   endAt: number | null;
+  /** 好幾天、每天同一個時段的（2026-12-28）：最後一天那一場的開始；排之前拆成一天一場（web/src/edit-days.ts） */
+  lastAt?: number | null;
   place: string;
   lat: number | null;
   lng: number | null;
@@ -1225,6 +1227,13 @@ export async function atLocalTimes(env: Env, acts: ManualActivity[]): Promise<Ma
 export async function planManual(env: Env, acts: ManualActivity[], now: number, text = '', routeTitle: string | null = null, tags: string[] = []): Promise<PlanItem[]> {
   const deadline = Date.now() + ADDRESS_BUDGET_MS;
   const items: PlanItem[] = [];
+  // 好幾天的活動每天一場、地點都一樣：同一個地點只查一次
+  const looked = new Map<string, ReturnType<typeof locateTypedPlace>>();
+  const locate = (place: string): ReturnType<typeof locateTypedPlace> => {
+    let r = looked.get(place);
+    if (!r) looked.set(place, (r = locateTypedPlace(env, place, deadline)));
+    return r;
+  };
   for (const [group, a] of acts.entries()) {
     const iso = (t: number): string => new Date(t * 1000).toISOString();
     const pin = a.lat !== null && a.lng !== null ? { lat: a.lat, lng: a.lng } : null;
@@ -1235,7 +1244,7 @@ export async function planManual(env: Env, acts: ManualActivity[], now: number, 
       ? { point: null, approxArea: null, country: null, tz: null }
       : pin
         ? { point: { ...pin, displayName: a.place }, approxArea: null, country: countryOfPlace(a.place), tz: await typedPlaceTimeZone(env, a.place) }
-        : await locateTypedPlace(env, a.place, deadline);
+        : await locate(a.place);
     const ex: ExtractedEvent = {
       kind: 'activity',
       title: a.title,
