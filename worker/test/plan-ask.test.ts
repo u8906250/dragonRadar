@@ -115,7 +115,7 @@ describe('問一次', () => {
   it('上一個還在想不能再問；中斷太久的順幣退回', async () => {
     await give(2);
     let go: () => void = () => {};
-    const slow: PlanAsk = (e, s, u) => new Promise<void>((r) => (go = r)).then(() => GOOD(e, s, u));
+    const slow: PlanAsk = (e, p) => new Promise<void>((r) => (go = r)).then(() => GOOD(e, p));
     const first = askPlan(env, q(), ME, NOW, slow);
     while ((await coins()) === 2) await new Promise((r) => setTimeout(r, 5));
     expect(await code(askPlan(env, q(), ME, NOW + 1, GOOD))).toBe(409);
@@ -137,7 +137,64 @@ describe('問一次', () => {
   });
   it('沒寫問題、沒有站的不能問；還沒取名稱的可以', async () => {
     expect(await code(askPlan(env, q({ question: ' ' }), null, NOW, GOOD))).toBe(400);
-    expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: [] } }), null, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: undefined } }), null, NOW, GOOD))).toBe(400);
     expect(await code(askPlan(env, q({ plan: { ...PLAN, title: '' } }), null, NOW, GOOD))).toBe(200);
+  });
+});
+
+describe('從零排', () => {
+  const st = (name: string, more: Record<string, unknown> = {}) => ({ time: '10:00', stay: 60, name, type: 'temple', find: ['Wat'], what: '', note: '', ...more });
+  const DRAFT = {
+    answer: '第一天古城，第二天尼曼。',
+    title: '清邁兩天',
+    note: '建議住古城',
+    todos: [{ text: '換泰銖', due: '' }, { text: '', due: '' }],
+    days: [
+      { lat: 18.7883, lng: 98.9853, note: '', stops: [st('帕辛寺', { what: '拜拜' }), st('週日步行街', { time: '18:00', type: '沒有這種', find: ['Sunday Walking Street', 3] }), st('')] },
+      { lat: 18.8, lng: 98.97, note: '走路就好', stops: [st('One Nimman', { time: '25:00', stay: 0 })] },
+      { lat: 0, lng: 0, note: '', stops: [st('多的一天')] },
+    ],
+  };
+  const blank = (more: Record<string, unknown> = {}) => ({ plan: { title: '', days: 2, startDate: '2027-01-03', stops: [], ...more }, question: '清邁，喜歡寺廟' });
+  it('還沒有任何一站：排成每一天的草稿，多的天數、沒名字的站不要', async () => {
+    let sent = '';
+    const r = await askPlan(env, blank(), null, NOW, (e, p) => {
+      sent = p.user;
+      return reply(DRAFT)(e, p);
+    });
+    expect(sent).toContain('去 2 天，每天的日期：第 1 天 2027/1/3（週日）、第 2 天 2027/1/4（週一）');
+    expect(sent).toContain('使用者說：「清邁，喜歡寺廟」');
+    expect(r).toMatchObject({ answer: '第一天古城，第二天尼曼。', items: [], left: 99 });
+    expect(r.draft).toEqual({
+      title: '清邁兩天',
+      days: 2,
+      startDate: '2027-01-03',
+      note: '建議住古城',
+      dayNotes: [null, '走路就好'],
+      todos: [{ text: '換泰銖', due: null }],
+      near: [{ lat: 18.79, lng: 98.99 }, { lat: 18.8, lng: 98.97 }],
+      stops: [
+        { day: 1, time: '10:00', stay: 60, name: '帕辛寺', type: 'temple', find: ['Wat'], what: '拜拜', note: null },
+        { day: 1, time: '18:00', stay: 60, name: '週日步行街', type: 'other', find: ['Sunday Walking Street'], what: null, note: null },
+        { day: 2, time: null, stay: null, name: 'One Nimman', type: 'temple', find: ['Wat'], what: null, note: null },
+      ],
+    });
+  });
+  it('一樣一枚順幣；AI 說還缺什麼的，把那句話給使用者、順幣退回', async () => {
+    await give(2);
+    await askPlan(env, blank(), ME, NOW, reply(DRAFT));
+    expect(await coins()).toBe(1);
+    await expect(askPlan(env, blank(), ME, NOW + 1, reply({ ...DRAFT, answer: '想去哪個城市？', days: [] }))).rejects.toThrow('想去哪個城市？（順幣退回了）');
+    expect(await code(askPlan(env, blank(), ME, NOW + 2, reply('{"answer": "', 'max_tokens')))).toBe(422);
+    expect(await coins()).toBe(1);
+  });
+  it('天數、日期亂寫的當 1 天、沒有日期；沒寫想去哪裡的不能問', async () => {
+    let sent = '';
+    await askPlan(env, blank({ days: 30, startDate: '2027-02-31' }), null, NOW, (e, p) => {
+      sent = p.user;
+      return reply(DRAFT)(e, p);
+    });
+    expect(sent).toContain('去 1 天，還沒定出發日期');
+    expect(await code(askPlan(env, { ...blank(), question: '' }, null, NOW, GOOD))).toBe(400);
   });
 });
