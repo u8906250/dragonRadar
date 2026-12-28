@@ -1,0 +1,283 @@
+/**
+ * 規劃「問 AI」的畫面（2026-12-28 使用者說好）：打一句話 → AI 回答、列出建議改的 → 勾要的 → 放進行程（還沒儲存）。
+ * 新加的地方在地圖上找到位置才能勾；AI 只提議，沒勾的都不動。怎麼放在 plan-edits.ts，伺服器在 worker/src/planAsk.ts；plan-sheet.ts 用
+ */
+import { askPlan, searchPlaces } from './api';
+import { loadLocal } from './find';
+import type { LatLng } from './geo';
+import { type PickedPlace, wirePlaceSearch } from './place-search';
+import { applyAdvice, editLine, needsSpot, type PlanAnswer, type PlanEdit } from './plan-edits';
+import { createFinder, type Spot } from './plan-locate';
+import { type PlanBody, stopsOfDay } from './plans';
+
+/** 跟伺服器一樣（worker/src/planAsk.ts） */
+const ASK_MAX = 300;
+const ASK_COINS = 1;
+
+export interface AskHooks {
+  sheet: HTMLElement;
+  plan: () => PlanBody;
+  /** 正在看第幾天（0 是全部） */
+  day: number;
+  sights: (q: string, max: number) => PickedPlace[];
+  /** 路上多久、趕不上的（路線還在查的等一下） */
+  facts: () => Promise<{ go: Record<string, { by: 'car' | 'walk'; min: number }>; late: Record<string, string> }>;
+  admin: () => string | undefined;
+  coins: () => number;
+  /** 用掉一枚順幣 */
+  spent: () => void;
+  /** 放進去了（還沒儲存）；null 是不要了 */
+  done: (r: { plan: PlanBody; text: string } | null) => void;
+}
+
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+const pad = (n: number): string => String(n).padStart(2, '0');
+/** 裝置現在幾點（旅行中問「現在」是當地時間） */
+const localNow = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const newToken = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => (b % 36).toString(36)).join('');
+/** 關掉再打開，打的字還在 */
+let kept = '';
+
+interface Found {
+  /** 哪一項的第幾個動作 */
+  k: string;
+  e: Extract<PlanEdit, { op: 'swap' | 'add' }>;
+  state: 'wait' | 'ok' | 'none';
+  at: Spot | null;
+}
+
+export function createAsk(h: AskHooks): { stop: () => void } {
+  // 事件掛在自己的這一層，面板換掉就跟著不見
+  const root = document.createElement('div');
+  root.style.display = 'contents';
+  let step: 'write' | 'wait' | 'answer' = 'write';
+  let bad = '';
+  let got: PlanAnswer | null = null;
+  let use = new Set<number>();
+  let spots = new Map<string, Found>();
+  let finding: string | null = null;
+  let gone = false;
+  /** 斷線沒收到回答：同一個代碼再問一次，伺服器不再收順幣 */
+  let token = '';
+
+  const paid = (): boolean => !h.admin();
+  const head = '<div class="sheet-head"><strong>問 AI</strong><button type="button" class="chip" data-a="cancel">取消</button></div>';
+  const spotOf = (i: number, j: number): Found | undefined => spots.get(`${i}.${j}`);
+  /** 這一項新加的地方都有位置了 */
+  const ready = (i: number): boolean => got!.items[i].edits.every((e, j) => !needsSpot(e) || spotOf(i, j)?.at);
+
+  function writeHtml(): string {
+    const p = h.plan();
+    const d = h.day > 0 ? h.day : Math.min(2, p.days);
+    const day = p.days > 1 ? `第 ${d} 天` : '';
+    const eg = ['幫我檢查哪裡太趕、哪裡繞路', `${day}輕鬆一點`, `下雨了，${day}改成室內的`];
+    return `${head}<div class="sheet-body ps-edit">
+      <label>想怎麼改？想問什麼？<textarea class="pa-text" rows="3" maxlength="${ASK_MAX}" placeholder="例如：第二天下午輕鬆一點">${esc(kept)}</textarea></label>
+      <p class="pa-eg">${eg.map((t) => `<button type="button" class="chip" data-a="eg">${esc(t)}</button>`).join('')}</p>
+      ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
+      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">問 AI</button></div>
+      ${paid() ? `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>` : ''}
+      <p class="muted sheet-note small">按了才會把整份行程（時間、備註、待辦）交給 AI（Claude）讀，不會另外存下來；備註裡的訂位代號、電話請先刪掉。AI 只提議，你勾了才會改。</p></div>`;
+  }
+  const waitHtml = (): string => `${head}<div class="sheet-body ps-edit"><p class="pa-q">${esc(kept.trim())}</p><p class="pa-wait" role="status"><span aria-hidden="true">🤔</span>AI 在看你的行程，大約 20 秒…</p></div>`;
+
+  function spotHtml(f: Found): string {
+    const near = f.at?.place ?? '';
+    const text = f.state === 'wait' ? '找位置中…' : f.state === 'none' ? '地圖上找不到，請確認有沒有這個地方；按「找位置」選好才能勾' : f.at?.unsure ? `位置請看一下對不對${near ? `：${near}` : ''}` : `找到位置了${near ? `：${near}` : ''}`;
+    return `<div class="pa-spot${f.state === 'none' || f.at?.unsure ? ' check' : ''}" data-k="${f.k}"><div class="pt-line"><small>${esc(text)}</small>${
+      f.state === 'wait' ? '' : `<button type="button" class="chip small" data-a="find" aria-expanded="${finding === f.k}" aria-label="${esc(f.e.name)}${f.at ? '改位置' : '找位置'}">${f.at ? '改位置' : '找位置'}</button>`
+    }</div>${finding === f.k ? `<div class="pt-find"><input type="text" enterkeyhint="search" autocomplete="off" aria-label="找${esc(f.e.name)}的位置" placeholder="名稱、地址，或貼 Google 地圖連結" value="${esc(f.e.find[0] ?? f.e.name)}"><ul class="place-hits" hidden></ul></div>` : ''}</div>`;
+  }
+  function answerHtml(): string {
+    const a = got!;
+    const p = h.plan();
+    return `${head}<div class="sheet-body ps-edit">
+      <p class="pa-q">${esc(kept.trim())}</p>
+      <p class="ps-about pa-answer">${esc(a.answer)}</p>
+      ${a.items.length > 0 ? `<p class="pa-pick"><b>建議改的，勾要的才會改</b>${a.items.length > 1 ? '<button type="button" class="chip small" data-a="all"></button>' : ''}</p>` : ''}
+      <ul class="pa-items">${a.items
+        .map(
+          (it, i) => `<li><label><input type="checkbox" data-use="${i}" aria-label="${esc(it.why || '這一項')}"><b>${esc(it.why || '建議')}</b></label><ul>${it.edits
+            .map((e, j) => {
+              const l = editLine(p, e);
+              const f = spotOf(i, j);
+              return `<li><i>${l.tag}</i><div><span>${esc(l.text)}</span>${l.more.map((m) => `<small>${esc(m)}</small>`).join('')}${f ? spotHtml(f) : ''}</div></li>`;
+            })
+            .join('')}</ul></li>`,
+        )
+        .join('')}</ul>
+      <div class="sheet-actions">${a.items.length > 0 ? '<button type="button" class="btn primary" data-a="go"></button>' : ''}<button type="button" class="btn" data-a="again">再問別的</button></div>
+      <p class="muted sheet-note small">${a.items.length > 0 ? '放進去後還可以再改，按「儲存」才會存。' : ''}AI 可能記錯店家的營業時間、公休、價格，出發前請再確認。${a.left === undefined ? '' : `這個月的額度剩 ${a.left}%。`}</p></div>`;
+  }
+  function draw(focus = ''): void {
+    if (gone) return;
+    root.innerHTML = step === 'write' ? writeHtml() : step === 'wait' ? waitHtml() : answerHtml();
+    h.sheet.scrollTop = 0;
+    if (step === 'answer') sync();
+    if (focus) root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+  }
+  /** 勾選、按鈕的字；別的不重畫（正在找位置的那格還在打字） */
+  function sync(): void {
+    const a = got!;
+    a.items.forEach((_, i) => {
+      const box = root.querySelector<HTMLInputElement>(`[data-use="${i}"]`)!;
+      if (!ready(i)) use.delete(i);
+      box.disabled = !ready(i);
+      box.checked = use.has(i);
+    });
+    const can = a.items.map((_, i) => i).filter(ready);
+    const all = root.querySelector<HTMLButtonElement>('[data-a="all"]');
+    if (all) {
+      all.textContent = can.length > 0 && can.every((i) => use.has(i)) ? '全部不勾' : '全部勾選';
+      all.disabled = can.length === 0;
+    }
+    const go = root.querySelector<HTMLButtonElement>('[data-a="go"]');
+    if (go) {
+      go.textContent = use.size > 0 ? `放進行程（${use.size} 項）` : '放進行程';
+      go.disabled = use.size === 0;
+    }
+  }
+  function paint(f: Found): void {
+    const el = root.querySelector<HTMLElement>(`[data-k="${f.k}"]`);
+    if (el) el.outerHTML = spotHtml(f);
+    sync();
+  }
+  /** 新地方附近：換掉的那一站、排在它前面的那一站，沒有就那天第一站 */
+  function nearOf(e: Found['e']): LatLng {
+    const p = h.plan();
+    const id = e.op === 'swap' ? e.id : e.after;
+    return p.stops.find((s) => s.id === id) ?? stopsOfDay(p.stops, e.op === 'add' ? e.day : 1)[0] ?? p.stops[0];
+  }
+  async function findAll(): Promise<void> {
+    const mine = spots;
+    if (mine.size === 0) return;
+    const data = await loadLocal();
+    for (const f of mine.values()) {
+      if (gone || spots !== mine) return;
+      if (f.state !== 'wait') continue;
+      const at = nearOf(f.e);
+      const finder = createFinder({ data, near: () => at, known: () => true, have: h.plan().stops, search: searchPlaces });
+      const spot = await finder.find({ day: 1, time: null, stay: null, name: f.e.name, type: f.e.type, what: null, note: null, find: f.e.find });
+      // 關掉了、又問了一次；使用者自己先選好了
+      if (gone || spots !== mine) return;
+      if (f.state !== 'wait') continue;
+      f.at = spot;
+      f.state = spot ? 'ok' : 'none';
+      paint(f);
+    }
+  }
+  function wireFind(f: Found): void {
+    const box = root.querySelector(`[data-k="${f.k}"] .pt-find`);
+    if (!box) return;
+    const input = box.querySelector('input')!;
+    wirePlaceSearch({
+      input,
+      list: box.querySelector('ul')!,
+      near: () => nearOf(f.e),
+      sights: h.sights,
+      pick: (p) => {
+        f.at = { lat: p.lat, lng: p.lng, place: p.place === p.name ? '' : p.place };
+        f.state = 'ok';
+        finding = null;
+        paint(f);
+        root.querySelector<HTMLElement>(`[data-k="${f.k}"] [data-a="find"]`)?.focus({ preventScroll: true });
+      },
+    });
+    input.focus({ preventScroll: true });
+    input.select();
+    // 打開就先列出像的，不用再打一次
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  async function ask(): Promise<void> {
+    const question = kept.trim();
+    bad = '';
+    if ([...question].length < 2) {
+      bad = '先寫想怎麼改，例如「第二天下午輕鬆一點」';
+      return draw('.pa-text');
+    }
+    if (paid() && h.coins() < ASK_COINS) {
+      bad = `順幣不夠：問一次要 ${ASK_COINS} 枚。回報活動或店家放上雷達就有`;
+      return draw('.pa-text');
+    }
+    step = 'wait';
+    draw();
+    const { title, days, startDate, note, dayNotes, todos, stops } = h.plan();
+    const facts = await h.facts();
+    if (gone) return;
+    token ||= newToken();
+    const r = await askPlan({ plan: { title, days, startDate, note, dayNotes, todos, stops }, question, ...facts, local: localNow(new Date()), token }, h.admin());
+    // 問的時候關掉了：照樣算問過
+    if (r.ok && paid()) h.spent();
+    if (gone) return;
+    if (!r.ok) {
+      // 斷線（沒有狀態碼）、上一次的還在想：伺服器可能已經收了，留著代碼，再問一次不會多收
+      if (r.status !== undefined && r.status !== 409) token = '';
+      bad = r.message;
+      step = 'write';
+      return draw('.pa-text');
+    }
+    token = '';
+    got = r.data;
+    use = new Set();
+    finding = null;
+    spots = new Map(got.items.flatMap((it, i) => it.edits.flatMap((e, j): Array<[string, Found]> => (needsSpot(e) ? [[`${i}.${j}`, { k: `${i}.${j}`, e, state: 'wait', at: null }]] : []))));
+    step = 'answer';
+    draw();
+    void findAll();
+  }
+  root.addEventListener('input', (e) => {
+    const t = e.target as HTMLTextAreaElement;
+    if (t.classList.contains('pa-text')) kept = t.value;
+  });
+  root.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.dataset.use === undefined) return;
+    if (t.checked) use.add(Number(t.dataset.use));
+    else use.delete(Number(t.dataset.use));
+    sync();
+  });
+  root.addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLElement>('[data-a]');
+    if (!b) return;
+    const act = b.dataset.a;
+    if (act === 'cancel') h.done(null);
+    else if (act === 'eg') {
+      kept = b.textContent ?? '';
+      const t = root.querySelector<HTMLTextAreaElement>('.pa-text')!;
+      t.value = kept;
+      t.focus({ preventScroll: true });
+    } else if (act === 'ask') void ask();
+    else if (act === 'again') {
+      step = 'write';
+      kept = bad = '';
+      got = null;
+      spots = new Map();
+      draw('.pa-text');
+    } else if (act === 'all') {
+      const can = got!.items.map((_, i) => i).filter(ready);
+      use = can.every((i) => use.has(i)) ? new Set() : new Set(can);
+      sync();
+    } else if (act === 'find') {
+      const f = spots.get(b.closest<HTMLElement>('[data-k]')!.dataset.k!)!;
+      const was = finding === null ? undefined : spots.get(finding);
+      finding = finding === f.k ? null : f.k;
+      if (was && was !== f) paint(was);
+      paint(f);
+      if (finding) wireFind(f);
+    } else if (act === 'go' && use.size > 0) {
+      const r = applyAdvice(h.plan(), got!.items, use, (i, j) => spotOf(i, j)?.at ?? null);
+      kept = '';
+      const lost = r.left.map((i) => got!.items[i].why || `第 ${i + 1} 項`);
+      h.done({ plan: r.plan, text: [r.done > 0 ? `改了 ${r.done} 項，看過沒問題再按「儲存」` : '', lost.length > 0 ? `放不進去的：${lost.join('、')}（那天滿 10 站，或那一站剛才已經改掉了）` : ''].filter(Boolean).join('。') });
+    }
+  });
+
+  h.sheet.replaceChildren(root);
+  draw('.pa-text');
+  return {
+    stop: () => {
+      gone = true;
+    },
+  };
+}

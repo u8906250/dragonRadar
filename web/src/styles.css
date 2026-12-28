@@ -3578,7 +3578,7 @@ path.map-canal-flow { --p: 14px; }
 .ps-late { margin: 0 8px 6px 40px !important; padding: 6px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); color: var(--text); font-size: 13px !important; font-weight: 600; line-height: 1.5; }
 .ps-late:empty { display: none; }
 .ps-text time:empty { display: none; }
-.ps-play { margin: 0 0 10px; }
+.ps-play { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; }
 /* 播放行程的卡片：內容那一塊固定高，換站時面板不會忽大忽小（雷達會跟著變） */
 .pp-ctl { display: flex; align-items: center; gap: 8px; }
 .pp-ctl .chip { min-height: 44px; }
@@ -3693,6 +3693,24 @@ path.map-canal-flow { --p: 14px; }
 .pt-find { margin: 6px 0; }
 .pt-find .place-hits { margin-top: 6px; }
 .sheet-body .ps-bad { padding: 8px 10px; border-radius: 8px; background: rgba(224, 49, 49, 0.14); font-size: 14px; }
+/* 問 AI（2026-12-28，plan-ask.ts） */
+.ps-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.pa-eg { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.pa-q { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: rgba(127, 127, 127, 0.12); font-size: 15px; overflow-wrap: anywhere; }
+.pa-wait { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.pa-wait span { font-size: 24px; }
+.pa-answer { font-size: 15px; line-height: 1.6; }
+.pa-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; font-size: 15px; }
+.pa-items, .pa-items ul { list-style: none; margin: 0; padding: 0; }
+.pa-items > li { padding: 4px 0 10px; border-top: 1px solid rgba(127, 127, 127, 0.3); }
+.ps-edit .pa-items label { flex-direction: row; align-items: flex-start; gap: 10px; min-height: 40px; margin: 0; padding: 9px 0 5px; font-size: 15px; line-height: 1.5; color: var(--text); cursor: pointer; }
+.pa-items input[type='checkbox'] { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.pa-items li li { display: flex; align-items: flex-start; gap: 8px; padding: 3px 0 3px 32px; font-size: 14px; line-height: 1.5; }
+.pa-items li li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pa-items i { flex: none; min-width: 34px; padding: 0 6px; border-radius: 6px; background: rgba(127, 127, 127, 0.2); font-size: 12px; font-style: normal; font-weight: 700; line-height: 21px; text-align: center; }
+.pa-items small { display: block; color: var(--muted); font-size: 13px; }
+.pa-spot .pt-line small { flex: 1; }
+.pa-spot.check small { color: var(--text); font-weight: 700; }
 .plan-mine { margin: 0 0 8px; font-size: 15px; }
 .plan-mine span { display: block; margin-top: 2px; white-space: pre-wrap; font-size: 14px; }
 .my-plan { cursor: pointer; }

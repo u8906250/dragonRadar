@@ -23,7 +23,7 @@ import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from
 import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { activityKey, MAX_DAYS, mergeDays } from './edit-days';
 import { type RadarItem, DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
@@ -5573,6 +5573,8 @@ async function loadPlanUi(): Promise<PlanSheet> {
     url: (id) => history.replaceState(null, '', id ? `${location.pathname}?module=sights&plan=${id}` : location.pathname),
     admin: () => lsGet(LS_ADMIN_TOKEN) ?? undefined,
     share: (title, id) => void sharePlan(title, id),
+    coins: coinsNow,
+    spentCoin: () => setCoins(Math.max(0, coinsNow() - 1)),
     shrink: shrinkPhoto,
     showPhoto: showPhotosOf,
   });

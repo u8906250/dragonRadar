@@ -1,5 +1,6 @@
 import type { AdminPending } from './admin-news';
 import type { MapSpot } from './map-link';
+import type { PlanAnswer } from './plan-edits';
 import type { TextPlan } from './plan-locate';
 import type { Plan, PlanBody, PlanSummary, PlanTodo } from './plans';
 import type { LatLng } from './geo';
@@ -393,6 +394,17 @@ export async function readPlanText(text: string): Promise<Result<TextPlan>> {
     return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `讀取失敗（${r.status}），請再試一次`, status: r.status };
   } catch {
     return { ok: false, message: '連線失敗，請稍後再試（文字還在）' };
+  }
+}
+/** 規劃「問 AI」（worker/src/planAsk.ts）：回答和建議怎麼改；大約 20 秒，管理者不用順幣 */
+export async function askPlan(body: unknown, adminToken?: string): Promise<Result<PlanAnswer>> {
+  try {
+    const headers = { ...deviceHeaders(), 'content-type': 'application/json', ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) };
+    const r = await fetch(`${API_BASE}/api/plan-ask`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const j = (await r.json()) as PlanAnswer & { error?: string };
+    return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `暫時失敗，請再試一次（${r.status}）`, status: r.status };
+  } catch {
+    return { ok: false, message: `連線斷了，沒收到回答。再按一次就好${adminToken ? '' : '，不會多收順幣'}` };
   }
 }
 /** 看規劃時打勾一件待辦 */
