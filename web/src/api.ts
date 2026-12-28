@@ -1,3 +1,4 @@
+import type { RatBoard, RatFinish } from './rat-rules';
 import type { AdminPending } from './admin-news';
 import type { MapSpot } from './map-link';
 import type { PlanAnswer } from './plan-edits';
@@ -407,6 +408,12 @@ export async function askPlan(body: unknown, adminToken?: string): Promise<Resul
     return { ok: false, message: '連線斷了，沒收到回答。再按一次就好，不會多收順幣' };
   }
 }
+// ---- 小遊戲「滅鼠行動」（2026-12-28，worker/src/rat.ts）；還沒開放的時候要帶管理 token ----
+const asAdmin = (t?: string): Record<string, string> => (t ? { authorization: `Bearer ${t}` } : {});
+export const ratStart = (stage: string, adminToken?: string): Promise<Result<{ run: string; seed: number }>> => deviceJson('/api/rat/start', 'POST', { stage }, false, asAdmin(adminToken));
+export const ratFinish = (run: string, log: unknown, adminToken?: string): Promise<Result<RatFinish>> => deviceJson('/api/rat/finish', 'POST', { run, log }, false, asAdmin(adminToken));
+export const ratBoard = (stage: string, adminToken?: string): Promise<Result<RatBoard>> => deviceJson(`/api/rat/board?stage=${encodeURIComponent(stage)}`, 'GET', undefined, false, asAdmin(adminToken));
+
 /** 看規劃時打勾一件待辦 */
 export const tickPlanTodo = (id: string, todo: string, done: boolean, adminToken?: string): Promise<Result<{ todos: PlanTodo[] }>> => planReq(`/${id}/todo`, 'POST', { id: todo, done }, adminToken);
 export const deletePlan = (id: string, adminToken?: string): Promise<Result<{ ok: true }>> => planReq(`/${id}`, 'DELETE', null, adminToken);

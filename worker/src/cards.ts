@@ -334,6 +334,8 @@ export function moveOwned(env: Env, from: string, to: string): D1PreparedStateme
     // 景點雷達自己排的規劃（2026-12-23）：換裝置、登入帳號一起搬，還是只有自己能改
     env.DB.prepare('UPDATE sight_plans SET device_id = ? WHERE device_id = ?').bind(to, from),
     env.DB.prepare('UPDATE plan_photos SET device_id = ? WHERE device_id = ?').bind(to, from),
+    // 滅鼠行動的成績（2026-12-28）
+    env.DB.prepare('UPDATE rat_runs SET device_id = ? WHERE device_id = ?').bind(to, from),
   ];
 }
 

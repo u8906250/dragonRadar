@@ -23,7 +23,8 @@ import { findFilterText, setFindText, syncFind, wireFind, type FoundPlace } from
 import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
-import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
+import { RAT_OPEN, RAT_STAGES, type RatStageId } from './rat-rules';
+import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setGame, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { activityKey, MAX_DAYS, mergeDays } from './edit-days';
 import { type RadarItem, DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
@@ -1777,6 +1778,49 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
     .catch(() => {
       done();
       showBanner(bannerEl, '3D 載入失敗，請再試一次');
+    });
+}
+
+/**
+ * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「道具」進去；在 3D 裡按的先離開 3D。
+ * 還沒開放的時候（rat-rules.ts RAT_OPEN）只有管理者看得到按鈕
+ */
+const ratStageOf = (ev: { id: number }): RatStageId | null =>
+  RAT_OPEN || lsGet(LS_ADMIN_TOKEN) ? ((Object.keys(RAT_STAGES) as RatStageId[]).find((k) => RAT_STAGES[k].issue === ev.id) ?? null) : null;
+function openRat(stage: RatStageId): void {
+  if (p3dMod?.current3D()) p3dMod.current3D()!.close();
+  if (opening3D) return;
+  opening3D = true;
+  let gone = false;
+  let closeRat: (() => void) | null = null;
+  const done = (): void => {
+    if (gone) return;
+    gone = true;
+    opening3D = false;
+    cover3D(false);
+    hideLoading3D();
+  };
+  showLoading3D(() => (closeRat ?? done)());
+  void painted()
+    .then(() => import('./rat-game3d'))
+    .then((m) => {
+      if (gone) return;
+      cover3D(true);
+      closeRat = m.openRatGame({
+        stage,
+        token: lsGet(LS_ADMIN_TOKEN) ?? undefined,
+        onReady: hideLoading3D,
+        onExit: done,
+        onCoins: setCoins,
+        onIssue: (id) => {
+          if (!mod.issues) switchModule('party');
+          void reveal(id, true);
+        },
+      });
+    })
+    .catch(() => {
+      done();
+      showBanner(bannerEl, '滅鼠行動載入失敗，請再試一次');
     });
 }
 
@@ -6018,6 +6062,9 @@ setBottle({
   open: () => openBottleSheet(true),
 });
 
+// 「道具」裡的小遊戲（待在 3D 的分頁沒有，cards.ts 管）
+setGame({ on: () => RAT_OPEN || !!lsGet(LS_ADMIN_TOKEN), open: () => openRat('minquan60') });
+
 /** 汪星海上的瓶子（space.ts 畫在汪星上）：每次畫汪星都重算，拖曳走路時走到附近了沒跟著變 */
 function woofBottleMarks(km = scaleKm): WoofBottleMark[] {
   return woofBottles.filter((b) => bottleSeen(b, km)).map((b) => ({ id: b.id, lat: b.lat, lng: b.lng, state: bottleState(b) === 'pick' ? 'pick' : 'near', mine: b.mine, selected: b.id === selectedBottle, taken: b.picked || !!b.taken, read: readBottles.has(b.id) }));
@@ -7522,6 +7569,7 @@ function renderDetail(items: Item[], now: number): void {
         <button type="button" class="btn" data-act="share">分享</button>
         ${ev.post.source === 'plan' && (myPlanList.some((p) => p.postId === ev.post.id) || lsGet(LS_ADMIN_TOKEN)) ? '<button type="button" class="btn" data-act="plan-open">打開整個規劃</button>' : ''}
         ${mod.issues && ev.kind === 'store' && in3DArea(ev) && ev.extra?.no_place !== true ? '<button type="button" class="btn" data-act="view-3d">在 3D 看</button>' : ''}
+        ${mod.issues && ratStageOf(ev) ? '<button type="button" class="btn" data-act="rat">玩「滅鼠行動」</button>' : ''}
         ${mod.issues && ev.kind === 'store' ? '<button type="button" class="btn" data-act="add-update" aria-expanded="false">＋後續進度</button>' : ''}
         ${mod.issues && ev.kind === 'store' && lsGet(LS_ADMIN_TOKEN) ? `<button type="button" class="btn" data-act="close-issue">${issueClosedAt(ev) ? '重新開啟' : '結案'}</button>` : ''}
         <button type="button" class="btn" data-act="feedback">回報問題</button>
@@ -7595,6 +7643,7 @@ function renderDetail(items: Item[], now: number): void {
   detailEl.querySelector<HTMLButtonElement>('[data-act="add-update"]')?.addEventListener('click', (e) => toggleUpdatePanel(ev, e.currentTarget as HTMLButtonElement));
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
+  detailEl.querySelector('[data-act="rat"]')?.addEventListener('click', () => openRat(ratStageOf(ev)!));
   detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng }));
   // 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」）：列出大家問過的、評分（civic-advice.ts）；
   // 問建議只在 3D 裡問（使用者說的）：3D 走得到的那一塊裡的才有，按「到 3D 問小幫手」進 3D、打開小幫手面板的問建議

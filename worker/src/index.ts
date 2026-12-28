@@ -43,6 +43,7 @@ import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from 
 import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { mapLink } from './mapLink';
 import { routeLegs } from './route-time';
+import { finishRat, purgeRat, ratBoard, settleRat, startRat } from './rat';
 import { addPlanPhoto, planPhoto, purgePlanPhotos } from './planPhotos';
 import { askPlan } from './planAsk';
 import { planFromText } from './planText';
@@ -447,6 +448,14 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/cards/taxi') return jsonResponse(await spendTaxi(env, await deviceId(env, req), now));
   // 瞬間移動：{ to, cost }，花 TELEPORT_COST 枚順幣（換到哪一顆是瀏覽器記的）
   if (req.method === 'POST' && path === '/api/cards/teleport') return jsonResponse(await spendTeleport(env, await deviceId(env, req), await readJson<unknown>(req), now));
+  // 小遊戲「滅鼠行動」（2026-12-28，rat.ts）：開始一場、送成績、排行榜
+  if (path === '/api/rat/start' || path === '/api/rat/finish' || path === '/api/rat/board') {
+    const s = await sessionOf(env, req);
+    const p = { dev: s?.accountId ?? (await deviceId(env, req)), ip: await ipHash(env, req), admin: isAdmin(req, env), account: !!s };
+    if (req.method === 'POST' && path === '/api/rat/start') return jsonResponse(await startRat(env, await readJson<unknown>(req), p, now));
+    if (req.method === 'POST' && path === '/api/rat/finish') return jsonResponse(await finishRat(env, await readJson<unknown>(req), p, now));
+    if (req.method === 'GET' && path === '/api/rat/board') return jsonResponse(await ratBoard(env, url.searchParams.get('stage'), p, now), 200, { 'cache-control': 'no-store' });
+  }
   // 搬家（2026-12-21 雷達首頁改成 current.taipeiopen.com）：舊網址放進加密的設定、新網址拿一次（siteMove.ts）
   if (req.method === 'POST' && path === '/api/site-move') return jsonResponse(await putMove(env, await ipHash(env, req), await readJson<unknown>(req), now));
   if (req.method === 'POST' && path === '/api/site-move/take') return jsonResponse(await takeMove(env, await readJson<unknown>(req), now));
@@ -1439,7 +1448,7 @@ async function purgeOldData(env: Env, now: number): Promise<number> {
     // 手動改的地點、時間跟著貼文
     env.DB.prepare('DELETE FROM manual_fixes WHERE post_id NOT IN (SELECT id FROM posts)'),
   ]);
-  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgePlans(env, now, cutoff)) + (await purgePlanPhotos(env, now, cutoff).catch((e) => (console.warn('plan photo purge failed', e), 0))) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
+  return r.reduce((n, x) => n + (x.meta.changes ?? 0), 0) + (await purgeReports(env, cutoff)) + (await purgeBottles(env, cutoff)) + (await purgeBottleRejects(env, now)) + (await purgeBottleReads(env, now)) + (await purgeCards(env, cutoff)) + (await purgeRat(env, now, cutoff)) + (await purgeAccounts(env, now, cutoff)) + (await purgePlans(env, now, cutoff)) + (await purgePlanPhotos(env, now, cutoff).catch((e) => (console.warn('plan photo purge failed', e), 0))) + (await purgeWishes(env, cutoff)) + (await purgeWoofJobs(env, cutoff)) + (await purgeSubscriptions(env, cutoff)) + (await purgeFeedback(env, cutoff)) + (await purgeIssueUpdates(env, cutoff)) + (await purgeTaipaiSupports(env, cutoff)) + (await purgeGeoSearch(env, now)) + (await purgeSightPhotos(env).catch((e) => (console.warn('sight photo purge failed', e), 0)));
 }
 
 async function refreshTokenJob(env: Env): Promise<void> {
@@ -1512,6 +1521,8 @@ async function runScheduled(env: Env, cron: string, meter: D1Meter): Promise<voi
       : null;
   // 搬家暫存的（2026-12-21）：沒被拿走的 10 分鐘後清掉內容（每 10 分鐘）
   await step('site-moves', () => purgeMoves(env, now)).catch((e) => console.warn('site-moves purge failed', e));
+  // 滅鼠行動上一週的前三名發順幣（星期一 0 點換週）
+  if (hourly) await step('rat', () => settleRat(env, now)).catch((e) => console.warn('rat settle failed', e));
   const purged = hourly ? await step('purge', () => purgeOldData(env, now)) : null;
   meter.label = '';
   console.log(JSON.stringify({ cron, mode: client.mode, ingest, backlog, copies, voyage, news, lifecycle, pushed, extended, relocated, routeStops, links, merge, night, drift, storeSubs, purged, rowsRead: meter.rowsRead }));

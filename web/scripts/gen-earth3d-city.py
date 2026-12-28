@@ -13,6 +13,8 @@
 - 公園：草地、遊戲場的軟墊；遊具、涼亭、長椅、健身架照 OSM 標的位置；OSM 沒標樹的公園，樹是估的（5.5 千棵上下）
 - 高架橋、捷運高架段：OSM 只寫第幾層，離地多高是估的（LAYER_H）；兩頭接地的地方照坡度慢慢上去
 用法：python3 web/scripts/gen-earth3d-city.py
+- 小遊戲「滅鼠行動」的一關（2026-12-28）：python3 web/scripts/gen-earth3d-city.py --stage minquan60，只做那個街區一小塊，放在 web/public/earth3d/rat/<關>/；
+  鼠洞、垃圾、水管放哪裡是 gen-rat-stage.py 挑的
 """
 import base64
 import glob
@@ -24,6 +26,7 @@ import os
 import re
 import struct
 import collections
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('gen_earth3d', os.path.join(HERE, 'gen-earth3d.py'))
@@ -48,6 +51,22 @@ FLAT_M, HILL_M, KNEE_M = 10, 40, 10
 LAYER_H = {'road': (6.5, 12.5, 18.5), 'rail': (8.5, 13.5, 19)}
 SLOPE = {'road': 0.065, 'rail': 0.05}
 OLD = G.AREA
+# 滅鼠行動的關卡：中間（鼠患那則市政問題的位置）、往西南東北各走得到多遠（公尺）；
+# fill：OSM 還沒畫房子、其實有房子的地方，用公寓補（估的，遊戲裡有註明）：方框（離中間幾公尺）、一棟多寬
+STAGES = {'minquan60': {
+    'at': (25.0612434, 121.5424023), 'reach': (-48, -66, 68, 104),
+    'fill': [((6, -57, 126, -45), 12), ((6, -94, 126, -82), 12), ((6, -78, 126, -66), 12), ((-46, -57, -9, -42), 12), ((-70, -78, -9, -65), 12)],
+}}
+STAGE = sys.argv[sys.argv.index('--stage') + 1] if '--stage' in sys.argv else None
+if STAGE:
+    SRC = [os.path.join(HERE, '.earth3d', f'stage-{STAGE}')]
+    OUT = os.path.join(OUT, 'rat', STAGE)
+    WALK_OUT, VIEW_OUT = 6, 220
+
+
+def stage_ring():
+    (x, y), (x0, y0, x1, y1) = en_(*STAGES[STAGE]['at']), STAGES[STAGE]['reach']
+    return [[(x + x0, y + y0), (x + x1, y + y0), (x + x1, y + y1), (x + x0, y + y1)]]
 
 
 class Grid:
@@ -130,7 +149,7 @@ def simplify(ring, tol):
 
 def main():
     # ---- 範圍
-    rings = districts()
+    rings = stage_ring() if STAGE else districts()
     segs_ring = [(a, b) for r in rings for a, b in zip(r, r[1:] + r[:1])]
     dg = Grid(500)
     for a, b in segs_ring:
@@ -241,6 +260,15 @@ def main():
             holes = [h for h in inners if in_ring(centroid(h), o)]
             if abs(area(o)) >= 4:
                 items.append({'rings': norm(o, holes), 'tags': t, 'id': -r['id'], 'part': 'building:part' in t})
+    if STAGE:
+        cx, cy = en_(*STAGES[STAGE]['at'])
+        for (x0, y0, x1, y1), w in STAGES[STAGE]['fill']:
+            n = max(1, round((x1 - x0) / w))
+            for k in range(n):
+                a, b = cx + x0 + (x1 - x0) * k / n, cx + x0 + (x1 - x0) * (k + 1) / n
+                r = [(a, cy + y0), (b, cy + y0), (b, cy + y1), (a, cy + y1)]
+                if not any(in_ring(p, it['rings'][0]) for p in r + [centroid(r)] for it in items):
+                    items.append({'rings': norm(r, []), 'tags': {'building': 'apartments', 'building:levels': str(4 + int(hash01(a, cy + y0, 7) * 3))}, 'id': -10 ** 12 - len(items), 'part': False})
     for it in items:
         it['c'] = centroid(it['rings'][0])
         it['a'] = area(it['rings'][0]) + sum(area(h) for h in it['rings'][1:])
@@ -962,8 +990,8 @@ def main():
     idx['w'] = ';'.join('/'.join(enc(r) for r in rs) for rs, k, b in water if area(rs[0]) > 1500 and in_view(centroid(rs[0])))
     with open(os.path.join(OUT, 'index.json'), 'w', encoding='utf-8') as f:
         json.dump(idx, f, ensure_ascii=False, separators=(',', ':'))
-    # 雷達那邊（還沒載入 3D 的時候）也要知道走得到哪裡：簡化的外框（12 公尺內）
-    with open(AREA_TS, 'w', encoding='utf-8') as f:
+    # 雷達那邊（還沒載入 3D 的時候）也要知道走得到哪裡：簡化的外框（12 公尺內）；關卡不用
+    with open(os.devnull if STAGE else AREA_TS, 'w', encoding='utf-8') as f:
         f.write('// 用 scripts/gen-earth3d-city.py 產生，不要手改。區界：taiwan-atlas（內政部鄉鎮市區界）\n')
         f.write("import { inRing, toEN, type Pt } from './woof-land';\n\n")
         f.write('/** 地球的 3D 走得到的範圍：大安區、信義區的外框（簡化，公尺 [東, 北]，原點是 WOOF_O） */\n')
