@@ -166,7 +166,7 @@ export const CUISINE_SUBS: SubType[] = [
   { key: 'c_korean', label: '韓式' },
   { key: 'c_thai', label: '泰式東南亞', hint: '泰式、越南、印尼、南洋料理' },
   { key: 'c_chinese', label: '中式港式', hint: '中式合菜、港式、點心、川菜' },
-  { key: 'c_taiwanese', label: '台式料理', hint: '台式小吃、便當、滷肉飯、麵線' },
+  { key: 'c_taiwanese', label: '台式料理', hint: '台菜、湯包、小吃、便當、滷肉飯、麵線' },
   { key: 'c_stirfry', label: '熱炒' },
   { key: 'c_hotpot', label: '火鍋' },
   { key: 'c_grill', label: '燒烤' },

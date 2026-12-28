@@ -67,7 +67,8 @@ const SUB_HINTS: Record<string, string> = {
   c_korean: '韓式炸雞、拌飯、部隊鍋',
   c_thai: '泰式、越南、印尼、馬來、南洋料理',
   c_chinese: '中式合菜、港式茶餐廳、點心、川菜、湘菜',
-  c_taiwanese: '台式小吃、便當、滷肉飯、麵線、自助餐',
+  // 2026-12-28 使用者說台菜餐廳、湯包也分進來（以前只有小吃，台菜、湯包會分到中式港式）
+  c_taiwanese: '台菜餐廳、台灣家常菜、湯包、台式小吃、便當、滷肉飯、麵線、自助餐',
   c_stirfry: '熱炒、快炒、海產店',
   c_hotpot: '火鍋、涮涮鍋、麻辣鍋、薑母鴨',
   c_grill: '燒肉、燒烤、串燒、烤肉',
@@ -126,13 +127,13 @@ export const subTypeName = (key: unknown): string | undefined => {
 /** 所有細類的 key（判讀的 schema 用） */
 export const ALL_SUB_KEYS: readonly string[] = [...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS), ...Object.keys(SHOP_SUBS)];
 
-/** 改過名稱的細類，判讀說明照舊用原本的名稱（改名只改顯示，分法不變） */
-const PROMPT_NAMES: Record<string, string> = { c_taiwanese: '台式小吃' };
+/** 有台式料理的雷達，中式港式後面多寫一句（美食雷達的餐廳沒有台式料理，不寫，不然台菜會變成「其他」） */
+const NOT_CHINESE = '；台菜、湯包不算，選 c_taiwanese';
 
 /** 判讀說明裡列細類：「c_italian（義式：義大利麵、披薩、燉飯）、c_american（美式：…）…」 */
 export const subPromptList = (subs: Record<string, string>): string =>
   Object.entries(subs)
-    .map(([k, label]) => `${k}（${PROMPT_NAMES[k] ?? label}${SUB_HINTS[k] ? `：${SUB_HINTS[k]}` : ''}）`)
+    .map(([k, label]) => `${k}（${label}${SUB_HINTS[k] ? `：${SUB_HINTS[k]}` : ''}${k === 'c_chinese' && 'c_taiwanese' in subs ? NOT_CHINESE : ''}）`)
     .join('、');
 
 /** 判讀的 schema：細類（key 或 null） */

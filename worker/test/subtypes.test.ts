@@ -27,10 +27,12 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     expect(new Set(ALL_SUB_KEYS).size).toBe(ALL_SUB_KEYS.length);
     expect(subTypeName('c_hotpot')).toBe('火鍋');
     expect(subTypeName('b_nail')).toBe('美甲');
-    // 2026-12-28 台式小吃改名台式料理：看得到的地方改，判讀說明照舊
+    // 2026-12-28 台式小吃改名台式料理，台菜餐廳、湯包也分在這裡，不分到中式港式（使用者說的）
     expect(subTypeName('c_taiwanese')).toBe('台式料理');
-    expect(subPromptList(CUISINE_SUBS)).toContain('c_taiwanese（台式小吃：');
-    expect(subPromptList(CUISINE_SUBS)).not.toContain('台式料理');
+    expect(subPromptList(CUISINE_SUBS)).toMatch(/c_taiwanese（台式料理：台菜餐廳、[^）]*湯包/);
+    expect(subPromptList(CUISINE_SUBS)).toMatch(/c_chinese（中式港式：[^）]*；台菜、湯包不算，選 c_taiwanese）/);
+    // 美食雷達的餐廳沒有台式料理：中式港式的說明照舊
+    expect(subPromptList(subTypesOf('food', 'restaurant') ?? {})).toContain('c_chinese（中式港式：中式合菜、港式茶餐廳、點心、川菜、湘菜）');
     expect(subTypeName('g_glasses')).toBe('眼鏡鐘錶');
     expect(subTypeName('eat')).toBeUndefined();
   });
