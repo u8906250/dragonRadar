@@ -3,7 +3,7 @@
  * 網頁送來整份行程（還沒存的也可以）和一句話，Claude 回答，並列出建議怎麼改；使用者勾要的才放進行程、按儲存才算數。
  * 還沒有任何一站的，改成從零排一份草稿（planDraft.ts）。這裡只回答，不改、不存行程，也不記問了什麼。
  *
- * 一次 ASK_COINS 枚順幣（跟市政小幫手的建議一樣），先暫扣，沒問成退回；管理者不用。每個月另外算 ASK_MONTH_CAP，用完就停，不影響回報判讀。
+ * 一次 ASK_COINS 枚順幣（跟市政小幫手的建議一樣），先暫扣，沒問成退回；管理者也要（2026-12-28 使用者說「問AI 改成需要1枚順幣」），只是不限一天幾次。每個月另外算 ASK_MONTH_CAP，用完就停，不影響回報判讀。
  * 路上多久、趕不趕得上是網頁算好送來的（legs.ts、plan-clock.ts），AI 不用猜；新加的地方由網頁在地圖上找（plan-ask.ts）
  */
 import Anthropic from '@anthropic-ai/sdk';
@@ -231,7 +231,7 @@ const costOf = (u: Anthropic.Usage): number =>
 // ---- 順幣：暫扣記 planask:wait:代碼，問到了改成 planask:代碼。代碼是網頁給的，問的時候斷線沒收到回答，同一個代碼再問一次不再收（只有一次）
 const WAIT = 'planask:wait:';
 const freeCoin = "device_id = ? AND item = 'coin' AND used_at IS NULL";
-async function hold(env: Env, who: string, token: string, now: number): Promise<void> {
+async function hold(env: Env, who: string, token: string, now: number, perDay: number): Promise<void> {
   await env.DB.prepare(`UPDATE item_grants SET used_at = NULL, used_for = NULL WHERE device_id = ? AND used_for LIKE '${WAIT}%' AND used_at < ?`).bind(who, now - STALE).run();
   const [busy, day, coins] = await env.DB.batch<{ n: number }>([
     env.DB.prepare(`SELECT COUNT(*) AS n FROM item_grants WHERE device_id = ? AND used_for LIKE '${WAIT}%'`).bind(who),
@@ -242,7 +242,7 @@ async function hold(env: Env, who: string, token: string, now: number): Promise<
   if (n(busy) > 0) throw new ReportError(409, '上一個問題還在想，等一下再問');
   const again = await env.DB.prepare('UPDATE item_grants SET used_for = ?, used_at = ? WHERE device_id = ? AND used_for = ?').bind(`${WAIT}${token}.again`, now, who, `planask:${token}`).run();
   if ((again.meta?.changes ?? 0) > 0) return;
-  if (n(day) >= ASK_PER_DAY) throw new ReportError(429, `一天最多問 ${ASK_PER_DAY} 次，明天再來`);
+  if (n(day) >= perDay) throw new ReportError(429, `一天最多問 ${ASK_PER_DAY} 次，明天再來`);
   const got = await env.DB.prepare(
     `UPDATE item_grants SET used_at = ?, used_for = ? WHERE id = (SELECT id FROM item_grants WHERE ${freeCoin} ORDER BY id LIMIT 1) AND NOT EXISTS (SELECT 1 FROM item_grants WHERE device_id = ? AND used_for LIKE '${WAIT}%')`,
   )
@@ -260,8 +260,13 @@ const settle = async (env: Env, who: string, token: string, ok: boolean): Promis
 interface Job extends Prompt {
   read: (raw: string) => PlanAnswer | { say: string } | null;
 }
-/** 問一次；who 是 null 的是管理者（不用順幣）。{ plan, question, go, late, local, token }；plan 還沒有任何一站的是從零排 */
-export async function askPlan(env: Env, raw: unknown, who: Who, now: number, ask: PlanAsk = askClaude): Promise<PlanAnswer> {
+/** 誰問的：順幣從 dev 這台扣；admin 不限一天幾次、看得到額度剩幾 %（沒帶裝置代碼的管理工具不扣） */
+export interface Asker {
+  dev: Who;
+  admin: boolean;
+}
+/** 問一次。{ plan, question, go, late, local, token }；plan 還沒有任何一站的是從零排 */
+export async function askPlan(env: Env, raw: unknown, { dev: who, admin }: Asker, now: number, ask: PlanAsk = askClaude): Promise<PlanAnswer> {
   const b = (raw ?? {}) as Record<string, unknown>;
   const given = (b.plan ?? {}) as Record<string, unknown>;
   const blank = Array.isArray(given.stops) && given.stops.length === 0;
@@ -270,7 +275,7 @@ export async function askPlan(env: Env, raw: unknown, who: Who, now: number, ask
   const local = typeof b.local === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(b.local) ? b.local : null;
   const job = blank ? draftJob(given, question, now, local) : await editJob(env, given, b, question, now, local);
   const token = typeof b.token === 'string' && /^[a-z0-9]{8,32}$/.test(b.token) ? b.token : crypto.randomUUID().replace(/-/g, '');
-  if (who !== null) await hold(env, who, token, now);
+  if (who !== null) await hold(env, who, token, now, admin ? Infinity : ASK_PER_DAY);
   const back = async (): Promise<void> => {
     if (who !== null) await settle(env, who, token, false);
   };
@@ -299,10 +304,8 @@ export async function askPlan(env: Env, raw: unknown, who: Who, now: number, ask
     throw new ReportError(422, `${got ? got.say : res.stop_reason === 'max_tokens' ? '這次要改的太多，沒有講完，問小一點的範圍試試' : '這個問題他沒辦法回答，換個說法試試'}${who === null ? '' : '（順幣退回了）'}`);
   }
   await noteClaude(env, null);
-  if (who !== null) {
-    await settle(env, who, token, true);
-    return got;
-  }
+  if (who !== null) await settle(env, who, token, true);
+  if (!admin) return got;
   const spent = (await env.DB.prepare('SELECT micro FROM woof_spend WHERE month = ?').bind(month).first<{ micro: number }>())?.micro ?? 0;
   return { ...got, left: Math.max(0, Math.floor((1 - spent / ASK_MONTH_CAP) * 100)) };
 }

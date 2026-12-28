@@ -15,6 +15,10 @@ describe('名稱對不對得上', () => {
   it('拼法差一點的算同一個', () => {
     for (const [h, w] of [['Khao Soy Mae Sai', 'Khao Soi Mae Sai'], ['Buatong Waterfall', 'Bua Thong Waterfall'], ['Old Chiang Mai Cultural Center', 'Old Chiangmai Cultural Center'], ['ChangChill Elephant Sanctuary', 'ChangChill'], ['臺北101', '台北 101']]) expect(alike(h, w), `${h} / ${w}`).toBe(2);
   });
+  it('簡體、日文、繁體是同一個字', () => {
+    for (const [h, w] of [['伏见稻荷大社', '伏見稲荷大社'], ['锦市场', '錦市場'], ['关西国际机场', '關西國際機場'], ['黒門市場', '黑門市場'], ['関西国際空港', '關西國際空港'], ['金沢21世紀美術館', '金澤21世紀美術館'], ['龍安寺', '竜安寺']]) expect(alike(h, w), `${h} / ${w}`).toBe(2);
+    expect(alike('锦天满宫', '錦市場')).toBe(0);
+  });
   it('只是有點像的不算', () => {
     for (const [h, w] of [['Doi Khao Kwai Soi 1', 'Khao Soi Mae Sai'], ['Chiang Mai', 'Chiang Mai Night Bazaar'], ['Wat Umong', 'Wat Phra Singh'], ['Ban Nong Bua', 'Bua Tong'], ['', 'A']]) expect(alike(h, w), `${h} / ${w}`).toBe(0);
   });
@@ -80,6 +84,17 @@ describe('找位置', () => {
   it('改了名字的飯店：查到的是旅館就請看一下', async () => {
     const { f } = finder({ 'Le Meridien Chiang Mai': [hit('Chiang Mai Marriott Hotel', 18.784, 99.0, '旅館')] });
     expect(await f.find(ts(1, 'Le Meridien Chiang Mai', { type: 'hotel', find: ['Le Meridien Chiang Mai'] }))).toMatchObject({ lat: 18.784, unsure: true });
+  });
+  it('AI 排的：知道在哪一區，遠一點的同名寺廟請看一下；機場本來就遠；路名回英文的請看一下', async () => {
+    const near = { lat: 35.02, lng: 135.7 };
+    const f = (hits: FoundPlace[]) => createFinder({ sureKm: 25, data: { ...data, pois: [] }, near: () => near, known: () => true, have: [], search: async () => ({ ok: true, data: hits }) });
+    const osaka = hit('天龍寺', 34.708, 135.492);
+    expect(await f([osaka]).find(ts(1, '天龍寺', { find: ['Tenryu-ji'] }))).toMatchObject({ lat: 34.708, unsure: true });
+    expect(await f([osaka, hit('天龙寺', 35.016, 135.677)]).find(ts(1, '天龍寺', { find: ['Tenryu-ji'] }))).toEqual({ lat: 35.016, lng: 135.677, place: '泰國' });
+    expect(await f([hit('关西国际机场', 34.434, 135.223, '機場')]).find(ts(1, '關西國際機場', { type: 'airport', find: ['Kansai International Airport'] }))).toEqual({ lat: 34.434, lng: 135.223, place: '泰國' });
+    const lane = hit('Hanamikoji-dori', 35.003, 135.775, '路');
+    expect(await f([lane]).find(ts(1, '花見小路', { type: 'street', find: ['花見小路通'] }))).toMatchObject({ lat: 35.003, unsure: true });
+    expect(await f([lane]).find(ts(1, '花見小路茶屋', { type: 'cafe', find: ['花見茶屋'] }))).toBeNull();
   });
   it('規劃裡已經有的同一間飯店：用它的位置', async () => {
     const { f, asked } = finder({}, [{ ...ts(1, 'Baannalin Hometel'), id: 'h', lat: 18.7947, lng: 98.9819, place: '', by: null, photos: [] }]);

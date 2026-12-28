@@ -21,6 +21,9 @@ afterAll(() => mf.dispose());
 
 const NOW = Date.UTC(2026, 11, 28, 4) / 1000;
 const ME = 'device-me';
+const MINE = { dev: ME, admin: false };
+/** 沒帶裝置代碼的管理工具 */
+const BOSS = { dev: null, admin: true };
 const stop = (id: string, day: number, name: string, more: Record<string, unknown> = {}) => ({ id, day, name, type: 'temple', lat: 18.7885, lng: 98.9822, place: '泰國 清邁', time: null, stay: null, what: null, note: null, by: null, photos: [], ...more });
 const PLAN = {
   title: '清邁兩天',
@@ -82,63 +85,70 @@ describe('讀回答', () => {
 });
 
 describe('問一次', () => {
-  it('管理者不用順幣，看得到這個月額度剩幾 %', async () => {
-    const r = await askPlan(env, q(), null, NOW, GOOD);
+  it('管理者也要一枚順幣，不限一天幾次，看得到這個月額度剩幾 %', async () => {
+    const boss = { dev: ME, admin: true };
+    expect(await code(askPlan(env, q(), boss, NOW, GOOD))).toBe(400);
+    await give(ASK_PER_DAY + 2);
+    for (let i = 0; i <= ASK_PER_DAY; i++) expect((await askPlan(env, q(), boss, NOW + i, GOOD)).left).toBeGreaterThan(80);
+    expect(await coins()).toBe(1);
+  });
+  it('回答的樣子、花了多少', async () => {
+    const r = await askPlan(env, q(), BOSS, NOW, GOOD);
     expect(r).toEqual({ answer: '第二天可以晚一點。', items: [{ why: '比較不趕', edits: [{ op: 'change', id: 'cccc', time: '16:30' }] }], left: 99 });
     expect(await spent()).toBe(5000 * 2 + 2000 * 10);
   });
   it('其他人扣一枚，不回額度；沒有順幣不能問，也不花錢', async () => {
-    expect(await code(askPlan(env, q(), ME, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q(), MINE, NOW, GOOD))).toBe(400);
     expect(await spent()).toBe(0);
     await give(2);
-    expect((await askPlan(env, q(), ME, NOW, GOOD)).left).toBeUndefined();
+    expect((await askPlan(env, q(), MINE, NOW, GOOD)).left).toBeUndefined();
     expect(await coins()).toBe(1);
   });
   it('連不上、讀不出來、不肯回答：順幣退回，連不上的不算錢', async () => {
     await give(1);
-    expect(await code(askPlan(env, q(), ME, NOW, async () => Promise.reject(new Error('down'))))).toBe(503);
+    expect(await code(askPlan(env, q(), MINE, NOW, async () => Promise.reject(new Error('down'))))).toBe(503);
     expect([await coins(), await spent()]).toEqual([1, 0]);
-    expect(await code(askPlan(env, q(), ME, NOW, reply('不是 JSON', 'max_tokens')))).toBe(422);
-    expect(await code(askPlan(env, q(), ME, NOW, reply('', 'refusal')))).toBe(422);
+    expect(await code(askPlan(env, q(), MINE, NOW, reply('不是 JSON', 'max_tokens')))).toBe(422);
+    expect(await code(askPlan(env, q(), MINE, NOW, reply('', 'refusal')))).toBe(422);
     expect(await coins()).toBe(1);
     expect(await spent()).toBe(2 * 30_000);
   });
   it('同一個代碼再問一次不再收，只有一次', async () => {
     await give(3);
     const token = 'abcdefgh12345678';
-    await askPlan(env, q({ token }), ME, NOW, GOOD);
-    await askPlan(env, q({ token }), ME, NOW + 5, GOOD);
+    await askPlan(env, q({ token }), MINE, NOW, GOOD);
+    await askPlan(env, q({ token }), MINE, NOW + 5, GOOD);
     expect(await coins()).toBe(2);
-    await askPlan(env, q({ token }), ME, NOW + 9, GOOD);
+    await askPlan(env, q({ token }), MINE, NOW + 9, GOOD);
     expect(await coins()).toBe(1);
   });
   it('上一個還在想不能再問；中斷太久的順幣退回', async () => {
     await give(2);
     let go: () => void = () => {};
     const slow: PlanAsk = (e, p) => new Promise<void>((r) => (go = r)).then(() => GOOD(e, p));
-    const first = askPlan(env, q(), ME, NOW, slow);
+    const first = askPlan(env, q(), MINE, NOW, slow);
     while ((await coins()) === 2) await new Promise((r) => setTimeout(r, 5));
-    expect(await code(askPlan(env, q(), ME, NOW + 1, GOOD))).toBe(409);
+    expect(await code(askPlan(env, q(), MINE, NOW + 1, GOOD))).toBe(409);
     while (go.toString() === '() => {}') await new Promise((r) => setTimeout(r, 5));
     go();
     await first;
     await env.DB.prepare("UPDATE item_grants SET used_for = 'planask:wait:zzzzzzzz' WHERE used_for LIKE 'planask:%'").run();
-    await askPlan(env, q(), ME, NOW + 400, GOOD);
+    await askPlan(env, q(), MINE, NOW + 400, GOOD);
     expect(await coins()).toBe(1);
   });
   it('一天最多幾次、這個月的額度用完就停（順幣退回）', async () => {
     await give(ASK_PER_DAY + 2);
-    for (let i = 0; i < ASK_PER_DAY; i++) await askPlan(env, q(), ME, NOW + i, GOOD);
-    expect(await code(askPlan(env, q(), ME, NOW + 60, GOOD))).toBe(429);
+    for (let i = 0; i < ASK_PER_DAY; i++) await askPlan(env, q(), MINE, NOW + i, GOOD);
+    expect(await code(askPlan(env, q(), MINE, NOW + 60, GOOD))).toBe(429);
     await env.DB.prepare("UPDATE woof_spend SET micro = ? WHERE month = 'plan:2026-12'").bind(ASK_MONTH_CAP - 1000).run();
-    expect(await code(askPlan(env, q(), null, NOW + 60, GOOD))).toBe(402);
-    expect(await code(askPlan(env, q(), ME, NOW + 90_000, GOOD))).toBe(402);
+    expect(await code(askPlan(env, q(), BOSS, NOW + 60, GOOD))).toBe(402);
+    expect(await code(askPlan(env, q(), MINE, NOW + 90_000, GOOD))).toBe(402);
     expect(await coins()).toBe(2);
   });
   it('沒寫問題、沒有站的不能問；還沒取名稱的可以', async () => {
-    expect(await code(askPlan(env, q({ question: ' ' }), null, NOW, GOOD))).toBe(400);
-    expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: undefined } }), null, NOW, GOOD))).toBe(400);
-    expect(await code(askPlan(env, q({ plan: { ...PLAN, title: '' } }), null, NOW, GOOD))).toBe(200);
+    expect(await code(askPlan(env, q({ question: ' ' }), BOSS, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: undefined } }), BOSS, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q({ plan: { ...PLAN, title: '' } }), BOSS, NOW, GOOD))).toBe(200);
   });
 });
 
@@ -158,7 +168,7 @@ describe('從零排', () => {
   const blank = (more: Record<string, unknown> = {}) => ({ plan: { title: '', days: 2, startDate: '2027-01-03', stops: [], ...more }, question: '清邁，喜歡寺廟' });
   it('還沒有任何一站：排成每一天的草稿，多的天數、沒名字的站不要', async () => {
     let sent = '';
-    const r = await askPlan(env, blank(), null, NOW, (e, p) => {
+    const r = await askPlan(env, blank(), BOSS, NOW, (e, p) => {
       sent = p.user;
       return reply(DRAFT)(e, p);
     });
@@ -182,19 +192,19 @@ describe('從零排', () => {
   });
   it('一樣一枚順幣；AI 說還缺什麼的，把那句話給使用者、順幣退回', async () => {
     await give(2);
-    await askPlan(env, blank(), ME, NOW, reply(DRAFT));
+    await askPlan(env, blank(), MINE, NOW, reply(DRAFT));
     expect(await coins()).toBe(1);
-    await expect(askPlan(env, blank(), ME, NOW + 1, reply({ ...DRAFT, answer: '想去哪個城市？', days: [] }))).rejects.toThrow('想去哪個城市？（順幣退回了）');
-    expect(await code(askPlan(env, blank(), ME, NOW + 2, reply('{"answer": "', 'max_tokens')))).toBe(422);
+    await expect(askPlan(env, blank(), MINE, NOW + 1, reply({ ...DRAFT, answer: '想去哪個城市？', days: [] }))).rejects.toThrow('想去哪個城市？（順幣退回了）');
+    expect(await code(askPlan(env, blank(), MINE, NOW + 2, reply('{"answer": "', 'max_tokens')))).toBe(422);
     expect(await coins()).toBe(1);
   });
   it('天數、日期亂寫的當 1 天、沒有日期；沒寫想去哪裡的不能問', async () => {
     let sent = '';
-    await askPlan(env, blank({ days: 30, startDate: '2027-02-31' }), null, NOW, (e, p) => {
+    await askPlan(env, blank({ days: 30, startDate: '2027-02-31' }), BOSS, NOW, (e, p) => {
       sent = p.user;
       return reply(DRAFT)(e, p);
     });
     expect(sent).toContain('去 1 天，還沒定出發日期');
-    expect(await code(askPlan(env, { ...blank(), question: '' }, null, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, { ...blank(), question: '' }, BOSS, NOW, GOOD))).toBe(400);
   });
 });

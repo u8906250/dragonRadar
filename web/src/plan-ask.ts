@@ -76,13 +76,12 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   /** 自己選過幾天：不再照打的字改 */
   let ownDays = blank && h.plan().days > 1;
 
-  const paid = (): boolean => !h.admin();
   const head = '<div class="sheet-head"><strong>問 AI</strong><button type="button" class="chip" data-a="cancel">取消</button></div>';
   const spotOf = (i: number, j: number): Found | undefined => spots.get(`${i}.${j}`);
   /** 這一項新加的地方都有位置了 */
   const ready = (i: number): boolean => got!.items[i].edits.every((e, j) => !needsSpot(e) || spotOf(i, j)?.at);
 
-  const costHtml = (): string => (paid() ? `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>` : '');
+  const costHtml = (): string => `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>`;
   const daysHtml = (): string => `<option value="">選幾天</option>${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}`;
   /** 從零排：想去哪裡、幾天、哪天出發 */
   const blankHtml = (): string => `${head}<div class="sheet-body ps-edit">
@@ -91,7 +90,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       <p class="pa-eg" role="group" aria-label="加上">${['步調慢一點', '喜歡在地小吃', '喜歡拍照', '帶長輩', '帶小孩', '多排室內的'].map((t) => `<button type="button" class="chip" data-a="add">${t}</button>`).join('')}</p>
       <div class="ps-two"><label>幾天<select class="pa-days">${daysHtml()}</select></label><label>出發日期（選填）<input type="date" class="pa-start" value="${esc(start)}"></label></div>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
-      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">幫我排草稿</button></div>
+      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">幫我排草稿（${ASK_COINS} 枚順幣）</button></div>
       ${costHtml()}
       <p class="muted sheet-note small">知道幾點到、幾點離開、住哪裡，寫進去會排得比較準。按了才會把你寫的話、天數、日期交給 AI（Claude），不會另外存下來；訂位代號、電話不用寫。排好先給你看，你按了才放進規劃。</p></div>`;
   function writeHtml(): string {
@@ -106,7 +105,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       <label>想怎麼改？想問什麼？<textarea class="pa-text" rows="3" maxlength="${ASK_MAX}" placeholder="例如：第二天下午輕鬆一點">${esc(kept)}</textarea></label>
       <p class="pa-eg">${eg.map((t) => `<button type="button" class="chip" data-a="eg">${esc(t)}</button>`).join('')}</p>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
-      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">問 AI</button></div>
+      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">問 AI（${ASK_COINS} 枚順幣）</button></div>
       ${costHtml()}
       <p class="muted sheet-note small">按了才會把整份行程（時間、備註、待辦）交給 AI（Claude）讀，不會另外存下來；備註裡的訂位代號、電話請先刪掉。AI 只提議，你勾了才會改。</p></div>`;
   }
@@ -187,7 +186,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       if (gone || spots !== mine) return;
       if (f.state !== 'wait') continue;
       const at = nearOf(f.e);
-      const finder = createFinder({ data, near: () => at, known: () => true, have: h.plan().stops, search: searchPlaces });
+      const finder = createFinder({ sureKm: 25, data, near: () => at, known: () => true, have: h.plan().stops, search: searchPlaces });
       const spot = await finder.find({ day: 1, time: null, stay: null, name: f.e.name, type: f.e.type, what: null, note: null, find: f.e.find });
       // 關掉了、又問了一次；使用者自己先選好了
       if (gone || spots !== mine) return;
@@ -231,7 +230,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       bad = '要去幾天？選一下再排';
       return draw('.pa-days');
     }
-    if (paid() && h.coins() < ASK_COINS) {
+    if (h.coins() < ASK_COINS && !token) {
       bad = `順幣不夠：問一次要 ${ASK_COINS} 枚。回報活動或店家放上雷達就有`;
       return draw('.pa-text');
     }
@@ -244,7 +243,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     const plan = blank ? { days, startDate: start || null, stops: [] } : { title: p.title, days: p.days, startDate: p.startDate, note: p.note, dayNotes: p.dayNotes, todos: p.todos, stops: p.stops };
     const r = await askPlan({ plan, question, ...facts, local: localNow(new Date()), token }, h.admin());
     // 問的時候關掉了：照樣算問過
-    if (r.ok && paid()) h.spent();
+    if (r.ok) h.spent();
     if (gone) return;
     if (!r.ok) {
       // 斷線（沒有狀態碼）、上一次的還在想：伺服器可能已經收了，留著代碼，再問一次不會多收

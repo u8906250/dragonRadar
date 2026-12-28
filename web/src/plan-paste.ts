@@ -17,6 +17,8 @@ const TEXT_MAX = 40_000;
 /** 一次要查三、四十個地方：慢慢問，免得佔滿大家每分鐘的次數；說太多次就等一下再問一次 */
 const ASK_GAP_MS = 1300;
 const BUSY_MS = 30_000;
+/** AI 從零排的，離那天那一區這麼近才放心（公里） */
+const AREA_KM = 25;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export interface PasteHooks {
@@ -213,7 +215,8 @@ export function createPaste(h: PasteHooks): Paste {
     draw();
     if (waiting() === 0) return;
     const data = await loadLocal();
-    const f = createFinder({ data, near, known: (d) => !!text?.near[d - 1], have: h.plan().stops, search });
+    // AI 說得出那天在哪一區：遠一點的同名地點（大阪也有天龍寺）請使用者看一下
+    const f = createFinder({ ...(from && { sureKm: AREA_KM }), data, near, known: (d) => !!text?.near[d - 1], have: h.plan().stops, search });
     finder = f;
     const mine = items;
     // 找到一半刪掉的站不會再輪到

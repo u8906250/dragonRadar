@@ -2,10 +2,12 @@
  * 貼上文字變成行程（2026-12-24）：AI 讀出來的每一站（worker/src/planText.ts）找位置、放進規劃。不碰畫面，畫面在 plan-paste.ts。
  *
  * 找位置：規劃裡已經有的同一個地方 → 網頁裡的地標 → 伺服器查（英文名、當地文字輪流問）。查到的名稱要對得上才算：
- * 搜尋常常回一個只是有點像的（「Khao Soi Mae Sai」回清萊的一條路），放錯地方比沒有位置更糟
+ * 搜尋常常回一個只是有點像的（「Khao Soi Mae Sai」回清萊的一條路），放錯地方比沒有位置更糟。
+ * 日本的地點常回簡體（「伏见稻荷大社」）：簡體、日文、繁體當成同一個字比（han-variants.ts，2026-12-28）
  */
 import { AIRPORT_ALIASES, CM_ALIASES, fold, type FoundPlace, type LocalData } from './find';
 import { haversineKm, type LatLng } from './geo';
+import { sameHan } from './han-variants';
 import { addStop, DAY_NOTE_MAX, newStopId, PLAN_DAY_STOPS, PLAN_NOTE_MAX, type PlanBody, type PlanStop, sorted, stopsOfDay, TODOS_MAX } from './plans';
 
 export interface TextStop {
@@ -40,8 +42,8 @@ export interface Spot extends LatLng {
 const FAR_KM = 150;
 /** 名稱一樣、離那天的城市這麼遠：可能是別的縣市同名的（「孔廟」），請使用者看一下 */
 const NEAR_KM = 40;
-/** 只留字和數字（「Wat Pha Lat」「wat-phalat」一樣） */
-export const squash = (s: string): string => fold(s).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+/** 只留字和數字（「Wat Pha Lat」「wat-phalat」一樣；「锦市场」「錦市場」一樣） */
+export const squash = (s: string): string => sameHan(fold(s)).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
 const latin = (s: string): boolean => /^[a-z0-9]+$/.test(s);
 /** 差幾個字 */
 function edits(a: string, b: string): number {
@@ -110,8 +112,8 @@ export interface Finder {
   /** 查太多次、連不上：後面的不再問伺服器 */
   stopped: () => string | null;
 }
-/** 同一個地方只找一次；have 是規劃裡已經有的站 */
-export function createFinder(o: { data: LocalData; near: (day: number) => LatLng; known: (day: number) => boolean; have: PlanStop[]; search: Search }): Finder {
+/** 同一個地方只找一次；have 是規劃裡已經有的站；sureKm：名稱一樣、離 near 這麼近才放心（知道是哪一區的可以小一點） */
+export function createFinder(o: { sureKm?: number; data: LocalData; near: (day: number) => LatLng; known: (day: number) => boolean; have: PlanStop[]; search: Search }): Finder {
   const memo = new Map<string, Spot | null>();
   let down: string | null = null;
   async function ask(s: TextStop): Promise<Spot | null> {
@@ -138,10 +140,10 @@ export function createFinder(o: { data: LocalData; near: (day: number) => LatLng
         .filter((x) => x.km < FAR_KM)
         .sort((x, y) => y.same - x.same || x.km - y.km);
       // AI 沒說是哪裡的：一模一樣、名字夠長（不是「牛肉湯」）才放心
-      const sure = list.find((x) => x.km < NEAR_KM && (s.find.length > 0 ? x.same >= 2 : x.same === 3 && squash(x.h.name).length >= (latin(squash(x.h.name)) ? 8 : 4)));
+      const sure = list.find((x) => (x.km < (o.sureKm ?? NEAR_KM) || (s.type === 'airport' && x.h.kind === '機場')) && (s.find.length > 0 ? x.same >= 2 : x.same === 3 && squash(x.h.name).length >= (latin(squash(x.h.name)) ? 8 : 4)));
       if (sure) return { lat: sure.h.lat, lng: sure.h.lng, place: sure.h.area };
       // 只是可能的先記著最近的：比不出來的（用當地文字查、回的是英文名）、改了名字的飯店也算
-      const odd = r.data.find((h) => (s.type === 'hotel' && h.kind === '旅館') || (!latin(squash(q)) && latin(squash(h.name)) && !LOOSE.has(h.kind)));
+      const odd = r.data.find((h) => (s.type === 'hotel' && h.kind === '旅館') || (!latin(squash(q)) && latin(squash(h.name)) && (!LOOSE.has(h.kind) || (s.type === 'street' && h.kind === '路'))));
       for (const x of list) if ((x.same > 0 || x.h === odd) && (!maybe || x.km < maybe.km)) maybe = { spot: { lat: x.h.lat, lng: x.h.lng, place: x.h.area, unsure: true }, km: x.km };
     }
     return maybe?.spot ?? null;

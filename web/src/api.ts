@@ -396,7 +396,7 @@ export async function readPlanText(text: string): Promise<Result<TextPlan>> {
     return { ok: false, message: '連線失敗，請稍後再試（文字還在）' };
   }
 }
-/** 規劃「問 AI」（worker/src/planAsk.ts）：回答和建議怎麼改；大約 20 秒，管理者不用順幣 */
+/** 規劃「問 AI」（worker/src/planAsk.ts）：回答和建議怎麼改；大約 20 秒；一次 1 枚順幣，管理者也要 */
 export async function askPlan(body: unknown, adminToken?: string): Promise<Result<PlanAnswer>> {
   try {
     const headers = { ...deviceHeaders(), 'content-type': 'application/json', ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) };
@@ -404,7 +404,7 @@ export async function askPlan(body: unknown, adminToken?: string): Promise<Resul
     const j = (await r.json()) as PlanAnswer & { error?: string };
     return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `暫時失敗，請再試一次（${r.status}）`, status: r.status };
   } catch {
-    return { ok: false, message: `連線斷了，沒收到回答。再按一次就好${adminToken ? '' : '，不會多收順幣'}` };
+    return { ok: false, message: '連線斷了，沒收到回答。再按一次就好，不會多收順幣' };
   }
 }
 /** 看規劃時打勾一件待辦 */
