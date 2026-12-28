@@ -16,7 +16,7 @@ export const API_BASE = ((import.meta.env.VITE_API_BASE as string | undefined) |
 /** 收多久以後開始的（跟伺服器的 MAX_FUTURE_SEC 一樣；v1.851 21 → 60 天，2026-12-09 → 90 天） */
 export const MAX_AHEAD_DAYS = 90;
 
-export async function fetchEvents(origin: LatLng, radiusKm: number, keywords: string[], module = 'current'): Promise<EventOut[]> {
+export async function fetchEvents(origin: LatLng, radiusKm: number, keywords: string[], module = 'current', aheadH = MAX_AHEAD_DAYS * 24): Promise<EventOut[]> {
   const u = new URL(`${API_BASE}/api/events`);
   if (module !== 'current') u.searchParams.set('module', module);
   u.searchParams.set('lat', origin.lat.toFixed(5));
@@ -24,7 +24,7 @@ export async function fetchEvents(origin: LatLng, radiusKm: number, keywords: st
   u.searchParams.set('radius_km', String(radiusKm));
   if (keywords.length > 0) u.searchParams.set('keywords', keywords.join(','));
   // 官方行程常是幾天後的，清單列出 90 天內的（伺服器收 90 天內開始的，v1.851 從 21 天改成 60 天、2026-12-09 改成 90 天），雷達只畫快開始的
-  u.searchParams.set('horizon_h', String(MAX_AHEAD_DAYS * 24));
+  u.searchParams.set('horizon_h', String(aheadH));
   const r = await fetch(u.toString());
   if (!r.ok) throw new Error(`API ${r.status}`);
   const j = (await r.json()) as { events: EventOut[] };

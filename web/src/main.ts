@@ -4840,6 +4840,7 @@ function setSearch(q: string): void {
 let tickOnly = false;
 let lastTimeSig = '';
 function tick(): void {
+  watchStarts();
   if (under3D) return;
   tickOnly = true;
   try {
@@ -5095,15 +5096,20 @@ function render(): void {
   }
 
   // 新變成進行中且在雷達範圍內的事件 → 嗶聲、震動、通知。第一次載入不吵。搜尋只影響畫面，通知照樣看全部
-  const notifyPool = searchTerms.length > 0 ? fetched.filter((it) => shown[categoryOf(it)] && (!onlyActive || activeNow(it, now))) : items;
-  for (const it of notifyPool) {
+  announceStarts(searchTerms.length > 0 ? fetched.filter((it) => shown[categoryOf(it)] && (!onlyActive || activeNow(it, now))) : items, !notifiedOnce);
+  if (lastFetchAt > 0) notifiedOnce = true;
+}
+
+/** 剛開始的提醒一次；quiet：第一次載入，先記著就好 */
+function announceStarts(pool: Item[], quiet: boolean): void {
+  for (const it of pool) {
     if (it.phase !== 'active') continue;
     const seenKey = it.spot ? `spot:${it.spot.key}` : `ev:${it.ev.id}`;
     if (seenActive.has(seenKey)) continue;
     seenActive.add(seenKey);
     // 整天的沒有「開始」的時間點，不然半夜 12 點會一起響；固定據點每天都開，不主動提醒
     // 店家每天開門不提醒
-    if (!notifiedOnce || !notifyOn() || !inScope(it.distanceKm) || it.ev.allDay || it.spot || it.ev.kind === 'store' || isOnlineEv(it.ev)) continue;
+    if (quiet || !notifyOn() || !inScope(it.distanceKm) || it.ev.allDay || it.spot || it.ev.kind === 'store' || isOnlineEv(it.ev)) continue;
     beep(theme.sound);
     try {
       navigator.vibrate?.([120, 80, 160]);
@@ -5134,7 +5140,49 @@ function render(): void {
     showBanner(bannerEl, `${head}：${msg}`, 10_000);
     systemNotify(head, msg, `ev-${it.ev.id}`);
   }
-  if (lastFetchAt > 0) notifiedOnce = true;
+}
+
+/**
+ * 通知不分現在看哪個雷達（2026-12-28 使用者說「不用點到活動雷達 才通知活動」）：在別的雷達、在 3D 裡的時候，
+ * 另外每 10 分鐘抓一次活動雷達快開始的，開始了照樣響、跳通知（範圍、關鍵字、發放和活動的開關都跟活動雷達一樣）
+ */
+const WATCH_EVERY_SEC = 600;
+/** 抓幾小時內開始的（最少要比 WATCH_EVERY_SEC 久） */
+const WATCH_AHEAD_H = 2;
+/** ok：抓到過了；quiet：剛抓到第一次，已經開始的不算「剛開始」 */
+let watched: { at: number; from: LatLng; radius: number; events: EventOut[]; ok: boolean; quiet: boolean } | null = null;
+let watching = false;
+function watchStarts(): void {
+  if (!notifyOn() || (mod.current && !under3D)) {
+    watched = null;
+    return;
+  }
+  const now = nowSec();
+  const radius = fetchRadiusKm(scaleKm);
+  const moved = !watched || watched.radius !== radius || haversineKm(watched.from, origin) > 5;
+  if (!watching && (moved || now - watched!.at >= WATCH_EVERY_SEC)) {
+    const kws = followed();
+    const from = { lat: origin.lat, lng: origin.lng };
+    const quiet = moved || !watched!.ok;
+    watching = true;
+    void (kws.length > 0 ? fetchEvents(from, radius, kws, 'current', WATCH_AHEAD_H) : Promise.resolve<EventOut[]>([]))
+      .then(
+        (list) => (watched = { at: now, from, radius, events: list, ok: true, quiet }),
+        // 連不上：先用手上的，過一分鐘再試
+        () => (watched = { at: now - WATCH_EVERY_SEC + 60, from, radius, events: quiet ? [] : (watched?.events ?? []), ok: !quiet, quiet: false }),
+      )
+      .finally(() => {
+        watching = false;
+      });
+  }
+  if (!watched) return;
+  const pool = dedupeEvents(watched.events)
+    // 車掃要看車隊到哪裡，網頁關著時的推播會通知
+    .filter((ev) => ev.endAt > now && !ev.spot && !ev.route)
+    .map((ev): Item => ({ ev, distanceKm: isOnlineEv(ev) ? 0 : haversineKm(origin, ev), bearing: isOnlineEv(ev) ? 0 : bearingDeg(origin, ev), phase: phaseOf(ev, now) }))
+    .filter((it) => shown[categoryOf(it)]);
+  announceStarts(pool, watched.quiet);
+  watched.quiet = false;
 }
 
 const CATEGORY_NAME: Record<Category, string> = { giveaway: '發放', activity: '活動', spot: '固定據點', job: '職缺' };
@@ -10590,8 +10638,7 @@ function switchModule(id: ModuleId, fetch = true): void {
   selectedLandmark = null;
   selectedBottle = null;
   choosing = null;
-  // 換模組後第一次抓到的不算「新開始」，不要一次響一堆
-  seenActive.clear();
+  // 換模組後第一次抓到的不算「新開始」，不要一次響一堆（提醒過的留著，換回來不會再響一次）
   notifiedOnce = false;
   setFindText('');
   searchTerms = [];
