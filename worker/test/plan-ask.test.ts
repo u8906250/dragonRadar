@@ -1,0 +1,143 @@
+import { Miniflare } from 'miniflare';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Env } from '../src/env';
+import { ASK_MONTH_CAP, ASK_PER_DAY, askPlan, type PlanAsk, planLines, readAnswer } from '../src/planAsk';
+import { readPlan } from '../src/plans';
+import { ReportError } from '../src/reports';
+
+/** 規劃的「問 AI」（2026-12-28）：Claude 換成假的，順幣、每月額度用真的 D1 */
+const files = import.meta.glob('../migrations/*.sql', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const mf = new Miniflare({ modules: true, script: 'export default { fetch: () => new Response() }', d1Databases: ['DB'] });
+let env: Env;
+beforeAll(async () => {
+  const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
+  for (const f of Object.keys(files).sort()) {
+    const all = files[f].replace(/^\s*--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
+    for (const s of all) await DB.prepare(s).run();
+  }
+  env = { DB } as unknown as Env;
+}, 60_000);
+afterAll(() => mf.dispose());
+
+const NOW = Date.UTC(2026, 11, 28, 4) / 1000;
+const ME = 'device-me';
+const stop = (id: string, day: number, name: string, more: Record<string, unknown> = {}) => ({ id, day, name, type: 'temple', lat: 18.7885, lng: 98.9822, place: '泰國 清邁', time: null, stay: null, what: null, note: null, by: null, photos: [], ...more });
+const PLAN = {
+  title: '清邁兩天',
+  days: 2,
+  startDate: '2027-01-03',
+  note: '帶現金',
+  dayNotes: ['早點睡', null],
+  todos: [{ id: 'todo1', text: '訂大象', due: '2026-12-31', done: true }],
+  stops: [stop('aaaa', 1, '帕辛寺', { time: '10:00', stay: 60, note: '穿長褲\n脫鞋' }), stop('bbbb', 1, '夜市', { type: 'street', time: '18:00', what: '吃晚餐' }), stop('cccc', 2, '按摩', { type: 'other', time: '15:30' })],
+};
+const none = { time: '', stay: 0, what: '', note: '' };
+const reply = (v: unknown, stop_reason = 'end_turn'): PlanAsk => async () => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v) }], stop_reason, usage: { input_tokens: 5000, output_tokens: 2000 } }) as never;
+const GOOD = reply({ answer: '第二天可以晚一點。', items: [{ why: '比較不趕', edits: [{ op: 'change', stop: 's3', ...none, time: '16:30', by: '' }] }] });
+const code = (p: Promise<unknown>): Promise<number> => p.then(() => 200, (e: unknown) => (e instanceof ReportError ? e.status : 500));
+const q = (more: Record<string, unknown> = {}) => ({ plan: PLAN, question: '第二天輕鬆一點', ...more });
+const coins = async (): Promise<number> => (await env.DB.prepare("SELECT COUNT(*) AS n FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL").bind(ME).first<{ n: number }>())!.n;
+const spent = async (): Promise<number> => (await env.DB.prepare("SELECT micro FROM woof_spend WHERE month = 'plan:2026-12'").first<{ micro: number }>())?.micro ?? 0;
+const give = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) await env.DB.prepare("INSERT INTO item_grants (device_id, item, reason, created_at) VALUES (?, 'coin', ?, ?)").bind(ME, `t${i}`, NOW).run();
+};
+beforeEach(async () => {
+  for (const t of ['item_grants', 'woof_spend']) await env.DB.prepare(`DELETE FROM ${t}`).run();
+});
+
+describe('給 AI 看的行程', () => {
+  const p = readPlan(PLAN, () => true);
+  it('每一站有代號、星期幾、路上多久、趕不上的', () => {
+    const { text, codes } = planLines(p, { go: { aaaa: { by: 'car', min: 12.4 } }, late: { bbbb: '趕不上：18:20 才到' } }, NOW, '2026-12-28 13:05');
+    expect(text).toContain('今天是 2026/12/28（週一），使用者那邊現在是 2026-12-28 13:05');
+    expect(text).toContain('第 1 天是 2027/1/3（週日）');
+    expect(text).toContain('第 2 天 2027/1/4（週一）');
+    expect(text).toContain('- （完成）訂大象（2026-12-31）');
+    expect(text).toMatch(/\[s1\] 10:00｜帕辛寺｜.*停留 60 分｜備註：穿長褲 ／ 脫鞋｜位置 18\.7885,98\.9822 泰國 清邁\n {2}↓ 搭車 12 分\n\[s2\] 18:00｜夜市/);
+    expect(text).toContain('⚠ 趕不上：18:20 才到');
+    expect(codes.get('s3')?.id).toBe('cccc');
+  });
+});
+
+describe('讀回答', () => {
+  const p = readPlan(PLAN, () => true);
+  const { codes } = planLines(p, { go: {}, late: {} }, NOW, null);
+  const read = (edits: unknown[], more: unknown[] = []) => readAnswer(JSON.stringify({ answer: '好', items: [{ why: '為什麼', edits }, ...more] }), codes, 2)!;
+  it('代號換成那一站，空的欄位是不改', () => {
+    expect(read([{ op: 'change', stop: 's1', ...none, stay: 90, by: '' }]).items[0].edits).toEqual([{ op: 'change', id: 'aaaa', stay: 90 }]);
+    expect(read([{ op: 'move', stop: 's2', day: 2, after: '', time: '' }]).items[0].edits).toEqual([{ op: 'move', id: 'bbbb', day: 2, after: null }]);
+    expect(read([{ op: 'swap', stop: 's3', ...none, name: '帕邢寺', type: 'temple', find: ['Wat Phra Singh', '', 3] }]).items[0].edits).toEqual([{ op: 'swap', id: 'cccc', name: '帕邢寺', type: 'temple', find: ['Wat Phra Singh'] }]);
+    expect(read([{ op: 'add', day: 1, after: 's1', ...none, time: '12:00', name: '咖啡', type: '沒有這種', find: [] }]).items[0].edits).toEqual([{ op: 'add', day: 1, after: 'aaaa', name: '咖啡', type: 'other', find: [], time: '12:00' }]);
+    expect(read([{ op: 'todo', text: '訂位', due: '2026-02-31' }]).items[0].edits).toEqual([{ op: 'todo', text: '訂位', due: null }]);
+  });
+  it('有一個動作讀不懂，那一項整個不要；別項照舊', () => {
+    const ok = { why: '', edits: [{ op: 'remove', stop: 's2' }] };
+    for (const bad of [{ op: 'remove', stop: 's9' }, { op: 'move', stop: 's1', day: 3, after: '', time: '' }, { op: 'move', stop: 's1', day: 1, after: 's1', time: '' }, { op: 'move', stop: 's1', day: 1, after: 's9', time: '' }, { op: 'change', stop: 's1', ...none, time: '25:00', by: '' }, { op: 'boom' }])
+      expect(read([{ op: 'remove', stop: 's1' }, bad], [ok]).items).toEqual([{ why: '', edits: [{ op: 'remove', id: 'bbbb' }] }]);
+  });
+  it('不是 JSON、沒有回答的讀不出來', () => {
+    expect(readAnswer('{"answer": "講到一半', codes, 2)).toBeNull();
+    expect(readAnswer('{"answer": "", "items": []}', codes, 2)).toBeNull();
+  });
+});
+
+describe('問一次', () => {
+  it('管理者不用順幣，看得到這個月額度剩幾 %', async () => {
+    const r = await askPlan(env, q(), null, NOW, GOOD);
+    expect(r).toEqual({ answer: '第二天可以晚一點。', items: [{ why: '比較不趕', edits: [{ op: 'change', id: 'cccc', time: '16:30' }] }], left: 99 });
+    expect(await spent()).toBe(5000 * 2 + 2000 * 10);
+  });
+  it('其他人扣一枚，不回額度；沒有順幣不能問，也不花錢', async () => {
+    expect(await code(askPlan(env, q(), ME, NOW, GOOD))).toBe(400);
+    expect(await spent()).toBe(0);
+    await give(2);
+    expect((await askPlan(env, q(), ME, NOW, GOOD)).left).toBeUndefined();
+    expect(await coins()).toBe(1);
+  });
+  it('連不上、讀不出來、不肯回答：順幣退回，連不上的不算錢', async () => {
+    await give(1);
+    expect(await code(askPlan(env, q(), ME, NOW, async () => Promise.reject(new Error('down'))))).toBe(503);
+    expect([await coins(), await spent()]).toEqual([1, 0]);
+    expect(await code(askPlan(env, q(), ME, NOW, reply('不是 JSON', 'max_tokens')))).toBe(422);
+    expect(await code(askPlan(env, q(), ME, NOW, reply('', 'refusal')))).toBe(422);
+    expect(await coins()).toBe(1);
+    expect(await spent()).toBe(2 * 30_000);
+  });
+  it('同一個代碼再問一次不再收，只有一次', async () => {
+    await give(3);
+    const token = 'abcdefgh12345678';
+    await askPlan(env, q({ token }), ME, NOW, GOOD);
+    await askPlan(env, q({ token }), ME, NOW + 5, GOOD);
+    expect(await coins()).toBe(2);
+    await askPlan(env, q({ token }), ME, NOW + 9, GOOD);
+    expect(await coins()).toBe(1);
+  });
+  it('上一個還在想不能再問；中斷太久的順幣退回', async () => {
+    await give(2);
+    let go: () => void = () => {};
+    const slow: PlanAsk = (e, s, u) => new Promise<void>((r) => (go = r)).then(() => GOOD(e, s, u));
+    const first = askPlan(env, q(), ME, NOW, slow);
+    while ((await coins()) === 2) await new Promise((r) => setTimeout(r, 5));
+    expect(await code(askPlan(env, q(), ME, NOW + 1, GOOD))).toBe(409);
+    while (go.toString() === '() => {}') await new Promise((r) => setTimeout(r, 5));
+    go();
+    await first;
+    await env.DB.prepare("UPDATE item_grants SET used_for = 'planask:wait:zzzzzzzz' WHERE used_for LIKE 'planask:%'").run();
+    await askPlan(env, q(), ME, NOW + 400, GOOD);
+    expect(await coins()).toBe(1);
+  });
+  it('一天最多幾次、這個月的額度用完就停（順幣退回）', async () => {
+    await give(ASK_PER_DAY + 2);
+    for (let i = 0; i < ASK_PER_DAY; i++) await askPlan(env, q(), ME, NOW + i, GOOD);
+    expect(await code(askPlan(env, q(), ME, NOW + 60, GOOD))).toBe(429);
+    await env.DB.prepare("UPDATE woof_spend SET micro = ? WHERE month = 'plan:2026-12'").bind(ASK_MONTH_CAP - 1000).run();
+    expect(await code(askPlan(env, q(), null, NOW + 60, GOOD))).toBe(402);
+    expect(await code(askPlan(env, q(), ME, NOW + 90_000, GOOD))).toBe(402);
+    expect(await coins()).toBe(2);
+  });
+  it('沒寫問題、沒有站的不能問；還沒取名稱的可以', async () => {
+    expect(await code(askPlan(env, q({ question: ' ' }), null, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: [] } }), null, NOW, GOOD))).toBe(400);
+    expect(await code(askPlan(env, q({ plan: { ...PLAN, title: '' } }), null, NOW, GOOD))).toBe(200);
+  });
+});

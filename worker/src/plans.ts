@@ -241,7 +241,7 @@ export function readPlan(body: unknown, isType: (t: string) => boolean): PlanInp
   return { title, days, startDate, note, dayNotes, todos: readTodos(b.todos), public: b.public === true, stops };
 }
 
-async function readBody(env: Env, body: unknown): Promise<PlanInput> {
+export async function readBody(env: Env, body: unknown): Promise<PlanInput> {
   const types = (Array.isArray((body as { stops?: unknown } | null)?.stops) ? (body as { stops: Array<{ type?: unknown }> }).stops : []).map((s) => s?.type);
   // 管理者剛新增的類型：這個 isolate 可能還沒讀到
   if (types.some((t) => typeof t === 'string' && t && !isStoreTypeOf('sights', t))) await loadCustomTypes(env, true);

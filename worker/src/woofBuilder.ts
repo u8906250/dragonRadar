@@ -338,9 +338,10 @@ const EARTH_TOOLS: Anthropic.Tool[] = TOOLS.map((t) => {
 
 // ---- 錢
 /** 這個月記一筆（最多會花的）；超過上限就不記、回傳 false（市政小幫手的建議也用，civicAdvice.ts） */
-export async function reserve(env: Env, month: string, micro: number): Promise<boolean> {
+/** cap、month：規劃的「問 AI」另外算自己的（planAsk.ts，month 是「plan:2026-12」） */
+export async function reserve(env: Env, month: string, micro: number, cap = MONTH_CAP): Promise<boolean> {
   await env.DB.prepare('INSERT OR IGNORE INTO woof_spend (month, micro) VALUES (?, 0)').bind(month).run();
-  const r = await env.DB.prepare('UPDATE woof_spend SET micro = micro + ?1 WHERE month = ?2 AND micro + ?1 <= ?3').bind(micro, month, MONTH_CAP).run();
+  const r = await env.DB.prepare('UPDATE woof_spend SET micro = micro + ?1 WHERE month = ?2 AND micro + ?1 <= ?3').bind(micro, month, cap).run();
   return (r.meta?.changes ?? 0) > 0;
 }
 /** 這個月的花費加減（市政小幫手的建議：先記的改成實際花的） */

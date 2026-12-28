@@ -44,6 +44,7 @@ import { purgeGeoSearch, searchPlaces } from './geo-search';
 import { mapLink } from './mapLink';
 import { routeLegs } from './route-time';
 import { addPlanPhoto, planPhoto, purgePlanPhotos } from './planPhotos';
+import { askPlan } from './planAsk';
 import { planFromText } from './planText';
 import { createPlan, deletePlan, getPlan, myPlans, purgePlans, tickTodo, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
@@ -585,6 +586,13 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 貼上的行程文字讀成每天每一站（planText.ts），不存：{ text }
   if (path === '/api/plan-text' && req.method === 'POST') {
     return jsonResponse(await planFromText(env, await readJson(req), await ipHash(env, req), now), 200, { 'cache-control': 'no-store' });
+  }
+  // 規劃「問 AI」（planAsk.ts）：{ plan, question, go, late, token }，回傳建議怎麼改；不存行程、不改行程。一次 1 枚順幣（管理者不用）
+  if (path === '/api/plan-ask' && req.method === 'POST') {
+    const dev = await deviceId(env, req);
+    const admin = isAdmin(req, env);
+    if (!admin && !dev) throw new HttpError(400, '缺少裝置代碼，請重新整理頁面');
+    return jsonResponse(await finishEvenIfGone(ctx, askPlan(env, await readJson(req), admin ? null : dev, now)), 200, { 'cache-control': 'no-store' });
   }
   // 規劃每一站的照片（planPhotos.ts）：上傳一張拿一個代碼，存規劃時放進那一站
   if (path === '/api/plan-photos' && req.method === 'POST') {
