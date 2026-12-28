@@ -1665,7 +1665,7 @@ function stayIn3D(): boolean {
 }
 
 /**
- * 公民雷達的市政問題在地球的 3D 走得到的地方（大安區、信義區，earth-area.ts）的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）；
+ * 公民雷達的市政問題在地球的 3D 走得到的地方（大安區、信義區、中山區，earth-area.ts）的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）；
  * 市政小幫手（提案、問建議）先只有國館到 101 那一塊（公尺 [西, 南, 東, 北]，跟 park3d.ts HELPER_BOX、worker 的 earth3d/xinyi.json walk 一樣）
  */
 const CIVIC_HELP_BOX: [number, number, number, number] = [-215, -730, 640, 215];
@@ -1771,6 +1771,8 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
           if (at && w === 'woof' && youOn === 'woof') void woofViewAt(at);
         },
         onWorld: (to) => void landIn3D(to),
+        // 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」）；待在 3D 的分頁不能離開 3D，就沒有
+        game: !stay && (RAT_OPEN || token) ? { issues: Object.values(RAT_STAGES).map((s) => s.issue), play: (id) => openRat(ratStageOf({ id })!) } : undefined,
         onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
         onDogHome: () => showBanner(bannerEl, '小法回國館了', 3000),
       });
@@ -1782,13 +1784,16 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
 }
 
 /**
- * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「道具」進去；在 3D 裡按的先離開 3D。
+ * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「道具」進去；
+ * 在 3D 裡（走到那條巷子附近、點那則的圖示、「道具」）按的先離開 3D，玩完回到 3D 原本站的地方。
  * 還沒開放的時候（rat-rules.ts RAT_OPEN）只有管理者看得到按鈕
  */
 const ratStageOf = (ev: { id: number }): RatStageId | null =>
   RAT_OPEN || lsGet(LS_ADMIN_TOKEN) ? ((Object.keys(RAT_STAGES) as RatStageId[]).find((k) => RAT_STAGES[k].issue === ev.id) ?? null) : null;
 function openRat(stage: RatStageId): void {
-  if (p3dMod?.current3D()) p3dMod.current3D()!.close();
+  const in3d = p3dMod?.current3D() ?? null;
+  const from = in3d?.world();
+  in3d?.close();
   if (opening3D) return;
   opening3D = true;
   let gone = false;
@@ -1799,7 +1804,10 @@ function openRat(stage: RatStageId): void {
     opening3D = false;
     cover3D(false);
     hideLoading3D();
+    // 從 3D 進來的回 3D（按「看這則市政問題」的不回，去雷達）
+    if (from) window.setTimeout(() => !toIssue && open3D(from));
   };
+  let toIssue = false;
   showLoading3D(() => (closeRat ?? done)());
   void painted()
     .then(() => import('./rat-game3d'))
@@ -1813,6 +1821,7 @@ function openRat(stage: RatStageId): void {
         onExit: done,
         onCoins: setCoins,
         onIssue: (id) => {
+          toIssue = true;
           if (!mod.issues) switchModule('party');
           void reveal(id, true);
         },

@@ -1,6 +1,6 @@
 /**
- * 地球 3D 街道的地面（2026-12-23 使用者說「先做大安區跟信義區」；純函式，不用 three.js）：
- * 走得到哪裡（兩個區）、多高（平地是 0，象山、拇指山這些真的山坡才有高度）。資料是 earth3d/index.json（gen-earth3d-city.py）。
+ * 地球 3D 街道的地面（2026-12-23 使用者說「先做大安區跟信義區」，12-28 加中山區；純函式，不用 three.js）：
+ * 走得到哪裡（大安、信義、中山三個區）、多高（平地是 0，象山、拇指山、劍潭山這些真的山坡才有高度）。資料是 earth3d/index.json（gen-earth3d-city.py）。
  * 高度是 20 公尺一格的方格，每一格沿著西南—東北的對角線分成兩個三角形；畫出來的山坡就是這些三角形，
  * 所以 heightAt 跟畫面上的完全一樣，貼在山坡上的馬路切成一樣的三角形就不會穿出來（drape）。
  * 座標是公尺 [東, 北]，跟國館同一個原點
@@ -14,7 +14,7 @@ export interface EarthGroundData {
   mask: number;
   /** 走得到的範圍：一格 mask 公尺、一個位元 */
   walk: string;
-  /** 兩個區的外框 */
+  /** 這幾個區的外框 */
   ring: string;
   tStep: number;
   /** 高度（分米，Uint16 小端） */
@@ -30,7 +30,7 @@ export class EarthGround {
   /** 高度有幾個點（東西、南北）：格子少一 */
   readonly nx: number;
   readonly ny: number;
-  /** 兩個區的外框 */
+  /** 這幾個區的外框 */
   readonly rings: Pt[][];
   private readonly h: Uint16Array;
   private readonly cov: string;

@@ -2,7 +2,7 @@
  * 地球的 3D 叫車（2026-12-22 使用者說「在馬路邊可以叫車1順幣 叫完後一台外型像robotaxi(金色那台) 遠處開過來 進去後可以開這台車直到下車為止」）：
  * 車子從哪裡開過來、停哪裡、你開的時候怎麼走（純函式，不用 three.js；車子的樣子在 taxi3d.ts）。
  * 使用者選的：只有地球的 3D、只能開在馬路上（開到人行道、房子邊會被擋住停下來）、從車子後上方看、下車後車子自己開走。
- * 馬路是 OpenStreetMap 的線和寬度（earth3d/index.json 的 r，2026-12-23 起是大安區、信義區）；座標是公尺 [東, 北]，方向 h 跟 3D 的 yaw 一樣：往前是 [sin h, cos h]
+ * 馬路是 OpenStreetMap 的線和寬度（earth3d/index.json 的 r，2026-12-23 起是大安區、信義區，12-28 加中山區）；座標是公尺 [東, 北]，方向 h 跟 3D 的 yaw 一樣：往前是 [sin h, cos h]
  */
 import { Grid, type Pt } from './woof-land';
 
@@ -392,7 +392,7 @@ export class TaxiRoads {
       const bend = Math.abs(wrap(this.dirs[b].h - this.dirs[a].h));
       return bend > 2.4 ? Infinity : bend * 15;
     };
-    // 兩個區有幾萬段馬路：用堆積找最近的（以前一個個比，路多了會停一下）
+    // 有幾萬段馬路：用堆積找最近的（以前一個個比，路多了會停一下）
     const open = new Heap();
     for (const k of start) open.push(k, cost[k]);
     for (let k = open.pop(); k >= 0; k = open.pop()) {

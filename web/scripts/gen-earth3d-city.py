@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-地球 3D 的街道：大安區、信義區（2026-12-23 使用者說「幫我把台北市整個3D街道畫出來」「先做大安區跟信義區」）。
+地球 3D 的街道：大安區、信義區（2026-12-23 使用者說「幫我把台北市整個3D街道畫出來」「先做大安區跟信義區」）、中山區（2026-12-28 使用者說）。
 產生 web/public/earth3d/index.json（路網、地形、走得到的範圍）和 c/<格>.json（一格 400 公尺：房子、斑馬線、樹、燈…，走近才讀），earth-city3d.ts 畫。
 
 - 詳細資料：OpenStreetMap（© OpenStreetMap contributors，ODbL），官方 API 一塊塊抓好放在 scripts/.earth3d/daan-xinyi/（106 塊，存著不重抓；
   國館到 101 那 16 塊是 gen-earth3d.py 抓的 scripts/.earth3d/map/）。之後做更大的範圍不要再用這個 API 抓，改用整包的檔案
+- 中山區：gen-earth3d-tiles.py 從向量圖磚整理成一樣的格式，放在 scripts/.earth3d/zhongshan/（先跑那支）；哪些是估的寫在那支裡
 - 規則跟 gen-earth3d.py（國館到 101 那一塊）一樣：房子的高度、外觀、馬路寬、斑馬線、路燈；常數、小函式從那支借
-- 區界：taiwan-atlas 的鄉鎮市區界（gen-election.py 用的那份）；走得到的範圍是兩個區往外 WALK_OUT 公尺（邊上的馬路整條都走得到），
+- 區界：taiwan-atlas 的鄉鎮市區界（gen-election.py 用的那份）；走得到的範圍是這幾個區往外 WALK_OUT 公尺（邊上的馬路整條都走得到），
   再往外 VIEW_OUT 公尺的房子、馬路只是看得到
 - 地形：汪星那份（woof3d，gen-woof-world.mjs 從 Terrarium 高程磚整理的）。平地一律當 0；比國館高 10 公尺以上、連著真的山的地方才有高度
   （高程磚把大樓也算進去，市區一小塊一小塊的高起來不是真的山）；馬路附近抹平一點
@@ -35,12 +36,12 @@ spec.loader.exec_module(G)
 num, area, centroid, in_ring, seg_dist, hash01, enc, en_ = G.num, G.area, G.centroid, G.in_ring, G.seg_dist, G.hash01, G.enc, G.en_
 O, MX, MY, Q = G.O, G.MX, G.MY, G.Q
 
-SRC = [os.path.join(HERE, '.earth3d', 'map'), os.path.join(HERE, '.earth3d', 'daan-xinyi')]
+SRC = [os.path.join(HERE, '.earth3d', 'map'), os.path.join(HERE, '.earth3d', 'daan-xinyi'), os.path.join(HERE, '.earth3d', 'stage-minquan60'), os.path.join(HERE, '.earth3d', 'zhongshan')]
 TOWNS = os.path.join(HERE, '.election', 'atlas', 'package', 'towns-10t.json')
 WOOF = os.path.join(HERE, '..', 'public', 'woof3d')
 OUT = os.path.join(HERE, '..', 'public', 'earth3d')
 AREA_TS = os.path.join(HERE, '..', 'src', 'earth-area.ts')
-DISTRICTS = ('大安區', '信義區')
+DISTRICTS = ('大安區', '信義區', '中山區')
 CELL = 400
 WALK_OUT = 30
 VIEW_OUT = 320
@@ -249,7 +250,7 @@ def main():
         if ('building' not in t and 'building:part' not in t) or t.get('building') == 'no' or t.get('location') == 'underground' or (num(t.get('layer')) or 0) < 0:
             continue
         r = closed_ring(w)
-        if r and abs(area(r)) >= 4:
+        if r and (abs(area(r)) >= 4 or t.get('barrier') == 'guard_rail'):
             items.append({'rings': norm(r, []), 'tags': t, 'id': w['id'], 'part': 'building:part' in t})
     for r in rels.values():
         t = r.get('tags', {})
@@ -260,9 +261,10 @@ def main():
             holes = [h for h in inners if in_ring(centroid(h), o)]
             if abs(area(o)) >= 4:
                 items.append({'rings': norm(o, holes), 'tags': t, 'id': -r['id'], 'part': 'building:part' in t})
-    if STAGE:
-        cx, cy = en_(*STAGES[STAGE]['at'])
-        for (x0, y0, x1, y1), w in STAGES[STAGE]['fill']:
+    # 滅鼠行動那條巷子：遊戲裡、走路經過看到的房子一樣
+    for S in [STAGES[STAGE]] if STAGE else STAGES.values():
+        cx, cy = en_(*S['at'])
+        for (x0, y0, x1, y1), w in S['fill']:
             n = max(1, round((x1 - x0) / w))
             for k in range(n):
                 a, b = cx + x0 + (x1 - x0) * k / n, cx + x0 + (x1 - x0) * (k + 1) / n
@@ -535,7 +537,7 @@ def main():
     paths = []
     for w in ways.values():
         t = w.get('tags', {})
-        pw = G.PATHS.get(t.get('highway'))
+        pw = num(t.get('width')) if t.get('aeroway') in ('runway', 'taxiway') else G.PATHS.get(t.get('highway'))
         if not pw or skip_way(t) or t.get('bridge') not in (None, 'no') or t.get('footway') in ('sidewalk', 'crossing') or t.get('area') == 'yes':
             continue
         pts = way_pts(w)
@@ -687,9 +689,12 @@ def main():
         return 0 if v == W['sea'] else v / 10 - W['ref']
 
     D = [[dem(i, j) for i in range(TX)] for j in range(TY)]
-    # 只留連著真的山的
+    # 只留連著真的山的；基隆河北邊（圓山大飯店、劍潭山、大直後面）：是樹林、或高過 70 公尺才當起點（大直的大樓也有 40 公尺）
+    def north_hill(p, d):
+        return p[1] > 3300 and (d > 70 or cover(p) == 'w')
+
     keep = [[False] * TX for _ in range(TY)]
-    st = [(i, j) for j in range(TY) for i in range(TX) if D[j][i] > HILL_M and (X0 + i * T_STEP > 900 or Y0 + j * T_STEP < -1300)]
+    st = [(i, j) for j in range(TY) for i in range(TX) if D[j][i] > HILL_M and (X0 + i * T_STEP > 900 and Y0 + j * T_STEP < 1500 or Y0 + j * T_STEP < -1300 or north_hill((X0 + i * T_STEP, Y0 + j * T_STEP), D[j][i]))]
     for i, j in st:
         keep[j][i] = True
     while st:
@@ -994,7 +999,7 @@ def main():
     with open(os.devnull if STAGE else AREA_TS, 'w', encoding='utf-8') as f:
         f.write('// 用 scripts/gen-earth3d-city.py 產生，不要手改。區界：taiwan-atlas（內政部鄉鎮市區界）\n')
         f.write("import { inRing, toEN, type Pt } from './woof-land';\n\n")
-        f.write('/** 地球的 3D 走得到的範圍：大安區、信義區的外框（簡化，公尺 [東, 北]，原點是 WOOF_O） */\n')
+        f.write('/** 地球的 3D 走得到的範圍：大安區、信義區、中山區的外框（簡化，公尺 [東, 北]，原點是 WOOF_O） */\n')
         f.write('export const EARTH3D_RINGS: ReadonlyArray<Pt[]> = [\n')
         for ring in rings:
             q = simplify(ring, 12)

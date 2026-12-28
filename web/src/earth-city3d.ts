@@ -1,7 +1,7 @@
 /**
  * 地球 3D 國館外面的信義區（2026-12-21 使用者說「幫我把台北市議會 台北市政府 101畫出來 並把附近的路畫出來 可以從國館走過去」；
  * 其他大樓照 OpenStreetMap 畫、走得到「國館到 101 這一塊」（光復南路、忠孝東路、松智路、信義路），這兩個是使用者選的）。
- * 2026-12-23 使用者說「幫我把台北市整個3D街道畫出來」「先做大安區跟信義區」：範圍變成兩個區，照同一套規則（gen-earth3d-city.py）。
+ * 2026-12-23 使用者說「幫我把台北市整個3D街道畫出來」「先做大安區跟信義區」：範圍變成兩個區，照同一套規則（gen-earth3d-city.py）；2026-12-28 使用者說「中山區的3D也幫我畫出來」，三個區。
  * 資料是 web/public/earth3d/index.json（路網、地形、走得到的範圍）和 c/<格>.json（400 公尺一格，走近才讀；© OpenStreetMap contributors），
  * park3d.ts 在地球才載入。讀進來的格子一小步一小步整理、蓋（每一格畫面 BUILD_MS 毫秒），遠的拆掉，開車才不會一頓一頓。
  * - 房子：外框、高度照 OSM（沒寫高度的照樓層數、大小估）；外牆照類型畫一格格的窗（玻璃帷幕、辦公大樓、公寓），一樓是店面，晚上有些窗亮著；
@@ -15,7 +15,7 @@
  * - 山坡（象山、拇指山、福州山）：真的地形（earth-ground.ts），平地一律是 0；山上的樹林隨便種的，步道是 OSM 的；山坡上的馬路、步道貼著地面
  * - 高架橋、捷運高架段：位置是 OSM 的，離地多高是估的；底下走得過去，上面走不到
  * - 人行道、廣場：淺灰的地磚；草地、水池、行道樹（OSM 的樹）、路燈（OSM 有的那幾支）。路上沒有車子、行人
- * 人走得到兩個區裡面（和邊上的馬路）；房子（離地 PASS_H 以上的不擋，例如市議會圓筒底下）、水、樹幹、號誌桿擋路。
+ * 人走得到這幾個區裡面（和邊上的馬路）；房子（離地 PASS_H 以上的不擋，例如市議會圓筒底下）、水、樹幹、號誌桿擋路。
  * 座標都是公尺：[往東, 往北]，跟 park3d.ts 同一個原點；three.js 裡是 (東, 高, -北)
  */
 import * as THREE from 'three';
@@ -89,7 +89,7 @@ export interface EarthCityOptions {
 
 export interface EarthCity {
   group: THREE.Group;
-  /** 兩個區的方框 */
+  /** 這幾個區的方框 */
   bounds: Box;
   /** 國館外面這裡站不站得住（走得到的範圍裡，不在房子、水裡，沒撞到樹幹、號誌桿；那一格還沒讀到也不行） */
   canStand(p: Pt): boolean;
@@ -1910,7 +1910,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   let glow = -1;
   let litAt0 = -Infinity;
   // ---- 地圖（小地圖、大地圖；2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）：照 OSM 畫綠地、水、馬路、房子、國館，
-  // 走得到的兩個區外面蓋淡（瞬間移動、車子只能去走得到的地方；地標、路名另外畫，earth-map-labels.ts）。拉遠看整個範圍的時候只畫大條的路
+  // 走得到的範圍外面蓋淡（瞬間移動、車子只能去走得到的地方；地標、路名另外畫，earth-map-labels.ts）。拉遠看整個範圍的時候只畫大條的路
   const drawPark = parkMapDrawer(o.parkMap, o.outline);
   const roadBox = roads.map((r) => boxOf(r.pts));
   /** 山坡：一格一個像素，樹林綠色、朝西北的亮一點 */
@@ -1969,7 +1969,7 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
     g.fill('evenodd');
     // 馬路：白色，照路寬（太細的至少 1 像素），外面一圈淡灰的邊
     g.lineCap = g.lineJoin = 'round';
-    // 一樣寬的合在一起畫（兩個區有上萬條）；拉遠了不畫巷子、停車場的通道
+    // 一樣寬的合在一起畫（有上萬條）；拉遠了不畫巷子、停車場的通道
     const wide = new Map<number, number[]>();
     roads.forEach((r, i) => {
       if ((mpp > 3 && (r.cls === 'v' || r.cls === 'b')) || (mpp > 6 && r.cls === 'm') || !seen(roadBox[i], r.w)) return;
@@ -2020,8 +2020,9 @@ export function buildEarthCity(o: EarthCityOptions): EarthCity {
   function inBuilding(p: Pt, m = BODY): boolean {
     return bGrid.at(p).some((b) => inBox(p, b.box, m) && ((inRing(p, b.rings[0]) && !b.rings.slice(1).some((h) => inRing(p, h))) || b.rings.some((r) => r.some((a, i) => segDist(p, a, r[(i + 1) % r.length]) < m))));
   }
+  // 河上的橋（基隆河，畫成平的）走得過去
   function inWater(p: Pt): boolean {
-    return wGrid.at(p).some((w) => inBox(p, w.box) && inRing(p, w.rings[0]) && !w.rings.slice(1).some((h) => inRing(p, h)));
+    return !roadNear(p, 0.2) && wGrid.at(p).some((w) => inBox(p, w.box) && inRing(p, w.rings[0]) && !w.rings.slice(1).some((h) => inRing(p, h)));
   }
   /** 高架下來的斜坡，低到走不過去的地方 */
   const underRamp = (p: Pt): boolean =>

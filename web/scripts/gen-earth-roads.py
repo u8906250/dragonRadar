@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 地球 3D 大地圖上的路名寫在哪裡（2026-12-22 使用者說「叫車 選目的地 地圖沒有地標顯示 例如101 很難選地點」）：
-從抓好的 OpenStreetMap（scripts/.earth3d/map、daan-xinyi，跟 gen-earth3d-city.py 同一份；先跑那支）整理成 src/earth-roads.ts，
-範圍是大安區、信義區（2026-12-23，public/earth3d/index.json 的 ring）。
+從抓好的 OpenStreetMap（scripts/.earth3d/map、daan-xinyi、stage-minquan60、zhongshan，跟 gen-earth3d-city.py 同一份；先跑那支）整理成 src/earth-roads.ts，
+範圍是大安區、信義區（2026-12-23）、中山區（12-28，public/earth3d/index.json 的 ring）。
 同一條路每 SPAN 公尺寫一次，寫在路的中間（分隔島兩邊分開畫的取兩邊的中間）；彎的路一段一段看方向。
 用法：python3 scripts/gen-earth-roads.py
 """
@@ -36,7 +36,7 @@ def rings():
 
 
 def inside(p, rs, m=14):
-    """在兩個區裡面（邊上的馬路多給 m 公尺）"""
+    """在這幾個區裡面（邊上的馬路多給 m 公尺）"""
     def one(q):
         for r, b in rs:
             if not (b[0] <= q[0] <= b[2] and b[1] <= q[1] <= b[3]):
@@ -55,7 +55,7 @@ def inside(p, rs, m=14):
 def main():
     RS = rings()
     N, W = {}, {}
-    for f in glob.glob(os.path.join(HERE, '.earth3d', 'map', '*.json')) + glob.glob(os.path.join(HERE, '.earth3d', 'daan-xinyi', '*.json')):
+    for f in [f for d in ('map', 'daan-xinyi', 'stage-minquan60', 'zhongshan') for f in glob.glob(os.path.join(HERE, '.earth3d', d, '*.json'))]:
         for e in json.load(open(f, encoding='utf-8'))['elements']:
             if e['type'] == 'node':
                 N[e['id']] = ((e['lon'] - O[1]) * MX, (e['lat'] - O[0]) * MY)

@@ -1,6 +1,6 @@
 /**
  * 地球 3D 裡雷達上的點（2026-12-24 使用者說「幫我把大安跟信義區的雷達上的點 標註進3D裡面」）：
- * 各個雷達的店家、活動在大安區、信義區裡的，招牌掛在最近那條馬路的店面前面。公民雷達的市政問題另外畫（civic3d.ts）。
+ * 各個雷達的店家、活動在大安區、信義區、中山區裡的，招牌掛在最近那條馬路的店面前面。公民雷達的市政問題另外畫（civic3d.ts）。
  * 這裡只算（不碰畫面），畫在 radar-spots3d.ts
  */
 import { storeWindow, type OpenSlot } from './open-days';
@@ -102,7 +102,7 @@ export interface SpotState {
   /** 卡片上寫的 */
   line: string;
 }
-/** 現在開著嗎：店家照營業時段，活動照開始、結束的時間（大安區、信義區，都是台灣時間） */
+/** 現在開著嗎：店家照營業時段，活動照開始、結束的時間（都是台灣時間） */
 export function spotState(s: RadarSpot, now: number): SpotState {
   const { ev } = s;
   if (ev.kind === 'store') {

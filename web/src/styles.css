@@ -2907,6 +2907,8 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-trail { padding: 8px 18px; border-radius: 999px; border: 2px solid #15171c; background: rgba(244, 239, 230, 0.95); color: #15171c; box-shadow: 2px 2px 0 #15171c; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .p3d-trail.on { background: #ea611d; color: #fff; }
 .p3d-trail[hidden] { display: none; }
+/* 小遊戲「滅鼠行動」（2026-12-28）：走到那條巷子附近才出現 */
+.p3d-game { background: #ffe08a; }
 .p3d-trail:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d-feed { display: flex; align-items: center; gap: 8px; padding: 6px 16px 6px 8px; border-radius: 999px; border: 2px solid #15171c; background: #ffe08a; color: #15171c; box-shadow: 2px 2px 0 #15171c; font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .p3d-feed[hidden] { display: none; }

@@ -1,7 +1,7 @@
 /**
  * 地球 3D 大地圖、小地圖上的地標和路名（2026-12-22 使用者說「叫車 選目的地 地圖沒有地標顯示 例如101 很難選地點」，
  * 選了「地標、常去的地方、整個範圍都做」）：有哪些、停哪裡、字怎麼排才不重疊（純函式；畫的在 earth-map-labels.ts）。
- * 2026-12-23 起範圍是大安區、信義區。名稱、位置：© OpenStreetMap contributors（ODbL）；座標是公尺 [東, 北]，跟 earth3d/index.json 一樣
+ * 2026-12-23 起範圍是大安區、信義區，12-28 加中山區。名稱、位置：© OpenStreetMap contributors（ODbL）；座標是公尺 [東, 北]，跟 earth3d/index.json 一樣
  */
 import { EARTH_ROADS } from './earth-roads';
 import type { Box, Pt } from './woof-land';
@@ -30,9 +30,9 @@ export interface EarthPlace {
 export const EARTH_PLACES: readonly EarthPlace[] = [
   // 大的先排：看整個範圍的時候，後面的寫不下就不寫
   { name: '台北101', at: [525, -634], go: [533, -686], kind: 'tower', rank: 1, mini: true, chip: '台北101' },
+  { name: '國父紀念館', at: [70, 67], go: [66, -186], stand: [68, 2], kind: 'hall', rank: 1, mini: true, chip: '國父紀念館' },
   { name: '臺北市政府', at: [491, -208], go: [416, -208], kind: 'gov', rank: 1, mini: true, chip: '市政府' },
   { name: '臺北市議會', at: [243, -106], go: [207, -106], kind: 'gov', rank: 1, mini: true, chip: '市議會' },
-  { name: '國父紀念館', at: [70, 67], go: [66, -186], stand: [68, 2], kind: 'hall', rank: 1, mini: true, chip: '國父紀念館' },
   { name: '大安森林公園', at: [-2458, -1077], go: [-2239, -1080], stand: [-2458, -1077], kind: 'park', rank: 1, mini: true, chip: '大安森林公園' },
   { name: '國立臺灣大學', label: '臺灣大學', at: [-2250, -2470], go: [-2598, -2503], kind: 'school', rank: 1, mini: true, chip: '臺灣大學' },
   { name: '象山', at: [1608, -1422], go: [1100, -1083], kind: 'peak', rank: 1, mini: true, chip: '象山' },
@@ -61,6 +61,25 @@ export const EARTH_PLACES: readonly EarthPlace[] = [
   { name: '捷運台電大樓站', label: '台電大樓站', at: [-2880, -2370], go: [-2879, -2368], kind: 'metro', rank: 1 },
   { name: '捷運永春站', label: '永春站', at: [1624, 163], go: [1624, 153], kind: 'metro', rank: 1 },
   { name: '捷運後山埤站', label: '後山埤站', at: [2292, 591], go: [2256, 559], kind: 'metro', rank: 1 },
+  { name: '行天宮', at: [-2597, 2619], go: [-2593, 2652], kind: 'hall', rank: 1, mini: true, chip: '行天宮' },
+  { name: '圓山大飯店', at: [-3368, 4353], go: [-3490, 4320], kind: 'hotel', rank: 1, mini: true, chip: '圓山大飯店' },
+  { name: '臺北市立美術館', label: '北美館', at: [-3524, 3608], go: [-3585, 3633], kind: 'hall', rank: 1, mini: true, chip: '北美館' },
+  { name: '美麗華百樂園', label: '美麗華', at: [-190, 4840], go: [-197, 4789], kind: 'shop', rank: 1, mini: true, chip: '美麗華' },
+  { name: '國民革命忠烈祠', label: '忠烈祠', at: [-2696, 4431], go: [-2678, 4297], kind: 'hall', rank: 1, mini: true, chip: '忠烈祠' },
+  { name: '大佳河濱公園', at: [-2078, 3907], go: [-2220, 3765], stand: [-2078, 3907], kind: 'park', rank: 1, mini: true, chip: '大佳河濱公園' },
+  { name: '榮星花園公園', label: '榮星花園', at: [-2068, 2606], go: [-2074, 2561], stand: [-2068, 2606], kind: 'park', rank: 1, mini: true, chip: '榮星花園' },
+  { name: '捷運中山站', label: '中山站', at: [-3954, 1462], go: [-3951, 1463], kind: 'metro', rank: 1, chip: '捷運中山站' },
+  { name: '捷運松江南京站', label: '松江南京站', at: [-2679, 1395], go: [-2681, 1397], kind: 'metro', rank: 1 },
+  { name: '捷運行天宮站', label: '行天宮站', at: [-2667, 2213], go: [-2667, 2213], kind: 'metro', rank: 1 },
+  { name: '捷運中山國小站', label: '中山國小站', at: [-3328, 2574], go: [-3325, 2575], kind: 'metro', rank: 1 },
+  { name: '捷運中山國中站', label: '中山國中站', at: [-1553, 2354], go: [-1553, 2354], kind: 'metro', rank: 1 },
+  { name: '捷運南京復興站', label: '南京復興站', at: [-1577, 1375], go: [-1571, 1375], kind: 'metro', rank: 1 },
+  { name: '捷運民權西路站', label: '民權西路站', at: [-4054, 2593], go: [-4054, 2593], kind: 'metro', rank: 1 },
+  { name: '捷運圓山站', label: '圓山站', at: [-3980, 3540], go: [-3988, 3545], kind: 'metro', rank: 1 },
+  { name: '捷運大直站', label: '大直站', at: [-1226, 4474], go: [-1228, 4468], kind: 'metro', rank: 1, chip: '捷運大直站' },
+  { name: '捷運劍南路站', label: '劍南路站', at: [-398, 5026], go: [-398, 5026], kind: 'metro', rank: 1 },
+  { name: '捷運忠孝新生站', label: '忠孝新生站', at: [-2699, 319], go: [-2698, 325], kind: 'metro', rank: 1 },
+  { name: '捷運雙連站', label: '雙連站', at: [-3924, 2016], go: [-3926, 2014], kind: 'metro', rank: 1 },
   { name: '臺北大巨蛋', at: [-2, 330], go: [-2, 212], kind: 'stadium', rank: 2 },
   { name: '微風南山', at: [675, -555], go: [606, -555], kind: 'shop', rank: 2 },
   { name: 'ATT 4 FUN', at: [650, -451], go: [606, -451], kind: 'shop', rank: 2 },
@@ -95,6 +114,26 @@ export const EARTH_PLACES: readonly EarthPlace[] = [
   { name: '虎山峰', at: [2422, -896], go: [2180, -684], stand: [2422, -896], kind: 'peak', rank: 2 },
   { name: '拇指山', at: [2497, -2086], go: [1950, -1179], stand: [2497, -2086], kind: 'peak', rank: 2 },
   { name: '福州山公園', label: '福州山', at: [-569, -2566], go: [-686, -2731], kind: 'peak', rank: 2 },
+  { name: '晶華酒店', at: [-3559, 1628], go: [-3566, 1615], kind: 'hotel', rank: 2 },
+  { name: '新光三越南西店', label: '新光三越南西', at: [-3883, 1403], go: [-3850, 1407], kind: 'shop', rank: 2 },
+  { name: '馬偕紀念醫院', label: '馬偕醫院', at: [-3771, 2120], go: [-3726, 2114], kind: 'hospital', rank: 2 },
+  { name: '中山區行政中心', at: [-2633, 2756], go: [-2641, 2761], kind: 'gov', rank: 2 },
+  { name: '林森公園', at: [-3347, 1509], go: [-3358, 1426], stand: [-3347, 1509], kind: 'park', rank: 2 },
+  { name: '新生公園', at: [-2924, 3404], go: [-2960, 3540], stand: [-2924, 3404], kind: 'park', rank: 2 },
+  { name: '林安泰古厝', at: [-2939, 3652], go: [-2909, 3704], kind: 'hall', rank: 2 },
+  { name: '台北故事館', at: [-3528, 3729], go: [-3516, 3731], kind: 'hall', rank: 2 },
+  { name: '臨濟護國禪寺', at: [-3879, 3661], go: [-3931, 3675], kind: 'hall', rank: 2 },
+  { name: '劍潭山', at: [-3055, 4961], go: [-3490, 4320], stand: [-3055, 4961], kind: 'peak', rank: 2 },
+  { name: '實踐大學', at: [-1432, 4984], go: [-1467, 4939], kind: 'school', rank: 2 },
+  { name: '大同大學', at: [-3889, 3073], go: [-3770, 3041], kind: 'school', rank: 2 },
+  { name: '臺北大學台北校區', label: '臺北大學', at: [-1726, 2135], go: [-1736, 2142], kind: 'school', rank: 2 },
+  { name: '遼寧街夜市', at: [-1763, 1106], go: [-1763, 1106], kind: 'market', rank: 2 },
+  { name: '晴光市場', at: [-3554, 2753], go: [-3551, 2753], kind: 'market', rank: 2 },
+  { name: '四平商圈', at: [-2583, 1574], go: [-2585, 1572], kind: 'market', rank: 2 },
+  { name: '上引水產', at: [-2286, 3018], go: [-2283, 3030], kind: 'market', rank: 2 },
+  { name: '台北啤酒工場', at: [-2513, 879], go: [-2532, 913], kind: 'hall', rank: 2 },
+  { name: '中山運動中心', at: [-3841, 1708], go: [-3832, 1708], kind: 'stadium', rank: 2 },
+  { name: '美麗新廣場', at: [-580, 5028], go: [-558, 5057], kind: 'shop', rank: 2 },
   { name: '誠品生活松菸', at: [162, 566], go: [163, 614], kind: 'shop', rank: 3 },
   { name: '師大附中', at: [-1904, -444], go: [-2021, -443], kind: 'school', rank: 3 },
   { name: '遠雄金融中心', at: [464, 24], go: [464, -14], kind: 'office', rank: 3 },
@@ -105,6 +144,14 @@ export const EARTH_PLACES: readonly EarthPlace[] = [
   { name: '正和公園', at: [-31, -371], go: [-31, -371], kind: 'park', rank: 3 },
   { name: '光復市場', at: [92, -345], go: [80, -330], kind: 'shop', rank: 3 },
   { name: '翠湖', at: [-74, -109], go: [-74, -186], stand: [-74, -109], kind: 'park', rank: 3 },
+  { name: '光點台北', at: [-3772, 1526], go: [-3751, 1526], kind: 'hall', rank: 3 },
+  { name: '亞都麗緻飯店', at: [-2985, 2591], go: [-2990, 2580], kind: 'hotel', rank: 3 },
+  { name: '欣欣百貨', at: [-3406, 1625], go: [-3385, 1646], kind: 'shop', rank: 3 },
+  { name: '維多麗亞酒店', at: [-63, 4970], go: [-98, 4979], kind: 'hotel', rank: 3 },
+  { name: '濱江市場', at: [-2306, 3170], go: [-2306, 3170], kind: 'market', rank: 3 },
+  { name: '四平公園', at: [-2527, 1516], go: [-2509, 1516], stand: [-2527, 1516], kind: 'park', rank: 3 },
+  { name: '大直市場', at: [-1439, 4349], go: [-1449, 4342], kind: 'market', rank: 3 },
+  { name: '花博農民市集', at: [-3858, 3463], go: [-3998, 3481], kind: 'market', rank: 3 },
 ];
 
 /** 字的寬度（em）：中文 1、英數大約 0.58 */

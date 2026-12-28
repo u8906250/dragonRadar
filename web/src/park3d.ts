@@ -59,7 +59,7 @@ import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-wid
  * 馬路遠一點的地方大樓的影子會一下子出現、不見（2026-12-22 使用者說「道路有時候在移動的時候會改變 重畫之類的」）
  */
 const SHADOW_FAR = 110;
-/** 市政小幫手幫得上忙的地方（公尺）：先只有國館到 101 那一塊（worker 的 earth3d/xinyi.json walk），大安區、信義區其他地方還沒有 */
+/** 市政小幫手幫得上忙的地方（公尺）：先只有國館到 101 那一塊（worker 的 earth3d/xinyi.json walk），其他地方還沒有 */
 const HELPER_BOX: Box = [-215, -730, 640, 215];
 /** 小地圖邊上寫多遠以內的市政問題 */
 const RING_M = 1500;
@@ -555,8 +555,13 @@ export interface Park3DOptions {
    * 站到那則問題前面看得到它的地方、面向它（lookSpot）；ask：卡片的「到 3D 問小幫手」（問建議只在 3D 裡問，2026-12-22），小幫手出來就打開問建議
    */
   look?: { id: number; lat: number; lng: number; ask?: boolean };
-  /** 地球：從這附近的路上開始（雷達中間在大安區、信義區裡面，而且離上次進 3D 的時候挪過了；沒有的話接著上次停的地方、國館） */
+  /** 地球：從這附近的路上開始（雷達中間在走得到的範圍裡面，而且離上次進 3D 的時候挪過了；沒有的話接著上次停的地方、國館） */
   near?: { lat: number; lng: number };
+  /**
+   * 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」，rat-game3d.ts）：哪幾則市政問題有得玩。
+   * 走到它附近下面出現按鈕（電腦按 G）、點它的圖示卡片上也有；離開 3D、玩完再回來由 main.ts 做
+   */
+  game?: { issues: readonly number[]; play: (issue: number) => void };
 }
 
 /**
@@ -719,6 +724,8 @@ export interface Park3DControl {
   openBigMap: () => boolean;
   /** 這一邊的大地圖打得開（街道載入了；道具的「地圖上選一點」用） */
   canMap: () => boolean;
+  /** 現在在哪一邊 */
+  world: () => 'earth' | 'woof';
   close: () => void;
 }
 let active3D: Park3DControl | null = null;
@@ -752,6 +759,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-dogacts">
       <button type="button" class="p3d-trail" hidden>跟著小法</button>
       <button type="button" class="p3d-feed" hidden></button>
+      <button type="button" class="p3d-trail p3d-game" hidden>玩「滅鼠行動」</button>
     </div>
     <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
     <div class="p3d-speed"><div class="p3d-now"><i>目前速度</i><strong>0</strong><small>km/h</small></div><div class="p3d-limit" role="group" aria-label="上限速度：最快開多快"><button type="button" class="p3d-slower" aria-label="上限慢一點">−</button><b aria-live="polite"><i>上限速度</i><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="上限快一點">＋</button></div></div>
@@ -1078,7 +1086,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let builder: Builder | null = null;
   /**
    * 地球的國館外面（2026-12-21 使用者說把市議會、市政府、101 和附近的路畫出來、可以從國館走過去；其他大樓照 OSM 畫、
-   * 2026-12-23 起整個大安區、信義區都走得到）：earth-city3d.ts，在地球才載入（applyWorld）
+   * 2026-12-23 起整個大安區、信義區，12-28 起中山區都走得到）：earth-city3d.ts，在地球才載入（applyWorld）
    */
   let earthCity: EarthCity | null = null;
   let earthLoading = false;
@@ -1086,7 +1094,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let earthCover = false;
   /** 公民雷達的市政問題（2026-12-21 使用者說整合進 3D，先做信義區行人遮陽傘；civic3d.ts）：跟地球的街道一起載入 */
   let civic: Civic3D | null = null;
-  /** 雷達上的點（2026-12-24 使用者說把大安區、信義區雷達上的點標進 3D；radar-spots3d.ts）：店面前面的招牌、地圖上的圖示 */
+  /** 雷達上的點（2026-12-24 使用者說把大安區、信義區雷達上的點標進 3D，中山區也是；radar-spots3d.ts）：店面前面的招牌、地圖上的圖示 */
   let spots: Spots3D | null = null;
   /**
    * 地球的市政提案（2026-12-22 使用者說小幫手替市政問題想辦法、蓋出來、大家評分、管理員決定；woof-build3d.ts 畫）：跟市政問題一起讀。
@@ -3347,6 +3355,23 @@ export function openPark3D(o: Park3DOptions): () => void {
     taxiBtn.innerHTML = label === '叫車' ? '叫車<small>1 枚順幣</small>' : label;
     taxiBtn.title = label ? `${label}${label === '叫車' ? '：1 枚順幣' : ''}${touch ? '' : '（E）'}` : '';
   }
+  /** 小遊戲「滅鼠行動」：走到那則市政問題 45 公尺內才出現（開車、爬牆的時候不出現） */
+  const gameBtn = $<HTMLButtonElement>('.p3d-game');
+  gameBtn.title = touch ? '' : '（G）';
+  let gameIssue = 0;
+  let gameLook = -Infinity;
+  function showGame(now: number): void {
+    // 市政問題晚一點才讀到，所以每 0.3 秒看一次（不是走動了才看）
+    if (!o.game || now - gameLook < 300) return;
+    gameLook = now;
+    const near = world === 'earth' && !flight && !hold && !riding() && bigMap.hidden && civic?.issues().find((q) => o.game!.issues.includes(q.id) && Math.hypot(q.at[0] - pos[0], q.at[1] - pos[1]) < 45);
+    gameIssue = near ? near.id : 0;
+    if (gameBtn.hidden !== !gameIssue) gameBtn.hidden = !gameIssue;
+  }
+  const playGame = (): void => {
+    if (gameIssue) o.game?.play(gameIssue);
+  };
+  gameBtn.addEventListener('click', playGame);
   /** 爬 101 的按鈕：現在能做什麼就寫什麼（不能就收起來） */
   const climbBtn = $<HTMLButtonElement>('.p3d-climb');
   let climbShown = '';
@@ -4407,11 +4432,11 @@ export function openPark3D(o: Park3DOptions): () => void {
       edgeMsgAt = performance.now();
       msg('前面是海，走不過去');
     }
-    // 地球的國館外面走到範圍的邊（大安區、信義區）
+    // 地球的國館外面走到範圍的邊（大安區、信義區、中山區）
     const ahead: Pt = [pos[0] + d[0] * 20, pos[1] + d[1] * 20];
     if (earthCity && world === 'earth' && !inside(pos, outline) && !earthCity.inReach(ahead) && performance.now() - edgeMsgAt > 8000) {
       edgeMsgAt = performance.now();
-      msg('街道先做到這裡（大安區、信義區）');
+      msg('街道先做到這裡（大安區、信義區、中山區）');
     }
     return true;
   }
@@ -4625,7 +4650,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const nose: Pt = [t.at.at[0] + Math.sin(t.at.h) * 4, t.at.at[1] + Math.cos(t.at.h) * 4];
     if (f > 0 && t.at.v < 0.5 && !earthCity!.inReach(nose) && now - edgeMsgAt > 8000) {
       edgeMsgAt = now;
-      msg('街道先做到這裡（大安區、信義區）');
+      msg('街道先做到這裡（大安區、信義區、中山區）');
     }
     return k < 1 || !!t.auto || t.at.v !== 0 || t.at.steer !== was.steer || Math.abs(angDiff(t.at.h, yaw)) > 0.005;
   }
@@ -5270,7 +5295,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     return Math.round(!riding() ? Math.min(640, w * 0.92, h * 0.78) : w > h ? Math.min(640, w * 0.92 - (h < 460 ? 330 : 180), h * 0.78) : Math.min(640, w * 0.92, h * 0.58));
   };
   /**
-   * 地球大地圖的底圖（兩個區有上萬條路、幾萬棟房子，每一格重畫會頓）：畫大一圈留著，拖曳的時候整張挪；
+   * 地球大地圖的底圖（上萬條路、幾萬棟房子，每一格重畫會頓）：畫大一圈留著，拖曳的時候整張挪；
    * 縮放中先把留著的那張放大縮小，停下來 0.15 秒再畫清楚的
    */
   const bigBase = { cv: document.createElement('canvas'), c: [0, 0] as Pt, mpp: 0, of: null as unknown };
@@ -5536,7 +5561,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     remember();
   }
   /**
-   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、大安區和信義區裡面，花 TELEPORT_COST 枚順幣；
+   * 地球的大地圖點一個點（2026-12-21 使用者說地球的 3D 也可以瞬間移動）：國館、大安區、信義區、中山區裡面，花 TELEPORT_COST 枚順幣；
    * 點到房子、水裡的站在旁邊。從 taipeiopen.com 連進來的（待在 3D）不能瞬間移動
    */
   function tapEarth(tap: Pt, place: EarthPlace | null): void {
@@ -5730,7 +5755,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   }
   /** 又讀到街道的時間：0.4 秒內讀到的一起重畫地圖 */
   let mapStale = 0;
-  /** 地球的國館外面（大安區、信義區的街道，earth-city3d.ts）：第一次在地球才讀路網，街道走近才一格一格讀 */
+  /** 地球的國館外面（大安區、信義區、中山區的街道，earth-city3d.ts）：第一次在地球才讀路網，街道走近才一格一格讀 */
   function loadEarth(): void {
     if (earthCity || earthLoading) return;
     earthLoading = true;
@@ -5818,6 +5843,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       root,
       anisotropy: ANISO,
       floor: (p) => earthCity?.heightAt(p) ?? 0,
+      game: (issue) => (o.game?.issues.includes(issue) ? () => o.game!.play(issue) : null),
       onOpen: () => {
         keys.clear();
         spots?.close();
@@ -5872,7 +5898,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       })
       .catch((e: unknown) => console.warn('civic issues', e));
   }
-  /** 雷達上的點（radar-spots3d.ts）：每個雷達抓一次（跟雷達同一份），大安區、信義區和國館裡的標上去；哪個雷達讀不到就少那幾個 */
+  /** 雷達上的點（radar-spots3d.ts）：每個雷達抓一次（跟雷達同一份），大安區、信義區、中山區和國館裡的標上去；哪個雷達讀不到就少那幾個 */
   function loadSpots(sm: typeof import('./radar-spots3d')): void {
     const ec = earthCity!;
     const s = sm.createSpots3d({
@@ -6698,6 +6724,11 @@ export function openPark3D(o: Park3DOptions): () => void {
         e.preventDefault();
         if (!e.repeat) (climbWhat() ? climbPress : taxiPress)();
       }
+      // G 玩「滅鼠行動」（走到那條巷子附近才有，2026-12-28）
+      if (k === 'g' && gameIssue && !e.repeat) {
+        e.preventDefault();
+        return playGame();
+      }
       if (k === 'm' && riding()) {
         e.preventDefault();
         if (!e.repeat) pickDest();
@@ -6955,6 +6986,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (stepAside(posWas, feetWas, dt)) dirty = true;
     showClimb();
     showTaxi();
+    showGame(now);
     showSwitch(now);
     if (now - rememberedAt > 2000) {
       rememberedAt = now;
@@ -7121,7 +7153,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   void loadMarks();
 
   let closed = false;
-  active3D = { setWorld, openBigMap, canMap, close };
+  active3D = { setWorld, openBigMap, canMap, world: () => world, close };
   function close(): void {
     if (closed) return;
     closed = true;
