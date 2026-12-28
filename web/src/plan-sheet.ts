@@ -3,7 +3,7 @@
  * 編輯：名稱、幾天、出發日期 → 一站一站加（打名字、在雷達上點、點雷達上已經有的景點、貼地址）→ 每一站寫幾點到、做什麼、備註 → 排順序 → 預覽、儲存。
  * 兩站之間寫搭車、走路多久，可以手動選哪一種，雷達上沿著路畫（legs.ts，2026-12-23 使用者說的）；每一站最多 3 張照片。
  * 「播放行程」照順序走一遍（plan-play.ts）；寫了幾點到、停留多久的往下推下一站幾點到，趕不上的標出來（plan-clock.ts）。
- * 「問 AI」用一句話改、檢查行程（plan-ask.ts，2026-12-28）。
+ * 「問 AI」用一句話改、檢查行程，還沒有任何一站時從零排草稿（plan-ask.ts，2026-12-28）。
  * 貼上整份行程的文字（plan-paste.ts）、設定住宿（每天從飯店出發、回飯店）、待辦清單（看的時候也可以打勾）：2026-12-24 使用者說都做。
  * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
@@ -16,7 +16,7 @@ import { createLegs, legBy, legGo, legInfo, legLines, legText, type PlanLine } f
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
-import { createAsk } from './plan-ask';
+import { type AiDraft, createAsk } from './plan-ask';
 import { createPaste } from './plan-paste';
 import { planToText } from './plan-text';
 import { createPlayer, type Mover, type Player } from './plan-play';
@@ -155,6 +155,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   let playDay = 1;
   /** 正在貼文字、問 AI（蓋住規劃的小畫面） */
   let paste: { stop: () => void } | null = null;
+  /** AI 從零排好、還沒放進去的草稿：不小心關掉可以接著看，不用再問一次 */
+  let aiDraft: AiDraft | null = null;
   /** 設定住宿打開著：第幾晚到第幾晚 */
   let hotel: { from: number; to: number } | null = null;
   /** 編輯時待辦清單打開著（平常收起來，才不會把「加一站」推很遠） */
@@ -480,7 +482,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     return `<div class="sheet-head"><strong>${draft?.base ? '修改規劃' : '規劃行程'}</strong><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body ps-edit">
       ${resumed ? `<p class="ps-resume">${draft?.base ? '接著上次還沒存的修改。<button type="button" class="chip small" data-act="drop">不要這次的修改</button>' : '接著上次還沒存的規劃。<button type="button" class="chip small" data-act="restart">重新開始</button>'}</p>` : ''}
-      <p class="ps-tools"><button type="button" class="chip" data-act="paste">貼上文字變成行程</button>${p.stops.length > 0 ? '<button type="button" class="chip" data-act="ask">問 AI</button>' : ''}</p>
+      <p class="ps-tools"><button type="button" class="chip" data-act="paste">貼上文字變成行程</button><button type="button" class="chip" data-act="ask">${p.stops.length > 0 ? '問 AI' : '問 AI 幫我排'}</button></p>
       <label>規劃名稱<input type="text" data-f="title" maxlength="30" value="${esc(p.title)}" placeholder="例如：清邁三天兩夜"></label>
       <div class="ps-two"><label>幾天<select data-f="days">${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === p.days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}</select></label>
       <label>出發日期（選填）<input type="date" data-f="startDate" value="${p.startDate ?? ''}"></label></div>
@@ -626,12 +628,21 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
 
   // ---- 貼上文字變成行程（2026-12-24） ----
 
-  function openPaste(): void {
+  /** from：AI 從零排的草稿，用同一個畫面看 */
+  function openPaste(from?: AiDraft): void {
     if (!draft || busy) return;
     openStop = hotel = bad = null;
     paste = createPaste({
       sheet,
-      plan: () => draft!.plan,
+      // 幾天、哪天出發照問的時候選的（規劃還是空的）
+      plan: () => (from ? { ...draft!.plan, days: from.plan.days, startDate: from.plan.startDate } : draft!.plan),
+      from: from && {
+        ...from,
+        back: () => {
+          endPaste();
+          openAsk(1, null);
+        },
+      },
       center: h.center,
       sights: h.sights,
       types: h.types,
@@ -640,10 +651,11 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         sheet.scrollTop = 0;
         if (r) {
           todosOpen = false;
+          if (from) aiDraft = null;
           edit(r.plan, '[data-f="title"]');
           fit();
           h.banner(r.text, 7000);
-        } else render('[data-act="paste"]');
+        } else render(from ? '[data-act="ask"]' : '[data-act="paste"]');
       },
     });
   }
@@ -686,6 +698,12 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       admin: h.admin,
       coins: h.coins,
       spent: h.spentCoin,
+      last: draft.plan.stops.length === 0 ? aiDraft : null,
+      drafted: (d) => {
+        aiDraft = d;
+        endPaste();
+        openPaste(d);
+      },
       done: (r) => {
         endPaste();
         sheet.scrollTop = 0;
@@ -1050,7 +1068,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       writeDraft(null);
       startEdit({ base: null, plan: emptyPlan() }, false);
     },
-    paste: openPaste,
+    paste: () => openPaste(),
     ask: (_id, el) => {
       if (draft) return openAsk(day, null);
       const from = view;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAdvice, editLine, type PlanAdvice, type PlanEdit } from '../src/plan-edits';
+import { applyAdvice, daysIn, editLine, type PlanAdvice, type PlanEdit } from '../src/plan-edits';
 import { emptyPlan, type PlanBody, type PlanStop } from '../src/plans';
 
 /** 規劃「問 AI」的建議怎麼寫、怎麼放進行程（2026-12-28） */
@@ -58,6 +58,15 @@ describe('放進行程', () => {
     const p = plan({ todos: [{ id: 't', text: '訂位', due: null, done: true }] });
     const r = run(p, [[{ op: 'todo', text: '訂位', due: null }], [{ op: 'todo', text: '換泰銖', due: '2026-12-31' }]]);
     expect(r.plan.todos!.map((t) => [t.text, t.due, t.done])).toEqual([['訂位', null, true], ['換泰銖', '2026-12-31', false]]);
+  });
+});
+
+describe('一句話裡寫了幾天', () => {
+  it('看得出去幾天，最多 7 天', () => {
+    for (const [t, n] of [['清邁五天四夜，喜歡寺廟', 5], ['3天2夜 台南', 3], ['京都 兩天一夜', 2], ['台中一日遊', 1], ['東京 4 天', 4], ['去 10 天', 7], ['玩十天', 7]] as const) expect(daysIn(t), t).toBe(n);
+  });
+  it('日期、第幾天、每一天的不算', () => {
+    for (const t of ['清邁，喜歡寺廟', '1/3日出發', '1月3日去', '第二天要休息', '每一天都想吃小吃', '最後一天晚點走', '其中一天去海邊', '三日月沙灘']) expect(daysIn(t), t).toBeNull();
   });
 });
 

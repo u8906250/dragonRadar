@@ -1,19 +1,26 @@
 /**
  * 規劃「問 AI」的畫面（2026-12-28 使用者說好）：打一句話 → AI 回答、列出建議改的 → 勾要的 → 放進行程（還沒儲存）。
+ * 規劃還沒有任何一站時是從零排（使用者說「一開始從0開始規劃 也提供問AI」）：說想去哪裡、幾天，草稿接到「貼上文字變成行程」的畫面看過才放。
  * 新加的地方在地圖上找到位置才能勾；AI 只提議，沒勾的都不動。怎麼放在 plan-edits.ts，伺服器在 worker/src/planAsk.ts；plan-sheet.ts 用
  */
 import { askPlan, searchPlaces } from './api';
 import { loadLocal } from './find';
 import type { LatLng } from './geo';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
-import { applyAdvice, editLine, needsSpot, type PlanAnswer, type PlanEdit } from './plan-edits';
-import { createFinder, type Spot } from './plan-locate';
-import { type PlanBody, stopsOfDay } from './plans';
+import { applyAdvice, daysIn, editLine, needsSpot, type PlanAnswer, type PlanEdit } from './plan-edits';
+import { createFinder, type Spot, type TextPlan } from './plan-locate';
+import { type PlanBody, PLAN_DAYS_MAX, stopsOfDay } from './plans';
 
 /** 跟伺服器一樣（worker/src/planAsk.ts） */
 const ASK_MAX = 300;
 const ASK_COINS = 1;
 
+/** 從零排的草稿 */
+export interface AiDraft {
+  plan: TextPlan;
+  answer: string;
+  left?: number;
+}
 export interface AskHooks {
   sheet: HTMLElement;
   plan: () => PlanBody;
@@ -26,6 +33,9 @@ export interface AskHooks {
   coins: () => number;
   /** 用掉一枚順幣 */
   spent: () => void;
+  /** 從零排好了；last 是上次排好、還沒放進去的 */
+  drafted: (d: AiDraft) => void;
+  last: AiDraft | null;
   /** 放進去了（還沒儲存）；null 是不要了 */
   done: (r: { plan: PlanBody; text: string } | null) => void;
 }
@@ -59,6 +69,12 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   let gone = false;
   /** 斷線沒收到回答：同一個代碼再問一次，伺服器不再收順幣 */
   let token = '';
+  /** 還沒有任何一站：從零排 */
+  const blank = h.plan().stops.length === 0;
+  let days = blank && h.plan().days > 1 ? h.plan().days : (daysIn(kept) ?? 0);
+  let start = h.plan().startDate ?? '';
+  /** 自己選過幾天：不再照打的字改 */
+  let ownDays = blank && h.plan().days > 1;
 
   const paid = (): boolean => !h.admin();
   const head = '<div class="sheet-head"><strong>問 AI</strong><button type="button" class="chip" data-a="cancel">取消</button></div>';
@@ -66,20 +82,35 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   /** 這一項新加的地方都有位置了 */
   const ready = (i: number): boolean => got!.items[i].edits.every((e, j) => !needsSpot(e) || spotOf(i, j)?.at);
 
+  const costHtml = (): string => (paid() ? `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>` : '');
+  const daysHtml = (): string => `<option value="">選幾天</option>${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}`;
+  /** 從零排：想去哪裡、幾天、哪天出發 */
+  const blankHtml = (): string => `${head}<div class="sheet-body ps-edit">
+      ${h.last ? '<p class="ps-resume">剛才排好的草稿還在。<button type="button" class="chip small" data-a="last">接著看</button></p>' : ''}
+      <label>想去哪裡？喜歡什麼？<textarea class="pa-text" rows="3" maxlength="${ASK_MAX}" placeholder="例如：清邁五天四夜，第一次去，喜歡寺廟、按摩和在地小吃">${esc(kept)}</textarea></label>
+      <p class="pa-eg" role="group" aria-label="加上">${['步調慢一點', '喜歡在地小吃', '喜歡拍照', '帶長輩', '帶小孩', '多排室內的'].map((t) => `<button type="button" class="chip" data-a="add">${t}</button>`).join('')}</p>
+      <div class="ps-two"><label>幾天<select class="pa-days">${daysHtml()}</select></label><label>出發日期（選填）<input type="date" class="pa-start" value="${esc(start)}"></label></div>
+      ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
+      <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">幫我排草稿</button></div>
+      ${costHtml()}
+      <p class="muted sheet-note small">知道幾點到、幾點離開、住哪裡，寫進去會排得比較準。按了才會把你寫的話、天數、日期交給 AI（Claude），不會另外存下來；訂位代號、電話不用寫。排好先給你看，你按了才放進規劃。</p></div>`;
   function writeHtml(): string {
+    if (blank) return blankHtml();
     const p = h.plan();
     const d = h.day > 0 ? h.day : Math.min(2, p.days);
     const day = p.days > 1 ? `第 ${d} 天` : '';
-    const eg = ['幫我檢查哪裡太趕、哪裡繞路', `${day}輕鬆一點`, `下雨了，${day}改成室內的`];
+    // 有還沒排的那幾天：先幫忙排
+    const none = [d, ...Array.from({ length: p.days }, (_, i) => i + 1)].find((x) => stopsOfDay(p.stops, x).length === 0);
+    const eg = ['幫我檢查哪裡太趕、哪裡繞路', none ? `幫我排第 ${none} 天` : `${day}輕鬆一點`, ...(none === d ? [] : [`下雨了，${day}改成室內的`])];
     return `${head}<div class="sheet-body ps-edit">
       <label>想怎麼改？想問什麼？<textarea class="pa-text" rows="3" maxlength="${ASK_MAX}" placeholder="例如：第二天下午輕鬆一點">${esc(kept)}</textarea></label>
       <p class="pa-eg">${eg.map((t) => `<button type="button" class="chip" data-a="eg">${esc(t)}</button>`).join('')}</p>
       ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
       <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">問 AI</button></div>
-      ${paid() ? `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>` : ''}
+      ${costHtml()}
       <p class="muted sheet-note small">按了才會把整份行程（時間、備註、待辦）交給 AI（Claude）讀，不會另外存下來；備註裡的訂位代號、電話請先刪掉。AI 只提議，你勾了才會改。</p></div>`;
   }
-  const waitHtml = (): string => `${head}<div class="sheet-body ps-edit"><p class="pa-q">${esc(kept.trim())}</p><p class="pa-wait" role="status"><span aria-hidden="true">🤔</span>AI 在看你的行程，大約 20 秒…</p></div>`;
+  const waitHtml = (): string => `${head}<div class="sheet-body ps-edit"><p class="pa-q">${esc(kept.trim())}</p><p class="pa-wait" role="status"><span aria-hidden="true">🤔</span>${blank ? 'AI 在排草稿，大約半分鐘，先不要關掉…' : 'AI 在看你的行程，大約 20 秒…'}</p></div>`;
 
   function spotHtml(f: Found): string {
     const near = f.at?.place ?? '';
@@ -193,8 +224,12 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     const question = kept.trim();
     bad = '';
     if ([...question].length < 2) {
-      bad = '先寫想怎麼改，例如「第二天下午輕鬆一點」';
+      bad = blank ? '先寫想去哪裡，例如「清邁，喜歡寺廟和在地小吃」' : '先寫想怎麼改，例如「第二天下午輕鬆一點」';
       return draw('.pa-text');
+    }
+    if (blank && !days) {
+      bad = '要去幾天？選一下再排';
+      return draw('.pa-days');
     }
     if (paid() && h.coins() < ASK_COINS) {
       bad = `順幣不夠：問一次要 ${ASK_COINS} 枚。回報活動或店家放上雷達就有`;
@@ -202,11 +237,12 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     }
     step = 'wait';
     draw();
-    const { title, days, startDate, note, dayNotes, todos, stops } = h.plan();
-    const facts = await h.facts();
+    const p = h.plan();
+    const facts = blank ? {} : await h.facts();
     if (gone) return;
     token ||= newToken();
-    const r = await askPlan({ plan: { title, days, startDate, note, dayNotes, todos, stops }, question, ...facts, local: localNow(new Date()), token }, h.admin());
+    const plan = blank ? { days, startDate: start || null, stops: [] } : { title: p.title, days: p.days, startDate: p.startDate, note: p.note, dayNotes: p.dayNotes, todos: p.todos, stops: p.stops };
+    const r = await askPlan({ plan, question, ...facts, local: localNow(new Date()), token }, h.admin());
     // 問的時候關掉了：照樣算問過
     if (r.ok && paid()) h.spent();
     if (gone) return;
@@ -218,6 +254,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       return draw('.pa-text');
     }
     token = '';
+    if (r.data.draft) return h.drafted({ plan: r.data.draft, answer: r.data.answer, left: r.data.left });
     got = r.data;
     use = new Set();
     finding = null;
@@ -226,12 +263,36 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     draw();
     void findAll();
   }
+  /** 正在改了：剛才缺什麼的紅字拿掉 */
+  function clearBad(): void {
+    bad = '';
+    root.querySelector('.ps-bad')?.remove();
+  }
   root.addEventListener('input', (e) => {
     const t = e.target as HTMLTextAreaElement;
-    if (t.classList.contains('pa-text')) kept = t.value;
+    if (t.classList.contains('pa-text')) wrote(t.value);
   });
+  /** 打的字裡寫了幾天，下面跟著選好 */
+  function wrote(v: string): void {
+    clearBad();
+    kept = v;
+    const n = daysIn(v);
+    if (!blank || ownDays || !n || n === days) return;
+    days = n;
+    root.querySelector<HTMLSelectElement>('.pa-days')!.value = String(n);
+  }
   root.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.classList.contains('pa-days')) {
+      clearBad();
+      days = Number(t.value);
+      ownDays = days > 0;
+      return;
+    }
+    if (t.classList.contains('pa-start')) {
+      start = t.value;
+      return;
+    }
     if (t.dataset.use === undefined) return;
     if (t.checked) use.add(Number(t.dataset.use));
     else use.delete(Number(t.dataset.use));
@@ -242,10 +303,18 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     if (!b) return;
     const act = b.dataset.a;
     if (act === 'cancel') h.done(null);
-    else if (act === 'eg') {
-      kept = b.textContent ?? '';
+    else if (act === 'last' && h.last) h.drafted(h.last);
+    else if (act === 'add') {
       const t = root.querySelector<HTMLTextAreaElement>('.pa-text')!;
-      t.value = kept;
+      const add = b.textContent ?? '';
+      if (!t.value.includes(add)) t.value = [t.value.trim().replace(/[，,、]$/, ''), add].filter(Boolean).join('，').slice(0, ASK_MAX);
+      wrote(t.value);
+      t.focus({ preventScroll: true });
+    }
+    else if (act === 'eg') {
+      const t = root.querySelector<HTMLTextAreaElement>('.pa-text')!;
+      t.value = b.textContent ?? '';
+      wrote(t.value);
       t.focus({ preventScroll: true });
     } else if (act === 'ask') void ask();
     else if (act === 'again') {

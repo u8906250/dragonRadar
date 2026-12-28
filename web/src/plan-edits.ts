@@ -2,8 +2,8 @@
  * 規劃「問 AI」的建議怎麼寫、怎麼放進行程（2026-12-28）：不碰畫面，畫面在 plan-ask.ts，伺服器在 worker/src/planAsk.ts。
  * 一項建議是一定要一起做的幾個動作：全部放得進去才放，不然整項不動（只做一半會更亂）
  */
-import { addStop, dateOfDay, newStopId, PLAN_DAY_STOPS, type PlanBody, type PlanStop, sorted, spanText, stopsOfDay, TODOS_MAX } from './plans';
-import type { Spot } from './plan-locate';
+import { addStop, dateOfDay, newStopId, PLAN_DAY_STOPS, PLAN_DAYS_MAX, type PlanBody, type PlanStop, sorted, spanText, stopsOfDay, TODOS_MAX } from './plans';
+import type { Spot, TextPlan } from './plan-locate';
 
 interface NewPlace {
   name: string;
@@ -30,8 +30,17 @@ export interface PlanAdvice {
 export interface PlanAnswer {
   answer: string;
   items: PlanAdvice[];
+  /** 從零排的草稿（規劃還沒有任何一站時） */
+  draft?: TextPlan;
   /** 這個月的額度剩幾 %（只給管理者） */
   left?: number;
+}
+/** 從一句話看要去幾天：「清邁五天四夜」「3天」；沒寫、日期（1月3日、第三天）是 null，超過的算最多幾天 */
+export function daysIn(text: string): number | null {
+  const m = /(?<![\d第/月.每有某後一二三四五六七八九十]|其中)(\d{1,2}|[一二兩三四五六七八九十])\s*(?:天|日(?![本落出月照光]))/.exec(text);
+  if (!m) return null;
+  const n = Number(m[1]) || ('一二三四五六七八九十'.indexOf(m[1]) + 1 || 2);
+  return Math.min(n, PLAN_DAYS_MAX);
 }
 /** 要在地圖上找位置的動作 */
 export const needsSpot = (e: PlanEdit): e is Extract<PlanEdit, { op: 'swap' | 'add' }> => e.op === 'swap' || e.op === 'add';
