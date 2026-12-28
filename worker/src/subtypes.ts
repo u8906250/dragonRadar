@@ -2,7 +2,7 @@
  * 店家的細類（2026-12-03 使用者說餐廳、美容分細類）：類型不變（類型按鈕不會變多），類型下面多一層「細類」，
  * 卡片寫「餐廳｜義式」「美容｜美甲」，選了有細類的類型按鈕，下面多一排細類按鈕；圖示照細類換（顏色照類型）。
  * - 台派雷達：餐廳（eat）分料理、美容（beauty）分美容細類、選物雜貨（shop）分賣什麼（2026-12-21 使用者說選物雜貨新增細類，例如花藝、眼鏡行、文具）
- * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、台式小吃
+ * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、台式料理
  * - 寵物友善：餐廳（eat）分料理（全部）
  * 存在 events.extra.sub（細類的 key）；代碼前面加 c_（料理）、b_（美容）、g_（選物雜貨），不跟店家類型、活動主題、新增類型的圖示重複。
  * 跟網頁的 topic-icons.ts 一樣（名稱、順序都要一樣）。
@@ -17,7 +17,7 @@ export const CUISINE_SUBS: Record<string, string> = {
   c_korean: '韓式',
   c_thai: '泰式東南亞',
   c_chinese: '中式港式',
-  c_taiwanese: '台式小吃',
+  c_taiwanese: '台式料理', // 2026-12-28 使用者說「台式小吃」改成「台式料理」
   c_stirfry: '熱炒',
   c_hotpot: '火鍋',
   c_grill: '燒烤',
@@ -126,10 +126,13 @@ export const subTypeName = (key: unknown): string | undefined => {
 /** 所有細類的 key（判讀的 schema 用） */
 export const ALL_SUB_KEYS: readonly string[] = [...Object.keys(CUISINE_SUBS), ...Object.keys(BEAUTY_SUBS), ...Object.keys(SHOP_SUBS)];
 
+/** 改過名稱的細類，判讀說明照舊用原本的名稱（改名只改顯示，分法不變） */
+const PROMPT_NAMES: Record<string, string> = { c_taiwanese: '台式小吃' };
+
 /** 判讀說明裡列細類：「c_italian（義式：義大利麵、披薩、燉飯）、c_american（美式：…）…」 */
 export const subPromptList = (subs: Record<string, string>): string =>
   Object.entries(subs)
-    .map(([k, label]) => `${k}（${label}${SUB_HINTS[k] ? `：${SUB_HINTS[k]}` : ''}）`)
+    .map(([k, label]) => `${k}（${PROMPT_NAMES[k] ?? label}${SUB_HINTS[k] ? `：${SUB_HINTS[k]}` : ''}）`)
     .join('、');
 
 /** 判讀的 schema：細類（key 或 null） */

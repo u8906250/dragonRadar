@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_SUB_KEYS, BEAUTY_SUBS, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, isSubOf, SHOP_SUBS, subTypeName, subTypesOf } from '../src/subtypes';
+import { ALL_SUB_KEYS, BEAUTY_SUBS, CUISINE_SUBS, FOOD_RESTAURANT_EXCLUDES, isSubOf, SHOP_SUBS, subPromptList, subTypeName, subTypesOf } from '../src/subtypes';
 import { normalizeTaipai, STORE_TYPES, storeExtra, TAIPAI_SPEC } from '../src/taipai';
 import { BOOK_TYPES } from '../src/books';
 import { SIGHT_TYPES } from '../src/sights';
@@ -14,7 +14,7 @@ import type { ExtractedEvent } from '../src/extract';
 
 describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）', () => {
   it('has the sub-types the user listed, with keys that clash with nothing else', () => {
-    expect(Object.values(CUISINE_SUBS)).toEqual(['義式', '美式', '日式', '韓式', '泰式東南亞', '中式港式', '台式小吃', '熱炒', '火鍋', '燒烤', '拉麵麵食', '素食', '早午餐', '冰品', '其他']);
+    expect(Object.values(CUISINE_SUBS)).toEqual(['義式', '美式', '日式', '韓式', '泰式東南亞', '中式港式', '台式料理', '熱炒', '火鍋', '燒烤', '拉麵麵食', '素食', '早午餐', '冰品', '其他']);
     expect(Object.values(BEAUTY_SUBS)).toEqual(['理髮', '美甲', '美睫', '美容護膚', '按摩', '刺青', '其他']);
     // 2026-12-21 使用者說選物雜貨新增細類（花藝、眼鏡行、文具…），照建議的 12 個
     expect(Object.values(SHOP_SUBS)).toEqual(['花藝', '眼鏡鐘錶', '文具', '服飾', '生活選物', '香氛美妝', '玩具動漫', '家電3C', '食品伴手禮', '手作工藝', '運動戶外', '其他']);
@@ -27,6 +27,10 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     expect(new Set(ALL_SUB_KEYS).size).toBe(ALL_SUB_KEYS.length);
     expect(subTypeName('c_hotpot')).toBe('火鍋');
     expect(subTypeName('b_nail')).toBe('美甲');
+    // 2026-12-28 台式小吃改名台式料理：看得到的地方改，判讀說明照舊
+    expect(subTypeName('c_taiwanese')).toBe('台式料理');
+    expect(subPromptList(CUISINE_SUBS)).toContain('c_taiwanese（台式小吃：');
+    expect(subPromptList(CUISINE_SUBS)).not.toContain('台式料理');
     expect(subTypeName('g_glasses')).toBe('眼鏡鐘錶');
     expect(subTypeName('eat')).toBeUndefined();
   });
@@ -42,7 +46,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     expect(subTypesOf('dog', 'groom')).toBeNull();
     expect(subTypesOf('books', 'eat')).toBeNull();
     expect(subTypesOf('current', 'eat')).toBeNull();
-    // 美食雷達的餐廳：早午餐、冰品、台式小吃有自己的類型
+    // 美食雷達的餐廳：早午餐、冰品、台式料理（小吃）有自己的類型
     expect(Object.keys(subTypesOf('food', 'restaurant') ?? {})).toEqual(Object.keys(CUISINE_SUBS).filter((k) => !FOOD_RESTAURANT_EXCLUDES.includes(k)));
     expect(FOOD_RESTAURANT_EXCLUDES).toEqual(['c_brunch', 'c_ice', 'c_taiwanese']);
     expect(isSubOf('food', 'restaurant', 'c_italian')).toBe(true);

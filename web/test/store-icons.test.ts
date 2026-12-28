@@ -157,7 +157,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類；20
       expect(topicGlyph(x.key)).toBeNull();
       expect(storeColor(x.key)).toBeNull();
     }
-    // 圖示大多不一樣（台式小吃跟美食雷達的小吃、素食跟葉子圖示共用；服飾、伴手禮、運動用新增類型的衣服、禮物、球）
+    // 圖示大多不一樣（台式料理跟美食雷達的小吃、素食跟葉子圖示共用；服飾、伴手禮、運動用新增類型的衣服、禮物、球）
     const drawn = ALL.filter((x) => subGlyph(x.key)).map((x) => glyphSvg(x.key, '#fff'));
     expect(new Set(drawn).size).toBe(drawn.length);
     expect(glyphSvg('c_taiwanese', '#fff')).toBe(glyphSvg('snack', '#fff'));
@@ -174,7 +174,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類；20
     expect(topicChipSvg('beauty', 'b_other')).toBe(topicChipSvg('beauty'));
     expect(topicChipSvg('eat', null)).toBe(topicChipSvg('eat'));
   });
-  it('哪個雷達、哪個類型有細類：台派的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳（少早午餐、冰品、台式小吃）', () => {
+  it('哪個雷達、哪個類型有細類：台派的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳（少早午餐、冰品、台式料理）', () => {
     expect(subTypesFor('taipai', 'eat')).toBe(CUISINE_SUBS);
     expect(subTypesFor('taipai', 'beauty')).toBe(BEAUTY_SUBS);
     expect(subTypesFor('taipai', 'shop')).toBe(SHOP_SUBS);

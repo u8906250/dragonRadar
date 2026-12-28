@@ -158,7 +158,7 @@ export interface SubType {
   label: string;
   hint?: string;
 }
-/** 料理（台派雷達、寵物友善的餐廳；美食雷達的餐廳少早午餐、冰品、台式小吃，modules.ts 的 subTypes） */
+/** 料理（台派雷達、寵物友善的餐廳；美食雷達的餐廳少早午餐、冰品、台式料理，modules.ts 的 subTypes） */
 export const CUISINE_SUBS: SubType[] = [
   { key: 'c_italian', label: '義式', hint: '義大利麵、披薩' },
   { key: 'c_american', label: '美式', hint: '漢堡、炸雞、美式餐廳' },
@@ -166,7 +166,7 @@ export const CUISINE_SUBS: SubType[] = [
   { key: 'c_korean', label: '韓式' },
   { key: 'c_thai', label: '泰式東南亞', hint: '泰式、越南、印尼、南洋料理' },
   { key: 'c_chinese', label: '中式港式', hint: '中式合菜、港式、點心、川菜' },
-  { key: 'c_taiwanese', label: '台式小吃', hint: '台式小吃、便當、滷肉飯、麵線' },
+  { key: 'c_taiwanese', label: '台式料理', hint: '台式小吃、便當、滷肉飯、麵線' },
   { key: 'c_stirfry', label: '熱炒' },
   { key: 'c_hotpot', label: '火鍋' },
   { key: 'c_grill', label: '燒烤' },
@@ -570,7 +570,7 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-6.6 5.8 C-1.6 6.6 3.6 3.2 4.8 -2.4 C5.2 -4.2 3.4 -5.2 2.4 -3.8 C0.6 -0.8 -2.6 2.2 -6.6 3.2 C-7.8 3.6 -7.8 5.6 -6.6 5.8 Z" fill="${c}"/><path d="M1.6 -3 C2 -5.2 4.8 -5.8 5.8 -3.6" ${s} stroke-width="1.5"/><path d="M3.8 -4.6 C3.8 -6.2 4.8 -7.4 6.6 -7.6" ${s} stroke-width="1.5"/>`;
     case 'c_chinese': // 包子（上面的摺）
       return `<path d="M-7.4 4.2 C-7.6 -0.8 -4 -5.6 0 -6.8 C4 -5.6 7.6 -0.8 7.4 4.2 C7.4 6 6 6.8 0 6.8 C-6 6.8 -7.4 6 -7.4 4.2 Z" fill="${c}"/><path d="M0 -6.2 L-3.6 -0.8 M0 -6.2 L0 -0.2 M0 -6.2 L3.6 -0.8" stroke="#00000044" stroke-width="1.2" stroke-linecap="round"/>`;
-    case 'c_taiwanese': // 滷肉飯（台式小吃，跟美食雷達的小吃一樣）
+    case 'c_taiwanese': // 滷肉飯（台式料理，跟美食雷達的小吃一樣）
       return glyphSvg('snack', c);
     case 'c_stirfry': // 炒鍋（拋起來的菜、長柄）
       return `<path d="M-7.6 -0.2 H4.4 C4.4 4 1.4 6.4 -1.6 6.4 C-4.6 6.4 -7.6 4 -7.6 -0.2 Z" fill="${c}"/><path d="M4.2 0.6 L7.8 -1.8" ${s} stroke-width="2"/><circle cx="-4.6" cy="-3" r="1.3" fill="${c}"/><circle cx="-1.6" cy="-5.4" r="1.3" fill="${c}"/><circle cx="1.6" cy="-3.4" r="1.3" fill="${c}"/><path d="M-5.2 -5.6 q0.6 -1.4 2 -1.8 M0.8 -6.6 q1.4 -0.4 2.6 0.6" ${s} stroke-width="1"/>`;

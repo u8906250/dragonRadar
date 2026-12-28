@@ -195,7 +195,7 @@ const foodShopSchema = (): Record<string, unknown> => ({
         properties: {
           name: { type: 'string' },
           type: { type: 'string', enum: Object.keys(foodShopTypes()) },
-          // 2026-12-03 使用者說餐廳分細類（subtypes.ts；美食雷達的餐廳不分早午餐、冰品、台式小吃）
+          // 2026-12-03 使用者說餐廳分細類（subtypes.ts；美食雷達的餐廳不分早午餐、冰品、台式料理）
           sub: subSchema(Object.keys(RESTAURANT_SUBS)),
           hours: { type: ['string', 'null'] },
           place_text: { type: ['string', 'null'] },
