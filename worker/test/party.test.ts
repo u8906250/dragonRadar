@@ -98,7 +98,7 @@ describe('在台灣某個地點辦的統戰活動也收（2026-12-29）', () => 
     const t = { key: 'u_test1', label: '統戰', scope: 'party' as const, icon: 'magnet', color: '#c2410c', created_at: 0 };
     try {
       setCustomTypes([t]);
-      expect(PARTY_SPEC.system).toContain('統戰活動要收');
+      expect(PARTY_SPEC.system).toContain('二、統戰活動：在台灣某個地點');
       expect(PARTY_SPEC.system).toContain('type 填 u_test1；');
       expect(JSON.stringify(PARTY_SPEC.schema)).toContain('"u_test1"');
       expect(normalizeParty({ is_event: true, reason: null, tags: [], events: [{ name: '某某市場宴會廳辦一國兩制論壇', type: 'u_test1', place_text: '某某市場', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'u_test1' });
