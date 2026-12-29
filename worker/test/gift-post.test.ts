@@ -61,6 +61,7 @@ describe('讀貼文', () => {
   it('整理 AI 回的：沒名稱、重複的拿掉，太長的切掉，最多十樣', () => {
     expect(readPostGifts({ items: [{ name: ' 芒果乾 ', place: 'null' }, { name: '芒果乾' }, { name: '' }, null, { name: '字'.repeat(99), points: '點'.repeat(300) }] }).map((x) => [[...x.text].length, x.place, [...(x.note ?? '')].length])).toEqual([[3, null, 0], [60, null, 120]]);
     expect(readPostGifts({ items: Array.from({ length: 20 }, (_, i) => ({ name: `第 ${i} 樣` })) })).toHaveLength(POST_GIFTS_MAX);
+    expect(readPostGifts({ items: [{ name: '布朗尼', local: 'บราวนี่กรอบ', points: '60 克' }, { name: '糖', local: '飴' }] }).map((x) => x.note)).toEqual(['บราวนี่กรอบ，60 克', '飴']);
     expect(readPostGifts({})).toEqual([]);
   });
 });
