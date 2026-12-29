@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { expandParts, parseParts, type BuildPart, type Piece } from '../../web/src/woof-build';
+import { craftOf, expandParts, floating, parseBuild, parseParts, pilotBlocked, type BuildPart, type Piece } from '../../web/src/woof-build';
 import { creatureNotes, skeletonOf, tourOf } from '../../web/src/woof-creature';
-import { CREATURE_EXAMPLE, SYSTEM } from '../src/woofBuilder';
+import { CRAFT_EXAMPLE, CREATURE_EXAMPLE, EARTH_SYSTEM, SYSTEM } from '../src/woofBuilder';
 import { compileRecipe, mergeRecipe, type Recipe } from '../src/woofRecipe';
 
 const pieces = (sections: Recipe['sections'], templates: Recipe['templates'] = {}): Piece[] => {
@@ -26,6 +26,23 @@ describe('配方展開成零件', () => {
     const [p] = pieces({ fox: [CREATURE_EXAMPLE] });
     expect(creatureNotes(p.life!)).toEqual([]);
     expect(tourOf(p.life!, skeletonOf(p.life!), 1, () => true).length).toBeGreaterThan(5);
+  });
+  it('說明裡可以駕駛的範例可以直接蓋：往前看得出去、平台留在原地、不會散掉；地球的說明沒有這一段', () => {
+    expect(SYSTEM).toContain(JSON.stringify(CRAFT_EXAMPLE));
+    expect(EARTH_SYSTEM).not.toContain('pilot');
+    const made = compileRecipe({ templates: {}, sections: CRAFT_EXAMPLE }) as unknown as { parts: BuildPart[] };
+    const r = parseBuild({ name: '小飛船', lat: 25.05, lng: 121.56, parts: made.parts });
+    expect('errors' in r ? r.errors : []).toEqual([]);
+    const pieces = expandParts((r as { build: { parts: BuildPart[] } }).build.parts);
+    const c = craftOf(pieces)!;
+    expect(c.box[3] - c.box[1]).toBeLessThan(9);
+    expect(c.lo).toBeGreaterThanOrEqual(0);
+    expect(pilotBlocked(pieces)).toBeNull();
+    expect(floating(pieces)).toEqual([]);
+  });
+  it('用樣板的時候 stay 會帶到裡面每一個零件', () => {
+    const made = compileRecipe({ templates: { a: [{ s: 'box', at: [0, 0, 0], size: [1, 1, 1] }] }, sections: { pad: [{ use: 'a', stay: true }, { use: 'a', at: [3, 0, 0] }] } }) as unknown as { parts: BuildPart[] };
+    expect(made.parts.map((p) => p.stay ?? false)).toEqual([true, false]);
   });
   it('用樣板放大生物：整隻一起大，地盤也是', () => {
     const [a] = pieces({ a: [CREATURE_EXAMPLE] });

@@ -43,8 +43,8 @@ export function mergeRecipe(old: Recipe | null, raw: { templates?: unknown; sect
   return size > RECIPE_MAX ? { errors: [`the recipe is too long: ${size} characters, max ${RECIPE_MAX}`] } : out;
 }
 
-const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'faces', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'life', 'scatter']);
-const USE_KEYS = new Set(['use', 'at', 'turn', 'scale', 'mat', 'color', 'ring', 'rep', 'scatter']);
+const PART_KEYS = new Set(['s', 'at', 'size', 'mat', 'color', 'turn', 'pitch', 'roll', 'sides', 'top', 'curve', 'lift', 'open', 'thick', 'pts', 'faces', 'smooth', 'ring', 'rep', 'solid', 'sit', 'pool', 'pilot', 'stay', 'life', 'scatter']);
+const USE_KEYS = new Set(['use', 'at', 'turn', 'scale', 'mat', 'color', 'stay', 'ring', 'rep', 'scatter']);
 
 /** 樣板放在哪裡：移到 at、轉 turn 度、放大 scale 倍；樣板裡沒寫材質、顏色的零件用這裡的 */
 interface Frame {
@@ -53,6 +53,8 @@ interface Frame {
   scale: number;
   mat?: unknown;
   color?: unknown;
+  /** 可以駕駛的作品：樣板裡的零件都留在原地 */
+  stay?: boolean;
 }
 const D = Math.PI / 180;
 const spin = (turn: number, [x, y, z]: number[]): V3 => {
@@ -99,7 +101,7 @@ function framesOf(it: Item, key: string): Frame[] {
   const scale = it.scale === undefined ? 1 : it.scale;
   if (!isNum(turn)) throw new Bad('turn must be a number of degrees');
   if (!isNum(scale) || scale < 0.05 || scale > 20) throw new Bad('scale must be 0.05–20');
-  const base: Frame = { at, turn, scale, mat: it.mat, color: it.color };
+  const base: Frame = { at, turn, scale, mat: it.mat, color: it.color, ...(it.stay === true ? { stay: true } : {}) };
   let list: Frame[] = [base];
   if (it.scatter !== undefined) {
     if (it.ring !== undefined || it.rep !== undefined) throw new Bad('scatter cannot be combined with ring or rep');
@@ -140,8 +142,8 @@ function growLife(life: Item, k: number): Item {
 /** 把一個零件放進樣板的位置（轉、放大、移動） */
 function putIn(f: Frame, it: Item): Item {
   const { at, turn, scale: k } = f;
-  if (!at.some(Boolean) && !turn && k === 1 && f.mat === undefined && f.color === undefined) return it;
-  const out: Item = { ...it };
+  if (!at.some(Boolean) && !turn && k === 1 && f.mat === undefined && f.color === undefined && !f.stay) return it;
+  const out: Item = { ...it, ...(f.stay ? { stay: true } : {}) };
   const p = vec3(it.at);
   if (!p) throw new Bad('at must be [right, forward, up] in metres');
   const q = spin(turn, p);

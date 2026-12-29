@@ -140,8 +140,11 @@ export interface WoofCity {
   bounds: Box;
   /** 國館外面這裡站不站得住（房子、水、海、樹幹、路燈；還沒載入的也站不住） */
   canStand(p: Pt): boolean;
-  /** 這裡是海（市界外面） */
+  /** 這裡是海（市界外面）、海面多高 */
   isSea(p: Pt): boolean;
+  seaY: number;
+  /** 這裡的房子屋頂多高（汪星的高度；沒有房子是 null）：開飛船用 */
+  roofAt(p: Pt): number | null;
   /** 地面多高（公尺，國館是 0） */
   heightAt(p: Pt): number;
   /** p 附近 radiusM 公尺內的塊都載入了 */
@@ -1578,6 +1581,13 @@ export function buildWoofCity(o: WoofCityOptions): WoofCity {
       return out;
     },
     isSea,
+    seaY,
+    roofAt(p) {
+      let top: number | null = null;
+      // 還沒蓋出來的格子：地面高度還沒算好，現在算
+      for (const b of bGrid.at(p)) if (inBox(p, b.box, 0) && inRing(p, b.rings[0]) && !b.rings.slice(1).some((h) => inRing(p, h))) top = Math.max(top ?? -Infinity, (b.drop ? b.base : heightAt(b.c)) + b.h);
+      return top;
+    },
     heightAt,
     ready: (p, radiusM) => cellsNear(p, radiusM + W.cell).every(([key, d]) => d > radiusM + W.cell * 0.5 || cellReady(key)),
     load: loadAround,

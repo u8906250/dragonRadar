@@ -2,6 +2,7 @@
  * 汪星的作品（2026-12-16 使用者說要讓 Claude 理解汪星 3D 的世界、有能力自己建構；只能蓋在國館外面）：一個作品是一份資料，不是程式。
  * 2026-12-21 使用者說「除了不能在國館裡面、不能蓋掉別人作品、不能做人之外，其他不需要什麼限制」：BUILD_LIMITS 放到只剩不讓網頁、資料庫撐不住的上限，
  * 加了自由形狀（mesh），一個作品可以有很多隻生物。
+ * 2026-12-29 使用者說「請幫我做」可以駕駛的：有一個零件是駕駛座（pilot）的作品，人可以坐上去開著飛（怎麼飛在 woof-fly.ts）。
  * 這裡是純函式（不用 three.js）：格式、檢查、展開重複的零件、走得上去／擋路的地方；worker（src/woofbuilds.ts）和
  * 3D（woof-build3d.ts 畫出來）用同一份。
  *
@@ -87,6 +88,9 @@ export interface BuildPart {
   solid?: boolean;
   /** 可以坐（點了問要不要坐，面向這個零件的前面） */
   sit?: boolean;
+  /** 駕駛座（一個作品最多一個）：整個作品可以開著飛，往前是這個零件的前面；stay：飛走的時候留在原地的零件（起降的平台、樓梯） */
+  pilot?: boolean;
+  stay?: boolean;
   /** mat 是 light 的：false 就只有自己亮，不照亮底下的地（很多盞擠在一起的時候用） */
   pool?: boolean;
   /** creature：骨架、眼睛、走多遠（woof-creature.ts） */
@@ -177,6 +181,8 @@ export interface Piece {
   solid: boolean;
   sit: boolean;
   pool: boolean;
+  pilot?: boolean;
+  stay?: boolean;
   life?: Creature;
   /** 第幾個零件展開的 */
   part: number;
@@ -241,6 +247,8 @@ function base(p: BuildPart, i: number): Piece {
     solid: p.solid !== false && p.s !== 'tube' && p.s !== 'flowers' && p.s !== 'reeds' && p.s !== 'creature' && p.s !== 'mesh',
     sit: p.sit === true,
     pool: p.pool !== false,
+    ...(p.pilot ? { pilot: true } : {}),
+    ...(p.stay ? { stay: true } : {}),
     ...(p.life ? { life: p.life } : {}),
     part: i,
   };
@@ -336,6 +344,88 @@ export function footprint(pieces: Piece[]): Pt[] {
     return out;
   };
   return [...half(pts), ...half(pts.reverse())];
+}
+// ---- 可以駕駛的（2026-12-29）
+/** 飛起來的部分最長最寬、最高幾公尺（太大會卡在房子中間） */
+export const CRAFT_MAX = { long: 12, tall: 12 } as const;
+/** 坐在座位上眼睛比座面高多少 */
+export const PILOT_EYE = 0.75;
+/** 開著飛的作品：座位、會動的零件多大（都是作品的座標） */
+export interface Craft {
+  /** 座面中間 [右, 前, 上]；往前是幾度 */
+  seat: V3;
+  turn: number;
+  /** 飛起來的零件的範圍 [左, 後, 右, 前]、最低、最高 */
+  box: [number, number, number, number];
+  lo: number;
+  hi: number;
+  /** 轉動的中心、離中心最遠到哪 */
+  c: Pt;
+  r: number;
+  /** 看底下多高、旁邊有沒有撞到用的點（外框和裡面，大約 2 公尺一點） */
+  probe: Pt[];
+}
+/** 這個零件會跟著飛走 */
+export const flies = (p: Piece): boolean => !p.stay && !p.life;
+export function craftOf(pieces: Piece[]): Craft | null {
+  const seat = pieces.find((p) => p.pilot);
+  if (!seat) return null;
+  const moving = pieces.filter(flies);
+  const box: Craft['box'] = [Infinity, Infinity, -Infinity, -Infinity];
+  let [lo, hi] = [Infinity, -Infinity];
+  for (const p of moving) {
+    const [a, b] = pieceBox(p);
+    [box[0], box[1], box[2], box[3]] = [Math.min(box[0], a[0]), Math.min(box[1], a[1]), Math.max(box[2], b[0]), Math.max(box[3], b[1])];
+    [lo, hi] = [Math.min(lo, a[2]), Math.max(hi, b[2])];
+  }
+  const c: Pt = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+  const ring = footprint(moving);
+  const probe: Pt[] = [];
+  const STEP = 2;
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    const n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / STEP));
+    // 很短的邊（圓的東西）：隔得夠遠才多看一點
+    for (let k = 0; k < n; k++) {
+      const q: Pt = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n];
+      if (!probe.some((o) => Math.hypot(o[0] - q[0], o[1] - q[1]) < STEP * 0.6)) probe.push(q);
+    }
+  });
+  for (let x = box[0] + STEP / 2; x < box[2]; x += STEP) for (let y = box[1] + STEP / 2; y < box[3]; y += STEP) if (inRing([x, y], ring)) probe.push([x, y]);
+  if (!probe.length) probe.push(c);
+  const r = Math.max(...ring.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])), 0.5);
+  return { seat: [seat.at[0], seat.at[1], seat.at[2] + seat.size[2]], turn: seat.turn, box, lo, hi, c, r, probe };
+}
+function craftErrors(pieces: Piece[]): string[] {
+  const seats = pieces.filter((p) => p.pilot);
+  if (!seats.length) return [];
+  const at = `parts[${seats[0].part}]`;
+  if (seats.length > 1) return [`${at}: a build has one pilot seat, this has ${seats.length} (no ring or rep on it)`];
+  const alive = pieces.find((p) => p.life);
+  if (alive) return [`parts[${alive.part}]: a build that people fly cannot have creatures`];
+  const c = craftOf(pieces)!;
+  const [w, d, h] = [c.box[2] - c.box[0], c.box[3] - c.box[1], c.hi - c.lo];
+  const out: string[] = [];
+  if (Math.max(w, d) > CRAFT_MAX.long + 0.05 || h > CRAFT_MAX.tall + 0.05)
+    out.push(`the parts that fly are ${w.toFixed(1)} × ${d.toFixed(1)} m and ${h.toFixed(1)} m high, max ${CRAFT_MAX.long} × ${CRAFT_MAX.long} m and ${CRAFT_MAX.tall} m high (give parts that belong to the ground stay: true)`);
+  if (c.lo < -0.3) {
+    const low = pieces.find((p) => flies(p) && pieceBox(p)[0][2] < -0.3)!;
+    out.push(`parts[${low.part}]: parts that fly must be above the ground (up ≥ 0), or stay: true`);
+  }
+  return out;
+}
+/** 坐在駕駛座往前看，被哪一個零件擋住（第幾個零件、前面幾公尺；看得出去是 null） */
+export function pilotBlocked(pieces: Piece[]): { part: number; m: number } | null {
+  const c = craftOf(pieces);
+  if (!c) return null;
+  const solids = new BuildSolids(pieces.filter((p) => flies(p) && !p.pilot && p.mat !== 'glass'));
+  const eye = c.seat[2] + PILOT_EYE;
+  const [dx, dy] = toWorld(c.turn, 0, 1);
+  for (let m = 0.25; m <= 8; m += 0.1) {
+    const hit = solids.at(c.seat[0] + dx * m, c.seat[1] + dy * m).find((s) => s.lo < eye + 0.06 && s.hi > eye - 0.06);
+    if (hit) return { part: hit.piece.part, m: Math.round(m * 10) / 10 };
+  }
+  return null;
 }
 /** 作品佔的地，換到汪星的公尺座標（c：作品中心） */
 export const worldFootprint = (b: Pick<BuildInput, 'heading'>, c: Pt, pieces: Piece[]): Pt[] =>
@@ -464,6 +554,12 @@ function parsePart(x: unknown): BuildPart | string {
   if (b.solid === false) p.solid = false;
   if (b.sit === true) p.sit = true;
   if (b.pool === false) p.pool = false;
+  if (b.stay === true) p.stay = true;
+  if (b.pilot === true) {
+    if (s !== 'box' && s !== 'cyl') return "pilot is only for a seat of s: \"box\" or \"cyl\"";
+    if (p.pitch || p.roll || p.solid === false || p.stay) return 'the pilot seat must be level, solid and not stay';
+    p.pilot = true;
+  }
   if (b.ring !== undefined) {
     const g = (b.ring ?? {}) as Record<string, unknown>;
     if (!isNum(g.n) || g.n < 1 || g.n > BUILD_LIMITS.repeat || !isNum(g.r) || g.r < 0 || g.r > BUILD_LIMITS.radius) return `ring needs n 1–${BUILD_LIMITS.repeat} and r 0–${BUILD_LIMITS.radius}`;
@@ -510,6 +606,8 @@ export function parseParts(raw: unknown): { parts: BuildPart[] } | { errors: str
   if (errors.length) return { errors: [...new Set(errors)] };
   const tris = pieces.reduce((a, p) => a + trisOf(p), 0);
   if (tris > BUILD_LIMITS.tris) return { errors: [`too heavy to draw: about ${tris} triangles, max ${BUILD_LIMITS.tris}`] };
+  const bad = craftErrors(pieces);
+  if (bad.length) return { errors: bad };
   if (JSON.stringify(parts).length > BUILD_LIMITS.bytes) return { errors: [`parts JSON is too big, max ${BUILD_LIMITS.bytes} characters`] };
   return { parts };
 }

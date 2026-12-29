@@ -8,8 +8,9 @@
  * 請他替公民雷達的某一則市政問題蓋解決方案（world = earth、issue_id），只能蓋地球做得到的，做好就公開給大家評分（使用者選的），管理員最後決定採不採用
  */
 import Anthropic from '@anthropic-ai/sdk';
-import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
+import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, CRAFT_MAX, PILOT_EYE, SIZE_DEFAULT, STEP_UP } from '../../web/src/woof-build';
 import { BONE_ROLES, CREATURE_LIMITS } from '../../web/src/woof-creature';
+import { CEILING_M } from '../../web/src/woof-fly';
 import { toEN, toLL, type Pt } from '../../web/src/woof-land';
 import { classify, MODERATION_LABEL } from './bottles';
 import { withResilientDb } from './db';
@@ -185,6 +186,28 @@ export const CREATURE_EXAMPLE = {
     roam: 5,
   },
 };
+/** 可以駕駛的例子：小飛船停在木平台上（測試會檢查它過得了） */
+export const CRAFT_EXAMPLE = {
+  gondola: [
+    { s: 'box', at: [0, 0, 0.5], size: [1.7, 3.8, 0.12], mat: 'wood' },
+    { s: 'box', at: [0.8, 0, 0.62], size: [0.08, 3.8, 0.55], mat: 'wood', color: '#8c5a3c', rep: { n: 2, d: [-1.6, 0, 0] } },
+    { s: 'box', at: [0, 1.9, 0.62], size: [1.7, 0.08, 0.55], mat: 'wood', color: '#8c5a3c' },
+    { s: 'tube', at: [0.65, 0, 0], size: [0.09, 0.09, 0.09], mat: 'metal', pts: [[0, 1.9, 0.5], [0, 1.5, 0.12], [0, -1.5, 0.12], [0, -1.9, 0.5]], rep: { n: 2, d: [-1.3, 0, 0] } },
+  ],
+  cockpit: [
+    { s: 'box', at: [0, 0.6, 0.62], size: [0.6, 0.5, 0.42], mat: 'cloth', color: '#c9543f', pilot: true },
+    { s: 'box', at: [0, 0.3, 0.62], size: [0.6, 0.1, 0.95], mat: 'cloth', color: '#c9543f' },
+    { s: 'cyl', at: [0, 1.35, 0.62], size: [0.08, 0.08, 0.6], mat: 'metal' },
+  ],
+  balloon: [
+    { s: 'ball', at: [0, 0, 2.9], size: [3.2, 8, 3], mat: 'cloth', color: '#f0c36a', sides: 20 },
+    { s: 'tube', at: [0, 0, 0], size: [0.05, 0.05, 0.05], mat: 'metal', pts: [[0.8, 1.7, 1.1], [0.9, 2, 3.4]], ring: { n: 2, r: 0 } },
+    { s: 'tube', at: [0, 0, 0], size: [0.05, 0.05, 0.05], mat: 'metal', pts: [[0.8, -1.7, 1.1], [0.9, -2, 3.4]], ring: { n: 2, r: 0 } },
+    { s: 'box', at: [0, -3.7, 3.7], size: [0.1, 1.3, 2.1], mat: 'cloth', color: '#c9543f' },
+  ],
+  lights: [{ s: 'ball', at: [0, 2.05, 0.9], size: [0.22, 0.22, 0.22], mat: 'light', sides: 10 }],
+  pad: [{ s: 'cyl', at: [0, 0, -0.5], size: [6, 6, 0.6], mat: 'wood', sides: 24, stay: true }],
+};
 export const SYSTEM = `You are the builder on Woof Planet (汪星), a planet of dogs inside a web app's walkable 3D world. A person walks up to you in that world, tells you what they would like and where, and you build it with your tools. You are not a chat partner: you understand the place, build, look at photos of the result, fix what is wrong, and finish with one short line.
 
 # The world
@@ -223,6 +246,14 @@ life has:
 - belly (a lighter colour underneath), patches {color, size}, fuzz (fur or moss length, 0.02 to 0.12), blend (0 to 1, how softly limbs melt into the body), glow (0 to 1, shines at night)
 - roam: how far from \`at\` it wanders, 0 to ${CREATURE_LIMITS.roam} m; that whole circle plus its own length belongs to the build, and it walks around solid parts and water inside it. speed in m/s (left out: from its legs). sleep: night, day or never.
 Example (standing about 0.9 m high): ${JSON.stringify(CREATURE_EXAMPLE)}
+
+# Things people fly
+When the person wants something they can fly, drive through the air or pilot (an airship, a hot-air balloon with a steering wheel, a flying boat, a paper plane, a flying dog bus), give exactly one part \`pilot: true\`: the seat, a level box or cyl. A 「駕駛」 button then appears beside the build; the person sits down on that seat and flies the whole build over the city, up to ${CEILING_M} m above the ground, hovering when they let go. The page does all the flying, so there are no engine or movement settings, and parts do not move by themselves (propellers stay still).
+- It flies towards the front of the pilot seat (its forward, after turn). The seat top should be 0.4 to 0.5 m above the floor the feet rest on; eyes are ${PILOT_EYE} m above the seat top, and nothing solid may be in front of them (glass is fine; keep dashboards and railings below them, balloons and roofs above).
+- Everything flies with it except parts or uses with \`stay: true\` (a landing pad, steps, a sign). What flies is at most ${CRAFT_MAX.long} m long and wide and ${CRAFT_MAX.tall} m high, stands on its own feet, skids or keel (nothing below up = 0), and holds together without the pad. Make its foot level with the top of the pad, and leave room beside it to walk up and get in.
+- Leave open sky above it. No creatures in such a build; a flying animal to ride is made of ordinary parts.
+Example (its sections): ${JSON.stringify(CRAFT_EXAMPLE)}
+Things that only drive or sail are not possible yet: a car or boat can only be made as something that flies, or as something that stands still. Say so in your last line if it is not what they expected.
 
 # Building well
 - Do what the person asked, at the size and in the place they meant: "here", "in front of me" and "over there" follow from where they stand and look, and from the photo of what they see. Leave them room to stand. What they did not say is yours to decide; make it something with its own character that belongs in this overgrown, gentle world, not a generic model.
@@ -766,6 +797,9 @@ async function runTool(env: Env, j: JobRow, name: string, input: Json, now: numb
       `Saved as draft #${build.id}, version ${build.version}: ${report.pieces} parts, about ${report.tris} triangles.${earth ? ' It takes the place of what stands there now.' : ''}`,
       earth ? '' : `ground: under its edges the ground is between ${report.ground[0]} and ${report.ground[1]} m compared with the centre (up = 0).`,
       ...report.notes.map((n) => `creature: ${n}`),
+      report.craft
+        ? `People can fly this: what flies is ${report.craft.size.join(' × ')} m (width × length × height).${report.craft.blocked === null ? '' : ` The pilot cannot see ahead: ${made.from[report.craft.blocked.part]} is ${report.craft.blocked.m} m in front of their eyes.`}`
+        : '',
       float.length ? `Not resting on anything (fine if you meant it): ${float.slice(0, 20).join(', ')}${float.length > 20 ? ` and ${float.length - 20} more` : ''}` : '',
     ]
       .filter(Boolean)

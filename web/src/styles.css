@@ -2929,6 +2929,15 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-dest { width: 60px; height: 60px; padding: 0; font-size: 13px; line-height: 1.2; background: #ecd08f; }
 .p3d-dest[hidden] { display: none; }
 .p3d.p3d-riding .p3d-taxi { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
+/* 開飛船（2026-12-29）：上升、下降疊成一排在「降落」左邊，速度往上挪一點 */
+.p3d-lift { display: none; flex-direction: column; gap: 10px; }
+.p3d.p3d-aloft .p3d-lift { display: flex; }
+.p3d-rise, .p3d-sink { width: 58px; height: 58px; padding: 0; font-size: 14px; touch-action: none; }
+.p3d-rise:active, .p3d-sink:active { background: #ecd08f; }
+.p3d.p3d-aloft .p3d-speed { bottom: calc(166px + env(safe-area-inset-bottom)); }
+.p3d-alt { display: none; align-items: baseline; justify-content: center; gap: 5px; padding: 0 0 7px; color: #f4efe6; }
+.p3d.p3d-aloft .p3d-alt { display: flex; }
+.p3d-alt strong { min-width: 2.1em; text-align: right; font-size: 18px; font-weight: 800; }
 /* 調速度（2026-12-23）：在車上才有，「下車」「選目的地」上面 */
 .p3d-speed { position: absolute; right: calc(20px + env(safe-area-inset-right)); bottom: calc(106px + env(safe-area-inset-bottom)); display: none; flex-direction: column; border: 2px solid #15171c; border-radius: 22px; overflow: hidden; background: #15171c; color: #15171c; box-shadow: 2px 2px 0 #15171c; line-height: 1; font-variant-numeric: tabular-nums; -webkit-user-select: none; user-select: none; }
 .p3d.p3d-riding .p3d-speed { display: flex; }
@@ -2944,7 +2953,7 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-limit b { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; gap: 2px 3px; width: 80px; font-size: 18px; }
 .p3d-limit i { flex: 0 0 100%; text-align: center; }
 /* 手機橫著拿：上面是小地圖，速度放到「下車」「目的地」左邊 */
-@media (orientation: landscape) and (max-height: 460px) { .p3d-speed { right: calc(182px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); } }
+@media (orientation: landscape) and (max-height: 460px) { .p3d-speed, .p3d.p3d-aloft .p3d-speed { right: calc(182px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); } }
 .p3d.p3d-climbing .p3d-climb { width: 68px; height: 68px; font-size: 16px; margin-bottom: 0; background: #ea611d; color: #fff; }
 .p3d-act:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 #15171c; }
 .p3d:has(.p3d-panel:not([hidden])) .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-speed, .p3d.p3d-flying .p3d-speed, .p3d.p3d-flying .p3d-acts, .p3d:has(.p3d-panel:not([hidden])) .p3d-dogacts, .p3d:has(.p3d-builder:not([hidden])) .p3d-dogacts, .p3d.p3d-flying .p3d-dogacts { display: none; }

@@ -4,10 +4,11 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ballRows, BOW_SEGS, bowZ, BuildSolids, expandParts, floorSpan, flowerCount, freeFor, ngon, pieceBox, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { ballRows, BOW_SEGS, bowZ, BuildSolids, craftOf, expandParts, flies, floorSpan, flowerCount, freeFor, ngon, pieceBox, PILOT_EYE, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Craft, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
 import { flowOf } from './water';
 import { flowingWater } from './water3d';
 import { createLiving, type Living } from './woof-creature3d';
+import { craftHome, craftLocal, type FlyPose } from './woof-fly';
 import { hash, toEN, type Pt } from './woof-land';
 
 /** 多近開始做、多遠不畫（公尺） */
@@ -20,6 +21,7 @@ const MOVE_M = 130;
 const SLOW_S = 0.07;
 /** 離得遠的燈不畫光暈 */
 const GLOW_M = 260;
+const UP = new THREE.Vector3(0, 1, 0);
 
 /** 一份形狀的點（three 的座標：x 右、y 上、z 後），每三個點一個三角形，uv 是公尺 */
 interface Geo {
@@ -593,7 +595,8 @@ export function bakePart(p: Piece, seed: number): Array<{ mat: BuildMat; geo: TH
 const GLOW_SIZES = [1.2, 1.8, 2.6, 4, 6];
 const POOL_GEO = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
 /** 一個作品的模型：同一種材質合成一份（零件再多也只畫幾次） */
-function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats): { root: THREE.Group; glows: THREE.Object3D[] } {
+/** ground：燈在底下地上照出一圈光（飛起來的部分不要） */
+function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats, ground = true): { root: THREE.Group; glows: THREE.Object3D[] } {
   const root = new THREE.Group();
   const byMat = new Map<BuildMat, THREE.BufferGeometry[]>();
   const glows: THREE.Object3D[] = [];
@@ -614,7 +617,7 @@ function modelOf(pieces: Piece[], solids: BuildSolids, mats: Mats): { root: THRE
       const l = halos.get(size) ?? [];
       halos.set(size, [...l, ...T(mid)]);
       const floor = floorSpan(solids.at(mid[0], mid[1]).filter((x) => x.piece.part !== p.part), mid[2] - 0.35)?.hi ?? 0;
-      if (p.pool && mid[2] - floor < 7) {
+      if (ground && p.pool && mid[2] - floor < 7) {
         const k = Math.min(6, 1.2 + (mid[2] - floor) * 0.9 + big);
         pools.push(POOL_GEO.clone().scale(k, 1, k).translate(mid[0], Math.max(0, floor) + 0.04, -mid[1]));
       }
@@ -659,6 +662,28 @@ interface Placed {
   made: { root: THREE.Group; glows: THREE.Object3D[] } | null;
   /** 裡面的生物（走近才長出來）：哪個零件、上次動是幾秒前 */
   beast: { p: Piece; live: Living | null; since: number } | null;
+  /** 可以駕駛的：飛起來的那些零件 */
+  fly: Flyer | null;
+}
+interface Flyer {
+  c: Craft;
+  solids: BuildSolids;
+  pieces: Piece[];
+  /** 停在原地的樣子、現在在哪（在原地是 null）、往哪歪（側傾、仰頭，弧度） */
+  home: FlyPose;
+  at: FlyPose | null;
+  tilt: [number, number];
+  /** 正在飛：不擋路、點不到、不畫影子 */
+  aloft: boolean;
+  made: { root: THREE.Group; body: THREE.Object3D } | null;
+}
+/** 一台可以駕駛的作品現在在哪 */
+export interface CraftNow {
+  id: number;
+  name: string;
+  c: Craft;
+  home: FlyPose;
+  at: FlyPose;
 }
 export interface BuildSeat {
   at: Pt;
@@ -687,6 +712,13 @@ export interface WoofBuilds {
   pick(r: THREE.Raycaster, you: Pt): { build: WoofBuild; distance: number; seat: BuildSeat | null; alive?: boolean } | null;
   /** 作品在哪（地圖上標） */
   spots(): Array<{ c: Pt; name: string; public: boolean }>;
+  /** 離 p（腳在 z）m 公尺內最近的一台可以駕駛的（正在飛的不算）；craft 是照編號找 */
+  craftNear(p: Pt, z: number, m: number): CraftNow | null;
+  craft(id: number): CraftNow | null;
+  /** 把一台可以駕駛的擺到那裡（null 是停回原地）；tilt 往右歪、仰頭多少（弧度），aloft 正在飛 */
+  poseCraft(id: number, at: FlyPose | null, tilt?: [number, number], aloft?: boolean): void;
+  /** 坐在駕駛座上眼睛在哪（three.js 的座標） */
+  pilotEye(id: number, out: THREE.Vector3): boolean;
   /** 一個作品在哪、面向哪、地面多高、佔多遠、最低最高離地面多少（建造小幫手拍照、站旁邊用）；沒有回傳 null */
   frame(id: number): BuildFrame | null;
 }
@@ -746,14 +778,37 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
     x.beast?.live?.dispose();
     if (x.beast) x.beast.live = null;
     group.remove(x.made.root);
-    x.made.root.traverse((m) => (m instanceof THREE.Mesh || m instanceof THREE.Points) && m.geometry.dispose());
+    if (x.fly?.made) group.remove(x.fly.made.root);
+    for (const r of [x.made.root, x.fly?.made?.root]) r?.traverse((m) => (m instanceof THREE.Mesh || m instanceof THREE.Points) && m.geometry.dispose());
     x.made = null;
+    if (x.fly) x.fly.made = null;
   };
+  /** 飛起來的那些零件擺到現在的位置：繞著中間轉、歪 */
+  const poseFlyer = ({ made, at, home, c, tilt }: Flyer): void => {
+    if (!made) return;
+    const q = at ?? home;
+    made.root.position.set(q.at[0], q.z + (c.lo + c.hi) / 2, -q.at[1]);
+    made.root.rotation.set(tilt[1], -q.h, -tilt[0], 'YXZ');
+    made.root.updateMatrixWorld();
+  };
+  /** 你離這個作品（有開走的，算它現在在的地方）多近 */
+  const distOf = (x: Placed, you: Pt): number => {
+    const d = Math.hypot(x.c[0] - you[0], x.c[1] - you[1]) - x.far;
+    const f = x.fly;
+    return f?.at ? Math.min(d, Math.hypot(f.at.at[0] - you[0], f.at.at[1] - you[1]) - f.c.r) : d;
+  };
+  const nowOf = (x: Placed): CraftNow | null => x.fly && { id: x.b.id, name: x.b.name, c: x.fly.c, home: x.fly.home, at: x.fly.at ?? x.fly.home };
   /** 作品裡的座標 */
   const local = (x: Placed, p: Pt): Pt => toLocal(x.b.heading, p[0] - x.c[0], p[1] - x.c[1]);
   const spansIn = (x: Placed, p: Pt): Span[] => {
     const q = local(x, p);
-    return x.solids.at(q[0], q[1]).map((s) => ({ ...s, lo: s.lo + x.base, hi: s.hi + x.base, id: x.b.id * 100_000 + s.id }));
+    const out = x.solids.at(q[0], q[1]).map((s) => ({ ...s, lo: s.lo + x.base, hi: s.hi + x.base, id: x.b.id * 100_000 + s.id }));
+    const f = x.fly;
+    if (!f || f.aloft) return out;
+    const w = f.at ?? f.home;
+    const l = craftLocal(f.c, w, p);
+    for (const s of f.solids.at(l[0], l[1])) out.push({ ...s, lo: s.lo + w.z, hi: s.hi + w.z, id: x.b.id * 100_000 + 50_000 + s.id });
+    return out;
   };
   return {
     group,
@@ -769,7 +824,11 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         const pieces = expandParts(b.parts);
         const ring = worldFootprint(b, c, pieces);
         const beast = pieces.find((p) => p.life);
-        return { b, c, pieces, solids: new BuildSolids(pieces), ring, far: Math.max(0, ...ring.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), base: o.heightAt(c), made: null, beast: beast ? { p: beast, live: null, since: 0 } : null };
+        const craft = craftOf(pieces);
+        const moving = craft ? pieces.filter(flies) : [];
+        const base = o.heightAt(c);
+        const fly: Flyer | null = craft && { c: craft, solids: new BuildSolids(moving), pieces: moving, home: craftHome(craft, c, b.heading, base), at: null, tilt: [0, 0], aloft: false, made: null };
+        return { b, c, pieces, fly, solids: new BuildSolids(craft ? pieces.filter((p) => !flies(p)) : pieces), ring, far: Math.max(0, ...ring.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1]))), base, made: null, beast: beast ? { p: beast, live: null, since: 0 } : null };
       });
       for (const x of old.values()) drop(x);
       return list.map((x) => x.ring);
@@ -782,17 +841,32 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         changed = list.length > 0;
       }
       for (const x of list) {
-        const d = Math.hypot(x.c[0] - you[0], x.c[1] - you[1]) - x.far;
+        const d = distOf(x, you);
         if (!x.made && d < MAKE_M) {
-          x.made = modelOf(x.pieces, x.solids, mats);
+          const f = x.fly;
+          x.made = modelOf(f ? x.pieces.filter((p) => !flies(p)) : x.pieces, x.solids, mats);
           x.made.root.rotation.y = (-x.b.heading * Math.PI) / 180;
           group.add(x.made.root);
+          if (f) {
+            const m = modelOf(f.pieces, f.solids, mats, false);
+            const root = new THREE.Group();
+            root.add(m.root);
+            // 中間轉到原點、座位的前面轉到往前
+            const turn = (f.c.turn * Math.PI) / 180;
+            m.root.rotation.y = turn;
+            m.root.position.set(-f.c.c[0], -(f.c.lo + f.c.hi) / 2, f.c.c[1]).applyAxisAngle(UP, turn);
+            for (const q of m.root.children) q.userData.shade = q.castShadow;
+            f.made = { root, body: m.root };
+            x.made.glows.push(...m.glows);
+            group.add(root);
+          }
           x.base = NaN;
         }
         if (!x.made) continue;
         const show = d < FAR_M;
         if (x.made.root.visible !== show) {
           x.made.root.visible = show;
+          if (x.fly?.made) x.fly.made.root.visible = show;
           changed = true;
         }
         if (d > FAR_M * 1.5) {
@@ -804,6 +878,10 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         if (base !== x.base) {
           x.base = base;
           x.made.root.position.set(x.c[0], base, -x.c[1]);
+          if (x.fly) {
+            x.fly.home = craftHome(x.fly.c, x.c, x.b.heading, base);
+            poseFlyer(x.fly);
+          }
           changed = true;
         }
         if (x.beast && !x.beast.live && d < LIVE_M) {
@@ -866,7 +944,7 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
     },
     spansAt: (p) =>
       list.flatMap((x) => {
-        if (Math.hypot(p[0] - x.c[0], p[1] - x.c[1]) > x.far + 1) return [];
+        if (distOf(x, p) > 1) return [];
         const spans = spansIn(x, p);
         const beast = x.beast;
         const in_ = beast?.live?.body(...fromBeast(x, beast.p, p));
@@ -877,7 +955,7 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       let best: { x: Placed; hit: THREE.Intersection } | null = null;
       for (const x of list) {
         if (!x.made?.root.visible) continue;
-        const hit = r.intersectObjects(x.made.root.children.filter((m) => m instanceof THREE.Mesh && !m.userData.glow), false)[0];
+        const hit = r.intersectObjects([...x.made.root.children, ...(x.fly?.aloft ? [] : (x.fly?.made?.body.children ?? []))].filter((m) => m instanceof THREE.Mesh && !m.userData.glow), false)[0];
         if (hit && (!best || hit.distance < best.hit.distance)) best = { x, hit };
       }
       let beast: { build: WoofBuild; distance: number } | null = null;
@@ -893,7 +971,8 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       // 點到的地方往裡面一點點找是哪一個零件
       const dir = r.ray.direction;
       const q: Pt = [p[0] + dir.x * 0.05, p[1] - dir.z * 0.05];
-      const s = [...spansIn(x, p), ...spansIn(x, q)].filter((t) => t.piece.sit && z <= t.hi + 0.05 && z >= t.lo - 0.05).sort((a, b) => b.hi - a.hi)[0];
+      // 開走、停在別的地方的飛船：上面的椅子先不能坐
+      const s = x.fly?.at ? undefined : [...spansIn(x, p), ...spansIn(x, q)].filter((t) => t.piece.sit && z <= t.hi + 0.05 && z >= t.lo - 0.05).sort((a, b) => b.hi - a.hi)[0];
       let seat: BuildSeat | null = null;
       if (s) {
         // 面向零件的前面；坐在你點的那一段，離兩頭留一點
@@ -911,6 +990,38 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
         if (Math.hypot(at[0] - you[0], at[1] - you[1]) < 30) seat = { at, yaw: Math.atan2(fwd[0], fwd[1]), seat: s.hi - ground, floor: ground, front };
       }
       return { build: x.b, distance: hit.distance, seat };
+    },
+    craftNear(p, z, m) {
+      let best: { x: Placed; d: number } | null = null;
+      for (const x of list) {
+        const f = x.fly;
+        if (!f || f.aloft || distOf(x, p) > m + 1) continue;
+        const q = f.at ?? f.home;
+        if (z < q.z + f.c.lo - 1.6 || z > q.z + f.c.hi) continue;
+        const [a, b] = craftLocal(f.c, q, p);
+        const d = Math.hypot(Math.max(0, f.c.box[0] - a, a - f.c.box[2]), Math.max(0, f.c.box[1] - b, b - f.c.box[3]));
+        if (d < m && (!best || d < best.d)) best = { x, d };
+      }
+      return best && nowOf(best.x);
+    },
+    craft(id) {
+      const x = list.find((q) => q.b.id === id);
+      return x ? nowOf(x) : null;
+    },
+    poseCraft(id, at, tilt = [0, 0], aloft = false) {
+      const f = list.find((q) => q.b.id === id)?.fly;
+      if (!f) return;
+      Object.assign(f, { at, tilt, aloft });
+      // 飛的時候影子不跟著重算（每一格重算太慢），地上的影子 park3d.ts 另外畫
+      for (const m of f.made?.body.children ?? []) m.castShadow = !aloft && m.userData.shade;
+      poseFlyer(f);
+    },
+    pilotEye(id, out) {
+      const f = list.find((q) => q.b.id === id)?.fly;
+      if (!f?.made) return false;
+      f.made.root.updateMatrixWorld(true);
+      f.made.body.localToWorld(out.set(f.c.seat[0], f.c.seat[2] + PILOT_EYE, -f.c.seat[1]));
+      return true;
     },
     spots: () => list.map((x) => ({ c: x.c, name: x.b.name, public: x.b.public })),
     frame(id) {

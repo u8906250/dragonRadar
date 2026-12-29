@@ -13,7 +13,7 @@ import builder from '../migrations/0075_woof_builder.sql?raw';
 import coins from '../migrations/0076_woof_builder_coins.sql?raw';
 import civic from '../migrations/0079_civic_proposals.sql?raw';
 import type { Env } from '../src/env';
-import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, CREATURE_EXAMPLE, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
+import { addPhotos, askBuilder, type Ask, type BuilderState, builderState, type Check, costOf, CRAFT_EXAMPLE, CREATURE_EXAMPLE, MONTH_CAP, monthOf, PHOTO_WAIT, replyOf, stepBuilder, stopBuilder } from '../src/woofBuilder';
 import { listBuilds, ownBuildAct, restoreBuild, setBuildPublic, updateBuild } from '../src/woofbuilds';
 
 const FILES: Record<string, unknown> = { 'index.json': W, 'c/-1_-1.json': a, 'c/-1_0.json': b, 'c/0_-1.json': c, 'c/0_0.json': d };
@@ -146,6 +146,23 @@ describe('建造小幫手', () => {
     expect((await listBuilds(env, true))[0].parts[0]).toMatchObject({ s: 'creature', life: { roam: 1 } });
   });
 
+  it('可以駕駛的：存得起來、跟他說多大；座位前面擋住的跟他說是哪一段', async () => {
+    await request({ text: '蓋一台可以駕駛的飛船' });
+    const ship = { name: '小飛船', at: [0, 14], sections: CRAFT_EXAMPLE };
+    const f = fake({ content: [use('put_build', ship)] }, { content: [use('put_build', { id: 1, sections: { wall: [box([2, 0.1, 2], [0, 1.6, 0.62])] } })] }, { content: [says('小飛船停在你前面')] });
+    await stepBuilder(env, () => T0 + 1, f.ask, get);
+    const sent = (k: number): string => JSON.stringify(f.got[k]);
+    await addPhotos(env, { job: 1, photos: [] }, T0 + 2);
+    await stepBuilder(env, () => T0 + 3, f.ask, get);
+    expect(sent(1)).toContain('People can fly this: what flies is 3.2 × 8');
+    expect(sent(1)).not.toContain('cannot see ahead');
+    await addPhotos(env, { job: 1, photos: [] }, T0 + 4);
+    await stepBuilder(env, () => T0 + 5, f.ask, get);
+    expect(sent(2)).toContain('The pilot cannot see ahead: wall[0] is');
+    const [b] = await listBuilds(env, true);
+    expect(b.parts.filter((p) => p.pilot).length).toBe(1);
+    expect(b.parts.filter((p) => p.stay).length).toBe(1);
+  });
   it('這個月快用完：先擋下來，不會問', async () => {
     const c = fake({ content: [says('x')] });
     await request();

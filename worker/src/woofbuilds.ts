@@ -6,7 +6,7 @@
  */
 import { CIVIC_LIMITS, CIVIC_SITES } from '../../web/src/civic-sites';
 import { EarthLand, type EarthLandData } from '../../web/src/earth-land';
-import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, BuildSolids, expandParts, floating, freeFor, parseBuild, pieceBox, trisOf, worldFootprint, type BuildInput, type BuildPart, type Piece, type WoofBuild } from '../../web/src/woof-build';
+import { BUILD_LIMITS, BUILD_MATS, BUILD_SHAPES, BuildSolids, craftOf, expandParts, floating, freeFor, parseBuild, pieceBox, pilotBlocked, trisOf, worldFootprint, type BuildInput, type BuildPart, type Piece, type WoofBuild } from '../../web/src/woof-build';
 import { creatureNotes, skeletonOf, tourOf } from '../../web/src/woof-creature';
 import { boxOf, inRing, ringDist, toEN, toLL, WoofLand, type LandCell, type LandWorld, type Pt } from '../../web/src/woof-land';
 import { ZHONGSHAN_PARK } from '../../web/src/zhongshan';
@@ -172,6 +172,7 @@ export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[
   if (ring.length < 3) return ['footprint is empty'];
   const out: string[] = [];
   if (pieces.some((p) => p.life)) out.push('No creatures: a proposal on Earth must be something a city can really build.');
+  if (pieces.some((p) => p.pilot)) out.push('No pilot seat: nothing on Earth can be flown.');
   const float = floating(pieces);
   if (float.length) out.push(`On Earth everything must rest on the ground or on another part, but these float: ${float.slice(0, 20).map((i) => `parts[${i}]`).join(', ')}`);
   const far = Math.max(...ring.map((q) => Math.hypot(q[0] - c[0], q[1] - c[1])));
@@ -207,7 +208,17 @@ export function earthProblems(land: EarthLand, c: Pt, ring: Pt[], pieces: Piece[
 export interface SaveResult {
   build: WoofBuild;
   /** 給建造者看的：幾個零件、畫出來多少三角形、浮在半空的零件（不擋，要浮著也可以）、佔的地最低最高比中心低多少高多少、生物的提醒 */
-  report: { parts: number; pieces: number; tris: number; floating: number[]; ground: [number, number]; notes: string[] };
+  report: { parts: number; pieces: number; tris: number; floating: number[]; ground: [number, number]; notes: string[]; craft?: CraftReport };
+}
+/** 可以駕駛的：飛起來的部分多大（寬、長、高）、坐在駕駛座往前看有沒有被擋住 */
+export interface CraftReport {
+  size: [number, number, number];
+  blocked: { part: number; m: number } | null;
+}
+function craftReport(pieces: Piece[]): CraftReport | undefined {
+  const c = craftOf(pieces);
+  const r1 = (v: number): number => Math.round(v * 10) / 10;
+  return c ? { size: [r1(c.box[2] - c.box[0]), r1(c.box[3] - c.box[1]), r1(c.hi - c.lo)], blocked: pilotBlocked(pieces) } : undefined;
 }
 /** 存的時候另外帶的：配方（建造小幫手寫的，之後改才看得懂）、位置怎麼寫 */
 export interface SaveMore {
@@ -246,7 +257,8 @@ async function check(env: Env, raw: unknown, id: number | null, get: FetchJson, 
   const errors = placeProblems(land, ring, others, say);
   if (errors.length) return { errors };
   const hs = ring.map((p) => Math.round((land.heightAt(p) - land.heightAt(c)) * 100) / 100);
-  return { build: b, report: { parts: b.parts.length, pieces: pieces.length, tris, floating: floating(pieces), ground: [Math.min(0, ...hs), Math.max(0, ...hs)], notes: lifeNotes(pieces, id ?? 1) } };
+  const craft = craftReport(pieces);
+  return { build: b, report: { ...(craft ? { craft } : {}), parts: b.parts.length, pieces: pieces.length, tris, floating: floating(pieces), ground: [Math.min(0, ...hs), Math.max(0, ...hs)], notes: lifeNotes(pieces, id ?? 1) } };
 }
 
 /** 蓋一個新的（先只有管理者看得到） */

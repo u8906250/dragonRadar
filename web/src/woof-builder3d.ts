@@ -466,7 +466,7 @@ export function createBuilder(h: BuilderHost): Builder {
     const wait = why || (others ? '他在幫別人蓋，等一下再來' : full ? `這個月的額度用完了，下個月再${admin ? '' : '請他'}蓋` : coins < cost ? `請他蓋一次要 ${cost} 枚順幣，你有 ${coins} 枚。每回報一則活動放上雷達，就拿到一枚` : '');
     $('.p3d-b-say').hidden = busy() || !!wait;
     // 可以請他蓋什麼（2026-12-17 起有會動的生物，使用者說要更新說明）
-    note.textContent = b ? b.note : busy() || wait ? '' : '房子、橋、花草樹木都可以，也可以是會動的動物或想像的生物：牠會自己走路、睡覺，走近會看你。';
+    note.textContent = b ? b.note : busy() || wait ? '' : '房子、橋、花草樹木都可以，也可以是會動的動物或想像的生物：牠會自己走路、睡覺，走近會看你。想自己開的，就說「可以駕駛的飛船」。';
     note.hidden = !note.textContent;
     const alive = b?.parts.some((p) => p.s === 'creature');
     text.placeholder = b ? `要他改什麼？例如：${alive ? '尾巴長一點、背上多長幾朵花' : '屋頂換成紅色、旁邊多種幾棵樹'}` : '想蓋什麼、蓋在哪裡？例如：在我前面蓋一座小木橋，旁邊種花；或是養一隻尾巴像蕨葉的小狐狸';
