@@ -174,10 +174,13 @@ export interface GiftPost {
   items: Array<{ text: string; place: string | null; note: string | null }>;
   /** Claude 連不上，只讀了文字 */
   textOnly?: boolean;
+  /** 貼文是影片，看不到內容 */
+  video?: boolean;
 }
-export async function readGiftPost(url: string): Promise<Result<GiftPost>> {
+/** text：已經寫了要買什麼的，只抓那一樣的重點 */
+export async function readGiftPost(url: string, text: string): Promise<Result<GiftPost>> {
   try {
-    const r = await fetch(`${API_BASE}/api/gift-post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }), signal: AbortSignal.timeout(90_000) });
+    const r = await fetch(`${API_BASE}/api/gift-post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, text }), signal: AbortSignal.timeout(90_000) });
     const j = (await r.json().catch(() => ({}))) as GiftPost & { error?: string };
     return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `讀取失敗（${r.status}），請再試一次`, status: r.status };
   } catch {

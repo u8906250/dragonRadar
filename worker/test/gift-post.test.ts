@@ -48,6 +48,18 @@ describe('讀貼文', () => {
     web(page('', 0));
     expect(await code(giftsFromPost(env(), LINK, 'ip', NOW, reply([])))).toBe(422);
   });
+  it('自己寫了要買什麼：告訴 AI、只回一樣；影片說清楚，網站的小圖示不當照片', async () => {
+    web(page('去泰國一定要買', 1));
+    const ask = reply([{ name: 'Bruno', points: '布朗尼脆片' }, { name: '別的' }]);
+    expect((await giftsFromPost(env(), { ...LINK, text: ' Bruno ' }, 'ip', NOW, ask)).items).toEqual([{ text: 'Bruno', place: null, note: '布朗尼脆片' }]);
+    expect((ask.mock.calls[0] as unknown as string[])[2]).toContain('「Bruno」');
+    const film = '<video></video><img src="https://static.cdninstagram.com/rsrc.php/yD/r/9s.webp">';
+    web(page('存！買！', 0).replace(/<\/div>$/, `${film}</div>`));
+    const r = await giftsFromPost(env(), LINK, 'ip', NOW, reply([]));
+    expect([r.video, r.textOnly]).toEqual([true, undefined]);
+    web(page('', 0).replace(/<\/div>$/, `${film}</div>`));
+    await expect(giftsFromPost(env(), LINK, 'ip', NOW, reply([]))).rejects.toThrow('影片');
+  });
   it('不是 Threads、讀不到、AI 壞掉、次數滿了', async () => {
     web('OuterErrorContainer');
     expect(await code(giftsFromPost(env(), { url: 'https://www.instagram.com/p/x' }, 'ip', NOW, reply([])))).toBe(400);

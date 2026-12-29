@@ -480,8 +480,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (!g || !link || giftReading.has(id)) return;
     giftReading.add(id);
     // 貼在「買什麼」「去哪買」的連結先移到備註
-    setGift(giftWithPost(g, link));
-    const r = await readGiftPost(link);
+    const moved = giftWithPost(g, link);
+    setGift(moved);
+    const r = await readGiftPost(link, moved.text);
     const mine = giftReading.delete(id);
     const now = find();
     giftButton(id);
@@ -489,12 +490,12 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (!mine || !draft || !now || postOf(now) !== link) return;
     if (!r.ok) return h.banner(r.message, 5000);
     const [first, ...rest] = r.data.items;
-    if (!first) return h.banner(r.data.textOnly ? 'Claude 現在連不上，只讀了文字，看不出要買什麼' : '這則貼文看不出要買什麼，請自己寫', 5000);
+    if (!first) return h.banner(r.data.video ? '這則貼文是影片，AI 看不到影片的內容，請自己寫' : r.data.textOnly ? 'Claude 現在連不上，只讀了文字，看不出重點' : '這則貼文看不出重點，請自己寫', 5000);
     const had = new Set((draft.plan.gifts ?? []).map((x) => x.text.trim()));
     const blank = (): PlanGift => ({ id: newStopId(), text: '', place: null, note: null, done: false });
     const more = rest.filter((x) => !had.has(x.text)).slice(0, GIFTS_MAX - (draft.plan.gifts?.length ?? 0)).map((x) => giftWithPost(blank(), r.data.link, x));
     setGift(giftWithPost(now, link, first, r.data.link), more);
-    h.banner(`${more.length > 0 ? `貼文寫了 ${more.length + 1} 樣，都列出來了，不要的按 ✕` : 'AI 填好了，看一下對不對'}${r.data.textOnly ? '（Claude 現在連不上，只讀了文字，沒讀照片）' : ''}`, 5000);
+    h.banner(`${more.length > 0 ? `貼文寫了 ${more.length + 1} 樣，都列出來了，不要的按 ✕` : 'AI 填好了，看一下對不對'}${r.data.video ? '（影片看不到，只讀了文字）' : r.data.textOnly ? '（Claude 現在連不上，只讀了文字，沒讀照片）' : ''}`, 5000);
   }
   function todosForm(p: PlanBody): string {
     const list = p.todos ?? [];

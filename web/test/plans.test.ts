@@ -201,9 +201,13 @@ describe('伴手禮清單', () => {
     expect(giftWithPost(g, L)).toEqual({ ...g, text: '', note: L });
     expect(giftWithPost(giftWithPost(g, L), L, item, full)).toEqual({ ...g, text: '芭樂糖', place: '7-11', note: `129 泰銖 ${full}` });
     const own = { id: 'a', text: '糖果', place: '市場', note: `買三包。${L}`, done: true };
-    expect(giftWithPost(own, L, item, full)).toEqual({ ...own, note: `買三包。129 泰銖 ${full}` });
+    expect(giftWithPost(own, L, { ...item, place: '市場' }, full)).toEqual({ ...own, note: `買三包。129 泰銖 ${full}` });
+    // 自己寫的地方比貼文簡單：貼文寫的放進備註；一樣的不重複
+    const air = { ...g, text: '米餅', place: '清邁機場', note: L };
+    expect(giftWithPost(air, L, { text: '米餅', place: '清邁國際機場國內線一樓', note: null }, full).note).toBe(`貼文寫在清邁國際機場國內線一樓 ${full}`);
+    expect(giftWithPost(air, L, { text: '米餅', place: '清邁機場', note: '一包 50 泰銖' }, full).note).toBe(`一包 50 泰銖 ${full}`);
     // 再按一次不會重複寫
-    expect(giftWithPost(giftWithPost(own, L, item, full), full, item, full).note).toBe(`買三包。129 泰銖 ${full}`);
+    expect(giftWithPost(giftWithPost(own, L, item, full), full, item, full).note).toBe(`買三包。貼文寫在7-11，129 泰銖 ${full}`);
     const long = giftWithPost({ ...own, note: `${'字'.repeat(190)}${L}` }, L, item, full).note!;
     expect([[...long].length <= 200, long.endsWith(` ${full}`)]).toEqual([true, true]);
   });

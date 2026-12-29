@@ -57,9 +57,9 @@ export const UNREADABLE_POST =
   'Threads 不讓外部讀取這則貼文，雷達讀不到內容。可能是貼文已刪除、帳號是私人帳號，或貼文限制只有登入的人才能看（例如酒類貼文限成年人觀看）。';
 
 export type EmbedResult =
-  | { status: 'ok'; text: string; username: string | null; location?: string | null; images?: string[] }
+  | { status: 'ok'; text: string; username: string | null; location?: string | null; images?: string[]; video?: true }
   | { status: 'gone' }
-  | { status: 'no_text'; images?: string[] }
+  | { status: 'no_text'; images?: string[]; video?: true }
   | { status: 'error'; message: string };
 
 /** 解析 /embed 頁面：回覆串會連上一層一起顯示，主貼文是帶 Full 的那一塊 */
@@ -75,7 +75,8 @@ export function parseEmbedHtml(html: string): EmbedResult {
   // 內文裡的 hashtag、連結是巢狀的 span / a，取到下一個 div（發文日期或圖片）之前
   const body = /class="BodyTextContainer">([\s\S]*?)<div/.exec(main)?.[1];
   const images = postImages(main);
-  const pics = images.length ? { images } : {};
+  // 影片只有外框、播放圖示，看不到內容
+  const pics = { ...(images.length ? { images } : {}), ...(/<video\b|VideoContainer/i.test(main) ? { video: true as const } : {}) };
   if (body === undefined) return { status: 'no_text', ...pics };
   const text = decodeEntities(body.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
     .replace(/[ \t\u00a0]+/g, ' ')
@@ -88,7 +89,8 @@ export function parseEmbedHtml(html: string): EmbedResult {
 /**
  * 貼文附的圖（景點雷達的照片用，2026-12-02）：主貼文那一塊的 <img>，scontent（Instagram、Facebook 的圖片主機）的網址，
  * 不要大頭貼（2026-12-02 使用者說不要用帳號的圖）：網址路徑 t51.xxxx-19 的都是大頭貼（Instagram 2885、Threads 82787 都是）、
- * class 寫 Avatar／Profile 的、網址指定 320 以下小方圖（s150x150）的都跳過；網址有簽章、過幾天就失效，要用就馬上抓下來
+ * class 寫 Avatar／Profile 的、網址指定 320 以下小方圖（s150x150）的、網站自己的小圖示（static 主機的 rsrc.php，影片貼文只有這個）都跳過；
+ * 網址有簽章、過幾天就失效，要用就馬上抓下來
  */
 export function postImages(main: string): string[] {
   const out: string[] = [];
@@ -96,7 +98,7 @@ export function postImages(main: string): string[] {
     const src = /\ssrc="([^"]+)"/.exec(m[0])?.[1];
     if (!src || /\sclass="[^"]*(?:avatar|profile)/i.test(m[0])) continue;
     const url = decodeEntities(src);
-    if (!/^https:\/\/[a-z0-9.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//i.test(url) || /\/t51\.\d+-19\//.test(url) || smallSquare(url) || out.includes(url)) continue;
+    if (!/^https:\/\/[a-z0-9.-]+\.(?:cdninstagram\.com|fbcdn\.net)\//i.test(url) || /\/rsrc\.php\//.test(url) || /\/t51\.\d+-19\//.test(url) || smallSquare(url) || out.includes(url)) continue;
     out.push(url);
   }
   return out.slice(0, 10);

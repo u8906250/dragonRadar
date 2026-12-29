@@ -331,10 +331,13 @@ export const threadsLink = (s: string): string | null => /https?:\/\/(?:www\.)?t
 export function giftWithPost(g: PlanGift, link: string, item?: Omit<PlanGift, 'id' | 'done'>, full = link): PlanGift {
   const own = (s: string | null | undefined): string => (s ?? '').replace(link, ' ').replace(/\s+/g, ' ').trim();
   const mine = own(g.note);
-  const more = item?.note && !mine.includes(item.note) ? item.note : '';
+  const place = own(g.place);
+  // 自己寫了去哪買、貼文寫得更清楚的（「清邁機場」→「國內線一樓」）：寫在備註
+  const where = place && item?.place && !place.includes(item.place) ? `貼文寫在${item.place}` : '';
+  const more = [where, item?.note].filter((x) => x && !mine.includes(x)).join('，');
   const room = GIFT_NOTE_MAX - [...full].length - 1;
   const note = [...[mine, more].filter(Boolean).join(/[。！？；，]$/.test(mine) ? '' : '；')].slice(0, Math.max(0, room)).join('');
-  return { ...g, text: own(g.text) || (item?.text ?? ''), place: own(g.place) || (item?.place ?? null), note: `${note} ${full}`.trim() };
+  return { ...g, text: own(g.text) || (item?.text ?? ''), place: place || (item?.place ?? null), note: `${note} ${full}`.trim() };
 }
 /** 伴手禮去哪買：在 Google 地圖找那家店（「7-11」這種連鎖的會列出附近的） */
 export const placeMapUrl = (place: string): string => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
