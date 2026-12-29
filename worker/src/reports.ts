@@ -528,7 +528,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 73：公民雷達收在台灣某個地點辦的統戰活動，分到「統戰」類型（2026-12-29 使用者說的；只是談論、沒寫地點的評論照舊不收）
 // 74：公民雷達的判讀說明開頭改寫成「市政問題、統戰活動兩種都收」（有地點的一國兩制論壇、沒寫地點的托育名額被擋掉）、貼文沒寫的區不要自己加（2026-12-29）
 // 75：公民雷達寫清楚服務不夠、制度不好也是市政問題，沒有特定地點不是不收的理由（2026-12-29）
-export const PLAN_VERSION = 75;
+// 76：沒寫地點的市政問題真的放進市政府大樓（原本拿標題當地點去查、查不到就沒有位置，2026-12-29）
+export const PLAN_VERSION = 76;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

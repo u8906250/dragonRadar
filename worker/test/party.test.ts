@@ -27,8 +27,11 @@ describe('政黨雷達的市政問題（2026-12-06）', () => {
     expect(r?.events[0]).toMatchObject({ kind: 'store', title: '民生東路三段人行道坑洞', place_query: '台北市 民生東路三段', start_at: null, spot: false });
     expect(r?.events[0].extra).toMatchObject({ type: 'road', hours: null });
     // 類型大小寫不分；模型多給的營業時間不收
-    expect(r?.events[1]).toMatchObject({ title: '青年公園溜滑梯損壞', place_query: '青年公園溜滑梯損壞', extra: { type: 'green', hours: null } });
+    expect(r?.events[1]).toMatchObject({ title: '青年公園溜滑梯損壞', place_text: null, place_query: null, extra: { type: 'green', hours: null } });
     expect(r?.events[1].extra).not.toHaveProperty('from_profile');
+    expect(r?.events[1].extra).not.toHaveProperty('no_place');
+    // 地點剛好跟標題一樣的照樣當地點
+    expect(normalizeParty({ is_event: true, reason: null, tags: [], events: [{ name: '青年公園', type: 'green', place_text: '青年公園', place_query: null, confidence: 0.9 }] })?.events[0]).toMatchObject({ place_text: '青年公園' });
     expect(r?.tags).toEqual(['人行道', '坑洞']);
   });
   it('keeps the reason when it is not an issue, and only takes issue types', () => {

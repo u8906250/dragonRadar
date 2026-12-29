@@ -121,8 +121,14 @@ export function normalizeParty(raw: unknown): Extraction | null {
   // 同一件事的其他地點記在 extra.more_places（卡片列出來；雷達只畫最主要的地點那一點）
   const events = storeEvents(list, issueTypes(), '市政問題', () => null, undefined, (e) => {
     const more = otherPlaces(e.other_places, e.place_text);
-    return more.length > 0 ? { more_places: more } : {};
+    return { ...(more.length > 0 ? { more_places: more } : {}), ...(str(e.place_text) || str(e.place_query) ? {} : { no_place: true }) };
   });
+  // 沒寫地點的：店家那套會拿標題當地點去查（查不到就沒有位置），這裡清掉，events.ts 才會放進市政府大樓（2026-12-29）
+  for (const e of events) {
+    if (e.extra?.no_place !== true) continue;
+    e.place_text = e.place_query = null;
+    delete e.extra.no_place;
+  }
   return {
     is_event: isEvent,
     reason: isEvent ? null : (str(o.reason)?.slice(0, 60) ?? null),
