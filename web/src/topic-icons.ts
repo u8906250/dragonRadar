@@ -264,6 +264,8 @@ export const CUSTOM_ICONS: Array<{ key: string; label: string }> = [
   { key: 'foodsafe', label: '食品安全' },
   // 2026-12-14 使用者說公民雷達老鼠問題的圖示改成老鼠
   { key: 'rat', label: '老鼠' },
+  // 2026-12-29 使用者說公民雷達新增「統戰」類型、想一個圖示：磁鐵吸著一顆星星（拉攏）
+  { key: 'magnet', label: '磁鐵' },
 ];
 const customs = new Map<string, CustomType>();
 /** 新增的類型（照新增的順序） */
@@ -663,6 +665,8 @@ export function glyphSvg(key: string, c: string): string {
       return `<path d="M-6.4 -1.8 C-6 -5.6 -1 -6.8 1.6 -3.6 C2.4 -2.8 2.6 -2.2 2.6 -1.8 Z" fill="${c}"/><path d="M-7.8 -1 H3.8 C3.8 3.4 0.6 5.6 -2 5.6 C-4.6 5.6 -7.8 3.4 -7.8 -1 Z" fill="${c}"/><rect x="-4.4" y="5.8" width="4.8" height="1.3" rx="0.6" fill="${c}"/><path d="M4.4 -2.8 L8 -1.3 V2 C8 4.9 6.2 6.8 4.4 7.7 C2.6 6.8 0.8 4.9 0.8 2 V-1.3 Z" fill="${c}" stroke="#00000066" stroke-width="1.3" paint-order="stroke"/><path d="M2.6 2.1 L3.9 3.5 L6.2 0.6" stroke="#00000088" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'rat': // 老鼠（側面朝左、可愛的）：圓圓的身體、一隻大圓耳朵、小眼睛、鼻頭，尾巴往上捲，兩隻小腳
       return `<path d="M6.2 3.4 C8.8 3.2 8.8 -0.8 6.6 -1.4" ${s} stroke-width="1.3"/><path d="M-7.6 1.8 C-6.6 -1.6 -3.4 -3.4 0.4 -3.4 C4.4 -3.4 6.8 -0.6 6.8 2.4 C6.8 4.4 5.6 5.4 3.8 5.4 H-3.2 C-5.4 5.4 -7.6 3.8 -7.6 1.8 Z" fill="${c}"/><circle cx="-2.2" cy="-3.8" r="2.6" fill="${c}"/><circle cx="-2.2" cy="-3.8" r="1.3" fill="#00000033"/><circle cx="-4.6" cy="0.3" r="0.8" fill="#00000099"/><circle cx="-7.5" cy="1.8" r="0.7" fill="#00000088"/><rect x="-3" y="5" width="2.2" height="1.8" rx="0.9" fill="${c}"/><rect x="2" y="5" width="2.2" height="1.8" rx="0.9" fill="${c}"/>`;
+    case 'magnet': // 磁鐵：開口朝上的 U 形，兩端各一道深色橫紋，開口上面吸著一顆星星（公民雷達的「統戰」用）
+      return `<path d="M-6.6 -1.6 V0.9 A6.6 6.6 0 0 0 6.6 0.9 V-1.6 H2.7 V0.9 A2.7 2.7 0 0 1 -2.7 0.9 V-1.6 Z" fill="${c}"/><path d="M-6.6 0.7 H-2.7 M2.7 0.7 H6.6" stroke="#00000066" stroke-width="1.2"/><path d="M0.00 -8.30 L0.87 -6.20 L3.14 -6.02 L1.41 -4.54 L1.94 -2.33 L0.00 -3.52 L-1.94 -2.33 L-1.41 -4.54 L-3.14 -6.02 L-0.87 -6.20 Z" fill="${c}"/>`;
     case 'shavedice': // 一碗剉冰（跟餐廳細類「冰品」同一個圖）
       return glyphSvg('c_ice', c);
     case 'bread': // 一條麵包，上面三道割紋
