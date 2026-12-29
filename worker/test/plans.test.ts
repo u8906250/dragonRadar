@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
 import { listEvents, takeDown } from '../src/events';
 import { abroadCell, photonHits } from '../src/geo-search';
-import { createPlan, deletePlan, getPlan, myPlans, PLAN_ID_RE, PLANS_MAX, purgePlans, readPlan, tickTodo, TODOS_MAX, updatePlan, validDate } from '../src/plans';
+import { createPlan, deletePlan, getPlan, myPlans, PLAN_ID_RE, PLANS_MAX, purgePlans, readPlan, tickGift, tickTodo, TODOS_MAX, GIFTS_MAX, updatePlan, validDate } from '../src/plans';
 import { ReportError } from '../src/reports';
 import { abroadOf, addFoodShop } from '../src/shops';
 
@@ -231,6 +231,39 @@ describe('待辦清單（2026-12-24）', () => {
     await createPlan(env, body({ public: true, todos }), 'ip', ME, false, T0);
     expect(JSON.stringify(await onRadar())).not.toMatch(/ChangChill|TDAC/);
     expect(JSON.stringify((await env.DB.prepare('SELECT * FROM posts').all()).results)).not.toMatch(/ChangChill|TDAC/);
+  });
+});
+
+describe('伴手禮清單（2026-12-29）', () => {
+  const gifts = [
+    { id: 'gift1', text: ' 布朗尼  酥脆 ', place: ' Big C ', note: '65 泰銖 https://www.threads.com/@a/post/b', done: false },
+    { id: 'gift2', text: '咖啡豆', place: '', note: null, done: true },
+    { id: 'gift3', text: ' ' },
+  ];
+  it('整理、存起來、讀得回來；太多、太長、沒寫買什麼的不收', async () => {
+    const { plan } = await createPlan(env, body({ gifts }), 'ip', ME, false, T0);
+    const want = [{ id: 'gift1', text: '布朗尼 酥脆', place: 'Big C', note: '65 泰銖 https://www.threads.com/@a/post/b', done: false }, { id: 'gift2', text: '咖啡豆', place: null, note: null, done: true }];
+    expect(plan.gifts).toEqual(want);
+    expect((await getPlan(env, plan.id, null, false)).gifts).toEqual(want);
+    for (const bad of [Array.from({ length: GIFTS_MAX + 1 }, () => ({ text: 'x' })), [{ text: 'x'.repeat(61) }], [{ text: 'x', place: 'x'.repeat(101) }], [{ text: 'x', note: 'x'.repeat(201) }], [{ text: '', place: 'Big C' }]])
+      expect(await status(createPlan(env, body({ gifts: bad }), 'ip', ME, false, T0))).toBe(400);
+  });
+  it('沒有送留著原本的、送空的清掉；跟待辦清單互不影響', async () => {
+    const { plan } = await createPlan(env, body({ gifts, todos: [{ id: 'todo1', text: '換錢' }] }), 'ip', ME, false, T0);
+    expect((await updatePlan(env, plan.id, body(), ME, false, T0)).plan.gifts).toHaveLength(2);
+    const r = (await updatePlan(env, plan.id, body({ gifts: [] }), ME, false, T0)).plan;
+    expect([r.gifts, r.todos.length]).toEqual([[], 1]);
+    expect((await createPlan(env, body(), 'ip', ME, false, T0)).plan.gifts).toEqual([]);
+  });
+  it('買了打勾：只有建立的人和管理者、只動那一樣；公開的看不到', async () => {
+    const { plan } = await createPlan(env, body({ public: true, gifts, todos: [{ id: 'gift1', text: '換錢' }] }), 'ip', ME, false, T0);
+    expect((await tickGift(env, plan.id, { id: 'gift1', done: true }, ME, false)).gifts.map((g) => g.done)).toEqual([true, true]);
+    const now = await getPlan(env, plan.id, ME, false);
+    expect([now.gifts[0].done, now.todos[0].done]).toEqual([true, false]);
+    expect(await status(tickGift(env, plan.id, { id: 'gift1', done: false }, 'other', false))).toBe(403);
+    expect(await status(tickGift(env, plan.id, { id: 'nope', done: true }, ME, false))).toBe(404);
+    expect(JSON.stringify(await onRadar())).not.toMatch(/布朗尼|Big C/);
+    expect(JSON.stringify((await env.DB.prepare('SELECT * FROM posts').all()).results)).not.toMatch(/布朗尼|Big C/);
   });
 });
 

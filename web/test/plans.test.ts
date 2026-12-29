@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { addStop, dateOfDay, dayMark, dayTapped, dueText, hotelsIn, mergeDayNotes, moveStop, type PlanStop, setDays, setHotel, sorted, todayOf, toDay, typeOfKind } from '../src/plans';
+import { addStop, dateOfDay, dayMark, dayTapped, draftWorth, dueText, emptyPlan, hotelsIn, mergeDayNotes, moveStop, placeMapUrl, type PlanStop, setDays, setHotel, sorted, splitLinks, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, stay: null, what: null, note: null, by: null, photos: [] });
@@ -179,4 +179,17 @@ it('在地圖上點路線切到哪一天：近的優先，疊在一起再點一�
   expect(dayTapped([1, 5, 4], 1)).toBe(4);
   expect(dayTapped([1, 5, 4], 4)).toBe(5);
   expect(dayTapped([1, 5, 4], 5)).toBe(1);
+});
+
+describe('伴手禮清單', () => {
+  it('備註裡的連結變成按鈕，其他字留著', () => {
+    expect(splitLinks('65 泰銖 https://www.threads.com/@a/post/b?x=1 綠色盒子')).toEqual({ text: '65 泰銖 綠色盒子', links: [{ url: 'https://www.threads.com/@a/post/b?x=1', label: '看貼文' }] });
+    expect(splitLinks('（https://www.bigc.co.th/product/1）').links[0]).toEqual({ url: 'https://www.bigc.co.th/product/1', label: '看連結' });
+    expect(splitLinks('javascript:alert(1)')).toEqual({ text: 'javascript:alert(1)', links: [] });
+  });
+  it('去哪買的地圖連結；只有寫了伴手禮的草稿也留著', () => {
+    expect(placeMapUrl('Big C & Tops')).toBe('https://www.google.com/maps/search/?api=1&query=Big%20C%20%26%20Tops');
+    expect(draftWorth({ ...emptyPlan(), gifts: [{ id: 'a', text: '芒果乾', place: null, note: null, done: false }] })).toBe(true);
+    expect(draftWorth({ ...emptyPlan(), gifts: [{ id: 'a', text: ' ', place: null, note: null, done: false }] })).toBe(false);
+  });
 });

@@ -97,7 +97,10 @@ export function readMapUrl(u: URL): MapSpot | null {
   // 名稱是座標的（丟大頭針）不當名稱
   const said = readCoords(words) || /^[\d°'"′″.\s,NSEW+-]+$/i.test(words) ? '' : words;
   // 「店名, 地址, 城市」：第一段是名稱
-  const [first, ...rest] = said.split(/,\s*|，/);
+  const parts = said.split(/,\s*|，/);
+  // 「11, Ponganes Coffee Roasters, 2 …」：前面多了門牌號碼（2026-12-29 使用者貼的）
+  if (parts.length > 2 && /^\d{1,5}(?:\/\d{1,5})?$/.test(parts[0].trim())) parts.shift();
+  const [first, ...rest] = parts;
   const base = { name: first.trim(), place: rest.join(', ').trim() };
   const pin = [...all.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)].pop();
   const exact = (pin && ok(Number(pin[1]), Number(pin[2]))) || typed;

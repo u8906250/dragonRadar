@@ -96,7 +96,7 @@ export function createPaste(h: PasteHooks): Paste {
   function checkHtml(): string {
     const t = text!;
     const start = h.plan().startDate ?? t.startDate;
-    const more = [t.todos.length > 0 ? `待辦 ${t.todos.length} 件` : '', t.note ? '整個行程的備註' : '', t.dayNotes.some(Boolean) ? '每天的備註' : ''].filter(Boolean);
+    const more = [t.todos.length > 0 ? `待辦 ${t.todos.length} 件` : '', t.gifts?.length ? `伴手禮 ${t.gifts.length} 樣` : '', t.note ? '整個行程的備註' : '', t.dayNotes.some(Boolean) ? '每天的備註' : ''].filter(Boolean);
     return `${head}<div class="sheet-body ps-edit">
       ${from ? `<p class="ps-about pa-answer">${esc(from.answer)}</p>` : ''}
       <p class="pt-sum" role="status">${esc(sumText())}</p>

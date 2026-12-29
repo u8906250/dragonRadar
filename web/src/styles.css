@@ -3689,6 +3689,18 @@ path.map-canal-flow { --p: 14px; }
 .ps-todos small.late { color: var(--text); padding: 1px 8px; border-radius: 999px; background: rgba(224, 49, 49, 0.18); font-weight: 700; }
 .ps-todos .done span { color: var(--muted); text-decoration: line-through; }
 .ps-todo-edit > .chip { margin: 0 0 10px; }
+/* 伴手禮清單（2026-12-29）：去哪買、備註各一行，按鈕在下面 */
+.ps-gifts li + li { border-top: 1px dashed var(--line); }
+.ps-gifts label { padding-bottom: 4px; }
+.ps-gifts b { font-weight: 600; }
+.ps-gifts span small { display: block; margin: 2px 0 0; }
+.ps-gifts .done span { text-decoration: none; }
+.ps-gifts .done b { text-decoration: line-through; }
+.ps-gifts li p { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px 30px; }
+.ps-gifts li .chip { min-height: 38px; }
+.ps-gift [data-g='place'] { grid-column: 2; grid-row: 2; }
+.ps-gift [data-g='note'] { grid-column: 2; grid-row: 3; }
+.ps-gift + .ps-gift { padding-top: 10px; border-top: 1px dashed var(--line); }
 .ps-add > .chip { margin-right: 6px; }
 .ps-todo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; margin-bottom: 10px; }
 .ps-todo input[type='date'] { grid-column: 2; grid-row: 2; }

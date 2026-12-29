@@ -54,3 +54,13 @@ describe('Google 地圖的連結', () => {
     expect(readMapUrl(new URL('https://www.google.com/maps/place/Huen+Phen'))).toEqual({ name: 'Huen Phen', place: '', at: null, rough: true });
   });
 });
+
+it('名稱前面多了門牌號碼（「11, Ponganes Coffee Roasters, 2 …」）：店名是後面那個；店名本來就是數字的不動', () => {
+  const read = (q: string): string[] => {
+    const s = readMapUrl(new URL(`https://maps.google.com/?q=${encodeURIComponent(q)}&ftid=0x30da3a9884c7a33b:0xe367b0db06d51965`))!;
+    return [s.name, s.place];
+  };
+  expect(read('11, Ponganes Coffee Roasters, 2 Changphuak Soi 1, Chiang Mai')).toEqual(['Ponganes Coffee Roasters', '2 Changphuak Soi 1, Chiang Mai']);
+  expect(read('7-11, Chiang Mai, Thailand')[0]).toBe('7-11');
+  expect(read('1881, 台北市')[0]).toBe('1881');
+});

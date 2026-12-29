@@ -3,7 +3,7 @@ import type { AdminPending } from './admin-news';
 import type { MapSpot } from './map-link';
 import type { PlanAnswer } from './plan-edits';
 import type { TextPlan } from './plan-locate';
-import type { Plan, PlanBody, PlanSummary, PlanTodo } from './plans';
+import type { Plan, PlanBody, PlanGift, PlanSummary, PlanTodo } from './plans';
 import type { LatLng } from './geo';
 import type { LegBy, LegReply } from './road-leg';
 import type { CustomType } from './topic-icons';
@@ -416,6 +416,8 @@ export const ratBoard = (stage: string, adminToken?: string): Promise<Result<Rat
 
 /** 看規劃時打勾一件待辦 */
 export const tickPlanTodo = (id: string, todo: string, done: boolean, adminToken?: string): Promise<Result<{ todos: PlanTodo[] }>> => planReq(`/${id}/todo`, 'POST', { id: todo, done }, adminToken);
+/** 看規劃時打勾一樣伴手禮（買了） */
+export const tickPlanGift = (id: string, gift: string, done: boolean, adminToken?: string): Promise<Result<{ gifts: PlanGift[] }>> => planReq(`/${id}/gift`, 'POST', { id: gift, done }, adminToken);
 export const deletePlan = (id: string, adminToken?: string): Promise<Result<{ ok: true }>> => planReq(`/${id}`, 'DELETE', null, adminToken);
 
 /** 管理者在回報問題直接改（2026-11-30）：標題／店名、活動類型（名稱）、時間（unix 秒，end null 是沒寫結束）、下架 */

@@ -20,6 +20,10 @@ const plan: PlanBody = {
     { id: 'a', text: '預訂 ChangChill（1/5，最優先）', due: null, done: false },
     { id: 'b', text: 'Agoda 會扣住宿費', due: '2026-12-31', done: true },
   ],
+  gifts: [
+    { id: 'g', text: '海鹽巧克力布朗尼（Bruno）', place: 'Big C、Tops', note: '65 泰銖 https://www.threads.com/@a/post/b', done: false },
+    { id: 'h', text: '芒果乾', place: null, note: null, done: true },
+  ],
   public: true,
   stops: [
     stop({ name: '清邁機場', type: 'airport', time: '16:00', lat: 18.766801, lng: 98.962644, place: '60 Mahidol Rd (T1), Mueang', what: '入境、領行李', stay: 90, note: '帶 2 萬泰銖\n類型：現金' }),
@@ -32,9 +36,20 @@ const back = (t: string, into = emptyPlan()): PlanBody => {
   const r = textToPlan(t, types)!;
   return mergeText(into, r, r.stops.map((s) => ({ ...s, at: s.at ?? null })), new Set(r.stops.map((s) => s.day))).plan;
 };
-const bare = (p: PlanBody) => ({ ...p, public: false, todos: p.todos!.map((t) => ({ ...t, id: '' })), stops: p.stops.map((s) => ({ ...s, id: '', photos: [] })) });
+const bare = (p: PlanBody) => ({ ...p, public: false, todos: p.todos!.map((t) => ({ ...t, id: '' })), gifts: p.gifts!.map((g) => ({ ...g, id: '' })), stops: p.stops.map((s) => ({ ...s, id: '', photos: [] })) });
 
 describe('匯出文字', () => {
+  it('伴手禮：貼回同一個行程不會變兩份；以前匯出的（沒有這一段）貼回來，本來的留著', () => {
+    const swap = (t: string): PlanBody => {
+      const r = textToPlan(t, types)!;
+      return swapText(plan, r, r.stops.map((s) => ({ ...s, at: s.at ?? null })), new Set([1, 2, 3])).plan;
+    };
+    expect(swap(text.replace('□ 海鹽', '☑ 海鹽')).gifts!.map((g) => [g.text, g.done])).toEqual([['海鹽巧克力布朗尼（Bruno）', true], ['芒果乾', true]]);
+    const old = text.replace(/伴手禮清單[\s\S]*?\n\n/, '');
+    expect(old).not.toContain('芒果乾');
+    expect(textToPlan(old, types)!.gifts).toBeUndefined();
+    expect(swap(old).gifts).toEqual(plan.gifts);
+  });
   it('貼回來跟原本一樣（照片、公開除外）：備註裡像欄位、像下一站的字也不會弄錯', () => {
     expect(bare(back(text))).toEqual(bare(plan));
   });

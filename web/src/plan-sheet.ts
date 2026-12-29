@@ -5,14 +5,16 @@
  * 「播放行程」照順序走一遍（plan-play.ts）；寫了幾點到、停留多久的往下推下一站幾點到，趕不上的標出來（plan-clock.ts）。
  * 「問 AI」用一句話改、檢查行程，還沒有任何一站時從零排草稿（plan-ask.ts，2026-12-28）。
  * 貼上整份行程的文字（plan-paste.ts）、設定住宿（每天從飯店出發、回飯店）、待辦清單（看的時候也可以打勾）：2026-12-24 使用者說都做。
+ * 伴手禮清單（買什麼、去哪買、備註，買了打勾；去哪買可以貼 Google 地圖連結）：2026-12-29 使用者說的。
  * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
  */
-import { deletePlan, fetchLegs, fetchPlan, planPhotoUrl, savePlan, tickPlanTodo, uploadPlanPhoto } from './api';
+import { deletePlan, fetchLegs, fetchMapLink, fetchPlan, planPhotoUrl, savePlan, tickPlanGift, tickPlanTodo, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
 import { createLegs, legBy, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
+import { findMapLink, isShortLink, type MapSpot, readMapUrl } from './map-link';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
 import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
@@ -28,6 +30,10 @@ import {
   draftWorth,
   dueText,
   emptyPlan,
+  GIFT_MAX,
+  GIFT_NOTE_MAX,
+  GIFT_PLACE_MAX,
+  GIFTS_MAX,
   type Hotel,
   hotelsIn,
   mergeDayNotes,
@@ -39,13 +45,16 @@ import {
   type Plan,
   type PlanBody,
   type PlanDraft,
+  type PlanGift,
   type PlanStop,
   type PlanTodo,
+  placeMapUrl,
   planFile,
   readDraft,
   setDays,
   setHotel,
   spanText,
+  splitLinks,
   STAY_MINS,
   STOP_PHOTOS_MAX,
   sorted,
@@ -163,6 +172,9 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   let todosOpen = false;
   /** 看的時候待辦清單打開著（預設收起來，2026-12-25 使用者說的；打勾重畫時照舊開著） */
   let todosShown = false;
+  /** 伴手禮清單也一樣：編輯時、看的時候打開著 */
+  let giftsOpen = false;
+  let giftsShown = false;
   /** 儲存時指出來的問題 */
   let bad: { sel: string; text: string } | null = null;
 
@@ -368,6 +380,69 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     set((v.todos ?? []).map((t) => (t.id === id ? { ...t, done: !done } : t)));
     h.banner(r.message, 4000);
   }
+  // ---- 伴手禮清單（2026-12-29） ----
+
+  const giftsOf = (p: PlanBody): PlanGift[] => (p.gifts ?? []).filter((g) => g.text.trim());
+  function giftsHtml(p: PlanBody): string {
+    const list = giftsOf(p);
+    if (list.length === 0) return '';
+    const left = list.filter((g) => !g.done).length;
+    const can = !preview && !!view?.mine;
+    return `<details class="ps-todos ps-gifts"${giftsShown ? ' open' : ''}><summary>伴手禮清單${left === 0 ? '<small>都買了</small>' : `<small class="left">還有 ${left} 樣沒買</small>`}</summary><ul>${list
+      .map((g) => {
+        const { text, links } = splitLinks(g.note ?? '');
+        // 買什麼就是店名的（只貼了連結）：下面只寫地址
+        const where = !g.place ? '' : findMapLink(g.place) ? 'Google 地圖' : g.place.startsWith(`${g.text}, `) ? g.place.slice(g.text.length + 2) : g.place;
+        const go = [...links.map((l) => [l.url, l.label, `${l.label}：${g.text}`]), ...(g.place ? [[findMapLink(g.place)?.url.href ?? placeMapUrl(g.place), '地圖', `在 Google 地圖打開：${g.place}`]] : [])];
+        return `<li class="${g.done ? 'done' : ''}"><label><input type="checkbox" data-gift-tick="${g.id}"${g.done ? ' checked' : ''}${can ? '' : ' disabled'}><span><b>${esc(g.text)}</b>${where ? `<small>${esc(where)}</small>` : ''}${text ? `<small>${esc(text)}</small>` : ''}</span></label>${
+          go.length > 0 ? `<p>${go.map(([url, label, tip]) => `<a class="chip small" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(tip)}">${label}</a>`).join('')}</p>` : ''
+        }</li>`;
+      })
+      .join('')}</ul></details>`;
+  }
+  /** 看的時候打勾（買了）：跟待辦一樣直接存 */
+  async function tickGift(id: string, done: boolean): Promise<void> {
+    const v = view;
+    if (!v) return;
+    const set = (on: boolean): void => {
+      v.gifts = (v.gifts ?? []).map((g) => (g.id === id ? { ...g, done: on } : g));
+      const d = readDraft();
+      if (d?.base === v.id && d.plan.gifts) writeDraft({ ...d, plan: { ...d.plan, gifts: d.plan.gifts.map((g) => (g.id === id ? { ...g, done: on } : g)) } });
+      if (view === v && !draft && !player) render(`[data-gift-tick="${id}"]`);
+    };
+    set(done);
+    const r = await tickPlanGift(v.id, id, done, h.admin());
+    if (r.ok) return;
+    set(!done);
+    h.banner(r.message, 4000);
+  }
+  function giftsForm(p: PlanBody): string {
+    const list = p.gifts ?? [];
+    const row = (g: PlanGift): string => `<div class="ps-todo ps-gift" data-gift="${g.id}"><input type="checkbox" data-g="done" aria-label="買了"${g.done ? ' checked' : ''}><input type="text" data-g="text" maxlength="${GIFT_MAX}" value="${esc(g.text)}" placeholder="買什麼，例如：芒果乾" aria-label="買什麼"><button type="button" class="chip small" data-act="ungift" aria-label="拿掉${esc(g.text) || '這一樣'}">✕</button><input type="text" data-g="place" value="${esc(g.place ?? '')}" placeholder="去哪買，或貼 Google 地圖連結（選填）" aria-label="去哪買（選填）"><input type="text" data-g="note" maxlength="${GIFT_NOTE_MAX}" value="${esc(g.note ?? '')}" placeholder="多少錢、幾點開、貼文連結（選填）" aria-label="備註（選填）"></div>`;
+    return `<details class="ps-todos ps-todo-edit ps-gift-edit"${giftsOpen ? ' open' : ''}><summary>伴手禮清單<small>${list.length > 0 ? `${list.length} 樣` : '想買什麼、去哪買（選填）'}</small></summary>${list.map(row).join('')}${list.length < GIFTS_MAX ? '<button type="button" class="chip" data-act="gift">＋加一樣</button>' : ''}</details>`;
+  }
+  let giftTimer = 0;
+  /** 「去哪買」貼了 Google 地圖連結：換成店名、地址；還沒寫買什麼的先填店名 */
+  async function giftPlace(id: string, raw: string): Promise<void> {
+    const link = findMapLink(raw);
+    if (!link) return;
+    let spot: MapSpot | null = null;
+    if (isShortLink(link.url)) {
+      const r = await fetchMapLink(raw);
+      if (!r.ok) return h.banner(r.message, 5000);
+      spot = r.data;
+    } else spot = readMapUrl(link.url);
+    const name = spot?.name || link.name;
+    const where = name || (spot?.at ? `${spot.at.lat}, ${spot.at.lng}` : '');
+    if (!where) return h.banner('這個連結讀不到店名：在 Google 地圖點開那家店，再按「分享」複製連結', 5000);
+    const g = draft?.plan.gifts?.find((x) => x.id === id);
+    // 等的時候又改過了：照改過的
+    if (!draft || g?.place !== raw) return;
+    const place = [...[where, spot?.place ?? ''].filter(Boolean).join(', ')].slice(0, GIFT_PLACE_MAX).join('');
+    const text = g.text.trim() ? g.text : [...name].slice(0, GIFT_MAX).join('');
+    const box = document.activeElement?.closest<HTMLElement>(`[data-gift="${id}"]`) ? (document.activeElement as HTMLElement).dataset.g : '';
+    edit({ gifts: (draft.plan.gifts ?? []).map((x) => (x.id === id ? { ...x, place, text } : x)) }, box ? `[data-gift="${id}"] [data-g="${box}"]` : '');
+  }
   function todosForm(p: PlanBody): string {
     const list = p.todos ?? [];
     return `<details class="ps-todos ps-todo-edit"${todosOpen ? ' open' : ''}><summary>待辦清單<small>${list.length > 0 ? `${list.length} 件` : '要預訂、要準備的（選填）'}</small></summary>${list
@@ -432,7 +507,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${saved && readDraft()?.base === saved.id ? '<p class="ps-resume">有還沒存的修改。<button type="button" class="chip small" data-act="edit">接著改</button><button type="button" class="chip small" data-act="drop">不要這次的修改</button></p>' : ''}${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${p.stops.length > 1 || saved?.mine ? `<p class="ps-play">${p.stops.length > 1 ? '<button type="button" class="btn" data-act="play">▶ 播放行程</button>' : ''}${saved?.mine ? '<button type="button" class="btn" data-act="ask">問 AI</button>' : ''}</p>` : ''}${tabs}${list}${legNote(p)}
+      ${saved && readDraft()?.base === saved.id ? '<p class="ps-resume">有還沒存的修改。<button type="button" class="chip small" data-act="edit">接著改</button><button type="button" class="chip small" data-act="drop">不要這次的修改</button></p>' : ''}${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${giftsHtml(p)}${p.stops.length > 1 || saved?.mine ? `<p class="ps-play">${p.stops.length > 1 ? '<button type="button" class="btn" data-act="play">▶ 播放行程</button>' : ''}${saved?.mine ? '<button type="button" class="btn" data-act="ask">問 AI</button>' : ''}</p>` : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
@@ -488,6 +563,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       <label>出發日期（選填）<input type="date" data-f="startDate" value="${p.startDate ?? ''}"></label></div>
       <label>整個行程的備註（選填）<textarea data-f="note" rows="3" maxlength="${PLAN_NOTE_MAX}" placeholder="例如：換泰銖、買網卡、帶轉接頭">${esc(p.note ?? '')}</textarea></label>
       ${todosForm(p)}
+      ${giftsForm(p)}
       <div class="ps-add">
         <label>加一站${p.days > 1 ? `，排在<select data-f="addDay" aria-label="加到哪一天">${Array.from({ length: p.days }, (_, i) => `<option value="${i + 1}"${i + 1 === day ? ' selected' : ''}>第 ${i + 1} 天</option>`).join('')}</select>` : ''}
         <input type="text" class="ps-search" enterkeyhint="search" autocomplete="off" placeholder="名稱、地址，或貼 Google 地圖連結"></label>
@@ -650,7 +726,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
         endPaste();
         sheet.scrollTop = 0;
         if (r) {
-          todosOpen = false;
+          todosOpen = giftsOpen = false;
           if (from) aiDraft = null;
           edit(r.plan, '[data-f="title"]');
           fit();
@@ -829,6 +905,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
           sub: daysText(p),
           note: p.note?.trim() ?? '',
           todos: todosOf(p).map((t) => ({ text: t.text, due: dueText(t.due, new Date()).text.split('・')[0], done: t.done })),
+          gifts: giftsOf(p).map((g) => ({ text: g.text, due: [g.place && !findMapLink(g.place) ? g.place : '', splitLinks(g.note ?? '').text].filter(Boolean).join('・'), done: g.done })),
           days: Array.from({ length: p.days }, (_, i) => i + 1).map((d) => ({
             head: `第 ${d} 天${p.startDate ? `　${dateOfDay(p.startDate, d)}` : ''}`,
             color: dayColor(d),
@@ -868,7 +945,11 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (!p.title.trim()) return { sel: '[data-f="title"]', text: '請幫這個規劃取個名稱，例如「清邁三天兩夜」' };
     if (p.stops.length === 0) return { sel: '.ps-search', text: '至少要加一站' };
     const s = p.stops.find((x) => !x.name.trim());
-    return s ? { sel: '[data-s="name"]', text: '有一站還沒寫名稱', stop: s.id } : null;
+    if (s) return { sel: '[data-s="name"]', text: '有一站還沒寫名稱', stop: s.id };
+    const g = p.gifts?.find((x) => !x.text.trim() && (x.place?.trim() || x.note?.trim()));
+    if (g) return { sel: `[data-gift="${g.id}"] [data-g="text"]`, text: '有一樣伴手禮還沒寫要買什麼' };
+    const far = p.gifts?.find((x) => [...(x.place ?? '').trim()].length > GIFT_PLACE_MAX);
+    return far ? { sel: `[data-gift="${far.id}"] [data-g="place"]`, text: `伴手禮去哪買最多 ${GIFT_PLACE_MAX} 個字` } : null;
   }
 
   async function save(): Promise<void> {
@@ -883,6 +964,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       preview = false;
       bad = wrong;
       if (wrong.stop) openStop = wrong.stop;
+      if (wrong.sel.startsWith('[data-gift')) giftsOpen = true;
       render(wrong.sel);
       return;
     }
@@ -945,7 +1027,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     endPlay();
     endPaste();
     hotel = null;
-    todosOpen = false;
+    todosOpen = giftsOpen = false;
     draft = { base: d.base, rev: d.rev, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
     view = null;
     preview = false;
@@ -1000,7 +1082,7 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     preview = false;
     view = { ...r.data, stops: sorted(r.data.stops) };
     picked = openStop = null;
-    todosShown = false;
+    todosShown = giftsShown = false;
     // 出發後打開先看今天的
     day = todayOf(view, new Date()) ?? 0;
     sheet.scrollTop = 0;
@@ -1044,10 +1126,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     edit: () => {
       if (!view || !mayDiscard(view.id)) return;
       const d = readDraft();
-      const { title, days, startDate, note, dayNotes, todos, stops } = view;
-      // 有待辦清單以前存的草稿：待辦用存好的
-      if (d?.base === view.id) startEdit({ ...d, plan: { ...d.plan, todos: d.plan.todos ?? todos } }, true);
-      else startEdit({ base: view.id, rev: view.updatedAt, plan: { title, days, startDate, note, dayNotes, todos, public: view.public, stops } }, false);
+      const { title, days, startDate, note, dayNotes, todos, gifts, stops } = view;
+      // 有待辦清單、伴手禮以前存的草稿：用存好的
+      if (d?.base === view.id) startEdit({ ...d, plan: { ...d.plan, todos: d.plan.todos ?? todos, gifts: d.plan.gifts ?? gifts } }, true);
+      else startEdit({ base: view.id, rev: view.updatedAt, plan: { title, days, startDate, note, dayNotes, todos, gifts, public: view.public, stops } }, false);
     },
     preview: () => {
       preview = true;
@@ -1096,6 +1178,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     untodo: (_id, el) => {
       const id = el.closest<HTMLElement>('[data-todo]')?.dataset.todo;
       if (draft) edit({ todos: (draft.plan.todos ?? []).filter((t) => t.id !== id) }, '[data-act="todo"]');
+    },
+    gift: () => {
+      if (!draft) return;
+      giftsOpen = true;
+      const id = newStopId();
+      edit({ gifts: [...(draft.plan.gifts ?? []), { id, text: '', place: null, note: null, done: false }] }, `[data-gift="${id}"] [data-g="text"]`);
+    },
+    ungift: (_id, el) => {
+      const id = el.closest<HTMLElement>('[data-gift]')?.dataset.gift;
+      if (draft) edit({ gifts: (draft.plan.gifts ?? []).filter((g) => g.id !== id) }, '[data-act="gift"]');
     },
     spot: () => {
       pickSpot(h.center(), '這一站', 'other', (at) => {
@@ -1191,22 +1283,26 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     e.preventDefault();
     ACTS.go(stopId(t), t);
   });
-  // 收合待辦（toggle 不冒泡，用捕捉）
+  // 收合待辦、伴手禮（toggle 不冒泡，用捕捉）
   sheet.addEventListener(
     'toggle',
     (e) => {
       const d = e.target as HTMLDetailsElement;
-      if (d.classList.contains('ps-todo-edit')) todosOpen = d.open;
+      if (d.classList.contains('ps-gift-edit')) giftsOpen = d.open;
+      else if (d.classList.contains('ps-gifts')) giftsShown = d.open;
+      else if (d.classList.contains('ps-todo-edit')) todosOpen = d.open;
       else if (d.classList.contains('ps-todos')) todosShown = d.open;
     },
     true,
   );
-  // 待辦按 Enter 接著寫下一件
+  // 待辦、伴手禮按 Enter 接著寫下一件
   sheet.addEventListener('keydown', (e) => {
     const t = e.target as HTMLInputElement;
-    if (t.dataset.t !== 'text' || e.key !== 'Enter' || e.isComposing) return;
+    if ((t.dataset.t !== 'text' && t.dataset.g !== 'text') || e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();
-    if (t.value.trim() && (draft?.plan.todos?.length ?? 0) < TODOS_MAX) ACTS.todo(null, t);
+    if (t.dataset.g) {
+      if (t.value.trim() && (draft?.plan.gifts?.length ?? 0) < GIFTS_MAX) ACTS.gift(null, t);
+    } else if (t.value.trim() && (draft?.plan.todos?.length ?? 0) < TODOS_MAX) ACTS.todo(null, t);
   });
   // 照片打不開（草稿放太久，伺服器上的已經刪掉）：寫出來，不要留一個破圖
   sheet.addEventListener('error', (e) => (e.target as Element).closest('.ps-photo')?.classList.add('gone'), true);
@@ -1231,6 +1327,17 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const patch = t.dataset.t === 'done' ? { done: t.checked } : t.dataset.t === 'due' ? { due: t.value || null } : { text: t.value };
       draft.plan.todos = (draft.plan.todos ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x));
     }
+    else if (t.dataset.g) {
+      const id = t.closest<HTMLElement>('[data-gift]')?.dataset.gift ?? '';
+      const key = t.dataset.g as 'text' | 'place' | 'note' | 'done';
+      draft.plan.gifts = (draft.plan.gifts ?? []).map((g) => (g.id === id ? { ...g, [key]: key === 'done' ? t.checked : key === 'text' ? t.value : t.value || null } : g));
+      // 停下來才問連結是哪裡，不是每個字都問
+      if (key === 'place') {
+        const raw = t.value;
+        window.clearTimeout(giftTimer);
+        giftTimer = window.setTimeout(() => void giftPlace(id, raw), 300);
+      }
+    }
     else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {
       const id = stopId(t);
       const key = t.dataset.s as 'name' | 'what' | 'note';
@@ -1242,6 +1349,10 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const t = e.target as HTMLInputElement;
     if (t.dataset.tick) {
       void tick(t.dataset.tick, t.checked);
+      return;
+    }
+    if (t.dataset.giftTick) {
+      void tickGift(t.dataset.giftTick, t.checked);
       return;
     }
     if (!draft) return;

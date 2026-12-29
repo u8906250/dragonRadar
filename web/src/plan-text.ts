@@ -5,7 +5,7 @@
  */
 import { haversineKm } from './geo';
 import { mergeText, type Placed, type TextPlan, type TextStop } from './plan-locate';
-import { DAY_NOTE_MAX, dateOfDay, PLAN_DAYS_MAX, PLAN_NOTE_MAX, type PlanBody, type PlanStop, spanText, stopMapUrl, stopsOfDay, TODO_MAX, TODOS_MAX } from './plans';
+import { DAY_NOTE_MAX, dateOfDay, GIFT_MAX, GIFT_NOTE_MAX, GIFT_PLACE_MAX, GIFTS_MAX, PLAN_DAYS_MAX, PLAN_NOTE_MAX, type PlanBody, type PlanStop, spanText, stopMapUrl, stopsOfDay, TODO_MAX, TODOS_MAX } from './plans';
 
 type Types = Array<{ key: string; label: string }>;
 export interface TextHooks {
@@ -27,6 +27,11 @@ export function planToText(p: PlanBody, h: TextHooks): string {
   if (p.note?.trim()) out.push(`備註：${many(p.note)}`);
   const todos = (p.todos ?? []).filter((t) => t.text.trim());
   if (todos.length > 0) out.push('', '待辦清單', ...todos.map((t) => `${t.done ? '☑' : '□'} ${line(t.text)}${t.due ? `（期限 ${slash(t.due)}）` : ''}`));
+  const gifts = (p.gifts ?? []).filter((x) => x.text.trim());
+  if (gifts.length > 0) {
+    out.push('', '伴手禮清單');
+    for (const x of gifts) out.push(`${x.done ? '☑' : '□'} ${line(x.text)}`, ...(x.place?.trim() ? [`去哪買：${line(x.place)}`] : []), ...(x.note?.trim() ? [`備註：${line(x.note)}`] : []));
+  }
   for (let d = 1; d <= p.days; d++) {
     out.push('', `第 ${d} 天${p.startDate ? `　${dateOfDay(p.startDate, d)}` : ''}`);
     const note = p.dayNotes?.[d - 1];
@@ -55,7 +60,7 @@ const STOP = /^(\d{1,2})[.．、]\s*(?:約\s*\d{1,2}:\d{2}\s+|(\d{1,2}:\d{2})\s+
 /** 自己加的一行「18:00 吃晚餐」也算一站 */
 const TIMED = /^(\d{1,2}:\d{2})\s+(\S.*)$/;
 const TODO = /^([□☐☑✓✔])\s*(.+?)(?:（期限\s*(\d{4}\/\d{1,2}\/\d{1,2})）)?$/;
-const FIELD = /^(天數|出發日期|類型|做什麼|停留|交通|備註)[：:]\s*(.*)$/;
+const FIELD = /^(天數|出發日期|類型|做什麼|停留|交通|去哪買|備註)[：:]\s*(.*)$/;
 
 const clip = (s: string, max: number): string | null => [...s.trim()].slice(0, max).join('').trim() || null;
 function dateOf(v: string): string | null {
@@ -81,6 +86,8 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
   if (!lines.some((l) => SPOT.test(l)) || !lines.some((l) => DAY.test(l))) return null;
   const stops: TextStop[] = [];
   const todos: TextPlan['todos'] = [];
+  /** 有「伴手禮清單」才有；讀到這一段以後的打勾都是伴手禮 */
+  let gifts: NonNullable<TextPlan['gifts']> | undefined;
   const dayNotes = new Map<number, string>();
   let [title, note, startDate, days, day] = ['', '', null as string | null, 1, 0];
   let stop: TextStop | null = null;
@@ -97,7 +104,8 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
   };
   for (const l of lines) {
     // Google 地圖連結是給人點的，位置看「位置」那一行
-    if (!l || /^[↓→※]/.test(l) || l === '待辦清單' || /^Google 地圖[：:]/.test(l)) continue;
+    if (l === '伴手禮清單' && day === 0) gifts ??= [];
+    if (!l || /^[↓→※]/.test(l) || l === '待辦清單' || l === '伴手禮清單' || /^Google 地圖[：:]/.test(l)) continue;
     if (l.startsWith('｜')) {
       more(l.slice(1));
       continue;
@@ -109,6 +117,10 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
       continue;
     }
     const t = TODO.exec(l);
+    if (t && day === 0 && gifts) {
+      gifts.push({ text: clip(`${t[2]}${t[3] ? `（期限 ${t[3]}）` : ''}`, GIFT_MAX) ?? '', place: null, note: null, done: !/[□☐]/.test(t[1]) });
+      continue;
+    }
     if (t && day === 0) {
       todos.push({ text: clip(t[2], TODO_MAX) ?? '', due: t[3] ? dateOf(t[3]) : null, done: !/[□☐]/.test(t[1]) });
       continue;
@@ -123,6 +135,15 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
     const f = FIELD.exec(l);
     if (f) {
       const [, k, v] = f;
+      const gift = day === 0 ? gifts?.at(-1) : undefined;
+      if (gift && k === '去哪買') gift.place = clip(v, GIFT_PLACE_MAX);
+      if (gift && k === '備註') gift.note = clip(v, GIFT_NOTE_MAX);
+      if (gift && (k === '去哪買' || k === '備註')) continue;
+      // 不在伴手禮清單裡：自己加的字
+      if (k === '去哪買') {
+        more(l);
+        continue;
+      }
       if (k === '備註') more(v, true);
       else if (day === 0 && k === '天數') days = Number.parseInt(v, 10) || 1;
       else if (day === 0 && k === '出發日期') startDate = dateOf(v);
@@ -151,6 +172,7 @@ export function textToPlan(text: string, types: Types): TextPlan | null {
     note: clip(note, PLAN_NOTE_MAX),
     dayNotes: Array.from({ length: days }, (_, i) => clip(dayNotes.get(i + 1) ?? '', DAY_NOTE_MAX)),
     todos: todos.filter((t) => t.text).slice(0, TODOS_MAX),
+    ...(gifts ? { gifts: gifts.filter((x) => x.text).slice(0, GIFTS_MAX) } : {}),
     stops: good,
     // 沒有位置的（自己加的）先找那天附近
     near: Array.from({ length: days }, (_, i) => (good.find((s) => s.at && s.day === i + 1) ?? good.find((s) => s.at))?.at ?? null),
@@ -165,7 +187,7 @@ export function sameTrip(p: PlanBody, t: TextPlan): boolean {
 /** 貼回同一個行程：勾了的那幾天換成文字裡的，不是再加一份；同一站的照片留著 */
 export function swapText(p: PlanBody, t: TextPlan, items: Placed[], use: ReadonlySet<number>): ReturnType<typeof mergeText> {
   const old = p.stops.filter((s) => use.has(s.day));
-  const r = mergeText({ ...p, title: t.title ?? p.title, startDate: t.startDate ?? p.startDate, note: null, todos: [], dayNotes: (p.dayNotes ?? []).map((n, i) => (use.has(i + 1) ? null : n)), stops: p.stops.filter((s) => !use.has(s.day)) }, t, items, use);
+  const r = mergeText({ ...p, title: t.title ?? p.title, startDate: t.startDate ?? p.startDate, note: null, todos: [], ...(t.gifts ? { gifts: [] } : {}), dayNotes: (p.dayNotes ?? []).map((n, i) => (use.has(i + 1) ? null : n)), stops: p.stops.filter((s) => !use.has(s.day)) }, t, items, use);
   const near = (a: PlanStop, b: PlanStop): boolean => haversineKm(a, b) < 0.05;
   const take = (s: PlanStop, ok: (x: PlanStop) => boolean): PlanStop | undefined => {
     const i = old.findIndex((x) => ok(x) && near(x, s));

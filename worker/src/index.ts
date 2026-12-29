@@ -47,7 +47,7 @@ import { finishRat, purgeRat, ratBoard, settleRat, startRat } from './rat';
 import { addPlanPhoto, planPhoto, purgePlanPhotos } from './planPhotos';
 import { askPlan } from './planAsk';
 import { planFromText } from './planText';
-import { createPlan, deletePlan, getPlan, myPlans, purgePlans, tickTodo, updatePlan } from './plans';
+import { createPlan, deletePlan, getPlan, myPlans, purgePlans, tickGift, tickTodo, updatePlan } from './plans';
 import { listUnmapped, setCountryDismissed } from './countries';
 import { STORE_TYPES } from './taipai';
 import { BOOK_TYPES } from './books';
@@ -623,6 +623,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 看規劃時打勾待辦：{ id, done }
   const todoMatch = /^\/api\/plans\/([A-Za-z0-9]{10,16})\/todo$/.exec(path);
   if (todoMatch && req.method === 'POST') return jsonResponse(await tickTodo(env, todoMatch[1], await readJson(req), await deviceId(env, req), isAdmin(req, env)));
+  const giftMatch = /^\/api\/plans\/([A-Za-z0-9]{10,16})\/gift$/.exec(path);
+  if (giftMatch && req.method === 'POST') return jsonResponse(await tickGift(env, giftMatch[1], await readJson(req), await deviceId(env, req), isAdmin(req, env)));
   if (planMatch && req.method === 'DELETE') return jsonResponse(await deletePlan(env, planMatch[1], await deviceId(env, req), isAdmin(req, env)));
 
   // 店家營業時間錯誤直接改：{ hours }，自己回報的那家或管理者才可以

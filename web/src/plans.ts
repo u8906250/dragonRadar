@@ -12,6 +12,10 @@ export const PLAN_NOTE_MAX = 500;
 export const DAY_NOTE_MAX = 300;
 export const TODOS_MAX = 30;
 export const TODO_MAX = 80;
+export const GIFTS_MAX = 30;
+export const GIFT_MAX = 60;
+export const GIFT_PLACE_MAX = 100;
+export const GIFT_NOTE_MAX = 200;
 
 export interface PlanStop {
   id: string;
@@ -41,6 +45,17 @@ export interface PlanTodo {
   due: string | null;
   done: boolean;
 }
+/** 伴手禮清單的一樣（2026-12-29 使用者說「幫我新增一個伴手禮的清單」） */
+export interface PlanGift {
+  id: string;
+  text: string;
+  /** 去哪買 */
+  place: string | null;
+  /** 多少錢、營業時間、貼文連結… */
+  note: string | null;
+  /** 買了 */
+  done: boolean;
+}
 export interface PlanBody {
   title: string;
   days: number;
@@ -52,6 +67,8 @@ export interface PlanBody {
   dayNotes?: Array<string | null>;
   /** 待辦清單（公開的不顯示）；以前存的草稿沒有：不送，伺服器留著原本的 */
   todos?: PlanTodo[];
+  /** 伴手禮清單（公開的不顯示）；跟待辦一樣，沒有就不送 */
+  gifts?: PlanGift[];
   public: boolean;
   stops: PlanStop[];
 }
@@ -268,7 +285,7 @@ export const newStopId = (): string => {
   return [...b].map((x) => (x % 36).toString(36)).join('');
 };
 
-export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], todos: [], public: false, stops: [] });
+export const emptyPlan = (): PlanBody => ({ title: '', days: 1, startDate: null, note: null, dayNotes: [], todos: [], gifts: [], public: false, stops: [] });
 
 /** 還沒存的規劃（只留在這個瀏覽器）：base 是在改哪一個（新的是 null） */
 /** 照片來源放在 <img> 上，放大時顯示（main.ts showPhotosOf） */
@@ -302,10 +319,26 @@ export function writeDraft(d: PlanDraft | null): void {
   }
 }
 /** 空白的（沒寫名稱、沒有站）不用留 */
-export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || !!p.todos?.some((t) => t.text.trim()) || p.stops.length > 0;
+export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p.note?.trim() || !!p.dayNotes?.some((n) => n?.trim()) || !!p.todos?.some((t) => t.text.trim()) || !!p.gifts?.some((g) => g.text.trim() || g.place?.trim()) || p.stops.length > 0;
 
 /** 匯出的檔名：不能用的字換掉 */
 export const planFile = (title: string, ext: 'pdf' | 'txt'): string => `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || '行程'}.${ext}`;
 
 /** 每一站的 Google 地圖連結（2026-12-25 使用者說的）：用座標，開的就是雷達上標的那一點（用名稱找會開到同名的，「A -> B」這種也找不到） */
+/** 伴手禮去哪買：在 Google 地圖找那家店（「7-11」這種連鎖的會列出附近的） */
+export const placeMapUrl = (place: string): string => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+/** 備註裡的連結另外變成按鈕：文字、連結（按鈕上寫什麼） */
+export function splitLinks(note: string): { text: string; links: Array<{ url: string; label: string }> } {
+  const links: Array<{ url: string; label: string }> = [];
+  const text = note.replace(/https?:\/\/[^\s<>"（）]+/g, (m) => {
+    try {
+      const u = new URL(m);
+      links.push({ url: u.href, label: /(?:^|\.)(?:threads\.(?:com|net)|instagram\.com|facebook\.com|youtube\.com|youtu\.be)$/.test(u.hostname) ? '看貼文' : '看連結' });
+      return ' ';
+    } catch {
+      return m;
+    }
+  });
+  return { text: text.replace(/\s+/g, ' ').trim(), links };
+}
 export const stopMapUrl = (s: LatLng): string => `https://www.google.com/maps/search/?api=1&query=${s.lat}%2C${s.lng}`;

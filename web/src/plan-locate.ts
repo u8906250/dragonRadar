@@ -8,7 +8,7 @@
 import { AIRPORT_ALIASES, CM_ALIASES, fold, type FoundPlace, type LocalData } from './find';
 import { haversineKm, type LatLng } from './geo';
 import { sameHan } from './han-variants';
-import { addStop, DAY_NOTE_MAX, newStopId, PLAN_DAY_STOPS, PLAN_NOTE_MAX, type PlanBody, type PlanStop, sorted, stopsOfDay, TODOS_MAX } from './plans';
+import { addStop, DAY_NOTE_MAX, GIFTS_MAX, newStopId, PLAN_DAY_STOPS, PLAN_NOTE_MAX, type PlanBody, type PlanStop, sorted, stopsOfDay, TODOS_MAX } from './plans';
 
 export interface TextStop {
   day: number;
@@ -30,6 +30,8 @@ export interface TextPlan {
   note: string | null;
   dayNotes: Array<string | null>;
   todos: Array<{ text: string; due: string | null; done?: boolean }>;
+  /** 伴手禮清單：匯出的文字裡有才有 */
+  gifts?: Array<{ text: string; place: string | null; note: string | null; done: boolean }>;
   stops: TextStop[];
   near: Array<LatLng | null>;
 }
@@ -200,8 +202,10 @@ export function mergeText(p: PlanBody, t: TextPlan, items: Placed[], use: Readon
   const both = [mine, t.note && !mine.includes(t.note) ? t.note : ''].filter(Boolean).join('\n\n');
   const todos = [...(p.todos ?? [])];
   for (const x of t.todos) if (todos.length < TODOS_MAX && !todos.some((y) => squash(y.text) === squash(x.text))) todos.push({ id: newStopId(), text: x.text, due: x.due, done: x.done ?? false });
+  const gifts = [...(p.gifts ?? [])];
+  for (const x of t.gifts ?? []) if (gifts.length < GIFTS_MAX && !gifts.some((y) => squash(y.text) === squash(x.text))) gifts.push({ id: newStopId(), ...x });
   return {
-    plan: { ...p, title: p.title.trim() || t.title || '', days, startDate: p.startDate ?? t.startDate, note: ([...both].length <= PLAN_NOTE_MAX ? both : mine) || null, dayNotes, todos, stops: sorted(stops) },
+    plan: { ...p, ...(p.gifts || gifts.length > 0 ? { gifts } : {}), title: p.title.trim() || t.title || '', days, startDate: p.startDate ?? t.startDate, note: ([...both].length <= PLAN_NOTE_MAX ? both : mine) || null, dayNotes, todos, stops: sorted(stops) },
     added,
     noted,
     lost,

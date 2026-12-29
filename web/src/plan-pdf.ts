@@ -28,6 +28,8 @@ export interface PdfPlan {
   sub: string;
   note: string;
   todos: Array<{ text: string; due: string; done: boolean }>;
+  /** 伴手禮：due 是去哪買、備註 */
+  gifts: Array<{ text: string; due: string; done: boolean }>;
   days: PdfDay[];
   /** 照片來源 */
   credits: Array<{ text: string; url: string }>;
@@ -236,13 +238,14 @@ export async function planPdf(p: PdfPlan, load: (id: string) => Promise<ImageBit
   const sub = para(p.sub, 11, WIDTH, { color: SOFT });
   blocks.push({ h: title.h + sub.h + 12, draw: (y) => stack([title, sub], LEFT, y) });
   if (p.note) blocks.push(noteBlock(p.note, main));
-  if (p.todos.length > 0) {
-    const t = para('待辦清單', 13, WIDTH, { bold: true });
+  for (const [name, list] of [['待辦清單', p.todos], ['伴手禮清單', p.gifts]] as const) {
+    if (list.length === 0) continue;
+    const t = para(name, 13, WIDTH, { bold: true });
     blocks.push({ h: t.h + 2, keep: true, draw: (y) => t.draw(LEFT, y) });
-    p.todos.forEach((x, i) => {
+    list.forEach((x, i) => {
       const k = para(x.text + (x.due ? `　${x.due}` : ''), 10.5, WIDTH - 20, { color: x.done ? SOFT : INK });
       blocks.push({
-        h: k.h + (i === p.todos.length - 1 ? 14 : 2),
+        h: k.h + (i === list.length - 1 ? 14 : 2),
         draw: (y) => {
           g.strokeStyle = SOFT;
           g.lineWidth = 0.9;
