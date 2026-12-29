@@ -3121,8 +3121,6 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-item-icon { position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: #2a3038; border: 2px solid rgba(243, 238, 228, 0.35); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35); }
 .tc-item-icon img { display: block; width: 100%; height: 100%; object-fit: cover; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* 漂流瓶（2026-12-20 從雷達收進道具）：跟其他道具一樣一格，畫一個瓶子 */
-.tc-item-game { display: grid; place-items: center; background: linear-gradient(#33406a, #1d2746); }
-.tc-item-game svg { width: 72%; height: 72%; }
 .tc-item-bottle { display: grid; place-items: center; background: linear-gradient(#24485a, #1d3440); color: #cfeaf2; }
 .tc-item-bottle svg { width: 62%; height: 62%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .tc-item-bottle svg .cork { fill: #c79a63; stroke: none; }

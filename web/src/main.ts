@@ -24,7 +24,7 @@ import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { RAT_OPEN, RAT_STAGES, type RatStageId } from './rat-rules';
-import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setGame, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { activityKey, MAX_DAYS, mergeDays } from './edit-days';
 import { type RadarItem, DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
@@ -1636,6 +1636,8 @@ const woofStreets: import('./space').WoofStreets = (lat, lng, km, rangeKm) => {
  */
 const OPEN_3D = ['3d', 'woof3d'];
 const openIn3D = (): boolean => location.hostname === HOST_3D || OPEN_3D.includes(new URLSearchParams(location.search).get('open') ?? '');
+/** 直接進「滅鼠行動」的連結（/rat → /?open=rat，functions/rat.ts；2026-12-29 使用者說「幫我產生一個連結到滅鼠行動」） */
+const openInRat = (): boolean => RAT_OPEN && new URLSearchParams(location.search).get('open') === 'rat';
 
 /**
  * 公民雷達的市政問題在地球的 3D 走得到的地方（大安區、信義區、中山區，earth-area.ts）的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）；
@@ -1688,8 +1690,8 @@ const painted = (): Promise<void> =>
     requestAnimationFrame(() => requestAnimationFrame(() => res()));
     window.setTimeout(res, 2000);
   });
-// 連結直接進 3D（/w；open3D 在最下面，雷達準備好才開）：一打開就是「載入中」，不先看到雷達；15 秒還沒開始就收起來
-if (openIn3D()) {
+// 連結直接進 3D、滅鼠行動（/w、/rat；boot 最下面，雷達準備好才開）：一打開就是「載入中」，不先看到雷達；15 秒還沒開始就收起來
+if (openIn3D() || openInRat()) {
   showLoading3D();
   window.setTimeout(() => !opening3D && hideLoading3D(), 15_000);
 }
@@ -1756,8 +1758,8 @@ function open3D(to?: 'woof' | 'earth', look?: { id: number; lat: number; lng: nu
 }
 
 /**
- * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「道具」進去；
- * 在 3D 裡（走到那條巷子附近、點那則的圖示、「道具」）按的先離開 3D，玩完回到 3D 原本站的地方。
+ * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「新功能」、連結 /rat 進去（「道具」裡的 2026-12-29 使用者說不用放）；
+ * 在 3D 裡（走到那條巷子附近、點那則的圖示）按的先離開 3D，玩完回到 3D 原本站的地方。
  * 2026-12-29 開放給大家（rat-rules.ts RAT_OPEN；關掉的話只有管理者看得到按鈕）
  */
 const ratStageOf = (ev: { id: number }): RatStageId | null =>
@@ -6042,9 +6044,6 @@ setBottle({
   title: () => (youOn === 'woof' ? '漂流瓶：汪星上不能丟，搭火箭回地球才能丟' : bottleLeft() === 0 ? '漂流瓶：今天的瓶子丟完了' : '漂流瓶：在牛皮紙上寫一段話丟在附近'),
   open: () => openBottleSheet(true),
 });
-
-// 「道具」裡的小遊戲（待在 3D 的分頁沒有，cards.ts 管）
-setGame({ on: () => RAT_OPEN || !!lsGet(LS_ADMIN_TOKEN), open: () => openRat('minquan60') });
 
 /** 汪星海上的瓶子（space.ts 畫在汪星上）：每次畫汪星都重算，拖曳走路時走到附近了沒跟著變 */
 function woofBottleMarks(km = scaleKm): WoofBottleMark[] {
@@ -14180,10 +14179,12 @@ async function boot(): Promise<void> {
       if (v && !savedHome && radar.spaceFocusKey !== youOn) radar.setSpaceView(v);
     });
   setOrigin(origin);
-  // 連結直接進地球的 3D 國館（/w）：網址用過就清掉（離開 3D 再重新整理不會又進去）
-  if (openIn3D()) {
+  // 連結直接進滅鼠行動（/rat）、地球的 3D 國館（/w）：網址用過就清掉（離開再重新整理不會又進去）
+  const ratLink = openInRat();
+  if (ratLink || openIn3D()) {
     history.replaceState(null, '', location.pathname);
-    open3D('earth');
+    if (ratLink) openRat('minquan60');
+    else open3D('earth');
   }
   startGeolocation();
   showVersion(null);

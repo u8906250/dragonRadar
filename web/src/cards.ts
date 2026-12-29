@@ -545,15 +545,6 @@ function bottleCell(): string {
   return `<li class="tc-item"><button type="button" class="tc-item-tap" data-bottle title="${esc(bottleHook.title())}"><span class="tc-item-icon tc-item-bottle">${BOTTLE_SVG}${left ? `<span class="tc-item-count" aria-label="今天還能丟 ${left} 個">×${left}</span>` : ''}</span><span class="tc-item-name">漂流瓶</span></button></li>`;
 }
 
-/** 小遊戲「滅鼠行動」（2026-12-28，main.ts 設定）：道具欄多一格，點了進去玩 */
-let gameHook: { on: () => boolean; open: () => void } | null = null;
-export function setGame(h: typeof gameHook): void {
-  gameHook = h;
-}
-const RAT_SVG = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M35 34c6 0 8-3 7-7" fill="none" stroke="#e3a59d" stroke-width="2.6" stroke-linecap="round"/><circle cx="14.5" cy="16" r="7.500" fill="#a08872"/><circle cx="33.5" cy="16" r="7.500" fill="#a08872"/><circle cx="14.500" cy="16" r="4.300" fill="#e8a7a0"/><circle cx="33.500" cy="16" r="4.300" fill="#e8a7a0"/><path d="M24 13c9 0 14 7 14 14 0 8-7 13-14 13s-14-5-14-13c0-7 5-14 14-14z" fill="#a08872"/><ellipse cx="24" cy="33" rx="7.500" ry="5.500" fill="#d9c8b4"/><circle cx="18" cy="26" r="2.300" fill="#17151a"/><circle cx="30" cy="26" r="2.300" fill="#17151a"/><circle cx="18.800" cy="25.200" r=".8" fill="#fff"/><circle cx="30.800" cy="25.200" r=".8" fill="#fff"/><circle cx="24" cy="31" r="2" fill="#e8848c"/></svg>';
-const gameCell = (): string =>
-  gameHook?.on() ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-game title="玩滅鼠行動"><span class="tc-item-icon tc-item-game">${RAT_SVG}</span><span class="tc-item-name">滅鼠行動</span></button></li>` : '';
-
 /**
  * 道具欄列哪些道具：認得的；順幣一枚都沒有也列（×0），點了看得到怎麼拿到
  * （2026-12-24 使用者說「一開始沒有順幣的時候也要顯示0枚 不然user不知道怎麼拿到順幣」）
@@ -579,8 +570,6 @@ export function openItems(): void {
     });
     const bottle = bottleCell();
     if (bottle) cells.unshift(bottle);
-    const game = gameCell();
-    if (game) cells.push(game);
     return `<div class="tc-head"><h2>道具</h2><button type="button" class="chip" data-close>關閉</button></div>
       ${pickRow}
       <ul class="tc-items">${cells.join('')}</ul>`;
@@ -595,10 +584,6 @@ export function openItems(): void {
     if (t.closest('[data-open-pick]')) openPick(false, redraw);
     if (t.closest('[data-coin]')) openCoin(redraw);
     if (t.closest('[data-jerky]')) openJerky();
-    if (t.closest('[data-game]')) {
-      el.querySelector<HTMLElement>('[data-close]')?.click();
-      gameHook?.open();
-    }
     if (t.closest('[data-bottle]')) {
       el.querySelector<HTMLElement>('[data-close]')?.click();
       bottleHook?.open();

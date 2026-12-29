@@ -118,6 +118,8 @@ describe('餵了雞肉乾的小法跟著你', () => {
   });
   it('你往坐在面前的牠走過去，牠讓開，不會從牠身上走過去', () => {
     const { pal, you } = fed();
+    // 固定亂數（用 Math.random 約 0.7% 讓開以後剛好逛回你腳邊，離你不到 0.45 公尺）
+    seeded(pal, 11);
     let near = 9;
     const to: Pt = [pal.at[0] * 4, pal.at[1] * 4];
     walk(pal, you, [to], 2.2, open, (d) => (near = Math.min(near, d)));
