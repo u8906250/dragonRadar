@@ -50,6 +50,8 @@ export interface PalYou {
   vel: Pt;
 }
 
+/** 跳上飛船、跳下來多久（毫秒） */
+export const HOP_MS = 600;
 /** 吃多久（毫秒） */
 export const EAT_MS = 4200;
 /** 你走的時候牠在你前面、旁邊多遠；停下來時在你面前多遠 */
@@ -293,11 +295,11 @@ export class DogPal {
   }
 
   /** 從你旁邊出現（跟丟了、你瞬間移動了）：先試背後看不到的地方 */
-  private reappear(you: PalYou, step: PalStep): boolean {
+  private reappear(you: PalYou, step: PalStep, near?: Pt[]): boolean {
     const deg = you.yaw / DEG;
-    const tries: Pt[] = this.leash
+    const tries: Pt[] = near ?? (this.leash
       ? [[-1.5, 0.6], [-1.5, -0.6], [0, 1.2], [0, -1.2], [1.4, 0.6], [1.4, -0.6], [-0.9, 0]]
-      : [[-2.2, 0.8], [-2.2, -0.8], [-1.4, 0], [0, 1.2], [0, -1.2], [1.4, 0.6], [1.4, -0.6]];
+      : [[-2.2, 0.8], [-2.2, -0.8], [-1.4, 0], [0, 1.2], [0, -1.2], [1.4, 0.6], [1.4, -0.6]]);
     let p = this.spot(you, deg, tries, step);
     let z = p && (this.clear(you.at, p, you.z, step) ?? step(p, p, NaN));
     if (!p || z === null) {
@@ -319,6 +321,27 @@ export class DogPal {
     this.trail = [];
     this.reached = null;
     return true;
+  }
+
+  /** 牽著上飛船：放下手邊的事跳上去（坐哪裡由 ride 每一格給） */
+  board(): void {
+    this.follow();
+    [this.mode, this.waiting, this.v, this.stuck, this.trail] = ['stay', false, 0, 0, []];
+    this.act('run');
+  }
+  /** 在飛船上這一格：at、z、heading（度）是座位現在在哪、面向哪；跳上來以後坐好 */
+  ride(dt: number, at: Pt, z: number, heading: number): void {
+    [this.at, this.z, this.heading, this.turn] = [at, z, heading, null];
+    this.lastYou = [at[0], at[1]];
+    this.advance(dt, 1);
+    if (this.seg.do === 'run' && this.e >= HOP_MS) this.act('sit');
+  }
+  /** 你下船了：牠跳下來站在你旁邊（先試你前面看得到的地方），再跟著你 */
+  alight(you: PalYou, step: PalStep): void {
+    if (!this.reappear(you, step, [[1.1, 0.7], [1.1, -0.7], [0.3, 1.1], [0.3, -1.1], [-1, 0.8], [-1, -0.8], [0.8, 0], [-0.9, 0]])) [this.at, this.z] = [[you.at[0], you.at[1]], you.z];
+    this.lastYou = [you.at[0], you.at[1]];
+    this.act('stand');
+    this.follow();
   }
 
   /** 扣得上牽繩嗎（還在跑過來吃、正在吃的不行） */

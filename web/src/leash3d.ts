@@ -372,13 +372,13 @@ export class DogLeash {
     for (const m of this.glow) m.emissiveIntensity = 0.32 - 0.12 * k;
   }
 
-  /** 牽繩從手（hand）到背上的圓環：照繩子的長度垂下來，碰到地上就躺著（ground：手那邊、狗那邊的地面多高；px：那裡一公尺是幾個像素）；都是 3D 座標 */
-  hang(hand: THREE.Vector3, ground: [number, number], root: THREE.Matrix4, px = Infinity): void {
+  /** 牽繩從手（hand）到背上的圓環：照繩子的長度垂下來，碰到地上就躺著（ground：手那邊、狗那邊的地面多高；px：那裡一公尺是幾個像素；rope：放出來多長，在飛船上收短）；都是 3D 座標 */
+  hang(hand: THREE.Vector3, ground: [number, number], root: THREE.Matrix4, px = Infinity, rope = ROPE_M): void {
     const ring = this.ring.clone().applyMatrix4(this.harness.matrix).applyMatrix4(root);
     const toRing = ring.clone().sub(hand);
     // 手把：從手往繩子那邊垂
     const pull = toRing.clone().normalize();
-    const slack = Math.max(0, Math.min(1, (ROPE_M - toRing.length()) / 0.7));
+    const slack = Math.max(0, Math.min(1, (rope - toRing.length()) / 0.7));
     const axis = pull.multiplyScalar(-1).lerp(new THREE.Vector3(0, 1, 0), 0.25 + 0.6 * slack).normalize();
     const start = hand.clone().addScaledVector(axis, -(LOOP_M - 0.012));
     const side = new THREE.Vector3().crossVectors(axis, new THREE.Vector3(toRing.z, 0, -toRing.x)).normalize();
@@ -388,7 +388,7 @@ export class DogLeash {
     // 扣環接在圓環上，往繩子那邊
     const up = new THREE.Vector3(0, 1, 0);
     const span = start.distanceTo(ring);
-    const L = Math.max(0.3, ROPE_M - LOOP_M);
+    const L = Math.max(0.3, rope - LOOP_M);
     const sag = span < L ? Math.sqrt((3 * Math.max(0.12, span) * (L - span)) / 8) : 0;
     const out = start.clone().sub(ring);
     out.y -= 4 * sag;

@@ -102,4 +102,11 @@ describe('虛線人的姿勢', () => {
     expect(bodySegments(m).every(Number.isFinite)).toBe(true);
     expect(bodySegments(m).length % 6).toBe(0);
   });
+  it('坐在飛船上牽著小法：靠牠那一邊的手伸到座位外面，另一隻手不動', () => {
+    const sit = { ...still, kind: 'chair' as const, low: 1 };
+    const [r, l] = ([-1, 1] as const).map((side) => jointAt({ ...sit, rein: -1 }, 'hand', side));
+    expect(r[0]).toBeGreaterThan(0.38);
+    expect(l).toEqual(jointAt(sit, 'hand', 1));
+    expect(bodySegments({ ...sit, rein: 1 }).every(Number.isFinite)).toBe(true);
+  });
 });

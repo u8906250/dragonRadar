@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { ballRows, BOW_SEGS, bowZ, BuildSolids, craftOf, expandParts, flies, floorSpan, flowerCount, freeFor, ngon, pieceBox, PILOT_EYE, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Craft, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
+import { ballRows, BOW_SEGS, bowZ, BuildSolids, craftOf, expandParts, flies, floorSpan, flowerCount, freeFor, mateSpot, ngon, pieceBox, PILOT_EYE, place, reedCount, toLocal, toWorld, treeBlobs, worldFootprint, type BuildMat, type Craft, type MateSpot, type Piece, type Span, type V3, type WoofBuild } from './woof-build';
 import { flowOf } from './water';
 import { flowingWater } from './water3d';
 import { createLiving, type Living } from './woof-creature3d';
@@ -673,6 +673,8 @@ interface Flyer {
   home: FlyPose;
   at: FlyPose | null;
   tilt: [number, number];
+  /** 牽著的小法坐哪（第一次搭才算） */
+  mate?: MateSpot;
   /** 正在飛：不擋路、點不到、不畫影子 */
   aloft: boolean;
   made: { root: THREE.Group; body: THREE.Object3D } | null;
@@ -719,6 +721,8 @@ export interface WoofBuilds {
   poseCraft(id: number, at: FlyPose | null, tilt?: [number, number], aloft?: boolean): void;
   /** 坐在駕駛座上眼睛在哪（three.js 的座標） */
   pilotEye(id: number, out: THREE.Vector3): boolean;
+  /** 牽著的小法坐在船上哪裡（狗的座標：往前、往左、往上 → three.js，跟著船轉、傾斜）；onLap：要坐腿上（旁邊沒地方也是）；right：在你的右邊 */
+  mateAt(id: number, out: THREE.Matrix4, onLap: boolean): { right: boolean; lap: boolean } | null;
   /** 一個作品在哪、面向哪、地面多高、佔多遠、最低最高離地面多少（建造小幫手拍照、站旁邊用）；沒有回傳 null */
   frame(id: number): BuildFrame | null;
 }
@@ -1022,6 +1026,19 @@ export function createBuilds(o: { heightAt: (p: Pt) => number; anisotropy: numbe
       f.made.root.updateMatrixWorld(true);
       f.made.body.localToWorld(out.set(f.c.seat[0], f.c.seat[2] + PILOT_EYE, -f.c.seat[1]));
       return true;
+    },
+    mateAt(id, out, onLap) {
+      const f = list.find((q) => q.b.id === id)?.fly;
+      if (!f?.made) return null;
+      f.mate ??= mateSpot(f.pieces)!;
+      const lap = onLap || !f.mate.side;
+      const at = lap ? f.mate.lap : f.mate.side!;
+      const t = (f.c.turn * Math.PI) / 180;
+      const [s, c] = [Math.sin(t), Math.cos(t)];
+      out.makeBasis(new THREE.Vector3(s, 0, -c), new THREE.Vector3(-c, 0, -s), UP).setPosition(at[0], at[2], -at[1]);
+      f.made.root.updateMatrixWorld(true);
+      out.premultiply(f.made.body.matrixWorld);
+      return { right: (at[0] - f.c.seat[0]) * c - (at[1] - f.c.seat[1]) * s > 0, lap };
     },
     spots: () => list.map((x) => ({ c: x.c, name: x.b.name, public: x.b.public })),
     frame(id) {

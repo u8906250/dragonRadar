@@ -22,8 +22,8 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, jointAt, Jumper, READY_DIP, type Motion } from './body-motion';
 import { askCivicAdvice, decideCivicProposal, deleteParkMark, fetchCivicProposals, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, rateCivicProposal, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind, type WoofBuilderApi } from './api';
 import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
-import { DogPal, palPose, type PalCritter } from './dog-pal';
-import { DogLeash } from './leash3d';
+import { DogPal, HOP_MS, palPose, type PalCritter } from './dog-pal';
+import { DogLeash, ROPE_M } from './leash3d';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
@@ -605,6 +605,8 @@ const DOG_HAIRS = 6000;
 /** 一根毛分幾段畫（二次曲線） */
 const HAIR_SEGS = 3;
 const DOG_FAR_M = 120;
+/** 坐在駕駛座上的姿勢 */
+const SEATED: Motion = { kind: 'chair', low: 1, crawl: 0, phase: 0, swing: 0, run: 0, bend: 0, air: 0, leap: 0, lead: 1, climb: 0 };
 /** 點小法的範圍（看不到的球的半徑，公尺；5 公尺外照距離放大） */
 const DOG_HIT_M = 0.45;
 /** 小法的頭（眼睛）大概多高（抬頭看你時照這個算往上看幾度） */
@@ -3420,7 +3422,7 @@ export function openPark3D(o: Park3DOptions): () => void {
   let leashOffer = 0;
   /** 這次出門記了沒（送不出去的 20 秒後再試）；不用記的是 Infinity */
   let walkTry = 0;
-  const leashState = (): 'on' | 'off' | null => (world === 'woof' && !flight && pal?.clippable && hasLeash() ? (pal.leash || pal.calling ? 'on' : 'off') : null);
+  const leashState = (): 'on' | 'off' | null => (world === 'woof' && !flight && !flying() && pal?.clippable && hasLeash() ? (pal.leash || pal.calling ? 'on' : 'off') : null);
   /** 點了小法、吃完了、剛扣上解開：出現「扣上牽繩」「解開牽繩」（10 秒沒按就收起來，道具裡也按得到） */
   function offerLeash(): void {
     const s = leashState();
@@ -3460,14 +3462,67 @@ export function openPark3D(o: Park3DOptions): () => void {
       else if (r.walks > 0 && r.walks < r.need) msg(`帶小法出門第 ${r.walks} 次`, 4000);
     });
   }
+  // ---- 牽著小法搭飛船（2026-12-29 使用者說「如果上小法牽繩搭飛行器 也能一起飛行」）：扣著牽繩按「駕駛」，牠跳上去坐在你旁邊
+  // （坐哪裡在 woof-build.ts 的 mateSpot），你坐到駕駛座上看的時候跳到你腿上，你下來牠也跳下來；沒扣牽繩的照舊在地上等
+  let mate: { right: boolean; lap: boolean } | null = null;
+  const mateMat = new THREE.Matrix4();
+  /** 正在跳上去、跳下來：從哪裡（on：照船上的座位算，船在動也跟著）、什麼時候開始 */
+  let hop: { from: THREE.Matrix4; on: boolean; since: number } | null = null;
+  const hopFrom = (m: THREE.Matrix4): void => {
+    hop = { from: mateMat.clone().invert().multiply(m), on: true, since: performance.now() };
+  };
+  function boardDog(id: number): void {
+    leashBtn.hidden = true;
+    // 還沒走到飛船旁邊就按了（牠一定在繩子長度內）；離很遠的是剛瞬間移動，不跟
+    if (!pal?.leash || Math.hypot(pal.at[0] - pos[0], pal.at[1] - pos[1]) > 5) return;
+    mate = builds?.mateAt(id, mateMat, false) ?? null;
+    if (!mate) return;
+    hopFrom(dogRoot.matrix);
+    pal.board();
+  }
+  /** 在船上的這一格：跟著船 */
+  function rideDog(dt: number): void {
+    if (!mate || !pal) return;
+    const was = mate.lap;
+    mate = builds?.mateAt(ship!.id, mateMat, cabin) ?? mate;
+    if (mate.lap !== was) {
+      const m = new THREE.Matrix4();
+      builds!.mateAt(ship!.id, m, was);
+      hopFrom(m);
+      pal.board();
+    }
+    const m = mateMat.elements;
+    pal.ride(dt, [m[12], -m[14]], m[13], (Math.atan2(m[0], -m[2]) * 180) / Math.PI);
+  }
+  /** 飛的時候：越快耳朵越往後飄、笑得越開；左看看右看看，轉彎時看要去的那一邊 */
+  function windy(pose: DogPose, now: number): DogPose {
+    const k = Math.min(1, Math.abs(ship!.f.v) / 16);
+    const sit = Math.min(1, pose.sit);
+    const around = 34 * Math.tanh(2.4 * Math.sin((2 * Math.PI * now) / 9000)) - 28 * ship!.f.turn;
+    return { ...pose, look: pose.look + around * sit, nod: pose.nod - 5 * k * sit, ear: pose.ear + 12 * k, flap: pose.flap + k * (16 + 9 * Math.sin(now / 70)), wide: Math.max(pose.wide, 0.45 * k), smile: pose.smile || (sit > 0.9 && k > 0.12), lips: pose.lips && k < 0.12 };
+  }
   const tmpAt = new THREE.Vector3();
   /** 擺好胸背帶、繩子（鏡頭擺好以後，畫之前）：繩子從你的右手到小法背上的圓環 */
   function drawLeash(): void {
     const on = !!pal?.leash && dogRoot.visible && !flight;
     if (leash) leash.harness.visible = leash.rope.visible = on;
     if (!on || !leash) return;
-    // 坐在飛船裡、離牠很遠（剛瞬間移動）：先不畫繩子
-    const near = Math.hypot(pal!.at[0] - pos[0], pal!.at[1] - pos[1]) < 4 && !aboard();
+    leash.night(nightNow);
+    if (flying()) {
+      // 一起在飛船上：繩子收短，從你靠牠那一邊伸出去的手（REIN）拉過去（坐在腿上、正在跳上來的不畫）
+      const show = !!mate && !mate.lap && !hop && !!builds?.pilotEye(ship!.id, tmpAt);
+      leash.rope.visible = show;
+      if (!show) return;
+      const h = jointAt({ ...SEATED, rein: mate!.right ? -1 : 1 }, 'hand', mate!.right ? -1 : 1);
+      const [c, s] = [Math.cos(ship!.f.h), Math.sin(ship!.f.h)];
+      const hand = new THREE.Vector3(tmpAt.x + h[0] * c - h[2] * s, tmpAt.y - PILOT_EYE - 0.45 + h[1], tmpAt.z + h[0] * s + h[2] * c);
+      const d = hand.distanceTo(tmpAt.setFromMatrixPosition(mateMat));
+      const px = root.clientHeight / (2 * Math.max(0.3, camera.position.distanceTo(hand)) * Math.tan((camera.fov * Math.PI) / 360));
+      leash.hang(hand, [mateMat.elements[13], mateMat.elements[13]], dogRoot.matrix, px, Math.min(ROPE_M, d + 0.16));
+      return;
+    }
+    // 離牠很遠（剛瞬間移動）、正在跳下來：先不畫繩子
+    const near = Math.hypot(pal!.at[0] - pos[0], pal!.at[1] - pos[1]) < 4 && !aboard() && !hop;
     leash.rope.visible = near;
     if (!near) return;
     const [k, crawl] = lowness();
@@ -3475,16 +3530,22 @@ export function openPark3D(o: Park3DOptions): () => void {
     const foot = body.visible ? body.position.y : eyeFloor + jumper.h;
     const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
     leash.hang(new THREE.Vector3(pos[0] + h[0] * c - h[2] * s, foot + h[1], -pos[1] + h[0] * s + h[2] * c), [eyeFloor, dogZ], dogRoot.matrix, root.clientHeight / (2 * Math.max(0.3, camera.position.distanceTo(tmpAt.set(pos[0], foot + 0.5, -pos[1]))) * Math.tan((camera.fov * Math.PI) / 360)));
-    leash.night(nightNow);
   }
   setFeed({ near: canFeed, feed: feedDog, leash: leashState, clip: clipLeash });
   /** 跟著你的小法走一步 */
   function stepPal(now: number): void {
-    if (!pal) return;
+    if (!pal) return void (mate = hop = null);
     const dt = Math.min(0.1, Math.max(0, (now - palAt) / 1000));
     palAt = now;
-    // 搭火箭、街道還沒載入：先不動
-    if (flight || cityCover || flying()) return;
+    // 搭火箭、街道還沒載入：先不動；你在開飛船：一起上來的跟著船，沒有的在地上等
+    if (flight || cityCover) return;
+    if (flying()) return rideDog(dt);
+    if (mate) {
+      mate = null;
+      pal.alight(palYou(), palStep);
+      hop = Math.hypot(pal.at[0] - dogRoot.matrix.elements[12], pal.at[1] + dogRoot.matrix.elements[14]) < 8 ? { from: dogRoot.matrix.clone(), on: false, since: now } : null;
+      dogZ = pal.z;
+    }
     const was = pal.mode;
     pal.step(dt, palYou(), palStep, palThings, palLife);
     // 本機開發時記下小法每一步的變化（測試看）
@@ -3534,7 +3595,18 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 狗自己的座標（往前、往左、往上）→ 公園（x 往東、y 往上、z 往南）
     const fwd = new THREE.Vector3(Math.sin(B), 0, -Math.cos(B));
     const left = new THREE.Vector3(-Math.cos(B), 0, -Math.sin(B));
-    dogRoot.matrix.makeBasis(fwd, left, new THREE.Vector3(0, 1, 0)).setPosition(p[0], (dogZ = pal && Math.abs(d.z - dogZ) < 1 ? dogZ + (d.z - dogZ) * 0.3 : d.z), -p[1]);
+    dogRoot.matrix.makeBasis(fwd, left, new THREE.Vector3(0, 1, 0)).setPosition(p[0], (dogZ = pal && !mate && Math.abs(d.z - dogZ) < 1 ? dogZ + (d.z - dogZ) * 0.3 : d.z), -p[1]);
+    if (mate) dogRoot.matrix.copy(mateMat);
+    if (hop) {
+      // 跳上去、跳下來：從原本的地方畫一條弧線過去
+      const t = Math.min(1, Math.max(0, (now - hop.since) / HOP_MS));
+      const w = t * t * (3 - 2 * t);
+      const [a, b] = [hop.on ? mateMat.clone().multiply(hop.from) : hop.from, dogRoot.matrix].map((m) => [new THREE.Vector3().setFromMatrixPosition(m), new THREE.Quaternion().setFromRotationMatrix(m)] as const);
+      a[0].lerp(b[0], w).y += 0.35 * Math.sin(Math.PI * t);
+      dogRoot.matrix.makeRotationFromQuaternion(a[1].slerp(b[1], w)).setPosition(a[0]);
+      if (t >= 1) hop = null;
+      dirty = true;
+    }
     dogRoot.matrixWorldNeedsUpdate = true;
     // 點的範圍：身體中間，半徑 DOG_HIT_M，5 公尺外照距離放大（15 公尺外約 1.35 公尺）
     const hr = DOG_HIT_M * Math.max(1, Math.hypot(p[0] - pos[0], p[1] - pos[1]) / 5);
@@ -3543,6 +3615,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 點了轉頭看你：頭轉向你站的地方（最多 80 度）、抬頭看你（照你們之間多遠、你的眼睛多高，抬六成五，越近抬越高：3～40 度，坐著少 8 度）；
     // 轉過來面向你坐下的時候，轉好了也抬頭看你
     let pose = pal ? palPose(pal) : dogPose(s, d.e, turn);
+    if (mate && flying()) pose = windy(pose, now);
     // 你有雞肉乾、站在牠旁邊（出現「餵小法」）：停著的小法一臉期待地看著你（眼睛睜大、歪頭、耳朵往前）
     const still = s.do === 'stand' || s.do === 'idle' || s.do === 'sit' || s.do === 'lie';
     const hope = !pal && feedShown !== '' && still ? 1 : 0;
@@ -4282,9 +4355,11 @@ export function openPark3D(o: Park3DOptions): () => void {
     body.visible = !cabin && !!builds?.pilotEye(ship!.id, seatEye);
     lastBodyAt = [NaN, NaN];
     if (!body.visible) return;
-    if (bodyKey !== 'ship') {
-      bodyKey = 'ship';
-      bodyGeo.setPositions(bodySegments({ kind: 'chair', low: 1, crawl: 0, phase: 0, swing: 0, run: 0, bend: 0, air: 0, leap: 0, lead: 1, climb: 0 }));
+    // 牽著小法、牠坐在旁邊：那一邊的手伸出去拿著繩子
+    const rein = pal?.leash && mate && !mate.lap ? (mate.right ? -1 : 1) : undefined;
+    if (bodyKey !== `ship${rein ?? ''}`) {
+      bodyKey = `ship${rein ?? ''}`;
+      bodyGeo.setPositions(bodySegments({ ...SEATED, rein }));
       body.computeLineDistances();
     }
     // 姿勢是照 0.45 公尺的座面畫的
@@ -4903,6 +4978,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     rideYaw = yaw;
     lookedAt = -Infinity;
     builds!.poseCraft(id, ship.f, [0, 0], true);
+    boardDog(id);
     renderer.shadowMap.needsUpdate = true;
     root.classList.add('p3d-riding', 'p3d-aloft');
     showSpeed();

@@ -1,6 +1,6 @@
 import type { SpotKind } from '../src/dogs';
 import { describe, expect, it } from 'vitest';
-import { CELL_M, cellOf, DogPal, EAT_MS, LEASH_M, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
+import { CELL_M, cellOf, DogPal, EAT_MS, HOP_MS, LEASH_M, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
 
 type Pt = [number, number];
 const open: PalStep = () => 0;
@@ -677,5 +677,48 @@ describe('扣上牽繩（2026-12-29 使用者說「使用後 小法只能在在�
       gone = Math.max(gone, Math.hypot(you.at[0], you.at[1]));
     }
     expect(gone).toBeGreaterThan(4);
+  });
+});
+
+describe('牽著小法搭飛船', () => {
+  const aboard = (): { pal: DogPal; you: PalYou } => {
+    const g = fed();
+    // 走近再扣上
+    walk(g.pal, g.you, [[g.pal.at[0] * 0.6, g.pal.at[1] * 0.6]], 1, open);
+    g.pal.clip(true, g.you);
+    wait(g.pal, g.you, 3, open);
+    expect(g.pal.leash).toBe(true);
+    g.pal.board();
+    return g;
+  };
+  it('跳上去坐好，跟著船的座位走，不會自己亂跑', () => {
+    const { pal } = aboard();
+    pal.ride(DT, [1, 1], 2, 40);
+    expect(pal.seg.do).toBe('run');
+    for (let t = 0; t < HOP_MS / 1000 + 0.1; t += DT) pal.ride(DT, [1, 1], 2, 40);
+    expect(pal.seg.do).toBe('sit');
+    for (let i = 0; i < 600; i++) pal.ride(DT, [i, 2 * i], 2 + i * 0.1, i % 360);
+    expect(pal.seg.do).toBe('sit');
+    expect([pal.at, Math.round(pal.z * 10) / 10, pal.heading, pal.turn]).toEqual([[599, 1198], 61.9, 239, null]);
+    expect(palPose(pal).sit).toBeCloseTo(1);
+    expect(pal.leash).toBe(true);
+  });
+  it('你下船牠也跳下來：站在你旁邊、還牽著、照樣跟著你走', () => {
+    const { pal, you } = aboard();
+    for (let i = 0; i < 300; i++) pal.ride(DT, [i, 0], 50, 90);
+    [you.at, you.z] = [[300, 4], 0];
+    pal.alight(you, open);
+    const gap = (): number => Math.hypot(pal.at[0] - you.at[0], pal.at[1] - you.at[1]);
+    expect(pal.z).toBe(0);
+    expect(gap()).toBeLessThan(LEASH_M);
+    expect(gap()).toBeGreaterThan(0.6);
+    walk(pal, you, [[300, 24], [310, 24]], 1.4, open, (d) => expect(d).toBeLessThanOrEqual(LEASH_M + 0.01));
+    expect(pal.leash).toBe(true);
+    // 旁邊都站不了：先跟你站在一起
+    pal.board();
+    pal.ride(DT, [400, 0], 80, 0);
+    [you.at, you.z] = [[400, 0], 3];
+    pal.alight(you, () => null);
+    expect([pal.at, pal.z]).toEqual([[400, 0], 3]);
   });
 });

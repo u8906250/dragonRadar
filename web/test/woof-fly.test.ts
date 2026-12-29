@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CRAFT_MAX, craftOf, expandParts, parseBuild, pilotBlocked, type BuildPart, type Craft } from '../src/woof-build';
+import { CRAFT_MAX, craftOf, expandParts, mateSpot, parseBuild, pilotBlocked, type BuildPart, type Craft } from '../src/woof-build';
 import { CEILING_M, craftHome, craftLocal, craftPoint, FLY_FAST, flyCam, flyStep, flyZoom, getOffSpot, homeStep, PARK_TOP_M, type Fly, type FlyStep, type Sky } from '../src/woof-fly';
 import type { Pt } from '../src/woof-land';
 
@@ -187,5 +187,41 @@ describe('下來、回家、鏡頭', () => {
     expect(k).toBeGreaterThanOrEqual(cam[0]);
     for (let i = 0; i < 300; i++) ({ v, cam: k } = flyZoom(cam, v, 0.5));
     expect(k).toBe(cam[1]);
+  });
+});
+
+describe('牽著的小法跟你搭飛船坐哪', () => {
+  const spot = (parts: BuildPart[]): NonNullable<ReturnType<typeof mateSpot>> => mateSpot(expandParts(parts))!;
+  it('駕駛座旁邊的甲板，跟駕駛座轉同一個方向', () => {
+    const at = spot(SHIP).side!;
+    expect(at[2]).toBeCloseTo(0.7);
+    // 右邊、不壓到座位（寬 0.8）
+    expect(at[0]).toBeGreaterThan(0.5);
+    expect(at[0]).toBeLessThan(0.8);
+    expect(Math.abs(at[1] - 1.5)).toBeLessThan(0.4);
+    // 座位面向後面：右邊就是作品的左邊
+    const back = spot([SHIP[0], { ...SHIP[1], turn: 180 }, SHIP[2]]);
+    expect(back.side![0]).toBeLessThan(-0.5);
+    expect(back.lap[1]).toBeLessThan(1.3);
+    expect(mateSpot(expandParts([SHIP[0]]))).toBeNull();
+  });
+  it('右邊有東西、船邊的板子比牠高（看不到外面）就坐左邊；兩邊都不行就沒有（坐你腿上）；玻璃、矮的欄板沒關係', () => {
+    const box = (x: number): BuildPart => ({ s: 'box', at: [x, 1.5, 0.7], size: [1, 2, 1], mat: 'wood' });
+    const side = (x: number, up: number, mat: BuildPart['mat'] = 'wood'): BuildPart => ({ s: 'box', at: [x, 0, 0.7], size: [0.1, 7, up], mat });
+    expect(spot([...SHIP, box(1)]).side![0]).toBeLessThan(-0.5);
+    expect(spot([...SHIP, side(1.4, 0.5)]).side![0]).toBeLessThan(-0.5);
+    expect(spot([...SHIP, side(1.4, 0.2)]).side![0]).toBeGreaterThan(0.5);
+    expect(spot([...SHIP, side(1.4, 0.5, 'glass')]).side![0]).toBeGreaterThan(0.5);
+    expect(spot([...SHIP, box(1), box(-1)]).side).toBeNull();
+    expect(spot([...SHIP, side(1.4, 0.5), side(-1.4, 0.5)]).side).toBeNull();
+    expect(spot([SHIP[1]]).side).toBeNull();
+    // 頭上太低
+    expect(spot([SHIP[0], SHIP[1], { s: 'box', at: [0, 0, 1.1], size: [3, 7, 0.5], mat: 'wood' }]).side).toBeNull();
+  });
+  it('腿上：靠膝蓋那邊，前面有板子就往後一點', () => {
+    const { lap } = spot(SHIP);
+    expect(lap[2]).toBeCloseTo(1.28);
+    expect(lap[1]).toBeCloseTo(1.86);
+    expect(spot([...SHIP, { s: 'box', at: [0, 2.1, 0.7], size: [1, 0.1, 1], mat: 'wood' }]).lap[1]).toBeLessThan(1.82);
   });
 });

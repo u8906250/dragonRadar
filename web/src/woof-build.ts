@@ -427,6 +427,56 @@ export function pilotBlocked(pieces: Piece[]): { part: number; m: number } | nul
   }
   return null;
 }
+/**
+ * 牽著的小法跟你搭飛船坐在哪（作品的座標 [右, 前, 上]，上是牠腳下多高；跟駕駛座面向同一邊）：
+ * side：駕駛座旁邊平的、上面空的、看得到外面（沒有被船邊的板子擋住）的地方，近的先、右邊先，沒有是 null；
+ * lap：你腿上（旁邊沒地方、你坐到駕駛座上看的時候）
+ * （2026-12-29 使用者說「如果上小法牽繩搭飛行器 也能一起飛行」）
+ */
+export interface MateSpot {
+  side: V3 | null;
+  lap: V3;
+}
+/** 小法坐著佔多大：前後、左右各一半，頭上面要空多高，眼睛多高 */
+const MATE = { long: 0.2, wide: 0.13, tall: 0.5, eye: 0.3 };
+export function mateSpot(pieces: Piece[]): MateSpot | null {
+  const c = craftOf(pieces);
+  if (!c) return null;
+  const solids = new BuildSolids(pieces.filter(flies));
+  const top = c.seat[2];
+  /** 座位的左右 x、前後 y */
+  const spansAt = (x: number, y: number): Span[] => {
+    const [dx, dy] = toWorld(c.turn, x, y);
+    return solids.at(c.seat[0] + dx, c.seat[1] + dy);
+  };
+  /** 那裡站得到多高（太低、頭上有東西是 null） */
+  const level = (x: number, y: number): number | null => {
+    const spans = spansAt(x, y);
+    const z = Math.max(-Infinity, ...spans.filter((s) => !s.water && s.hi < top + 0.25).map((s) => s.hi));
+    return z < top - 0.8 || spans.some((s) => s.lo < z + MATE.tall && s.hi > z + 0.02) ? null : z;
+  };
+  const at = (x: number, y: number, z: number): V3 => {
+    const [dx, dy] = toWorld(c.turn, x, y);
+    return [c.seat[0] + dx, c.seat[1] + dy, z];
+  };
+  // 腿上：靠膝蓋那邊（坐在駕駛座上看得到牠的頭），前面有方向盤、板子就往後一點
+  const lapUp = top + 0.13;
+  const lapAt = [0.36, 0.3, 0.24].find((y) => [-0.1, 0, 0.1].every((x) => [0, 0.1, 0.2].every((m) => !spansAt(x, y + m).some((s) => s.lo < lapUp + 0.42 && s.hi > lapUp + 0.02)))) ?? 0.18;
+  const lap = at(0, lapAt, lapUp);
+  const tries: [number, number, number][] = [];
+  for (let i = 0; i <= 6; i++) for (const side of [1, -1]) for (let y = -0.3; y < 0.55; y += 0.1) tries.push([side * (0.45 + i * 0.1), y, 0.45 + i * 0.1 + 0.6 * Math.abs(y - 0.15) + (side < 0 ? 0.01 : 0)]);
+  for (const [x, y] of tries.sort((a, b) => a[2] - b[2])) {
+    const z = level(x, y);
+    if (z === null) continue;
+    let ok = true;
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) ok &&= Math.abs((level(x + a * MATE.wide, y + b * MATE.long) ?? Infinity) - z) < 0.06;
+    // 往旁邊看得出去嗎
+    for (let m = MATE.wide; m < 1.5; m += 0.05) ok &&= !spansAt(x + Math.sign(x) * m, y).some((s) => s.piece.mat !== 'glass' && s.lo < z + MATE.eye && s.hi > z + MATE.eye);
+    if (!ok) continue;
+    return { side: at(x, y, z), lap };
+  }
+  return { side: null, lap };
+}
 /** 作品佔的地，換到汪星的公尺座標（c：作品中心） */
 export const worldFootprint = (b: Pick<BuildInput, 'heading'>, c: Pt, pieces: Piece[]): Pt[] =>
   footprint(pieces).map(([x, y]) => {
