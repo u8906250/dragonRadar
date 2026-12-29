@@ -30,6 +30,7 @@ import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTa
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
+import { BIG_ICON, issueName, ringBoxes, ringIcon, ringIssues, TAG_H, type IssueMark } from './issue-marks';
 import { drawPlaceMarks, drawRoadMarks, kindSvg } from './earth-map-labels';
 import { FramePace } from './frame-pace';
 import { GrassTiles } from './grass-tiles';
@@ -44,7 +45,7 @@ import type { WoofBuilds } from './woof-build3d';
 import type { Builder, BuilderHost, Shot } from './woof-builder3d';
 import type { WoofCity, WoofWorld } from './woof-city3d';
 import { inBox, type Box, type ParkMap } from './woof-land';
-import type { Civic3D } from './civic3d';
+import type { Civic3D, CivicSpot } from './civic3d';
 import { clip, mergeSpots, SPOT_MODULES, type RadarSpot } from './radar-spots';
 import type { SpotMark, Spots3D } from './radar-spots3d';
 import type { EarthCell, EarthCity, EarthIndex } from './earth-city3d';
@@ -61,8 +62,6 @@ import { MIN_HALF, widthSides, withWidths as alongWidths } from './zhongshan-wid
 const SHADOW_FAR = 110;
 /** 市政小幫手幫得上忙的地方（公尺）：先只有國館到 101 那一塊（worker 的 earth3d/xinyi.json walk），其他地方還沒有 */
 const HELPER_BOX: Box = [-215, -730, 640, 215];
-/** 小地圖邊上寫多遠以內的市政問題 */
-const RING_M = 1500;
 {
   const at = 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ]';
   const src = THREE.ShaderChunk.lights_fragment_begin;
@@ -5094,87 +5093,88 @@ export function openPark3D(o: Park3DOptions): () => void {
   /** 小地圖、大地圖照你現在站的地方、面向重畫（走路時一秒最多十次；force：馬上畫） */
   /** 這一邊的地圖：汪星的街道、地球的國館外面（2026-12-21 使用者說「3D也提供小地圖 也提供瞬間移動的功能」）；還沒載入是 null */
   const mapOf = (): { drawMap(g: CanvasRenderingContext2D, c: Pt, mpp: number, w: number, h: number): void } | null => (world === 'woof' ? city : earthCity);
-  /** 地圖上標市政問題（地球）：類型顏色的小圓點、白邊 */
   /**
-   * 地圖上的市政問題：類型顏色的圓圈＋圖示。小地圖（ring）上範圍外的貼在圓的邊上、往外一個小箭頭、寫多遠
+   * 地圖上的市政問題：類型顏色的圓圈＋圖示（位置照 issue-marks.ts）。小地圖上範圍外的貼在圓的邊上、往外一個小箭頭、寫多遠
    * （2026-12-22 使用者說小地圖要標市政問題：從國館進來遮陽傘在 500 公尺外，原本小地圖看不到）
    */
-  /** 小地圖上市政問題的圖示、距離佔的地方（CSS 像素）：地標的名字避開 */
-  function issueBoxes(c: Pt, mpp: number, css: number): Array<[number, number, number, number]> {
-    return (civic?.spots() ?? []).flatMap((sp) => {
-      const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
-      const r = Math.hypot(dx, dy);
-      if (r * mpp > RING_M || (sp.closed && r > css / 2)) return [];
-      const R = css / 2 - 22;
-      const k = r > R ? R / r : 1;
-      const box = (x: number, y: number, w: number, h: number): [number, number, number, number] => [css / 2 + x - w, css / 2 + y - h, css / 2 + x + w, css / 2 + y + h];
-      const icon = box(dx * k, dy * k, 10, 10);
-      return k < 1 ? [icon, box(dx * k - (dx / r) * 18, dy * k - (dy / r) * 18, 18, 7)] : [icon];
-    });
+  /** 小地圖上每一則市政問題畫在哪（CSS 像素） */
+  const ringMarks = (c: Pt, css: number): Array<IssueMark<CivicSpot>> => ringIssues(civic?.spots() ?? [], c, (2 * MINI_M) / css, css);
+  /** 大地圖上每一則畫在哪、名稱寫在圖示下面（只寫還沒結案的，寫在一起會疊住的不寫） */
+  function bigIssues(css: number): Array<{ spot: CivicSpot; x: number; y: number; tag: { text: string; x: number; y: number; w: number } | null }> {
+    const tags: Box[] = [];
+    return (civic?.spots() ?? [])
+      .map((spot) => ({ spot, x: css / 2 + (spot.at[0] - bigView.c[0]) / bigView.mpp, y: css / 2 - (spot.at[1] - bigView.c[1]) / bigView.mpp }))
+      .filter(({ x, y }) => x > -60 && y > -40 && x < css + 60 && y < css + 20)
+      .map(({ spot, x, y }) => {
+        const text = issueName(spot.title);
+        const w = [...text].reduce((n, ch) => n + (ch.charCodeAt(0) < 256 ? 7 : 12), 12);
+        const tag = { text, x, y: y + BIG_ICON / 2 + 13, w };
+        const b: Box = [x - w / 2, tag.y - 9, x + w / 2, tag.y + 9];
+        const ok = !spot.closed && !tags.some((k) => b[0] < k[2] && b[2] > k[0] && b[1] < k[3] && b[3] > k[1]);
+        if (ok) tags.push(b);
+        return { spot, x, y, tag: ok ? tag : null };
+      });
   }
-  function drawIssueSpots(g: CanvasRenderingContext2D, c: Pt, mpp: number, S: number, dpr: number, ring = false): void {
-    if (world !== 'earth' || !civic) return;
-    for (const sp of civic.spots()) {
-      const [dx, dy] = [(sp.at[0] - c[0]) / mpp, -(sp.at[1] - c[1]) / mpp];
-      const r = Math.hypot(dx, dy);
-      const R = S / 2 - 22 * dpr;
-      if (ring && r * mpp > RING_M) continue;
-      const out = ring && r > R;
-      if (!ring && (Math.abs(dx) > S / 2 + 12 * dpr || Math.abs(dy) > S / 2 + 12 * dpr)) continue;
-      const [x, y] = out ? [S / 2 + (dx * R) / r, S / 2 + (dy * R) / r] : [S / 2 + dx, S / 2 + dy];
-      if (sp.closed) {
-        // 結案的：小灰點，不貼在小地圖的邊上
-        if (out) continue;
-        g.beginPath();
-        g.arc(x, y, 3.5 * dpr, 0, Math.PI * 2);
-        g.fillStyle = sp.color;
-        g.strokeStyle = '#ffffff';
-        g.lineWidth = 1.2 * dpr;
-        g.fill();
-        g.stroke();
+  /** 白底黑框的小牌子（距離、名稱） */
+  function drawTag(g: CanvasRenderingContext2D, t: { text: string; x: number; y: number; w: number }, h: number, px: number): void {
+    g.beginPath();
+    g.roundRect(t.x - t.w / 2, t.y - h / 2, t.w, h, h / 2);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.lineWidth = 1.2;
+    g.strokeStyle = '#15171c';
+    g.stroke();
+    g.font = `800 ${px}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#15171c';
+    g.fillText(t.text, t.x, t.y + 0.5);
+  }
+  /**
+   * 市政問題的圖示：淡淡的光圈、黑框、類型的顏色和圖示（2026-12-29 使用者說「有看到了 但有點不清楚」，放大加光圈、距離寫在牌子上）；
+   * 小地圖上範圍外的貼在邊上、往外一個小箭頭。結案的是小灰點
+   */
+  function drawIssueSpots(g: CanvasRenderingContext2D, marks: ReadonlyArray<{ spot: CivicSpot; x: number; y: number; out?: Pt | null; tag: { text: string; x: number; y: number; w: number } | null }>, size: number, dpr: number): void {
+    if (world !== 'earth') return;
+    const dot = (x: number, y: number, r: number, fill: string): void => {
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fillStyle = fill;
+      g.fill();
+    };
+    g.save();
+    g.scale(dpr, dpr);
+    for (const { spot, x, y, out, tag } of marks) {
+      if (spot.closed) {
+        dot(x, y, 4.2, '#ffffff');
+        dot(x, y, 3, spot.color);
         continue;
       }
-      const size = (ring ? 18 : 22) * dpr;
+      const r = size / 2;
+      g.globalAlpha = 0.3;
+      dot(x, y, r + 5, spot.color);
+      g.globalAlpha = 1;
       if (out) {
-        // 往外的小箭頭
-        const [ux, uy] = [dx / r, dy / r];
-        const tip: Pt = [x + ux * (size / 2 + 6 * dpr), y + uy * (size / 2 + 6 * dpr)];
-        const base: Pt = [x + ux * (size / 2 + 1 * dpr), y + uy * (size / 2 + 1 * dpr)];
+        const [ux, uy] = out;
+        const p = (d: number, side: number): Pt => [x + ux * d - uy * side, y + uy * d + ux * side];
         g.beginPath();
-        g.moveTo(tip[0], tip[1]);
-        g.lineTo(base[0] - uy * 4 * dpr, base[1] + ux * 4 * dpr);
-        g.lineTo(base[0] + uy * 4 * dpr, base[1] - ux * 4 * dpr);
+        g.moveTo(...p(r + 7.5, 0));
+        g.lineTo(...p(r - 1, 6));
+        g.lineTo(...p(r - 1, -6));
         g.closePath();
-        g.fillStyle = sp.color;
-        g.strokeStyle = '#ffffff';
-        g.lineWidth = 1.5 * dpr;
+        g.fillStyle = '#15171c';
         g.fill();
-        g.stroke();
       }
-      if (sp.icon) g.drawImage(sp.icon, x - size / 2, y - size / 2, size, size);
+      dot(x, y, r + 1, '#15171c');
+      if (spot.icon) g.drawImage(spot.icon, x - r, y - r, size, size);
       else {
-        g.beginPath();
-        g.arc(x, y, size / 2 - dpr, 0, Math.PI * 2);
-        g.fillStyle = sp.color;
-        g.strokeStyle = '#ffffff';
-        g.lineWidth = 2 * dpr;
-        g.fill();
-        g.stroke();
-      }
-      if (out) {
-        const m = r * mpp;
-        const label = m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`;
-        const [lx, ly] = [x - (dx / r) * (size / 2 + 9 * dpr), y - (dy / r) * (size / 2 + 9 * dpr)];
-        g.font = `700 ${10 * dpr}px system-ui, sans-serif`;
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.lineWidth = 3 * dpr;
-        g.strokeStyle = 'rgba(255,255,255,0.9)';
-        g.strokeText(label, lx, ly);
-        g.fillStyle = '#3a3530';
-        g.fillText(label, lx, ly);
+        dot(x, y, r - 0.5, '#ffffff');
+        dot(x, y, r - 2.5, spot.color);
       }
     }
+    // 牌子最後畫：不被別的圖示蓋住
+    for (const { tag } of marks) if (tag) drawTag(g, tag, size === BIG_ICON ? 18 : TAG_H, size === BIG_ICON ? 12 : 10.5);
+    g.restore();
   }
   /** 大地圖上畫出來的點（CSS 像素）：點得到 */
   let spotHits: Array<{ x: number; y: number; r: number; spot: RadarSpot }> = [];
@@ -5274,8 +5274,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (world === 'woof') drawBuilderSpot(g, pos, (2 * MINI_M) / S, S, dpr, true);
       drawRoute(g, pos, (2 * MINI_M) / S, S, dpr);
       drawSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
-      if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9], ...issueBoxes(pos, (2 * MINI_M) / css, css)]).places, dpr);
-      drawIssueSpots(g, pos, (2 * MINI_M) / S, S, dpr, true);
+      const issues = world === 'earth' ? ringMarks(pos, css) : [];
+      if (world === 'earth') drawPlaceMarks(g, layoutMap(pos, (2 * MINI_M) / css, css, css, true, [[css / 2 - 9, css / 2 - 9, css / 2 + 9, css / 2 + 9], ...ringBoxes(issues, ringIcon(css))]).places, dpr);
+      drawIssueSpots(g, issues, ringIcon(css), dpr);
       drawTaxiSpot(g, pos, (2 * MINI_M) / S, S, dpr);
       drawYouArrow(g, S / 2, S / 2, 7 * dpr);
     }
@@ -5341,11 +5342,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (world === 'earth') drawBigBase(g, mp, mpp, S);
     else mp.drawMap(g, bigView.c, mpp, S, S);
     if (world === 'woof') drawBuilderSpot(g, bigView.c, mpp, S, dpr, false);
+    const issues = world === 'earth' ? bigIssues(css) : [];
     if (world === 'earth') {
-      // 地標、路名避開市政問題的圖示（22 像素）
-      const busy = (civic?.spots() ?? []).map((sp): [number, number, number, number] => {
-        const [x, y] = [css / 2 + (sp.at[0] - bigView.c[0]) / bigView.mpp, css / 2 - (sp.at[1] - bigView.c[1]) / bigView.mpp];
-        return [x - 11, y - 11, x + 11, y + 11];
+      // 地標、路名避開市政問題的圖示和名稱
+      const busy = issues.flatMap(({ x, y, tag }): Box[] => {
+        const h = BIG_ICON / 2 + 1;
+        return [[x - h, y - h, x + h, y + h], ...(tag ? [[tag.x - tag.w / 2, tag.y - 9, tag.x + tag.w / 2, tag.y + 9] as Box] : [])];
       });
       const lay = layoutMap(bigView.c, bigView.mpp, css, css, false, busy);
       drawRoadMarks(g, lay.roads, dpr);
@@ -5353,7 +5355,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       drawSpots(g, bigView.c, mpp, S, dpr);
       drawPlaceMarks(g, (bigMarks = lay.places), dpr);
     }
-    drawIssueSpots(g, bigView.c, mpp, S, dpr);
+    drawIssueSpots(g, issues, BIG_ICON, dpr);
     drawTaxiSpot(g, bigView.c, mpp, S, dpr);
     drawYouArrow(g, S / 2 + (pos[0] - bigView.c[0]) / mpp, S / 2 - (pos[1] - bigView.c[1]) / mpp, 8 * dpr);
   }

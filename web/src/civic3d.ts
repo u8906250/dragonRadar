@@ -439,6 +439,15 @@ export interface CivicProposals {
   advice?(box: HTMLElement, ev: EventOut, close: () => void): void;
 }
 
+/** 小地圖、大地圖上的一則市政問題 */
+export interface CivicSpot {
+  at: Pt;
+  title: string;
+  color: string;
+  icon: CanvasImageSource | null;
+  closed: boolean;
+}
+
 export interface Civic3D {
   group: THREE.Group;
   /** 公民雷達的市政問題（只放 ok 的地方；同一個 id 不重蓋） */
@@ -448,7 +457,7 @@ export interface Civic3D {
   /** 點到哪一個（圖示、傘、圍籬）：多遠；top＝遠處的圖示（250 公尺外也點得到）；被房子擋住的點不到 */
   pick(ray: THREE.Raycaster): { distance: number; open: () => void; top: boolean } | null;
   /** 地圖上標的位置（類型顏色、圖示） */
-  spots(): Array<{ at: Pt; color: string; icon: CanvasImageSource | null; closed: boolean }>;
+  spots(): CivicSpot[];
   /**
    * 晚上警示燈亮；eye＝相機位置：遠的圖示放大、浮高；sees＝中間沒有房子擋住嗎，擋住的圖示不畫
    * （2026-12-22 使用者說「市政問題的圖示 隔著房子就不要再出現了」）。圖示出現、不見的時候回傳 true（要重畫）
@@ -676,7 +685,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       return best;
     },
     spots: () =>
-      [...pins.values()].map((p) => ({ at: p.at, color: isClosed(p.ev) ? CLOSED_COLOR : (typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a'), icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null, closed: isClosed(p.ev) })),
+      [...pins.values()].map((p) => ({ at: p.at, title: p.ev.title, color: isClosed(p.ev) ? CLOSED_COLOR : (typeColor(issueType(p.ev) ?? 'road') ?? '#e8891a'), icon: (p.sprite.material.map?.image as HTMLCanvasElement | undefined) ?? null, closed: isClosed(p.ev) })),
     update(night, eye, sees) {
       let changed = false;
       // 有沒有被房子擋住：鏡頭動了半公尺以上才重算

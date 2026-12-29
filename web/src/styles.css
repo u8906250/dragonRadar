@@ -2854,7 +2854,7 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .p3d-mark-toggle[aria-pressed='true'], .p3d-map-toggle[aria-pressed='true'] { background: var(--chip-on-bg); color: var(--chip-on-text); border-color: var(--chip-on-border); }
 /* 汪星 3D 的小地圖（v1.818）：指北針下面的圓，點了放大；大地圖蓋在畫面中間，點一下收起來 */
 .p3d-minimap { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(114px + env(safe-area-inset-top)); width: 132px; height: 132px; border-radius: 50%; border: 2px solid #15171c; box-shadow: 2px 2px 0 #15171c; background: #cfe2ae; cursor: pointer; }
-@media (pointer: coarse) { .p3d-minimap { width: 112px; height: 112px; } }
+@media (pointer: coarse) { .p3d-minimap { width: 122px; height: 122px; } }
 .p3d-bigmap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: rgba(10, 14, 20, 0.55); cursor: pointer; }
 .p3d-bigmap[hidden] { display: none; }
 .p3d-bigrow { display: flex; align-items: center; justify-content: center; gap: 14px; }

@@ -45,6 +45,10 @@ export function drawRoadMarks(g: CanvasRenderingContext2D, roads: readonly RoadM
   g.restore();
 }
 
+/** 地標的圖示、字調淡一點（2026-12-29 使用者說「各大地標可以稍微暗一點」，市政問題才看得清楚） */
+const DIM = 0.62;
+const DIM_TEXT = '#77716a';
+
 export function drawPlaceMarks(g: CanvasRenderingContext2D, marks: readonly PlaceMark[], dpr: number): void {
   g.save();
   g.scale(dpr, dpr);
@@ -53,6 +57,7 @@ export function drawPlaceMarks(g: CanvasRenderingContext2D, marks: readonly Plac
   g.lineJoin = 'round';
   for (const m of marks) {
     const k = m.place.kind;
+    g.globalAlpha = DIM;
     g.beginPath();
     g.arc(m.x, m.y, m.r, 0, Math.PI * 2);
     g.fillStyle = KIND[k].color;
@@ -69,12 +74,13 @@ export function drawPlaceMarks(g: CanvasRenderingContext2D, marks: readonly Plac
     g.fillStyle = '#ffffff';
     g.fill(p, 'evenodd');
     g.restore();
+    g.globalAlpha = 1;
     if (!m.named) continue;
-    g.font = `${m.place.rank === 1 ? 800 : 700} ${m.size}px ${FONT}`;
+    g.font = `${m.place.rank === 1 ? 700 : 600} ${m.size}px ${FONT}`;
     g.lineWidth = 3.5;
     g.strokeStyle = 'rgba(255, 255, 255, 0.95)';
     g.strokeText(m.text, m.tx, m.ty);
-    g.fillStyle = m.place.rank === 1 ? '#15171c' : KIND[k].color;
+    g.fillStyle = DIM_TEXT;
     g.fillText(m.text, m.tx, m.ty);
   }
   g.restore();
