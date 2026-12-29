@@ -42,7 +42,7 @@ const HIGHWAYS: Classes = { motorway: 'major', trunk: 'major' };
  */
 export const STREET_TIERS: Array<{ maxKm: number; zoom: number; classes: Classes; regional?: boolean; coast?: boolean; names?: string[]; stations?: boolean; green?: boolean }> = [
   // names：雷達上寫路名的道路種類（transportation_name 圖層）；stations：寫車站名（poi 圖層，z13 才有）
-  // 巷弄（service，只畫標成 alley 的）、步道（path：人行步道、自行車道、階梯）v1.781 使用者說 2 km 內加巷弄跟步道（全螢幕才畫，main.ts）
+  // 巷弄（service：標成 alley 的、沒寫用途的，停車格通道和私人車道不畫）、步道（path：人行步道、自行車道、階梯）v1.781 使用者說 2 km 內加巷弄跟步道（全螢幕才畫，main.ts）
   { maxKm: 2, zoom: 13, classes: { motorway: 'major', trunk: 'major', primary: 'major', secondary: 'major', tertiary: 'minor', minor: 'minor', service: 'lane', path: 'path' }, coast: true, names: ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], stations: true, green: true },
   // 市區的幹道台北多半標 secondary，其他縣市很多標 tertiary（新竹 8 km 內 secondary 約 90 km、tertiary 約 400 km）：都畫，各地一樣細；
   // 16 km 內也是（z10 沒有 tertiary，所以用 z11，一張約 18 km 寬，最多九張）
@@ -582,8 +582,9 @@ export function decodeTile(
       }
       // 地下道、隧道在地面上看不到，不畫
       if (!cls || tunnel) continue;
-      // 巷弄只畫標成巷弄的（停車場、社區、私人車道不畫，畫了很亂）；步道不畫室內、月台
-      if (cls === 'lane' && service !== 'alley') continue;
+      // 巷弄：標成巷弄的、沒寫用途的一般服務道路都畫（2026-12-29：頭城的和平街、花蓮和鹿港很多巷子都標成這樣，以前漏掉了，
+      // 使用者說改規則）；寫了是停車格通道、私人車道、得來速的不畫，畫了很亂。步道不畫室內、月台
+      if (cls === 'lane' && service && service !== 'alley') continue;
       if (cls === 'path' && (indoor || sub === 'platform' || sub === 'corridor')) continue;
       // 幾何指令：MoveTo(1)、LineTo(2) 後面跟 zigzag 編碼的位移；一個 feature 可以有好幾段線
       let cx = 0;
@@ -850,16 +851,25 @@ const nameTiles = new Map<string, RoadName[] | 'loading'>();
 const houseTiles = new Map<string, HouseNo[]>();
 /** 巷、弄：號碼加「巷」「弄」結尾（「忠孝東路三段248巷18弄」） */
 const LANE_NAME = /\d+[巷弄]$/;
+/** 標成服務道路的街（「和平街」「新興路」「東門路二段」）；「校園內道路」這種不算 */
+const SERVICE_STREET = /(?:街|路|大道)(?:[一二三四五六七八九十]+段)?$/;
+/** 只寫在雷達有畫的線上的：巷（xiang）、弄（nong）、標成服務道路的街（jie） */
+export const DRAWN_ONLY = new Set(['xiang', 'nong', 'jie']);
 
 /**
- * z14 的路名整理成雷達寫的：巷、弄的 cls 改成 'xiang'、'nong'；服務道路、步道只留巷弄（車道、停車場通道、地下道、自行車道不寫），
+ * z14 的路名整理成雷達寫的：巷、弄的 cls 改成 'xiang'、'nong'；步道只留巷弄（地下道、自行車道不寫），
+ * 服務道路留巷弄（沒號碼的「頂厝巷」也算）和街路（'jie'，頭城的和平街；車道、停車場通道不寫），
  * 匝道、停車場出入口不寫
  */
 export function laneNames(roads: RoadName[]): RoadName[] {
   const out: RoadName[] = [];
   for (const r of roads) {
     if (/(匝道|入口|出口|待確認)$/.test(r.name)) continue;
-    const lane = LANE_NAME.test(r.name);
+    const lane = LANE_NAME.test(r.name) || (r.cls === 'service' && /[巷弄]$/.test(r.name));
+    if (r.cls === 'service' && SERVICE_STREET.test(r.name) && !r.name.endsWith('道路')) {
+      out.push({ ...r, cls: 'jie' });
+      continue;
+    }
     if (!lane && (r.cls === 'service' || r.cls === 'path' || r.cls === 'track')) continue;
     // 泰國的 Soi 就是巷，OSM 有些標得跟大街一樣大
     out.push(lane ? { ...r, cls: r.name.endsWith('弄') ? 'nong' : 'xiang' } : / Soi( |$)|^Soi /.test(r.name) ? { ...r, cls: 'minor' } : r);
@@ -971,11 +981,11 @@ export function nameTilesAround(lat: number, lng: number, km: number, onLoad: ()
 }
 
 /**
- * 巷弄的名字只寫在雷達畫出來的巷子上：z14 有名字的巷子約 4% 是 z13 沒畫的（標成一般服務道路、不是 alley），
+ * 巷弄（和標成服務道路的街）的名字只寫在雷達畫出來的線上：z14 有名字的巷子有些 z13 沒畫（太短、標成私人車道），
  * 每一段中間那一點 12 m 內有畫的線（lines，z13 那張圖磚的）才留；大街都留
  */
 export function onDrawnLines(names: RoadName[], lines: StreetLine[]): RoadName[] {
-  if (!names.some((r) => r.cls === 'xiang' || r.cls === 'nong')) return names;
+  if (!names.some((r) => DRAWN_ONLY.has(r.cls))) return names;
   const g = drawnGrid(lines);
   const drawn = (lat: number, lng: number): boolean => {
     const px = (lng - g.lng0) * g.kx;
@@ -990,7 +1000,7 @@ export function onDrawnLines(names: RoadName[], lines: StreetLine[]): RoadName[]
     return false;
   };
   return names.filter((r) => {
-    if (r.cls !== 'xiang' && r.cls !== 'nong') return true;
+    if (!DRAWN_ONLY.has(r.cls)) return true;
     // 中間那一點：線段中間（只有兩點的直路，點在頭尾）
     const m = Math.floor(r.pts.length / 4) * 2;
     const [lat, lng] = r.pts.length === 4 ? [(r.pts[0] + r.pts[2]) / 2, (r.pts[1] + r.pts[3]) / 2] : [r.pts[m], r.pts[m + 1]];

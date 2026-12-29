@@ -53,7 +53,7 @@ describe('decodeStreets', () => {
         // 步道（v1.781 起 2 km 內畫）；室內的不畫
         { tags: [0, 3], type: 2, geom: line },
         { tags: [0, 3, 3, 7], type: 2, geom: line },
-        // 巷弄：只畫標成 alley 的，停車場車道不畫
+        // 巷弄：標成 alley 的、沒寫用途的服務道路（頭城和平街）都畫，停車場車道不畫
         { tags: [0, 4, 2, 5], type: 2, geom: line },
         { tags: [0, 4, 2, 6], type: 2, geom: line },
         { tags: [0, 4], type: 2, geom: line },
@@ -62,7 +62,7 @@ describe('decodeStreets', () => {
       0,
       0,
     );
-    expect(out.map((l) => l.cls)).toEqual(['major', 'minor', 'path', 'lane']);
+    expect(out.map((l) => l.cls)).toEqual(['major', 'minor', 'path', 'lane', 'lane']);
     // 巷弄、步道只有 2 km 內那一級畫
     expect(STREET_TIERS.slice(1).every((t) => !Object.values(t.classes).some((c) => c === 'lane' || c === 'path'))).toBe(true);
     const [lat0, lng0, lat1, lng1, lat2, lng2] = out[0].pts;
@@ -251,10 +251,22 @@ describe('巷弄的名字（v1.783）', () => {
       ['仁愛路四段', 'secondary'],
     ]);
   });
+  it('writes streets and lanes tagged as plain service roads, but not driveways', () => {
+    const names = ['和平街', '新興路', '東門路二段', '頂厝巷', '和平街12巷', '交大校園內道路', '客運車專用道', '麥當勞得來速車道'];
+    expect(laneNames(names.map((n) => road(n, 'service'))).map((r) => [r.name, r.cls])).toEqual([
+      ['和平街', 'jie'],
+      ['新興路', 'jie'],
+      ['東門路二段', 'jie'],
+      ['頂厝巷', 'xiang'],
+      ['和平街12巷', 'xiang'],
+    ]);
+    // 步道叫街名的照舊不寫（跟旁邊的大街重複）
+    expect(laneNames([road('和平街', 'path')])).toEqual([]);
+  });
   it('keeps lane names only on lanes the radar draws', () => {
     const at = (lat: number, lng: number, name: string, cls: string): RoadName => ({ name, cls, pts: Float64Array.from([lat, lng, lat, lng + 0.001]) });
     const drawn: StreetLine[] = [{ cls: 'lane', pts: Float64Array.from([25.04, 121.5, 25.04, 121.501]), box: [25.04, 121.5, 25.04, 121.501] }];
-    const out = onDrawnLines([at(25.04, 121.5, '某路1巷', 'xiang'), at(25.041, 121.5, '某路3巷', 'xiang'), at(25.05, 121.5, '某街', 'minor')], drawn);
+    const out = onDrawnLines([at(25.04, 121.5, '某路1巷', 'xiang'), at(25.041, 121.5, '某路3巷', 'xiang'), at(25.042, 121.5, '某二街', 'jie'), at(25.05, 121.5, '某街', 'minor')], drawn);
     // 3巷離畫的線約 110 m：不寫；大街不管
     expect(out.map((r) => r.name)).toEqual(['某路1巷', '某街']);
   });

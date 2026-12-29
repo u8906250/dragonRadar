@@ -1888,14 +1888,14 @@ function updateStreets(): void {
   const standIn = greenOn && !seaOff && !!streetsMod.tierOf(scaleKm).coast;
   // 巷弄的名字（v1.783 使用者說想看到巷弄）：全螢幕拉近到 NAME_KM 內另外抓 z14 的路名，一張不小，只抓畫面碰到的
   const near = greenOn && scaleKm <= streetsMod.nameKmAt(origin.lat, origin.lng) ? streetsMod.nameTilesAround(origin.lat, origin.lng, reach, onStreetTile) : null;
-  // 巷弄的名字只寫在畫出來的巷子上（z13 的上一層圖磚到了才寫巷弄，有名字的巷子約 4% 沒畫）
+  // 巷弄的名字只寫在畫出來的巷子上（z13 的上一層圖磚到了才寫巷弄，有名字的巷子有些沒畫）
   const fine = near && near.tiles.length > 0 ? { tiles: [] as import('./streets').RoadName[][], key: '' } : null;
   if (near && fine) {
     const keys: string[] = [];
     near.tiles.forEach((names, i) => {
       const [, x, y] = near.keys[i].split('/').map(Number);
       const up = tiles.find((t) => t.key === `13/${x >> 1}/${y >> 1}`);
-      fine.tiles.push(up ? drawnLanes(names, up.lines) : names.filter((r) => r.cls !== 'xiang' && r.cls !== 'nong'));
+      fine.tiles.push(up ? drawnLanes(names, up.lines) : names.filter((r) => !streetsMod!.DRAWN_ONLY.has(r.cls)));
       keys.push(`${near.keys[i]}${up ? '' : '-'}`);
     });
     fine.key = keys.join(',');
@@ -2642,7 +2642,7 @@ function placeLabels(
     if (km > 1 && km <= (map.nearKm ?? 33)) for (const [n, lat, lng] of map.near) add(lat, lng, n, 'town', 90);
   }
   if (km <= 5) {
-    const pri: Record<string, number> = { motorway: 70, trunk: 68, primary: 62, secondary: 58, tertiary: 50, minor: 40, xiang: 36, nong: 32 };
+    const pri: Record<string, number> = { motorway: 70, trunk: 68, primary: 62, secondary: 58, tertiary: 50, minor: 40, jie: 38, xiang: 36, nong: 32 };
     const ok = (cls: string): boolean => (km > 2 ? cls === 'motorway' || cls === 'trunk' : km > 1 ? cls !== 'tertiary' && cls !== 'minor' : true);
     // 同名的路只寫一次。寫在兩個路口中間、夠直的一段（v1.723 使用者說路名在交界處擠在一起：以前寫在離正中間最近的那一點，
     // 大家都擠在中間的路口、字跨過路口轉彎）；畫面裡有合適的地方，離正中間近的先，上次寫的那一點還合適就照舊（路名才不會沿著路跳）；
