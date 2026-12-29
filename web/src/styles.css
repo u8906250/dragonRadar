@@ -3700,6 +3700,7 @@ path.map-canal-flow { --p: 14px; }
 .ps-gifts li .chip { min-height: 38px; }
 .ps-gift [data-g='place'] { grid-column: 2; grid-row: 2; }
 .ps-gift [data-g='note'] { grid-column: 2; grid-row: 3; }
+.ps-gift [data-act='giftai'] { grid-column: 2; grid-row: 4; justify-self: start; }
 .ps-gift + .ps-gift { padding-top: 10px; border-top: 1px dashed var(--line); }
 .ps-add > .chip { margin-right: 6px; }
 .ps-todo { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; margin-bottom: 10px; }

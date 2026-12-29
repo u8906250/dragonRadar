@@ -5,12 +5,12 @@
  * 「播放行程」照順序走一遍（plan-play.ts）；寫了幾點到、停留多久的往下推下一站幾點到，趕不上的標出來（plan-clock.ts）。
  * 「問 AI」用一句話改、檢查行程，還沒有任何一站時從零排草稿（plan-ask.ts，2026-12-28）。
  * 貼上整份行程的文字（plan-paste.ts）、設定住宿（每天從飯店出發、回飯店）、待辦清單（看的時候也可以打勾）：2026-12-24 使用者說都做。
- * 伴手禮清單（買什麼、去哪買、備註，買了打勾；去哪買可以貼 Google 地圖連結）：2026-12-29 使用者說的。
+ * 伴手禮清單（買什麼、去哪買、備註，買了打勾；去哪買可以貼 Google 地圖連結）、貼 Threads 貼文 AI 抓重點：2026-12-29 使用者說的。
  * 檢視：每天一段，出發後先打開今天的；每一站寫的備註、照片。
  * 雷達上畫編號和虛線（每天一個顏色，main.ts 的 render 拿 radarView() 畫）。還沒存的一直留在這個瀏覽器（plans.ts 的草稿）。
  * 景點雷達按了才載入
  */
-import { deletePlan, fetchLegs, fetchMapLink, fetchPlan, planPhotoUrl, savePlan, tickPlanGift, tickPlanTodo, uploadPlanPhoto } from './api';
+import { deletePlan, fetchLegs, fetchMapLink, fetchPlan, planPhotoUrl, readGiftPost, savePlan, tickPlanGift, tickPlanTodo, uploadPlanPhoto } from './api';
 import { loadLocal } from './find';
 import { haversineKm, type LatLng } from './geo';
 import { createLegs, legBy, legGo, legInfo, legLines, legText, type PlanLine } from './legs';
@@ -34,6 +34,7 @@ import {
   GIFT_NOTE_MAX,
   GIFT_PLACE_MAX,
   GIFTS_MAX,
+  giftWithPost,
   type Hotel,
   hotelsIn,
   mergeDayNotes,
@@ -63,6 +64,7 @@ import {
   DAY_NOTE_MAX,
   stopMapUrl,
   stopsOfDay,
+  threadsLink,
   todayOf,
   toDay,
   TODO_MAX,
@@ -416,10 +418,14 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     set(!done);
     h.banner(r.message, 4000);
   }
+  /** AI 正在讀貼文的那幾樣 */
+  const giftReading = new Set<string>();
+  const postOf = (g: PlanGift | undefined): string | null => (g ? threadsLink([g.text, g.place, g.note].filter(Boolean).join(' ')) : null);
+  const giftRow = (g: PlanGift): string => `<div class="ps-todo ps-gift" data-gift="${g.id}"><input type="checkbox" data-g="done" aria-label="買了"${g.done ? ' checked' : ''}><input type="text" data-g="text" value="${esc(g.text)}" placeholder="買什麼，或貼 Threads 貼文連結" aria-label="買什麼，或貼 Threads 貼文連結"><button type="button" class="chip small" data-act="ungift" aria-label="拿掉${esc(g.text) || '這一樣'}">✕</button><input type="text" data-g="place" value="${esc(g.place ?? '')}" placeholder="去哪買，或貼 Google 地圖連結（選填）" aria-label="去哪買（選填）"><input type="text" data-g="note" value="${esc(g.note ?? '')}" placeholder="多少錢、幾點開、貼文連結（選填）" aria-label="備註（選填）"><button type="button" class="chip small" data-act="giftai"${postOf(g) ? '' : ' hidden'}${giftReading.has(g.id) ? ' disabled' : ''}>${giftReading.has(g.id) ? '讀貼文中…' : 'AI 抓重點'}</button></div>`;
+  const giftCount = (n: number): string => (n > 0 ? `${n} 樣` : '想買什麼、去哪買（選填）');
   function giftsForm(p: PlanBody): string {
     const list = p.gifts ?? [];
-    const row = (g: PlanGift): string => `<div class="ps-todo ps-gift" data-gift="${g.id}"><input type="checkbox" data-g="done" aria-label="買了"${g.done ? ' checked' : ''}><input type="text" data-g="text" maxlength="${GIFT_MAX}" value="${esc(g.text)}" placeholder="買什麼，例如：芒果乾" aria-label="買什麼"><button type="button" class="chip small" data-act="ungift" aria-label="拿掉${esc(g.text) || '這一樣'}">✕</button><input type="text" data-g="place" value="${esc(g.place ?? '')}" placeholder="去哪買，或貼 Google 地圖連結（選填）" aria-label="去哪買（選填）"><input type="text" data-g="note" maxlength="${GIFT_NOTE_MAX}" value="${esc(g.note ?? '')}" placeholder="多少錢、幾點開、貼文連結（選填）" aria-label="備註（選填）"></div>`;
-    return `<details class="ps-todos ps-todo-edit ps-gift-edit"${giftsOpen ? ' open' : ''}><summary>伴手禮清單<small>${list.length > 0 ? `${list.length} 樣` : '想買什麼、去哪買（選填）'}</small></summary>${list.map(row).join('')}${list.length < GIFTS_MAX ? '<button type="button" class="chip" data-act="gift">＋加一樣</button>' : ''}</details>`;
+    return `<details class="ps-todos ps-todo-edit ps-gift-edit"${giftsOpen ? ' open' : ''}><summary>伴手禮清單<small>${giftCount(list.length)}</small></summary>${list.map(giftRow).join('')}${list.length < GIFTS_MAX ? '<button type="button" class="chip" data-act="gift">＋加一樣</button>' : ''}</details>`;
   }
   let giftTimer = 0;
   /** 「去哪買」貼了 Google 地圖連結：換成店名、地址；還沒寫買什麼的先填店名 */
@@ -439,9 +445,56 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     // 等的時候又改過了：照改過的
     if (!draft || g?.place !== raw) return;
     const place = [...[where, spot?.place ?? ''].filter(Boolean).join(', ')].slice(0, GIFT_PLACE_MAX).join('');
-    const text = g.text.trim() ? g.text : [...name].slice(0, GIFT_MAX).join('');
-    const box = document.activeElement?.closest<HTMLElement>(`[data-gift="${id}"]`) ? (document.activeElement as HTMLElement).dataset.g : '';
-    edit({ gifts: (draft.plan.gifts ?? []).map((x) => (x.id === id ? { ...x, place, text } : x)) }, box ? `[data-gift="${id}"] [data-g="${box}"]` : '');
+    setGift({ ...g, place, text: g.text.trim() ? g.text : [...name].slice(0, GIFT_MAX).join('') });
+  }
+  /** 改一樣、在它後面多幾樣：只動那幾格、不重畫整頁（等 AI 的時候可能正在別格打字、選字） */
+  function setGift(g: PlanGift, more: PlanGift[] = []): void {
+    if (!draft) return;
+    draft.plan.gifts = (draft.plan.gifts ?? []).flatMap((x) => (x.id === g.id ? [g, ...more] : [x]));
+    keep();
+    const box = sheet.querySelector<HTMLElement>(`[data-gift="${g.id}"]`);
+    if (!box) return;
+    for (const k of ['text', 'place', 'note'] as const) {
+      const i = box.querySelector<HTMLInputElement>(`[data-g="${k}"]`)!;
+      if (i.value !== (g[k] ?? '')) i.value = g[k] ?? '';
+    }
+    giftButton(g.id);
+    if (more.length === 0) return;
+    box.insertAdjacentHTML('afterend', more.map(giftRow).join(''));
+    sheet.querySelector('.ps-gift-edit summary small')!.textContent = giftCount(draft.plan.gifts.length);
+  }
+  /** 「AI 抓重點」：有貼文連結才出現，讀的時候不能按 */
+  function giftButton(id: string): void {
+    const b = sheet.querySelector<HTMLButtonElement>(`[data-gift="${id}"] [data-act="giftai"]`);
+    if (!b) return;
+    b.hidden = !postOf(draft?.plan.gifts?.find((x) => x.id === id));
+    b.disabled = giftReading.has(id);
+    b.textContent = b.disabled ? '讀貼文中…' : 'AI 抓重點';
+  }
+  let postTimer = 0;
+  /** 貼了 Threads 貼文：AI 讀文字和照片，填空白的格子（自己寫的不動）；貼文寫了好幾樣的一樣一列 */
+  async function giftPost(id: string): Promise<void> {
+    const find = (): PlanGift | undefined => draft?.plan.gifts?.find((x) => x.id === id);
+    const g = find();
+    const link = postOf(g);
+    if (!g || !link || giftReading.has(id)) return;
+    giftReading.add(id);
+    // 貼在「買什麼」「去哪買」的連結先移到備註
+    setGift(giftWithPost(g, link));
+    const r = await readGiftPost(link);
+    const mine = giftReading.delete(id);
+    const now = find();
+    giftButton(id);
+    // 等的時候拿掉了、改成別的連結
+    if (!mine || !draft || !now || postOf(now) !== link) return;
+    if (!r.ok) return h.banner(r.message, 5000);
+    const [first, ...rest] = r.data.items;
+    if (!first) return h.banner(r.data.textOnly ? 'Claude 現在連不上，只讀了文字，看不出要買什麼' : '這則貼文看不出要買什麼，請自己寫', 5000);
+    const had = new Set((draft.plan.gifts ?? []).map((x) => x.text.trim()));
+    const blank = (): PlanGift => ({ id: newStopId(), text: '', place: null, note: null, done: false });
+    const more = rest.filter((x) => !had.has(x.text)).slice(0, GIFTS_MAX - (draft.plan.gifts?.length ?? 0)).map((x) => giftWithPost(blank(), r.data.link, x));
+    setGift(giftWithPost(now, link, first, r.data.link), more);
+    h.banner(`${more.length > 0 ? `貼文寫了 ${more.length + 1} 樣，都列出來了，不要的按 ✕` : 'AI 填好了，看一下對不對'}${r.data.textOnly ? '（Claude 現在連不上，只讀了文字，沒讀照片）' : ''}`, 5000);
   }
   function todosForm(p: PlanBody): string {
     const list = p.todos ?? [];
@@ -948,14 +1001,21 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (s) return { sel: '[data-s="name"]', text: '有一站還沒寫名稱', stop: s.id };
     const g = p.gifts?.find((x) => !x.text.trim() && (x.place?.trim() || x.note?.trim()));
     if (g) return { sel: `[data-gift="${g.id}"] [data-g="text"]`, text: '有一樣伴手禮還沒寫要買什麼' };
-    const far = p.gifts?.find((x) => [...(x.place ?? '').trim()].length > GIFT_PLACE_MAX);
-    return far ? { sel: `[data-gift="${far.id}"] [data-g="place"]`, text: `伴手禮去哪買最多 ${GIFT_PLACE_MAX} 個字` } : null;
+    for (const [k, max, what] of [['text', GIFT_MAX, '名稱'], ['place', GIFT_PLACE_MAX, '去哪買'], ['note', GIFT_NOTE_MAX, '備註']] as const) {
+      const long = p.gifts?.find((x) => [...(x[k] ?? '').trim()].length > max);
+      if (long) return { sel: `[data-gift="${long.id}"] [data-g="${k}"]`, text: `伴手禮的${what}最多 ${max} 個字` };
+    }
+    return null;
   }
 
   async function save(): Promise<void> {
     if (!draft || busy) return;
     if (uploading.size > 0) {
       h.banner('照片還在上傳，等一下再按儲存', 3000);
+      return;
+    }
+    if (giftReading.size > 0) {
+      h.banner('AI 還在讀貼文，等一下再按儲存', 3000);
       return;
     }
     const d = draft;
@@ -1179,14 +1239,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       const id = el.closest<HTMLElement>('[data-todo]')?.dataset.todo;
       if (draft) edit({ todos: (draft.plan.todos ?? []).filter((t) => t.id !== id) }, '[data-act="todo"]');
     },
+    giftai: (_id, el) => void giftPost(el.closest<HTMLElement>('[data-gift]')?.dataset.gift ?? ''),
     gift: () => {
-      if (!draft) return;
+      if (!draft || (draft.plan.gifts?.length ?? 0) >= GIFTS_MAX) return;
       giftsOpen = true;
       const id = newStopId();
       edit({ gifts: [...(draft.plan.gifts ?? []), { id, text: '', place: null, note: null, done: false }] }, `[data-gift="${id}"] [data-g="text"]`);
     },
     ungift: (_id, el) => {
-      const id = el.closest<HTMLElement>('[data-gift]')?.dataset.gift;
+      const id = el.closest<HTMLElement>('[data-gift]')?.dataset.gift ?? '';
+      giftReading.delete(id);
       if (draft) edit({ gifts: (draft.plan.gifts ?? []).filter((g) => g.id !== id) }, '[data-act="gift"]');
     },
     spot: () => {
@@ -1330,12 +1392,20 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     else if (t.dataset.g) {
       const id = t.closest<HTMLElement>('[data-gift]')?.dataset.gift ?? '';
       const key = t.dataset.g as 'text' | 'place' | 'note' | 'done';
+      const had = postOf(draft.plan.gifts?.find((g) => g.id === id));
       draft.plan.gifts = (draft.plan.gifts ?? []).map((g) => (g.id === id ? { ...g, [key]: key === 'done' ? t.checked : key === 'text' ? t.value : t.value || null } : g));
       // 停下來才問連結是哪裡，不是每個字都問
       if (key === 'place') {
         const raw = t.value;
         window.clearTimeout(giftTimer);
         giftTimer = window.setTimeout(() => void giftPlace(id, raw), 300);
+      }
+      // 剛貼上貼文連結：直接讀，不用再按
+      const link = postOf(draft.plan.gifts.find((g) => g.id === id));
+      if (link !== had) {
+        giftButton(id);
+        window.clearTimeout(postTimer);
+        if (link) postTimer = window.setTimeout(() => void giftPost(id), 400);
       }
     }
     else if (t.dataset.s && ['name', 'what', 'note'].includes(t.dataset.s)) {

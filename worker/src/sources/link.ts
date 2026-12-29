@@ -59,7 +59,7 @@ export const UNREADABLE_POST =
 export type EmbedResult =
   | { status: 'ok'; text: string; username: string | null; location?: string | null; images?: string[] }
   | { status: 'gone' }
-  | { status: 'no_text' }
+  | { status: 'no_text'; images?: string[] }
   | { status: 'error'; message: string };
 
 /** 解析 /embed 頁面：回覆串會連上一層一起顯示，主貼文是帶 Full 的那一塊 */
@@ -74,14 +74,15 @@ export function parseEmbedHtml(html: string): EmbedResult {
   const location = tag ? decodeEntities(tag).trim() || null : null;
   // 內文裡的 hashtag、連結是巢狀的 span / a，取到下一個 div（發文日期或圖片）之前
   const body = /class="BodyTextContainer">([\s\S]*?)<div/.exec(main)?.[1];
-  if (body === undefined) return { status: 'no_text' };
+  const images = postImages(main);
+  const pics = images.length ? { images } : {};
+  if (body === undefined) return { status: 'no_text', ...pics };
   const text = decodeEntities(body.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))
     .replace(/[ \t\u00a0]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .trim();
-  if (!text) return { status: 'no_text' };
-  const images = postImages(main);
-  return { status: 'ok', text, username, location, ...(images.length ? { images } : {}) };
+  if (!text) return { status: 'no_text', ...pics };
+  return { status: 'ok', text, username, location, ...pics };
 }
 
 /**

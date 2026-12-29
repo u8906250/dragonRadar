@@ -3,7 +3,7 @@ import { onRequestGet } from '../functions/p/[id]';
 import { AIRPORT_ALIASES, CM_ALIASES, fold, localMatches } from '../src/find';
 import { TW_POIS } from '../src/pois-tw';
 import { CHIANG_MAI_POIS } from '../src/pois-chiangmai';
-import { addStop, dateOfDay, dayMark, dayTapped, draftWorth, dueText, emptyPlan, hotelsIn, mergeDayNotes, moveStop, placeMapUrl, type PlanStop, setDays, setHotel, sorted, splitLinks, todayOf, toDay, typeOfKind } from '../src/plans';
+import { addStop, dateOfDay, dayMark, dayTapped, draftWorth, dueText, emptyPlan, giftWithPost, hotelsIn, mergeDayNotes, moveStop, placeMapUrl, type PlanStop, setDays, setHotel, sorted, splitLinks, threadsLink, todayOf, toDay, typeOfKind } from '../src/plans';
 
 /** 自己排的規劃（2026-12-23）：排順序、換天、直線距離、今天是第幾天、連結的預覽 */
 const s = (id: string, day: number, lat = 18.7885, lng = 98.9822): PlanStop => ({ id, day, name: id, type: 'other', lat, lng, place: '', time: null, stay: null, what: null, note: null, by: null, photos: [] });
@@ -186,6 +186,26 @@ describe('伴手禮清單', () => {
     expect(splitLinks('65 泰銖 https://www.threads.com/@a/post/b?x=1 綠色盒子')).toEqual({ text: '65 泰銖 綠色盒子', links: [{ url: 'https://www.threads.com/@a/post/b?x=1', label: '看貼文' }] });
     expect(splitLinks('（https://www.bigc.co.th/product/1）').links[0]).toEqual({ url: 'https://www.bigc.co.th/product/1', label: '看連結' });
     expect(splitLinks('javascript:alert(1)')).toEqual({ text: 'javascript:alert(1)', links: [] });
+  });
+  it('認得 Threads 貼文連結（分享的短網址、完整的）；帳號頁、別的網站不算', () => {
+    expect(threadsLink('好吃 https://www.threads.com/share/IJkKuKZug 謝謝')).toBe('https://www.threads.com/share/IJkKuKZug');
+    expect(threadsLink('https://www.threads.net/@a.b_c/post/DhfCMhHDvn6?xmt=AQ&slof=1')).toBe('https://www.threads.net/@a.b_c/post/DhfCMhHDvn6?xmt=AQ&slof=1');
+    expect(threadsLink('https://www.threads.com/@a.b_c')).toBeNull();
+    expect(threadsLink('https://www.instagram.com/p/DhfCMhHDvn6')).toBeNull();
+  });
+  it('AI 讀貼文填的：只補空白的、自己寫的留著、連結在備註最後、不超過 200 字', () => {
+    const L = 'https://www.threads.com/share/IJkKuKZug';
+    const full = 'https://www.threads.com/@a/post/DhfCMhHDvn6';
+    const g = { id: 'a', text: L, place: null, note: null, done: false };
+    const item = { text: '芭樂糖', place: '7-11', note: '129 泰銖' };
+    expect(giftWithPost(g, L)).toEqual({ ...g, text: '', note: L });
+    expect(giftWithPost(giftWithPost(g, L), L, item, full)).toEqual({ ...g, text: '芭樂糖', place: '7-11', note: `129 泰銖 ${full}` });
+    const own = { id: 'a', text: '糖果', place: '市場', note: `買三包。${L}`, done: true };
+    expect(giftWithPost(own, L, item, full)).toEqual({ ...own, note: `買三包。129 泰銖 ${full}` });
+    // 再按一次不會重複寫
+    expect(giftWithPost(giftWithPost(own, L, item, full), full, item, full).note).toBe(`買三包。129 泰銖 ${full}`);
+    const long = giftWithPost({ ...own, note: `${'字'.repeat(190)}${L}` }, L, item, full).note!;
+    expect([[...long].length <= 200, long.endsWith(` ${full}`)]).toEqual([true, true]);
   });
   it('去哪買的地圖連結；只有寫了伴手禮的草稿也留著', () => {
     expect(placeMapUrl('Big C & Tops')).toBe('https://www.google.com/maps/search/?api=1&query=Big%20C%20%26%20Tops');

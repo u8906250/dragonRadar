@@ -82,7 +82,7 @@ export async function captureSightPhoto(env: Env, post: { id: string; permalink:
   if (!link) return false;
   const embed = await fetchThreadsPost(link.code);
   for (const url of embed.status === 'ok' ? (embed.images ?? []).slice(0, 3) : []) {
-    const got = await download(url);
+    const got = await downloadPhoto(url);
     if (!got) continue;
     await bucket.put(key, got.bytes, { httpMetadata: { contentType: got.type }, customMetadata: { w: String(got.size.w), h: String(got.size.h) } });
     return true;
@@ -91,7 +91,7 @@ export async function captureSightPhoto(env: Env, post: { id: string; permalink:
 }
 
 /** 抓一張圖：JPEG、PNG、WebP，夠大（photoSized），JPEG 拿掉中繼資料；不合的是 null */
-async function download(url: string): Promise<{ bytes: Uint8Array; type: string; size: { w: number; h: number } } | null> {
+export async function downloadPhoto(url: string): Promise<{ bytes: Uint8Array; type: string; size: { w: number; h: number } } | null> {
   const res = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; CurrentRadar/1.0; +https://current-radar.pages.dev)' } });
   const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   if (!res.ok || !TYPES.test(type)) return null;

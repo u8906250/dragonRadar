@@ -168,6 +168,23 @@ export async function fetchMapLink(url: string): Promise<Result<MapSpot>> {
   }
 }
 
+/** 伴手禮貼上 Threads 貼文：AI 讀文字和照片抓重點（worker/src/giftPost.ts）；幾秒到十幾秒 */
+export interface GiftPost {
+  link: string;
+  items: Array<{ text: string; place: string | null; note: string | null }>;
+  /** Claude 連不上，只讀了文字 */
+  textOnly?: boolean;
+}
+export async function readGiftPost(url: string): Promise<Result<GiftPost>> {
+  try {
+    const r = await fetch(`${API_BASE}/api/gift-post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }), signal: AbortSignal.timeout(90_000) });
+    const j = (await r.json().catch(() => ({}))) as GiftPost & { error?: string };
+    return r.ok ? { ok: true, data: j } : { ok: false, message: j.error ?? `讀取失敗（${r.status}），請再試一次`, status: r.status };
+  } catch {
+    return { ok: false, message: '連線失敗，請稍後再按「AI 抓重點」' };
+  }
+}
+
 // ---- 手機推播 ----
 
 /** 推播用的伺服器公鑰；拿不到就是 null（推播先不開） */

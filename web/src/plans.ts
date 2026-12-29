@@ -325,6 +325,17 @@ export const draftWorth = (p: PlanBody): boolean => p.title.trim() !== '' || !!p
 export const planFile = (title: string, ext: 'pdf' | 'txt'): string => `${title.replace(/[\\/:*?"<>|\s]+/g, ' ').trim().slice(0, 60) || '行程'}.${ext}`;
 
 /** 每一站的 Google 地圖連結（2026-12-25 使用者說的）：用座標，開的就是雷達上標的那一點（用名稱找會開到同名的，「A -> B」這種也找不到） */
+/** 伴手禮寫的字裡有沒有 Threads 貼文連結（貼了 AI 會讀，giftPost.ts） */
+export const threadsLink = (s: string): string | null => /https?:\/\/(?:www\.)?threads\.(?:com|net)\/(?:share|t|@[\w.]{1,30}\/post)\/[\w-]{6,}[^\s<>"（）]*/i.exec(s)?.[0] ?? null;
+/** 一樣伴手禮的貼文連結移到備註最後；item 是 AI 讀出來的：只補空白的，備註接在自己寫的後面，連結換成完整的 */
+export function giftWithPost(g: PlanGift, link: string, item?: Omit<PlanGift, 'id' | 'done'>, full = link): PlanGift {
+  const own = (s: string | null | undefined): string => (s ?? '').replace(link, ' ').replace(/\s+/g, ' ').trim();
+  const mine = own(g.note);
+  const more = item?.note && !mine.includes(item.note) ? item.note : '';
+  const room = GIFT_NOTE_MAX - [...full].length - 1;
+  const note = [...[mine, more].filter(Boolean).join(/[。！？；，]$/.test(mine) ? '' : '；')].slice(0, Math.max(0, room)).join('');
+  return { ...g, text: own(g.text) || (item?.text ?? ''), place: own(g.place) || (item?.place ?? null), note: `${note} ${full}`.trim() };
+}
 /** 伴手禮去哪買：在 Google 地圖找那家店（「7-11」這種連鎖的會列出附近的） */
 export const placeMapUrl = (place: string): string => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
 /** 備註裡的連結另外變成按鈕：文字、連結（按鈕上寫什麼） */

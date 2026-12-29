@@ -198,22 +198,22 @@ function dueBefore(v: unknown, today: number, start: string | null, days: number
   return [y, y - 1].map((k) => validDate(`${k}${md}`)).find((d) => d && Date.parse(d) <= end) ?? null;
 }
 
-async function countText(env: Env, ip: string, now: number): Promise<void> {
+export async function countUse(env: Env, kind: string, ip: string, now: number, perHour: number, perDay: number, full: string): Promise<void> {
   const hour = Math.floor(now / 3600);
   const day = Math.floor((now + 8 * 3600) / 86400);
   const bump = (k: string, until: number) => env.DB.prepare('INSERT INTO geo_search_counts (k, n, until) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n').bind(k, until);
-  const [mine] = await env.DB.batch<{ n: number }>([bump(`text:${ip}:${hour}`, (hour + 2) * 3600)]);
+  const [mine] = await env.DB.batch<{ n: number }>([bump(`${kind}:${ip}:${hour}`, (hour + 2) * 3600)]);
   // 自己太多次的不算進全部的
-  if ((mine.results[0]?.n ?? 0) > PER_IP_HOUR) throw new ReportError(429, '這一個小時讀太多次了，等一下再試');
-  const [all] = await env.DB.batch<{ n: number }>([bump(`textall:${day}`, (day + 2) * 86400)]);
-  if ((all.results[0]?.n ?? 0) > PER_DAY) throw new ReportError(429, '今天大家讀太多次了，明天再試；也可以一站一站加');
+  if ((mine.results[0]?.n ?? 0) > perHour) throw new ReportError(429, '這一個小時讀太多次了，等一下再試');
+  const [all] = await env.DB.batch<{ n: number }>([bump(`${kind}all:${day}`, (day + 2) * 86400)]);
+  if ((all.results[0]?.n ?? 0) > perDay) throw new ReportError(429, full);
 }
 
 export async function planFromText(env: Env, body: unknown, ip: string, now: number): Promise<TextPlan> {
   const text = typeof (body as { text?: unknown } | null)?.text === 'string' ? (body as { text: string }).text.trim() : '';
   if ([...text].length < 10) throw new ReportError(400, '請貼上行程的文字，例如每天幾點去哪裡');
   if ([...text].length > TEXT_MAX) throw new ReportError(400, `文字太長了，最多 ${TEXT_MAX} 個字，可以分成前幾天、後幾天貼兩次`);
-  await countText(env, ip, now);
+  await countUse(env, 'text', ip, now, PER_IP_HOUR, PER_DAY, '今天大家讀太多次了，明天再試；也可以一站一站加');
   let value: Record<string, unknown>;
   try {
     ({ value } = await askModelJson(env, prompt(), `行程文字：\n${text}`, SCHEMA, OUT_TOKENS, WAIT_MS));

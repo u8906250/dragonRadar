@@ -41,6 +41,7 @@ import { addUserKeyword, listActiveKeywords, listAllKeywords, MAX_ACTIVE_KEYWORD
 import { listLearnedTags, setLearnedTag } from './learnedTags';
 import { allTaipaiWords, cleanTaipaiWord, listTaipaiWords, setTaipaiWord } from './taipaiWords';
 import { purgeGeoSearch, searchPlaces } from './geo-search';
+import { giftsFromPost } from './giftPost';
 import { mapLink } from './mapLink';
 import { routeLegs } from './route-time';
 import { finishRat, purgeRat, ratBoard, settleRat, startRat } from './rat';
@@ -597,6 +598,10 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   // 貼上的行程文字讀成每天每一站（planText.ts），不存：{ text }
   if (path === '/api/plan-text' && req.method === 'POST') {
     return jsonResponse(await planFromText(env, await readJson(req), await ipHash(env, req), now), 200, { 'cache-control': 'no-store' });
+  }
+  // 伴手禮貼上 Threads 貼文，AI 讀文字和照片抓重點（giftPost.ts）：不存
+  if (path === '/api/gift-post' && req.method === 'POST') {
+    return jsonResponse(await giftsFromPost(env, await readJson(req), await ipHash(env, req), now), 200, { 'cache-control': 'no-store' });
   }
   // 規劃「問 AI」（planAsk.ts）：{ plan, question, go, late, token }，回傳建議怎麼改；不存行程、不改行程。一次 1 枚順幣（管理者也要）
   if (path === '/api/plan-ask' && req.method === 'POST') {
