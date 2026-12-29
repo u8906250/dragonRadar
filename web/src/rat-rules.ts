@@ -225,6 +225,8 @@ export interface RatFinish extends RatResult {
   /** 這次拿到幾枚順幣；沒拿到的原因 */
   coins: number;
   why?: string;
+  /** 這次第一次過關拿到的收集卡（No.004，cards.ts） */
+  card?: { card: string; place: string; at: number; serial: number };
   /** 現在總共幾枚 */
   have: number;
   /** 這週第幾名；破了自己這週的紀錄嗎 */

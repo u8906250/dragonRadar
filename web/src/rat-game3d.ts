@@ -28,6 +28,8 @@ export interface RatGameOptions {
   onExit: () => void;
   /** 伺服器說現在有幾枚順幣 */
   onCoins: (have: number) => void;
+  /** 第一次過關拿到收集卡（main.ts 翻開給你看） */
+  onCard: (card: NonNullable<RatFinish['card']>) => void;
   /** 結束的時候看真的那則市政問題 */
   onIssue: (id: number) => void;
 }
@@ -673,6 +675,8 @@ export function openRatGame(o: RatGameOptions): () => void {
   press($('.rg-load'), () => startReload());
   press(holdBtn, () => (holding = true), () => (holding = false));
   const onKey = (e: KeyboardEvent): void => {
+    // 上面蓋著拿到的收集卡：按鍵給它（Esc 收起來）
+    if (document.querySelector('.tc-overlay')) return;
     // 選單、輸入框照常；按鍵都不交給底下的雷達
     e.stopPropagation();
     const k = e.key.toLowerCase();
@@ -836,7 +840,7 @@ export function openRatGame(o: RatGameOptions): () => void {
       <ul class="rg-how">${how.map(([k, t]) => `<li><b>${k}</b><span>${t}</span></li>`).join('')}</ul>
       <div class="rg-row"><button type="button" class="rg-go" data-act="start">開始</button><button type="button" class="chip" data-act="exit">離開</button></div>
       <p class="rg-err" role="alert" hidden></p>
-      <p class="rg-prize">第一次過關 <b>${FIRST_COINS}</b> 枚順幣，之後每週第一次過關 <b>${WEEK_COINS}</b> 枚</p>
+      <p class="rg-prize">第一次過關 <b>${FIRST_COINS}</b> 枚順幣和一張收集卡，之後每週第一次過關 <b>${WEEK_COINS}</b> 枚</p>
       ${boardHtml(board, tab, boardMsg)}
       <small class="rg-note">街道照真的地圖（有幾棟房子是估的）；鼠洞、垃圾的位置是遊戲編的，不是真的。</small>`);
   }
@@ -954,6 +958,7 @@ export function openRatGame(o: RatGameOptions): () => void {
       tab = 'week';
       o.onCoins(d.have);
       if (d.coins) sound.play('buy');
+      if (d.card) o.onCard(d.card);
       draw(`<p class="rg-got${d.coins ? ' coin' : ''}">${d.coins ? `<img src="${import.meta.env.BASE_URL}items/coin.webp" alt=""><b>+${d.coins} 枚順幣</b>` : esc(d.why ?? '')}</p>${d.score ? `<p class="rg-rank">${d.best ? '你這週最好的成績，' : '你這週最好的一場'}排第 <b>${d.rank}</b> 名</p>` : ''}`);
     };
     await send();

@@ -10,10 +10,11 @@ export interface NewsItem {
   title: string;
   text: string;
   /** 按了直接過去 */
-  go?: { to: 'rat' | '3d' | 'plan'; label: string };
+  go?: { to: 'rat' | '3d' | 'plan' | 'album'; label: string };
 }
 
 export const NEWS: readonly NewsItem[] = [
+  { id: 'cards-4-5', date: '2026-12-29', title: '兩張新的收集卡', text: '一張在「滅鼠行動」，過關就拿得到；另一張在 3D 台北很高很高的地方。拿到的卡收在選單「收藏」的卡冊。', go: { to: 'album', label: '看卡冊' } },
   { id: 'rat', date: '2026-12-29', title: '小遊戲「滅鼠行動」', text: '在民權東路三段60巷噴水、撒網抓老鼠，把鼠洞全部封好才過關。第一次過關有 3 枚順幣，每週還有排行榜。', go: { to: 'rat', label: '去玩' } },
   { id: '3d-zhongshan', date: '2026-12-28', title: '3D 走得到中山區', text: '行天宮、中山站、圓山大飯店、大直、美麗華都走得到，懶得走可以在馬路邊叫車。', go: { to: '3d', label: '走進 3D' } },
   { id: 'plan-ask', date: '2026-12-28', title: '排行程可以問 AI', text: '說想去哪裡、喜歡什麼、幾天，AI 排出草稿給你挑；排好的行程也可以用一句話請它改。一次 1 枚順幣。', go: { to: 'plan', label: '排行程' } },

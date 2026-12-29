@@ -11,7 +11,7 @@
  */
 import type { Env } from './env';
 import { ReportError } from './reports';
-import { taipeiDayStart } from './cards';
+import { giveCard, taipeiDayStart } from './cards';
 import minquan60 from '../../web/src/rat-stages/minquan60.json';
 import {
   COINS_PER_IP_DAY,
@@ -160,10 +160,12 @@ export async function finishRat(env: Env, body: unknown, p: RatPlayer & { accoun
       if (coins) await env.DB.prepare('UPDATE rat_runs SET coins = ? WHERE id = ?').bind(coins, b.run).run();
     }
   }
+  // 第一次過關有一張收集卡（No.004；順幣發完了、同一個網路拿太多次的照樣有）
+  const card = r.clear ? await giveCard(env, dev, 'rat', RAT_STAGES[stage].name, now) : undefined;
   const board = await ratBoard(env, stage, p, now);
   const mine = Math.max(r.score, before?.n ?? 0);
   const above = await env.DB.prepare('SELECT COUNT(DISTINCT device_id) AS n FROM rat_runs WHERE stage = ? AND week = ? AND score > ? AND device_id <> ?').bind(stage, week, mine, dev).first<{ n: number }>();
-  return { ...r, coins, why, have: await coinsOf(env, dev), rank: board.week.find((x) => x.me)?.rank ?? (above?.n ?? 0) + 1, best: r.score > (before?.n ?? 0), board };
+  return { ...r, coins, why, card, have: await coinsOf(env, dev), rank: board.week.find((x) => x.me)?.rank ?? (above?.n ?? 0) + 1, best: r.score > (before?.n ?? 0), board };
 }
 
 /** 上一週的前三名發順幣（每小時的排程）：一關一週只發一次；有登入帳號的才發，人太少的那週不發 */

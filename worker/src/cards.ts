@@ -1,6 +1,7 @@
 /**
  * 收集卡（尋找小法）：在汪星的 3D 國館點到小法就拿到 No.001（雷達上點到不算，前端決定）；
  * 回報、確認、放上雷達的活動累計滿 5 則拿到 No.002「古錐媽的肉乾」，每一則給一枚順幣（v1.827；順幣拿來許願 wishes.ts、瞬間移動）。
+ * No.004「滅鼠行動」過關由伺服器給（rat.ts，2026-12-29 使用者說「過關可以在收藏那邊拿到一張卡片」）；No.005 在 3D 登上台北 101 頂端（使用者說的）。
  * 不用登入，用瀏覽器的裝置代碼（加鹽雜湊）認人；伺服器記哪張卡、什麼時候、在哪裡拿到，第幾位拿到照拿到的順序算（id 由小到大）
  */
 import type { Env } from './env';
@@ -8,11 +9,12 @@ import { hashSalt, ReportError } from './reports';
 import { sha1Hex } from './sources/text';
 
 /** 有哪些卡，每張卡可以寫的地點（小法：前端照小法當時的位置判斷，伺服器只收這幾個，其他的寫最後一個；肉乾：回報拿到的） */
-export const CARDS = { xiaofa: ['碑林', '翠湖', '映池', '國父紀念館', '櫻花步道', '中山公園'], jerky: ['回報'], mayor: ['洋流總部'] } as const;
+export const CARDS = { xiaofa: ['碑林', '翠湖', '映池', '國父紀念館', '櫻花步道', '中山公園'], jerky: ['回報'], mayor: ['洋流總部'], rat: ['民權東路三段60巷'], tower101: ['台北 101 頂端'] } as const;
 export type CardId = keyof typeof CARDS;
 /** 點到就拿得到的卡（/api/cards/claim）；其他的照規則由伺服器給（肉乾：回報累計） */
 // 你的市長（No.003）：在瀏覽器裡看完洋流總部的動畫、點完五個政策按鈕才領（跟小法一樣是瀏覽器判斷的）
-const TAP_CARDS: readonly CardId[] = ['xiaofa', 'mayor'];
+// 台北 101 頂端（No.005）：在 3D 爬到尖塔頂端就領，也是瀏覽器判斷的
+const TAP_CARDS: readonly CardId[] = ['xiaofa', 'mayor', 'tower101'];
 /** 道具（順幣：順著洋流的金幣，v1.542 起每滿 5 則可以選肉乾或順幣，v1.579 每滿 5 則一枚，v1.827 每一則一枚） */
 export const ITEMS = { jerky: '古錐媽的肉乾', coin: '順幣' } as const;
 export type ItemId = keyof typeof ITEMS;
@@ -224,6 +226,13 @@ export async function buyItem(env: Env, device: string | null, body: unknown, no
 /** 回報的人自己刪掉：這則不算了（已經給的卡、道具不收回） */
 export async function uncreditReport(env: Env, postId: string): Promise<void> {
   await env.DB.prepare('DELETE FROM report_credits WHERE post_id = ?').bind(postId).run();
+}
+
+/** 照規則給一張卡（滅鼠行動過關）：這次才拿到的回傳那張，早就有的回傳 undefined */
+export async function giveCard(env: Env, device: string, card: CardId, place: string, now: number): Promise<CardClaim | undefined> {
+  const r = await env.DB.prepare('INSERT OR IGNORE INTO card_claims (card, device_id, place, created_at) VALUES (?, ?, ?, ?)').bind(card, device, place, now).run();
+  if (!r.meta.changes) return undefined;
+  return (await env.DB.prepare(`${SELECT} WHERE c.device_id = ? AND c.card = ?`).bind(device, card).first<CardClaim>()) ?? undefined;
 }
 
 /** 拿一張卡：拿過的回傳原本那張（fresh = false） */

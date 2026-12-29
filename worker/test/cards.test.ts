@@ -22,6 +22,9 @@ describe('parseClaim', () => {
     // 你的市長：瀏覽器判斷看完、點完才領，地點只有洋流總部
     expect(parseClaim({ card: 'mayor', place: '洋流總部' })).toEqual({ card: 'mayor', place: '洋流總部' });
     expect(parseClaim({ card: 'mayor' })).toEqual({ card: 'mayor', place: '洋流總部' });
+    // 登上 101 頂端也是瀏覽器判斷的；滅鼠行動過關由伺服器給，不能直接拿
+    expect(parseClaim({ card: 'tower101' })).toEqual({ card: 'tower101', place: '台北 101 頂端' });
+    expect(parseClaim({ card: 'rat' })).toBe('這張卡要照規則拿，不能直接拿');
     expect(parseClaim(null)).toBe('沒有這張卡');
   });
 });

@@ -538,6 +538,8 @@ export interface Park3DOptions {
   onWorld?: (to: 'earth' | 'woof') => void;
   /** 點到小法（main.ts：還沒有小法卡就拿一張） */
   onPetDog?: (id: string) => void;
+  /** 爬到台北 101 的最頂端（main.ts：還沒有那張收集卡就拿一張；2026-12-29 使用者說的） */
+  onTop101?: () => void;
   /** 離開的時候小法還跟著你：牠回國館了 */
   onDogHome?: () => void;
   /** 離開（at：最後站的台北經緯度、在哪一邊；main.ts 把雷達上的汪星轉到那裡） */
@@ -4895,6 +4897,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (r.landed !== undefined) {
       const l = LEDGES[r.landed];
       msg(l.inner ? `站上${l.name}（${Math.round(l.z)} 公尺）` : `爬到${l.name}了！${Math.round(l.z)} 公尺`, 4000);
+      if (!l.inner) o.onTop101?.();
     }
     return true;
   }

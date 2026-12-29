@@ -1748,6 +1748,7 @@ function open3D(to?: 'woof' | 'earth', look?: { id: number; lat: number; lng: nu
         // 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」）
         game: RAT_OPEN || token ? { issues: Object.values(RAT_STAGES).map((s) => s.issue), play: (id) => openRat(ratStageOf({ id })!) } : undefined,
         onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
+        onTop101: () => void findCard('tower101', '台北 101 頂端', (msg) => showBanner(bannerEl, msg, 4000)),
         onDogHome: () => showBanner(bannerEl, '小法回國館了', 3000),
       });
     })
@@ -1794,6 +1795,7 @@ function openRat(stage: RatStageId): void {
         onReady: hideLoading3D,
         onExit: done,
         onCoins: setCoins,
+        onCard: (card) => void gotReward({ card, items: [] }, (msg) => showBanner(bannerEl, msg, 4500)),
         onIssue: (id) => {
           toIssue = true;
           if (!mod.issues) switchModule('party');
@@ -6633,6 +6635,7 @@ function openNews(): void {
     for (const q of document.querySelectorAll<HTMLElement>('.tc-news, .tc-help')) q.querySelector<HTMLElement>('[data-close]')?.click();
     if (to === 'rat') openRat('minquan60');
     else if (to === '3d') open3D('earth');
+    else if (to === 'album') showAlbum();
     else {
       if (!mod.sights) switchModule('sights');
       if (!planUi?.composing()) void newPlan();
@@ -6950,18 +6953,20 @@ function closeLetter(): void {
   renderLettersPage();
 }
 
+/** 打開卡冊（收藏頁、新功能清單）：「你的市長」的看政策要回到雷達播 */
+function showAlbum(onClose?: () => void): void {
+  openAlbum((id) => {
+    if (id !== 'mayor') return;
+    openLettersPage(false);
+    playPolicies();
+  }, onClose);
+}
+
 async function onLettersClick(e: Event): Promise<void> {
   const t = e.target as Element;
-  // 卡冊：蓋在收藏頁上面；關了重畫收集了幾張（打開時跟伺服器對過）。「你的市長」的看政策要回到雷達播
+  // 卡冊：蓋在收藏頁上面；關了重畫收集了幾張（打開時跟伺服器對過）
   if (t.closest('[data-open-album]')) {
-    openAlbum(
-      (id) => {
-        if (id !== 'mayor') return;
-        openLettersPage(false);
-        playPolicies();
-      },
-      () => renderLettersPage(),
-    );
+    showAlbum(() => renderLettersPage());
     return;
   }
   // 櫃子裡的瓶子：點了把信拿出來看；✕、點信紙旁邊放回瓶子

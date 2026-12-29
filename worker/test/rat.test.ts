@@ -1,5 +1,6 @@
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { myCards } from '../src/cards';
 import type { Env } from '../src/env';
 import { finishRat, purgeRat, ratBoard, type RatPlayer, RUNS_PER_HOUR, RUNS_PER_IP_HOUR, settleRat, STAGE_DATA, startRat } from '../src/rat';
 import { ReportError } from '../src/reports';
@@ -19,7 +20,7 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => mf.dispose());
 beforeEach(async () => {
-  for (const t of ['rat_runs', 'rat_weeks', 'item_grants', 'accounts']) await env.DB.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['rat_runs', 'rat_weeks', 'item_grants', 'accounts', 'card_claims']) await env.DB.prepare(`DELETE FROM ${t}`).run();
 });
 
 const STAGE = 'minquan60';
@@ -75,6 +76,27 @@ describe('滅鼠行動：成績和順幣', () => {
     expect([a.clear, a.rounds, a.coins]).toEqual([false, 2, 0]);
     expect(a.score).toBeGreaterThan(700);
     expect((await play(who('a'), NOW + 4000)).coins).toBe(FIRST_COINS);
+  });
+  it('第一次過關有一張收集卡，寫第幾位；沒過關沒有、再過關不重複給，順幣拿不到的照樣有卡', async () => {
+    expect((await play(who('z'), NOW, 1, 2)).card).toBeUndefined();
+    const a = await play(who('a', 'same'), NOW);
+    expect(a.card).toMatchObject({ card: 'rat', place: '民權東路三段60巷', serial: 1 });
+    expect((await play(who('a', 'same'), NOW + 4000)).card).toBeUndefined();
+    for (let i = 0; i < COINS_PER_IP_DAY - 1; i++) await play(who(`s${i}`, 'same'), NOW + i);
+    const b = await play(who('b', 'same'), NOW + 100);
+    expect([b.coins, b.card?.serial]).toEqual([0, COINS_PER_IP_DAY + 1]);
+    expect((await myCards(env, 'a')).cards.map((c) => c.card)).toEqual(['rat']);
+  });
+  it('有收集卡以前就過關的人補一張（0088），照過關的先後', async () => {
+    await play(who('late'), NOW + 500);
+    await play(who('early'), NOW);
+    await play(who('lost'), NOW, 1, 2);
+    await env.DB.prepare('DELETE FROM card_claims').run();
+    const sql = files['../migrations/0088_rat_card.sql'].replace(/^\s*--.*$/gm, '').trim().replace(/;$/, '');
+    for (let i = 0; i < 2; i++) await env.DB.prepare(sql).run();
+    expect((await myCards(env, 'early')).cards).toMatchObject([{ card: 'rat', place: '民權東路三段60巷', serial: 1 }]);
+    expect((await myCards(env, 'late')).cards).toMatchObject([{ card: 'rat', serial: 2 }]);
+    expect((await myCards(env, 'lost')).cards).toEqual([]);
   });
   it('同一個網路一天最多 3 次拿得到，隔天又可以', async () => {
     for (let i = 0; i < COINS_PER_IP_DAY; i++) expect((await play(who(`x${i}`, 'same'), NOW + i * 600)).coins).toBe(FIRST_COINS);
