@@ -89,6 +89,7 @@ describe('沒寫地點的市政問題放在台北市政府裡面（2026-12-22）
   });
   it('判讀說明：沒寫地點的也收、不要猜地點', () => {
     expect(PARTY_SPEC.system).toContain('沒寫具體地點的市政問題也收');
+    expect(PARTY_SPEC.system).toContain('「不是特定地點」「是整體政策」不是不收的理由');
     expect(PARTY_SPEC.system).not.toContain('只收寫得出具體地點的問題');
   });
 });
