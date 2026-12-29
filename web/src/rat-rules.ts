@@ -7,8 +7,8 @@
  *   從上一個洞跑過去要多久、封要多久算得出來，太快的不算
  */
 
-/** 大家都能玩了嗎（還沒開放的時候只有管理者看得到、玩得到） */
-export const RAT_OPEN = false;
+/** 大家都能玩了嗎（2026-12-29 使用者說「可以開放遊戲」；關掉的話只有管理者看得到、玩得到） */
+export const RAT_OPEN = true;
 
 export type RatStageId = 'minquan60';
 export const RAT_STAGES: Record<RatStageId, { name: string; issue: number }> = {

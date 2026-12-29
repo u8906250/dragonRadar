@@ -1786,7 +1786,7 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
 /**
  * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「道具」進去；
  * 在 3D 裡（走到那條巷子附近、點那則的圖示、「道具」）按的先離開 3D，玩完回到 3D 原本站的地方。
- * 還沒開放的時候（rat-rules.ts RAT_OPEN）只有管理者看得到按鈕
+ * 2026-12-29 開放給大家（rat-rules.ts RAT_OPEN；關掉的話只有管理者看得到按鈕）
  */
 const ratStageOf = (ev: { id: number }): RatStageId | null =>
   RAT_OPEN || lsGet(LS_ADMIN_TOKEN) ? ((Object.keys(RAT_STAGES) as RatStageId[]).find((k) => RAT_STAGES[k].issue === ev.id) ?? null) : null;

@@ -1,7 +1,7 @@
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
-import { finishRat, purgeRat, ratBoard, type RatPlayer, RUNS_PER_HOUR, settleRat, STAGE_DATA, startRat } from '../src/rat';
+import { finishRat, purgeRat, ratBoard, type RatPlayer, RUNS_PER_HOUR, RUNS_PER_IP_HOUR, settleRat, STAGE_DATA, startRat } from '../src/rat';
 import { ReportError } from '../src/reports';
 import { COINS_PER_IP_DAY, FIRST_COINS, PRIZES, REACH_M, roundSpots, RUN_MPS, SEAL_S, WEEK_COINS, weekOf, weekStart } from '../../web/src/rat-rules';
 
@@ -110,8 +110,15 @@ describe('滅鼠行動：成績和順幣', () => {
   it('一小時最多開幾場', async () => {
     for (let i = 0; i < RUNS_PER_HOUR; i++) await startRat(env, { stage: STAGE }, who('a'), NOW + i);
     expect(await fail(startRat(env, { stage: STAGE }, who('a'), NOW + 100))).toContain('太多場');
-    expect(await fail(startRat(env, { stage: STAGE }, { dev: 'a', ip: 'x', admin: false }, NOW))).toContain('還沒開放');
     expect(await fail(startRat(env, { stage: 'nope' }, who('a'), NOW))).toContain('沒有這一關');
+  });
+  it('開放給大家：不是管理者也能玩、看排行榜；同一個網路一直換裝置開也有上限', async () => {
+    const guest = (i: number) => ({ dev: `g${i}`, ip: 'same', admin: false });
+    for (let i = 0; i < RUNS_PER_IP_HOUR; i++) await startRat(env, { stage: STAGE }, guest(i), NOW);
+    expect(await fail(startRat(env, { stage: STAGE }, guest(999), NOW + 60))).toContain('太多場');
+    expect((await startRat(env, { stage: STAGE }, { ...guest(999), ip: 'other' }, NOW + 60)).run).toHaveLength(36);
+    expect((await startRat(env, { stage: STAGE }, guest(999), NOW + 3700)).run).toHaveLength(36);
+    expect((await ratBoard(env, STAGE, guest(1), NOW)).week).toEqual([]);
   });
 });
 

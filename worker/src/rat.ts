@@ -34,8 +34,9 @@ import {
 } from '../../web/src/rat-rules';
 
 export const STAGE_DATA: Record<RatStageId, RatStage> = { minquan60 };
-/** 一台一小時最多開幾場、一場多久以內要送成績（秒） */
+/** 一台、同一個網路一小時最多開幾場（2026-12-29 開放給大家，換裝置代碼一直開也擋得住），一場多久以內要送成績（秒） */
 export const RUNS_PER_HOUR = 40;
+export const RUNS_PER_IP_HOUR = 200;
 export const RUN_TTL = 3600;
 /** 排行榜列幾名 */
 export const BOARD_ROWS = 20;
@@ -59,8 +60,11 @@ const need = (dev: string | null): string => {
 export async function startRat(env: Env, body: unknown, p: RatPlayer, now: number): Promise<{ run: string; seed: number }> {
   const stage = stageOf((body as { stage?: unknown } | null)?.stage, p);
   const dev = need(p.dev);
-  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM rat_runs WHERE device_id = ? AND created_at > ?').bind(dev, now - 3600).first<{ n: number }>();
-  if ((n?.n ?? 0) >= RUNS_PER_HOUR) throw new ReportError(429, '玩太多場了，休息一下再來');
+  const [n, ip] = await Promise.all([
+    env.DB.prepare('SELECT COUNT(*) AS n FROM rat_runs WHERE device_id = ? AND created_at > ?').bind(dev, now - 3600).first<{ n: number }>(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM rat_runs WHERE ip_hash = ? AND created_at > ?').bind(p.ip, now - 3600).first<{ n: number }>(),
+  ]);
+  if ((n?.n ?? 0) >= RUNS_PER_HOUR || (ip?.n ?? 0) >= RUNS_PER_IP_HOUR) throw new ReportError(429, '玩太多場了，休息一下再來');
   const run = crypto.randomUUID();
   const seed = crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
   await env.DB.prepare('INSERT INTO rat_runs (id, device_id, ip_hash, stage, seed, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(run, dev, p.ip, stage, seed, now).run();

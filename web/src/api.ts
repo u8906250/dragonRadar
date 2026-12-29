@@ -408,7 +408,7 @@ export async function askPlan(body: unknown, adminToken?: string): Promise<Resul
     return { ok: false, message: '連線斷了，沒收到回答。再按一次就好，不會多收順幣' };
   }
 }
-// ---- 小遊戲「滅鼠行動」（2026-12-28，worker/src/rat.ts）；還沒開放的時候要帶管理 token ----
+// ---- 小遊戲「滅鼠行動」（2026-12-28，worker/src/rat.ts；2026-12-29 開放給大家）----
 const asAdmin = (t?: string): Record<string, string> => (t ? { authorization: `Bearer ${t}` } : {});
 export const ratStart = (stage: string, adminToken?: string): Promise<Result<{ run: string; seed: number }>> => deviceJson('/api/rat/start', 'POST', { stage }, false, asAdmin(adminToken));
 export const ratFinish = (run: string, log: unknown, adminToken?: string): Promise<Result<RatFinish>> => deviceJson('/api/rat/finish', 'POST', { run, log }, false, asAdmin(adminToken));
