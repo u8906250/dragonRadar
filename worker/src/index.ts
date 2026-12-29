@@ -13,7 +13,7 @@ import { apifyTrial } from './sources/apify';
 import { fetchThreadsPost, resolveThreadsLink, shortcodeToUnix } from './sources/link';
 import { fetchYoutubePost, parseYoutubePostUrl } from './sources/youtube';
 import { accountInfo, deleteAccount, deletePasskey, deviceId, loginOptions, loginVerify, logout, purgeAccounts, registerOptions, registerVerify, sessionOf, setNickname } from './account';
-import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTaxi, spendTeleport, buyItem, creditReport, feedDog } from './cards';
+import { claimCard, makeTransfer, myCards, pickReward, purgeCards, redeemTransfer, spendTaxi, spendTeleport, buyItem, creditReport, feedDog, walkDog } from './cards';
 import { addIssueUpdate, adminDecideUpdate, adminListIssues, adminListUpdates, notifyPendingUpdate, purgeIssueUpdates } from './issueUpdates';
 import { adminDecideSupport, adminListSupports, notifyPendingSupport, purgeTaipaiSupports } from './taipaiSupports';
 import { adminListWishes, adminSetWish, markWishesSeen, myWishes, notifyWish, purgeWishes, submitTweak, submitWish, withdrawWish } from './wishes';
@@ -444,6 +444,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (req.method === 'POST' && path === '/api/cards/buy') return jsonResponse(await buyItem(env, await deviceId(env, req), await readJson<unknown>(req), now));
   // 餵小法一包雞肉乾（2026-12-17）
   if (req.method === 'POST' && path === '/api/cards/feed') return jsonResponse(await feedDog(env, await deviceId(env, req), now));
+  // 帶小法出門一次，滿 5 次拿到牽繩（2026-12-29）
+  if (req.method === 'POST' && path === '/api/cards/walk') return jsonResponse(await walkDog(env, await deviceId(env, req), now));
   // 地球的 3D 叫車：一枚順幣（2026-12-22）
   if (req.method === 'POST' && path === '/api/cards/taxi') return jsonResponse(await spendTaxi(env, await deviceId(env, req), now));
   // 瞬間移動：{ to, cost }，花 TELEPORT_COST 枚順幣（換到哪一顆是瀏覽器記的）

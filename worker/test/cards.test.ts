@@ -4,7 +4,8 @@ import cardsSql from '../migrations/0043_card_claims.sql?raw';
 import rewardsSql from '../migrations/0046_report_rewards.sql?raw';
 import wishesSql from '../migrations/0048_wishes.sql?raw';
 import sticksSql from '../migrations/0077_jerky_sticks.sql?raw';
-import { buyItem, cleanCode, coinsForNew, creditReport, uncreditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTaxi, spendTeleport, taipeiDayStart, TELEPORT_COST } from '../src/cards';
+import walksSql from '../migrations/0089_dog_walks.sql?raw';
+import { buyItem, cleanCode, coinsForNew, creditReport, uncreditReport, feedDog, CREDITS_PER_DAY, makeCode, myCards, parseBuy, parseClaim, parsePick, parseTeleport, REPORTS_PER_JERKY, SHOP, spendTaxi, spendTeleport, taipeiDayStart, TELEPORT_COST, walkDog, WALKS_FOR_LEASH } from '../src/cards';
 import type { Env } from '../src/env';
 
 describe('parseClaim', () => {
@@ -25,6 +26,8 @@ describe('parseClaim', () => {
     // 登上 101 頂端也是瀏覽器判斷的；滅鼠行動過關由伺服器給，不能直接拿
     expect(parseClaim({ card: 'tower101' })).toEqual({ card: 'tower101', place: '台北 101 頂端' });
     expect(parseClaim({ card: 'rat' })).toBe('這張卡要照規則拿，不能直接拿');
+    // 牽繩卡要帶小法出門 5 次
+    expect(parseClaim({ card: 'leash' })).toBe('這張卡要照規則拿，不能直接拿');
     expect(parseClaim(null)).toBe('沒有這張卡');
   });
 });
@@ -154,7 +157,7 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
   let env: Env;
   beforeAll(async () => {
     const DB = (await mf.getD1Database('DB')) as unknown as D1Database;
-    for (const sql of [cardsSql, rewardsSql, wishesSql, sticksSql]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
+    for (const sql of [cardsSql, rewardsSql, wishesSql, sticksSql, walksSql]) for (const s of sql.replace(/^--.*$/gm, '').split(';')) if (s.trim()) await DB.prepare(s.trim()).run();
     env = { DB } as Env;
   }, 30_000);
   afterAll(() => mf.dispose());
@@ -198,5 +201,33 @@ describe('順幣：補充貼文、買雞肉乾（真的 SQL）', () => {
     expect(done).toEqual({ eaten: 5, used_at: NOW, used_for: 'feed:xiaofa' });
     await expect(feedDog(env, 'A', NOW)).rejects.toThrow('沒有雞肉乾');
     await expect(feedDog(env, null, NOW)).rejects.toThrow('裝置代碼');
+  });
+  it('帶小法出門 5 次拿到牽繩和卡片：沒餵過的不算，拿到以後不再記，牽繩一直都在（2026-12-29 使用者說的）', async () => {
+    expect(WALKS_FOR_LEASH).toBe(5);
+    await expect(walkDog(env, null, NOW)).rejects.toThrow('裝置代碼');
+    // 沒餵過雞肉乾：小法不會跟你出門
+    expect(await walkDog(env, 'W', NOW)).toEqual({ walks: 0, need: 5, reward: { items: [] } });
+    await creditReport(env, 'W', 'w-1', NOW, 5);
+    await buyItem(env, 'W', { item: 'jerky' }, NOW);
+    for (let n = 1; n <= 4; n++) {
+      await feedDog(env, 'W', NOW);
+      expect(await walkDog(env, 'W', NOW + n)).toEqual({ walks: n, need: 5, reward: { items: [] } });
+      // 同一次多送的不算
+      expect((await walkDog(env, 'W', NOW + n)).walks).toBe(n);
+    }
+    expect(await have('W')).toEqual({ jerky: 1 });
+    await feedDog(env, 'W', NOW);
+    const got = await walkDog(env, 'W', NOW + 5);
+    expect(got).toEqual({ walks: 5, need: 5, reward: { card: { card: 'leash', place: '汪星', at: NOW + 5, serial: 1 }, items: [{ item: 'leash', count: 1 }] } });
+    expect(await have('W')).toEqual({ leash: 1 });
+    expect(await walkDog(env, 'W', NOW + 6)).toEqual({ walks: 5, need: 5, reward: { items: [] } });
+    // 兩台都拿過、搬到一起的也只算一條
+    await env.DB.prepare("INSERT INTO item_grants (device_id, item, reason, created_at) VALUES ('W', 'leash', 'walks:moved:9', 1)").run();
+    expect(await have('W')).toEqual({ leash: 1 });
+  });
+  it('以前一次餵一整包的也算餵過', async () => {
+    await env.DB.prepare("INSERT INTO item_grants (device_id, item, reason, created_at, used_at, used_for) VALUES ('O', 'jerky', 'old', 1, 2, 'feed:xiaofa')").run();
+    expect((await walkDog(env, 'O', NOW)).walks).toBe(1);
+    expect((await walkDog(env, 'O', NOW)).walks).toBe(1);
   });
 });

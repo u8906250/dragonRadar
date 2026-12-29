@@ -19,14 +19,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
-import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, Jumper, READY_DIP, type Motion } from './body-motion';
+import { bodySegments, CRAWL_EYE, CROUCH_EYE, EYE, jointAt, Jumper, READY_DIP, type Motion } from './body-motion';
 import { askCivicAdvice, decideCivicProposal, deleteParkMark, fetchCivicProposals, fetchEvents, fetchParkMarks, fetchPublicParkMarks, fetchWoofBuilds, rateCivicProposal, saveParkMark, woofBuilderApi, type ParkMark, type ParkMarkIn, type ParkMarkKind, type WoofBuilderApi } from './api';
 import { dogHairRoots, dogPartArea, dogParts, type DogPose } from './dog';
 import { DogPal, palPose, type PalCritter } from './dog-pal';
+import { DogLeash } from './leash3d';
 import { dogPose, dogTurned, happyWag, type DogSeg, type SpotKind } from './dogs';
 import { arriveRocket, ARRIVE_MS, DEPART_MS, departRocket, HATCH_CENTER, moveDogs, PARK_DOGS, personOk, petDog, rocketNow, setSniffMarks, stowRocket, STOW_MS, summonRocket, SUMMON_MS } from './park';
 import { cloudLayer, puffTexture, rocketModel, ROCKET_H, ROCKET_WINDOW_Y, spaceScene, type SpaceTrip } from './rocket3d';
-import { feedJerky, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTaxiCoin, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
+import { countWalk, feedJerky, hasLeash, ITEM_DEFS, jerkyCount, openItems, setCoins, setFeed, spendTaxiCoin, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { compassSupported, startOrientation } from './compass';
 import { buildTaipei101 } from './taipei101';
@@ -756,6 +757,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     <div class="p3d-dogacts">
       <button type="button" class="p3d-trail" hidden>跟著小法</button>
       <button type="button" class="p3d-feed" hidden></button>
+      <!-- 牽繩（2026-12-29）：有牽繩、小法跟著你的時候，點牠就出現 -->
+      <button type="button" class="p3d-feed p3d-leash" hidden></button>
       <button type="button" class="p3d-trail p3d-game" hidden>玩「滅鼠行動」</button>
     </div>
     <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
@@ -3403,12 +3406,78 @@ export function openPark3D(o: Park3DOptions): () => void {
       pal = new DogPal(d.p, d.z, d.b0 + deg * dogTurned(d.s, d.e), { seg: d.s, e: d.e, deg });
       pal.remember(palSeen());
       palAt = palSavedAt = now;
+      walkTry = 0;
       xiaofa.glance = null;
       dirty = true;
     });
   }
   feedBtn.addEventListener('click', feedDog);
-  setFeed({ near: canFeed, feed: feedDog });
+
+  // ---- 牽繩（2026-12-29 使用者說「帶他出去5次 新增牽繩道具 可重複使用 … 使用後 小法只能在在牽繩範圍走動」）：
+  // 跟著你的小法跟你一起走出國館算出門一次（每次餵了跟著你算一次），滿 5 次拿到牽繩；扣上、解開走 DogPal.clip，樣子在 leash3d.ts
+  let leash: DogLeash | null = null;
+  const leashBtn = $<HTMLButtonElement>('.p3d-leash');
+  let leashOffer = 0;
+  /** 這次出門記了沒（送不出去的 20 秒後再試）；不用記的是 Infinity */
+  let walkTry = 0;
+  const leashState = (): 'on' | 'off' | null => (world === 'woof' && !flight && pal?.clippable && hasLeash() ? (pal.leash || pal.calling ? 'on' : 'off') : null);
+  /** 點了小法、吃完了、剛扣上解開：出現「扣上牽繩」「解開牽繩」（10 秒沒按就收起來，道具裡也按得到） */
+  function offerLeash(): void {
+    const s = leashState();
+    window.clearTimeout(leashOffer);
+    leashBtn.hidden = !s;
+    if (!s) return;
+    leashBtn.innerHTML = `<img src="${ITEM_DEFS.find((d) => d.id === 'leash')!.img}" alt="" draggable="false">${s === 'on' ? '解開牽繩' : '扣上牽繩'}`;
+    leashOffer = window.setTimeout(() => (leashBtn.hidden = true), 10_000);
+  }
+  function clipLeash(): void {
+    const s = leashState();
+    if (!s || !pal) return;
+    pal.clip(s === 'off', palYou());
+    dirty = true;
+    offerLeash();
+  }
+  leashBtn.title = touch ? '' : '（L）';
+  leashBtn.addEventListener('click', () => {
+    clipLeash();
+    leashBtn.blur();
+  });
+  function countOuting(now: number): void {
+    if (!pal || !pal.clippable || now < walkTry || inside(pal.at, outline) || inside(pos, outline)) return;
+    walkTry = Infinity;
+    if (hasLeash()) return;
+    void countWalk((t) => msg(t, 6000)).then((r) => {
+      if (closed) return;
+      if (!r) walkTry = performance.now() + 20_000;
+      else if (r.got) {
+        // 卡片收起來了才出現「扣上牽繩」
+        const wait = window.setInterval(() => {
+          if (!closed && document.querySelector('.tc-reveal')) return;
+          clearInterval(wait);
+          if (!closed) offerLeash();
+        }, 300);
+      }
+      else if (r.walks > 0 && r.walks < r.need) msg(`帶小法出門第 ${r.walks} 次`, 4000);
+    });
+  }
+  const tmpAt = new THREE.Vector3();
+  /** 擺好胸背帶、繩子（鏡頭擺好以後，畫之前）：繩子從你的右手到小法背上的圓環 */
+  function drawLeash(): void {
+    const on = !!pal?.leash && dogRoot.visible && !flight;
+    if (leash) leash.harness.visible = leash.rope.visible = on;
+    if (!on || !leash) return;
+    // 坐在飛船裡、離牠很遠（剛瞬間移動）：先不畫繩子
+    const near = Math.hypot(pal!.at[0] - pos[0], pal!.at[1] - pos[1]) < 4 && !aboard();
+    leash.rope.visible = near;
+    if (!near) return;
+    const [k, crawl] = lowness();
+    const h = jointAt(body.visible && bodyNow ? bodyNow : { kind: poseKind, low: k, crawl, phase: 0, swing: 0, run: 0, bend: 0, air: 0, leap: 0, lead: 1, hold: 1 }, 'hand', -1);
+    const foot = body.visible ? body.position.y : eyeFloor + jumper.h;
+    const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
+    leash.hang(new THREE.Vector3(pos[0] + h[0] * c - h[2] * s, foot + h[1], -pos[1] + h[0] * s + h[2] * c), [eyeFloor, dogZ], dogRoot.matrix, root.clientHeight / (2 * Math.max(0.3, camera.position.distanceTo(tmpAt.set(pos[0], foot + 0.5, -pos[1]))) * Math.tan((camera.fov * Math.PI) / 360)));
+    leash.night(nightNow);
+  }
+  setFeed({ near: canFeed, feed: feedDog, leash: leashState, clip: clipLeash });
   /** 跟著你的小法走一步 */
   function stepPal(now: number): void {
     if (!pal) return;
@@ -3430,7 +3499,9 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (was === 'eat' && pal.mode !== 'eat') {
       loveFrom(now);
       msg('小法跟著你了，走出國館牠也會跟。你離開，牠才回國館', 6000);
+      offerLeash();
     }
+    countOuting(now);
   }
 
   /** 擺好小法（離你太遠就藏起來）；回傳要不要一直重畫 */
@@ -3506,6 +3577,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       if (t > -300 && t < 1400 && far < 1.2 && pitch > want + 0.03) lookDown = want;
     }
     const all = dogParts(xiaofa.look, pose);
+    // 扣著牽繩：穿胸背帶（跟著胸口動），織帶壓著的毛不畫
+    const worn = pal?.leash ? (leash ??= newLeash()) : null;
+    worn?.wear(all);
     // 毛：照面積分 DOG_HAIRS 根（臉附近密一點），每一根從表面往外長、捲成 C 字、往下垂；跟雷達上一樣：
     // 背對你的不畫，照「左上前方」的光（照你看過去的方向，不是太陽）從暗到亮（furShade），粗細照畫面上約 0.6 公分、最細 0.6 像素、最粗 2 像素
     {
@@ -3538,6 +3612,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         const [light, dark] = [rgbOf(part.tones[0]), rgbOf(part.tones[1]).map((v, j) => v * FUR_DARK[j])];
         const onFace = /^(head|crown|muzzle|cheek|chin)/.test(part.key);
         for (let i = 0; i < n && k < cap - HAIR_SEGS; i++) {
+          if (worn?.pressed(part.key, i)) continue;
           const h = hs[i];
           const nr = norm3([0, 1, 2].map((j) => (a0[j] * h.s[0]) / r2[0] + (a1[j] * h.s[1]) / r2[1] + (a2[j] * h.s[2]) / r2[2]));
           if (dotv(nr, toward) < -0.25) continue;
@@ -3622,6 +3697,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     floatHearts(now);
     return true;
   }
+  function newLeash(): DogLeash {
+    const l = new DogLeash(xiaofa.look);
+    dogRoot.add(l.harness);
+    scene.add(l.rope);
+    return l;
+  }
   /** 點了小法（跟著你的：轉頭看你、開心一下，趴著的可能翻肚，坐著的可能跑過來搭腳；平常的：轉頭看你、轉過來坐下、趴著的可能翻肚、近的可能跑過來搭腳） */
   function petTheDog(): void {
     // 跟著你的小法：轉頭看你、開心一下（趴著的坐起來）
@@ -3633,6 +3714,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       o.onPetDog?.(xiaofa.id);
       dirty = true;
       offerTrail();
+      offerLeash();
       return;
     }
     // 點小法：轉頭看你，或轉過來面向你坐下（跟雷達上一樣，「你」是你站的地方）
@@ -3648,6 +3730,8 @@ export function openPark3D(o: Park3DOptions): () => void {
   // 點了小法出現「跟著小法」（10 秒沒按就收起來），按了你自己走在牠後面（離牠 TRAIL_M 公尺、轉頭看著牠，離遠了、牠跑起來你也跑）；
   // 自己走、按「不跟了」、牠走到你過不去的地方就停。跟著你的小法（餵了雞肉乾）也可以（2026-12-18 使用者說的）：你跟著牠的時候牠帶路（DogPal.lead）
   const TRAIL_M = 2.4;
+  /** 扣著牽繩：在繩子長度內 */
+  const trailM = (): number => (pal?.leash ? 1.5 : TRAIL_M);
   const trailBtn = $<HTMLButtonElement>('.p3d-trail');
   let trailing = false;
   let trailOffer = 0;
@@ -3696,7 +3780,8 @@ export function openPark3D(o: Park3DOptions): () => void {
       stopTrail();
       return null;
     }
-    const go = dist > TRAIL_M + 0.4 ? 1 : dist > TRAIL_M ? (dist - TRAIL_M) / 0.4 : 0;
+    const keep = trailM();
+    const go = dist > keep + 0.4 ? 1 : dist > keep ? (dist - keep) / 0.4 : 0;
     // 走的時候轉頭看著牠、稍微低頭（自己拖曳畫面的時候不轉；停下來可以自己轉頭看）
     if (go > 0.05 && !drag) {
       const full = Math.PI * 2;
@@ -3706,7 +3791,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       pitch += (Math.max(-0.45, -Math.atan2(1.2, Math.max(dist, 1))) - pitch) * k;
       dirty = true;
     }
-    trailStuck = go > 0.5 && dist > TRAIL_M + 1 && Math.hypot(vel[0], vel[1]) < 0.15 ? trailStuck + dt : 0;
+    trailStuck = go > 0.5 && dist > keep + (pal?.leash ? 0.3 : 1) && Math.hypot(vel[0], vel[1]) < 0.15 ? trailStuck + dt : 0;
     if (trailStuck > 3) {
       stopTrail('小法走到你過不去的地方了');
       return null;
@@ -4139,6 +4224,13 @@ export function openPark3D(o: Park3DOptions): () => void {
   let climbK = 0;
   const toward0 = (v: number, to: number, dt: number, rate: number): number => (Math.abs(to - v) < 0.01 ? to : v + (to - v) * Math.min(1, dt * rate));
   let lastBodyAt: Pt = [NaN, NaN];
+  /** 蹲下、坐下到哪裡（0 站著～1 到底）、從蹲著變成爬多少 */
+  const lowness = (): [number, number] => {
+    const low = poseKind === 'chair' ? (seat?.seat ?? 0.45) + SEAT_EYE : CROUCH_EYE;
+    return [Math.max(0, Math.min(1, (EYE - eyeH) / (EYE - low))), poseKind === 'crouch' ? Math.max(0, Math.min(1, (CROUCH_EYE - eyeH) / (CROUCH_EYE - CRAWL_EYE))) : 0];
+  };
+  /** 虛線人現在的姿勢（牽繩要知道手在哪） */
+  let bodyNow: Motion | null = null;
   /** 人跟著站的地方、面向、蹲下坐下跳起來、走路擺手腳；回傳還在擺（要重畫） */
   function updateBody(dt: number): boolean {
     if (flying()) return sitInShip(), false;
@@ -4151,9 +4243,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     const moved = Number.isFinite(lastBodyAt[0]) ? Math.hypot(pos[0] - lastBodyAt[0], pos[1] - lastBodyAt[1]) : 0;
     lastBodyAt = [pos[0], pos[1]];
     // 姿勢：眼睛從站著的高度降到那個姿勢的高度走了多少；蹲著再低下去是爬
-    const low = poseKind === 'chair' ? (seat?.seat ?? 0.45) + SEAT_EYE : CROUCH_EYE;
-    const k = Math.max(0, Math.min(1, (EYE - eyeH) / (EYE - low)));
-    const crawl = poseKind === 'crouch' ? Math.max(0, Math.min(1, (CROUCH_EYE - eyeH) / (CROUCH_EYE - CRAWL_EYE))) : 0;
+    const [k, crawl] = lowness();
     // 走路：照走了多遠擺；停下來慢慢收回來（在空中、移到座位上不擺）
     const speed = Math.hypot(vel[0], vel[1]);
     // 貼在 101 的牆上：照爬了多遠擺手腳、面向牆
@@ -4172,8 +4262,9 @@ export function openPark3D(o: Park3DOptions): () => void {
       lead = Math.sin(walkPhase) > 0 ? -1 : 1;
     }
     airK = toward(airK, falling ? 1 : jumper.airborne ? Math.min(1, jumper.h / 0.12) : 0, 16);
-    const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead, climb: climbK };
-    const key = `${poseKind}|${lead}|${[k, crawl, (walkSwing || climbK) && walkPhase, walkSwing, runK, m.bend, airK, leap, climbK].map((v) => v.toFixed(3)).join()}`;
+    const m: Motion = { kind: poseKind, low: k, crawl, phase: walkPhase, swing: walkSwing, run: runK, bend: Math.min(1, jumper.dip / READY_DIP), air: airK, leap, lead, climb: climbK, hold: pal?.leash ? 1 : 0 };
+    bodyNow = m;
+    const key = `${poseKind}|${lead}|${m.hold}|${[k, crawl, (walkSwing || climbK) && walkPhase, walkSwing, runK, m.bend, airK, leap, climbK].map((v) => v.toFixed(3)).join()}`;
     if (key !== bodyKey) {
       bodyKey = key;
       bodyGeo.setPositions(bodySegments(m));
@@ -7020,6 +7111,11 @@ export function openPark3D(o: Park3DOptions): () => void {
         e.preventDefault();
         return playGame();
       }
+      // L 扣上、解開牽繩（2026-12-29）
+      if (k === 'l' && !e.repeat && leashState()) {
+        e.preventDefault();
+        clipLeash();
+      }
       if (k === 'm' && riding()) {
         e.preventDefault();
         if (!e.repeat) pickDest();
@@ -7344,6 +7440,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       camera.rotation.set(devCam[4], -devCam[3], 0);
       skyGroup.position.copy(camera.position);
     }
+    drawLeash();
     placeGrass();
     skipTiny();
     if (bendU.value) bendScene();
@@ -7369,7 +7466,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (tinyAt.distanceToSquared(camera.position) < 225) return;
     tinyAt.copy(camera.position);
     const px = (root.clientHeight * renderer.getPixelRatio()) / Math.tan((camera.fov * Math.PI) / 360);
-    const live = new Set<THREE.Object3D>([skyGroup, dogRoot, body, sun, sun.target, ...(taxi ? [taxi.car.group] : [])]);
+    const live = new Set<THREE.Object3D>([skyGroup, dogRoot, ...(leash ? [leash.rope] : []), body, sun, sun.target, ...(taxi ? [taxi.car.group] : [])]);
     for (const top of scene.children) {
       // 有名字的（街道、101、作品、市政問題…）自己管
       if (top.name || live.has(top) || !top.visible) continue;
@@ -7411,7 +7508,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         can: (p: Pt) => canStand(p),
         step: palStep,
         wild: () => wild,
-        pal: () => (pal ? { at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw, playing: pal.playing, excite: pal.excite, life: palLife(pal.at, 20) } : null),
+        pal: () => (pal ? { leash: pal.leash, calling: pal.calling, at: pal.at, z: pal.z, mode: pal.mode, do: pal.seg.do, heading: pal.heading, you: pos, yaw, playing: pal.playing, excite: pal.excite, life: palLife(pal.at, 20) } : null),
         // 點小法、固定跟著你的小法的亂數（測試翻肚、搭腳、去聞東西）
         pet: () => petTheDog(),
         palLog: () => palLog.splice(0),

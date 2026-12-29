@@ -2,6 +2,7 @@
  * 收集卡（尋找小法）：在汪星的 3D 國館點到小法就拿到 No.001（雷達上點到不算，前端決定）；
  * 回報、確認、放上雷達的活動累計滿 5 則拿到 No.002「古錐媽的肉乾」，每一則給一枚順幣（v1.827；順幣拿來許願 wishes.ts、瞬間移動）。
  * No.004「滅鼠行動」過關由伺服器給（rat.ts，2026-12-29 使用者說「過關可以在收藏那邊拿到一張卡片」）；No.005 在 3D 登上台北 101 頂端（使用者說的）。
+ * No.006 帶小法出門 5 次（walkDog，2026-12-29 使用者說的），一起拿到可以一直用的牽繩。
  * 不用登入，用瀏覽器的裝置代碼（加鹽雜湊）認人；伺服器記哪張卡、什麼時候、在哪裡拿到，第幾位拿到照拿到的順序算（id 由小到大）
  */
 import type { Env } from './env';
@@ -9,14 +10,15 @@ import { hashSalt, ReportError } from './reports';
 import { sha1Hex } from './sources/text';
 
 /** 有哪些卡，每張卡可以寫的地點（小法：前端照小法當時的位置判斷，伺服器只收這幾個，其他的寫最後一個；肉乾：回報拿到的） */
-export const CARDS = { xiaofa: ['碑林', '翠湖', '映池', '國父紀念館', '櫻花步道', '中山公園'], jerky: ['回報'], mayor: ['洋流總部'], rat: ['民權東路三段60巷'], tower101: ['台北 101 頂端'] } as const;
+export const CARDS = { xiaofa: ['碑林', '翠湖', '映池', '國父紀念館', '櫻花步道', '中山公園'], jerky: ['回報'], mayor: ['洋流總部'], rat: ['民權東路三段60巷'], tower101: ['台北 101 頂端'], leash: ['汪星'] } as const;
 export type CardId = keyof typeof CARDS;
 /** 點到就拿得到的卡（/api/cards/claim）；其他的照規則由伺服器給（肉乾：回報累計） */
 // 你的市長（No.003）：在瀏覽器裡看完洋流總部的動畫、點完五個政策按鈕才領（跟小法一樣是瀏覽器判斷的）
 // 台北 101 頂端（No.005）：在 3D 爬到尖塔頂端就領，也是瀏覽器判斷的
 const TAP_CARDS: readonly CardId[] = ['xiaofa', 'mayor', 'tower101'];
 /** 道具（順幣：順著洋流的金幣，v1.542 起每滿 5 則可以選肉乾或順幣，v1.579 每滿 5 則一枚，v1.827 每一則一枚） */
-export const ITEMS = { jerky: '古錐媽的肉乾', coin: '順幣' } as const;
+// 牽繩（2026-12-29）：帶小法出門滿 WALKS_FOR_LEASH 次給一條，扣上、解開都是 3D 裡自己算的，不會用掉
+export const ITEMS = { jerky: '古錐媽的肉乾', coin: '順幣', leash: '牽繩' } as const;
 export type ItemId = keyof typeof ITEMS;
 /** 還沒選的獎勵：item_grants 先記成 pick，選了改成那個道具（同一個原因只有一筆，所以不會選兩次） */
 export const PICK = 'pick';
@@ -72,7 +74,8 @@ export async function myCards(env: Env, device: string | null): Promise<{ cards:
   const all = (i.results ?? []) as Array<{ item: string; count: number }>;
   return {
     cards: (c.results ?? []) as CardClaim[],
-    items: all.filter((x): x is ItemCount => Object.prototype.hasOwnProperty.call(ITEMS, x.item)),
+    // 牽繩一條就夠：兩台都拿過、搬到一起的也只算一條
+    items: all.filter((x): x is ItemCount => Object.prototype.hasOwnProperty.call(ITEMS, x.item)).map((x) => (x.item === 'leash' ? { ...x, count: 1 } : x)),
     picks: all.find((x) => x.item === PICK)?.count ?? 0,
   };
 }
@@ -198,6 +201,33 @@ export async function feedDog(env: Env, device: string | null, now: number): Pro
   return { items: (await myCards(env, device)).items };
 }
 
+/** 帶小法出門幾次拿到牽繩 */
+export const WALKS_FOR_LEASH = 5;
+/**
+ * 帶小法出門一次（2026-12-29 使用者說「帶他出去5次 新增牽繩道具 可重複使用 並增加收藏卡片」）：3D 裡跟著你的小法跟你一起走出國館時送來，
+ * 記一次（最多記到餵過幾根雞肉乾：每次都要先餵，牠才會跟你出門），滿 WALKS_FOR_LEASH 次給牽繩和 No.006 卡（reward）。
+ * 已經有牽繩的不再記。這個功能上線以前帶出去的沒有紀錄，從 0 開始算
+ */
+export async function walkDog(env: Env, device: string | null, now: number): Promise<{ walks: number; need: number; reward: { card?: CardClaim; items: ItemCount[] } }> {
+  if (!device) throw new ReportError(400, '缺少裝置代碼，請重新整理頁面');
+  const count = async (): Promise<number> => (await env.DB.prepare('SELECT COUNT(*) AS n FROM dog_walks WHERE device_id = ?').bind(device).first<{ n: number }>())?.n ?? 0;
+  const reward: { card?: CardClaim; items: ItemCount[] } = { items: [] };
+  if (await env.DB.prepare("SELECT 1 AS x FROM item_grants WHERE device_id = ? AND item = 'leash'").bind(device).first()) return { walks: await count(), need: WALKS_FOR_LEASH, reward };
+  // 以前一次餵一整包的（eaten 是 0、used_for 是 feed:xiaofa）算餵過一次
+  await env.DB.prepare(
+    `INSERT INTO dog_walks (device_id, created_at) SELECT ?1, ?2
+      WHERE (SELECT COUNT(*) FROM dog_walks WHERE device_id = ?1) < (SELECT COALESCE(SUM(MAX(eaten, CASE WHEN used_for = 'feed:xiaofa' THEN 1 ELSE 0 END)), 0) FROM item_grants WHERE device_id = ?1 AND item = 'jerky')`,
+  )
+    .bind(device, now)
+    .run();
+  const walks = await count();
+  if (walks < WALKS_FOR_LEASH) return { walks, need: WALKS_FOR_LEASH, reward };
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO item_grants (device_id, item, reason, created_at) VALUES (?, 'leash', 'walks', ?)").bind(device, now).run();
+  if (r.meta.changes) reward.items = [{ item: 'leash', count: 1 }];
+  reward.card = await giveCard(env, device, 'leash', '汪星', now);
+  return { walks, need: WALKS_FOR_LEASH, reward };
+}
+
 /**
  * 用順幣買道具（2026-12-17 使用者說「順幣加入買雞肉乾的功能 一包5枚」）：目前只有雞肉乾，一次買一包。
  * 同一個 batch（一起成功或一起取消）：順幣夠才給一包，有給才扣順幣（used_for = buy:…，跟那一包的 reason 一樣）
@@ -228,7 +258,7 @@ export async function uncreditReport(env: Env, postId: string): Promise<void> {
   await env.DB.prepare('DELETE FROM report_credits WHERE post_id = ?').bind(postId).run();
 }
 
-/** 照規則給一張卡（滅鼠行動過關）：這次才拿到的回傳那張，早就有的回傳 undefined */
+/** 照規則給一張卡（滅鼠行動過關、帶小法出門 5 次）：這次才拿到的回傳那張，早就有的回傳 undefined */
 export async function giveCard(env: Env, device: string, card: CardId, place: string, now: number): Promise<CardClaim | undefined> {
   const r = await env.DB.prepare('INSERT OR IGNORE INTO card_claims (card, device_id, place, created_at) VALUES (?, ?, ?, ?)').bind(card, device, place, now).run();
   if (!r.meta.changes) return undefined;
@@ -345,6 +375,8 @@ export function moveOwned(env: Env, from: string, to: string): D1PreparedStateme
     env.DB.prepare('UPDATE plan_photos SET device_id = ? WHERE device_id = ?').bind(to, from),
     // 滅鼠行動的成績（2026-12-28）
     env.DB.prepare('UPDATE rat_runs SET device_id = ? WHERE device_id = ?').bind(to, from),
+    // 帶小法出門幾次（2026-12-29）
+    env.DB.prepare('UPDATE dog_walks SET device_id = ? WHERE device_id = ?').bind(to, from),
   ];
 }
 

@@ -7,7 +7,7 @@
  * 這個瀏覽器另外記一份（dr.cards、dr.items、dr.picks）：點小法時拿過的就不再問伺服器
  */
 import { FIRST_COINS, PRIZES, RAT_OPEN, WEEK_COINS } from './rat-rules';
-import { accountToken, ADOPT_COINS, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTaxi, spendTeleport, sendWish, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
+import { accountToken, ADOPT_COINS, buyItem, cachedNickname, claimCard, feedDog, fetchMyCards, fetchMyWishes, makeTransferCode, markWishesSeen, pickReward, redeemTransferCode, sendTweak, spendTaxi, spendTeleport, sendWish, walkDog, withdrawWish, type CardClaim, type ItemCount, type MyWishes, type Wish, type WishStatus, type WishTweak } from './api';
 
 export interface CardDef {
   /** 跟伺服器的 CARDS 一樣 */
@@ -101,6 +101,19 @@ export const CARD_DEFS: CardDef[] = [
     serial: (c) => `第 ${c.serial} 位登頂的人`,
     got: '登上 101 頂端了！',
   },
+  // 2026-12-29 使用者說「帶他出去5次 新增牽繩道具 可重複使用 並增加收藏卡片」：在汪星的 3D 帶小法走出國館 5 次，由伺服器給（worker walkDog）；圖是 3D 裡扣著牽繩的小法
+  {
+    id: 'leash',
+    no: 6,
+    name: '小法的牽繩',
+    img: `${BASE}cards/leash.webp`,
+    about: '綠色織帶配咖啡色皮革。一看到牽繩，小法就知道要出門了。',
+    hints: ['常帶小法出門'],
+    series: '汪星・散步',
+    found: () => '帶小法出門 5 次',
+    serial: (c) => `第 ${c.serial} 位牽著小法的人`,
+    got: '拿到小法的牽繩了！',
+  },
 ];
 
 /** 道具（用法之後再設計）：跟卡片分開，道具欄只寫名字、有幾個，不寫說明；圖在 public/items/ */
@@ -118,6 +131,8 @@ export const ITEM_DEFS: ItemDef[] = [
   // 雞肉乾算根數（2026-12-18 起餵小法一次一根，一包五根）
   { id: 'jerky', name: '雞肉乾', img: `${BASE}items/jerky.webp`, unit: '根' },
   { id: 'coin', name: '順幣', img: `${BASE}items/coin.webp`, unit: '枚' },
+  // 牽繩（2026-12-29）：帶小法出門 5 次拿到，可以一直用（不寫有幾個）
+  { id: 'leash', name: '牽繩', img: `${BASE}items/leash.webp`, unit: '條' },
 ];
 /** 回報滿 5 則的獎勵可以選哪些（跟伺服器的 PICKABLE 一樣）：選項上寫的名字、一句話 */
 const PICK_OPTS: Array<{ id: string; label: string; sub: string }> = [
@@ -590,7 +605,9 @@ export function openItems(): void {
     const pickRow = picks > 0 ? `<div class="tc-pick-row"><span>還有 <b>${picks}</b> 份獎勵可以選（肉乾或順幣）</span><button type="button" class="chip primary" data-open-pick>選獎勵</button></div>` : '';
     const cells = bagItems(myItems()).map((x) => {
       const d = ITEM_DEFS.find((y) => y.id === x.item)!;
-      const inner = `<span class="tc-item-icon"><img src="${d.img}" alt="" draggable="false"><span class="tc-item-count" aria-label="${x.count} ${esc(d.unit)}">×${x.count}</span></span><span class="tc-item-name">${esc(d.name)}</span>`;
+      const count = x.item === 'leash' ? '' : `<span class="tc-item-count" aria-label="${x.count} ${esc(d.unit)}">×${x.count}</span>`;
+      const inner = `<span class="tc-item-icon"><img src="${d.img}" alt="" draggable="false">${count}</span><span class="tc-item-name">${esc(d.name)}</span>`;
+      if (x.item === 'leash') return `<li class="tc-item"><button type="button" class="tc-item-tap" data-leash title="帶小法散步">${inner}</button></li>`;
       // 順幣點了選許願、瞬間移動（v1.816）或買雞肉乾（2026-12-17）
       return x.item === 'coin' ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-coin title="${x.count ? '許願、瞬間移動、買雞肉乾' : '看怎麼拿到順幣'}">${inner}</button></li>` : `<li class="tc-item"><button type="button" class="tc-item-tap" data-jerky title="餵小法">${inner}</button></li>`;
     });
@@ -610,6 +627,7 @@ export function openItems(): void {
     if (t.closest('[data-open-pick]')) openPick(false, redraw);
     if (t.closest('[data-coin]')) openCoin(redraw);
     if (t.closest('[data-jerky]')) openJerky();
+    if (t.closest('[data-leash]')) openLeash();
     if (t.closest('[data-bottle]')) {
       el.querySelector<HTMLElement>('[data-close]')?.click();
       bottleHook?.open();
@@ -618,10 +636,12 @@ export function openItems(): void {
   syncMine(el, redraw);
 }
 
-/** 餵小法（park3d.ts 開著的時候設定）：小法在不在你旁邊、餵牠 */
+/** 餵小法（park3d.ts 開著的時候設定）：小法在不在你旁邊、餵牠；牽繩：小法跟著你的時候扣上、解開（null 是現在扣不了） */
 export interface FeedHook {
   near: () => boolean;
   feed: () => void;
+  leash: () => 'on' | 'off' | null;
+  clip: () => void;
 }
 let feedHook: FeedHook | null = null;
 export function setFeed(h: FeedHook | null): void {
@@ -651,6 +671,35 @@ function openJerky(): void {
     if (!(e.target as HTMLElement).closest('[data-feed]')) return;
     for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
     feedHook?.feed();
+  });
+}
+
+/** 有牽繩嗎 */
+export const hasLeash = (): boolean => myItems().some((x) => x.item === 'leash');
+/** 帶小法走出國館了（3D 裡一次出門送一次）：回傳第幾次、要幾次；滿了翻開牽繩卡。送不出去是 null（等一下再試） */
+export async function countWalk(notify: (msg: string) => void): Promise<{ walks: number; need: number; got: boolean } | null> {
+  const r = await walkDog();
+  if (!r.ok) return null;
+  const got = r.data.reward.items.length > 0 || !!r.data.reward.card;
+  if (got) await gotReward(r.data.reward, notify);
+  return { walks: r.data.walks, need: r.data.need, got };
+}
+/** 點牽繩：在 3D 裡小法跟著你的話直接扣上、解開；不然寫怎麼用 */
+function openLeash(): void {
+  const now = feedHook?.leash() ?? null;
+  const el = overlay(
+    'tc-coin',
+    `<div class="tc-box"><div class="tc-main"><div class="tc-head"><h2>牽繩</h2><button type="button" class="chip" data-close>關閉</button></div>
+      <div class="tc-coin-opt">
+        <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'leash')!.img}" alt="" draggable="false">
+        <div class="tc-coin-what"><b>帶小法散步</b><small>${now ? '扣上以後小法只在牽繩範圍裡走動，解開又可以自己去逛。' : '在汪星的 3D 餵小法一根雞肉乾，牠跟著你的時候就能扣上。扣上以後牠只在牽繩範圍裡走動，解開又可以自己去逛。'}可以一直用。</small></div>
+        ${now ? `<button type="button" class="chip primary" data-clip>${now === 'on' ? '解開' : '扣上'}</button>` : ''}
+      </div></div></div>`,
+  );
+  el.addEventListener('click', (e) => {
+    if (!(e.target as HTMLElement).closest('[data-clip]')) return;
+    for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
+    feedHook?.clip();
   });
 }
 

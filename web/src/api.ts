@@ -859,6 +859,11 @@ export function feedDog(): Promise<Result<{ items: ItemCount[] }>> {
   return deviceJson('/api/cards/feed', 'POST', {});
 }
 
+/** 帶小法出門一次（2026-12-29）：記一次，滿 need 次拿到牽繩和 No.006 卡（reward：這次新拿到的） */
+export function walkDog(): Promise<Result<{ walks: number; need: number; reward: { card?: CardClaim; items: ItemCount[] } }>> {
+  return deviceJson('/api/cards/walk', 'POST', {});
+}
+
 /** 用順幣買道具（2026-12-17；目前只有 jerky，一包雞肉乾 5 枚），回傳這台現在的道具 */
 export function buyItem(item: 'jerky'): Promise<Result<{ item: string; items: ItemCount[] }>> {
   return deviceJson('/api/cards/buy', 'POST', { item });

@@ -1,6 +1,6 @@
 import type { SpotKind } from '../src/dogs';
 import { describe, expect, it } from 'vitest';
-import { CELL_M, cellOf, DogPal, EAT_MS, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
+import { CELL_M, cellOf, DogPal, EAT_MS, LEASH_M, palPose, ROAM_M, type PalCritter, type PalLife, type PalStep, type PalYou } from '../src/dog-pal';
 
 type Pt = [number, number];
 const open: PalStep = () => 0;
@@ -570,5 +570,112 @@ describe('跟著你的小法抬腳尿尿（2026-12-21 使用者說加）', () =>
       if (after) expect(['walk', 'trot', 'run', 'sniff', 'stand', 'idle', 'gaze', 'sit', 'lie', 'bow']).toContain(after);
     }
     expect(checked).toBeGreaterThan(0);
+  });
+});
+
+describe('扣上牽繩（2026-12-29 使用者說「使用後 小法只能在在牽繩範圍走動」）', () => {
+  /** 牽著：吃完坐在你面前，扣上 */
+  const tied = (seed: number, step = open): { pal: DogPal; you: PalYou } => {
+    const g = fed(step);
+    seeded(g.pal, seed);
+    g.pal.clip(true, g.you);
+    for (let t = 0; t < 4 && !g.pal.leash; t += DT) g.pal.step(DT, g.you, step);
+    expect(g.pal.leash).toBe(true);
+    return g;
+  };
+  it('你站著：牠在牽繩範圍裡走走、聞東西、坐著看你，不會超過；解開就跑出去逛', () => {
+    let [sniffs, spots] = [0, 0];
+    let wide = 0;
+    for (const seed of [3, 8, 15]) {
+      const { pal, you } = tied(seed);
+      const cells = new Set<string>();
+      let was = '';
+      for (let t = 0; t < 90; t += DT) {
+        const at: Pt = [...pal.at];
+        pal.step(DT, you, open, () => [{ at: [1.6, 1.2], kind: 'other' }, { at: [-1.2, -1.7], kind: 'other' }, { at: [5, 5], kind: 'other' }]);
+        expect(dist(pal, you)).toBeLessThanOrEqual(LEASH_M + 1e-6);
+        // 不會一下子跳到別的地方、不會從你身上走過去
+        expect(Math.hypot(pal.at[0] - at[0], pal.at[1] - at[1])).toBeLessThan(0.09);
+        expect(dist(pal, you)).toBeGreaterThan(0.35);
+        cells.add(pal.at.map((v) => Math.round(v / 0.7)).join());
+        if (pal.seg.do === 'sniff' && was !== 'sniff') sniffs++;
+        was = pal.seg.do;
+      }
+      spots += cells.size;
+      pal.clip(false, you);
+      for (let t = 0; t < 60; t += DT) {
+        pal.step(DT, you, open, THINGS);
+        wide = Math.max(wide, dist(pal, you));
+      }
+    }
+    expect(sniffs).toBeGreaterThan(3);
+    expect(spots).toBeGreaterThan(18);
+    expect(wide).toBeGreaterThan(4);
+  });
+  it('你走、跑、轉彎：牠跟在旁邊，牽繩拉直了輕輕被帶著走，不會落後', () => {
+    for (const speed of [1.2, 2.2, 5.5]) {
+      const { pal, you } = tied(5);
+      let [n, near, last] = [0, 0, [...pal.at] as Pt];
+      walk(pal, you, [[0, 12], [9, 14], [9, 2], [-4, 2]], speed, open, (d) => {
+        expect(d).toBeLessThanOrEqual(LEASH_M + 1e-6);
+        expect(Math.hypot(pal.at[0] - last[0], pal.at[1] - last[1])).toBeLessThan((speed * 1.35 + 4.5) * DT * 1.3);
+        last = [...pal.at];
+        n++;
+        if (d < LEASH_M - 0.05) near++;
+      });
+      // 大部分時間繩子是鬆的（不是一路被拖著）
+      expect([speed, near / n > 0.6]).toEqual([speed, true]);
+    }
+  });
+  it('離你很遠的時候按：先跑回來，走到繩子長度內才扣上；還在吃的時候扣不上', () => {
+    const { pal, you } = fed();
+    pal.at = [7, 6];
+    pal.clip(true, you);
+    expect([pal.leash, pal.calling]).toEqual([false, true]);
+    let t = 0;
+    for (; t < 10 && !pal.leash; t += DT) pal.step(DT, you, open, THINGS);
+    expect(pal.leash).toBe(true);
+    expect(t).toBeLessThan(6);
+    const g = start();
+    expect(g.pal.clippable).toBe(false);
+    g.pal.clip(true, g.you);
+    expect([g.pal.leash, g.pal.calling]).toEqual([false, false]);
+  });
+  it('有牆的時候不穿牆；瞬間移動了還是在牽繩範圍裡', () => {
+    const { pal, you } = tied(11, wall);
+    walk(pal, you, [[0, 5], [9.5, 5], [9.5, 8], [2, 8]], 2.2, wall, (d) => expect(d).toBeLessThan(LEASH_M + 1.3));
+    wait(pal, you, 2, wall);
+    expect(dist(pal, you)).toBeLessThanOrEqual(LEASH_M + 1e-6);
+    expect(pal.at[1]).toBeGreaterThan(6);
+    you.at = [60, 60];
+    pal.step(DT, you, open);
+    expect(dist(pal, you)).toBeLessThanOrEqual(LEASH_M + 1e-6);
+  });
+  it('看到遠的生物：站著盯著看，不會衝過去', () => {
+    const { pal, you } = tied(6);
+    const life: PalLife = (at, r) => (Math.hypot(at[0], at[1] - 7) < r ? [{ id: 'w1', kind: 'beast', at: [0, 7], z: 0.6, r: 0.5 }] : []);
+    let watched = 0;
+    for (let t = 0; t < 40; t += DT) {
+      pal.step(DT, you, open, undefined, life);
+      expect(dist(pal, you)).toBeLessThanOrEqual(LEASH_M + 1e-6);
+      if (pal.playing?.endsWith('watch')) watched += DT;
+    }
+    expect(watched).toBeGreaterThan(2);
+  });
+  it('牠帶路的時候一樣扣著：走在前面，拉直了等你', () => {
+    const { pal, you } = tied(9);
+    pal.lead = true;
+    let gone = 0;
+    for (let t = 0; t < 60; t += DT) {
+      const d: Pt = [pal.at[0] - you.at[0], pal.at[1] - you.at[1]];
+      const l = Math.hypot(...d);
+      const v = 2.2 * Math.max(0, Math.min(1, (l - 1.55) / 0.4));
+      you.vel = l > 1e-3 ? [(d[0] / l) * v, (d[1] / l) * v] : [0, 0];
+      you.at = [you.at[0] + you.vel[0] * DT, you.at[1] + you.vel[1] * DT];
+      pal.step(DT, you, open, THINGS);
+      expect(dist(pal, you)).toBeLessThanOrEqual(LEASH_M + 1e-6);
+      gone = Math.max(gone, Math.hypot(you.at[0], you.at[1]));
+    }
+    expect(gone).toBeGreaterThan(4);
   });
 });

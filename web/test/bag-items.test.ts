@@ -15,7 +15,7 @@ describe('道具欄列哪些道具（2026-12-24 使用者說「一開始沒有�
 describe('卡冊有哪些卡', () => {
   it('編號照順序、代號不重複，每張都有圖和提示', () => {
     expect(CARD_DEFS.map((d) => d.no)).toEqual(CARD_DEFS.map((_, i) => i + 1));
-    expect(CARD_DEFS.map((d) => d.id)).toEqual(['xiaofa', 'jerky', 'mayor', 'rat', 'tower101']);
+    expect(CARD_DEFS.map((d) => d.id)).toEqual(['xiaofa', 'jerky', 'mayor', 'rat', 'tower101', 'leash']);
     for (const d of CARD_DEFS) expect([d.img, d.hints.length > 0]).toEqual([expect.stringMatching(new RegExp(`cards/${d.id}\\.webp$`)), true]);
   });
 });

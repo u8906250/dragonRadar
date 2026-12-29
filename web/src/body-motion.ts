@@ -121,6 +121,9 @@ const LEAP: [Pose, Pose] = [
 /** 爬 101（2026-12-22）：面向牆（-Z），手往上抓、膝蓋彎、腳尖踩著牆；左手跟右腳一起往上 */
 const CLIMB: Pose = { head: [0, 1.5, -0.12], neck: [0, 1.36, -0.1], shoulder: [-0.2, 1.34, -0.12], elbow: [-0.3, 1.52, -0.28], hand: [-0.24, 1.8, -0.36], hip: [-0.12, 0.92, -0.12], knee: [-0.2, 0.72, -0.38], heel: [-0.16, 0.42, -0.28], toe: [-0.16, 0.4, -0.4] };
 
+/** 牽著牽繩的右手（列左邊的，右邊 x 反過來） */
+const HOLD: Partial<Record<Joint, V3>> = { elbow: [-0.26, 1.1, 0.03], hand: [-0.25, 1, -0.27] };
+
 /** 現在的樣子：每個都是 0（沒有）～1（完全是） */
 export interface Motion {
   /** 蹲下、坐下：哪一種、蹲到哪裡 */
@@ -139,6 +142,8 @@ export interface Motion {
   lead: 1 | -1;
   /** 貼在牆上爬（phase 照爬了多遠走） */
   climb?: number;
+  /** 右手牽著小法的牽繩：手抬到身體前面（2026-12-29） */
+  hold?: number;
 }
 const mix = (a: V3, b: V3, k: number): V3 => (k <= 0 ? a : [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
 /** 一個關節現在在哪（side 1 左、-1 右） */
@@ -166,6 +171,8 @@ export function jointAt(m: Motion, j: Joint, side: 1 | -1): V3 {
     if (j === 'knee' || j === 'heel' || j === 'toe') [q[1], q[2]] = [q[1] + Math.max(0, -c) * 0.04, q[2] + s * 0.11];
     p = mix(p, q, m.crawl);
   }
+  const held = side === -1 && m.hold ? HOLD[j] : undefined;
+  if (held) p = mix(p, held, 0.85 * m.hold! * up * (1 - m.crawl));
   p = mix(p, BEND[j], m.bend * up);
   if (m.air > 0) p = mix(p, mix(AIR[j], LEAP[side === m.lead ? 0 : 1][j], m.leap), m.air * up);
   if (m.climb) {
