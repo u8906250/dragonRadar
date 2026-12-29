@@ -9,6 +9,7 @@ import { BOOK_TYPES } from '../src/books';
 import { FOOD_SHOP_TYPES } from '../src/food';
 import { SIGHT_TYPES } from '../src/sights';
 import { PET_TYPES } from '../src/pets';
+import { setCustomTypes } from '../src/customTypes';
 
 describe('政黨雷達的市政問題（2026-12-06）', () => {
   it('reads each issue with its place and type, without opening hours', () => {
@@ -89,5 +90,25 @@ describe('沒寫地點的市政問題放在台北市政府裡面（2026-12-22）
   it('判讀說明：沒寫地點的也收、不要猜地點', () => {
     expect(PARTY_SPEC.system).toContain('沒寫具體地點的市政問題也收');
     expect(PARTY_SPEC.system).not.toContain('只收寫得出具體地點的問題');
+  });
+});
+
+describe('在台灣某個地點辦的統戰活動也收（2026-12-29）', () => {
+  it('有「統戰」類型就分到那一類，沒有就分到其他；只是談論、沒寫地點的不收', () => {
+    const t = { key: 'u_test1', label: '統戰', scope: 'party' as const, icon: 'magnet', color: '#c2410c', created_at: 0 };
+    try {
+      setCustomTypes([t]);
+      expect(PARTY_SPEC.system).toContain('統戰活動要收');
+      expect(PARTY_SPEC.system).toContain('type 填 u_test1；');
+      expect(JSON.stringify(PARTY_SPEC.schema)).toContain('"u_test1"');
+      expect(normalizeParty({ is_event: true, reason: null, tags: [], events: [{ name: '某某市場宴會廳辦一國兩制論壇', type: 'u_test1', place_text: '某某市場', place_query: null, confidence: 0.9 }] })?.events[0].extra).toMatchObject({ type: 'u_test1' });
+      // 別的雷達的同名類型不算
+      setCustomTypes([{ ...t, scope: 'taipai' }]);
+      expect(PARTY_SPEC.system).toContain('type 填 other；');
+    } finally {
+      setCustomTypes([]);
+    }
+    expect(PARTY_SPEC.system).toContain('type 填 other；');
+    expect(PARTY_SPEC.system).toContain('只是談論統戰、統一、中國的評論，沒寫在哪裡辦');
   });
 });

@@ -6,7 +6,7 @@
  * 原貼文刪了自動下架，管理者可以下架。一般人不能回報（reports.ts submitLink）
  */
 import { aiTags, parseLoose, str, TAGS_SCHEMA, type Extraction, type ExtractSpec } from './extract';
-import { customTypeOptions, withCustomTypes } from './customTypes';
+import { customTypeOptions, customTypes, withCustomTypes } from './customTypes';
 import { MAX_STORES, storeEvents } from './taipai';
 import { toLL } from '../../web/src/woof-land';
 
@@ -49,9 +49,13 @@ export const ISSUE_TYPES: Record<string, string> = {
 /** 問題類型加上管理者新增的（customTypes.ts，排在「其他」前面） */
 export const issueTypes = (): Record<string, string> => withCustomTypes(ISSUE_TYPES, 'party');
 
+/** 統戰活動分到哪一類：管理者新增的「統戰」類型（2026-12-29），改名、刪掉了就分到「其他」 */
+const unitedFrontType = (): string => customTypes('party').find((t) => t.label === '統戰')?.key ?? 'other';
+
 const partyPrompt = (): string => `你是「政黨雷達」的市政問題抽取器。你會收到一則台灣的 Threads 貼文，判斷它是不是在講某個實際地點的市政問題，並抽出每一個問題的資料。
 
 市政問題：某個實際地點需要政府處理、改善的問題，例如道路坑洞、人行道不平、騎樓不通、號誌故障、危險路口、違規停車、垃圾髒亂、積水淹水、水溝堵塞、公園遊具壞掉、行道樹被砍、路燈不亮、危樓、工程擾民、噪音、空氣污染、異味。可以是市民反映、民意代表或候選人質詢、新聞報導、政府說明改善進度。
+在台灣某個地點辦的統戰活動也算市政問題（見下面的規則），is_event 填 true。
 【回報的人補充】寫的地點、問題也可以用。
 
 只輸出 JSON：
@@ -73,7 +77,9 @@ events 每筆的欄位：
 規則：
 - 寫得出具體地點的（路名、路口、地址、公園、學校、車站、地標都可以）照地點填。
 - 沒寫具體地點的市政問題也收（整個城市、整個區的問題，例如公車班次太少、托育名額不夠、全市路燈老舊，或貼文只說「我家附近」）：place_text、place_query 填 null，不要猜地點。只寫了縣市、區的，place_text、place_query 填那個縣市、區。
-- 不是要政府處理的問題不收：政策宣傳、政見、活動、單純的政治評論。
+- 不是要政府處理的問題不收：政策宣傳、政見、活動、單純的政治評論（下一條的統戰活動除外）。
+- 統戰活動要收：貼文寫出在台灣某個地點（場館、市場、學校、宮廟、飯店、公園、路段、地址）辦了或要辦這種活動——慶祝、紀念中國共產黨或中華人民共和國的日子或會議，宣傳「一國兩制」「和平統一」「武統」，或中國官方單位（國台辦、統戰部、政協這些）主辦、協辦的。發文的人是在反對、質疑、評論也一樣收，看的是貼文有沒有寫出「在哪裡、辦了什麼」。type 填 ${unitedFrontType()}；name 照事實寫地點和辦了什麼，活動名稱裡有的字照寫，例如「某某市場宴會廳辦一國兩制論壇」，不要自己加「統戰」「滲透」這種評語；tags 寫活動內容、場地。
+- 下面這些不算統戰活動，不收：只是談論統戰、統一、中國的評論，沒寫在哪裡辦（這種不要用上面「沒寫具體地點也收」那條）；在中國辦的；一般的選舉造勢、政黨活動；一般的兩岸旅遊、宗教進香、學術、商業、藝文交流，貼文沒寫出上面那些內容的。
 - 同一件事分布在好幾個地點（同一個採購案、標案、工程、政策，或同一種設施在好幾處，例如同一個工程在 5 個路口裝的設施）：合成一筆。name 寫整件事（可以寫幾處，例如「人行道遮陽設施工程（5 處）」）；place_text、place_query 用最主要的地點（貼文最先寫的、或講最多的那個）；other_places 照原文列其他地點。
 - 各自要處理的不同問題（例如三個路段各有坑洞、兩座公園的遊具各自壞掉）：每個地點各列一筆（最多 ${MAX_STORES} 筆），other_places 填 []；同一個地點的好幾個問題合成一筆，標題寫最主要的。
 - 標題只寫地點和問題本身，不寫誰提出、不評論、不寫政黨。

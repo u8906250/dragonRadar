@@ -525,7 +525,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 70：台派雷達只寫「本店」的當成沒寫地點、內文沒寫地點時用貼文的地點標記（2026-12-23 使用者說的，跟活動雷達一樣）
 // 71：台派雷達不知道店名的留空（不填「未知」「台派咖啡店」）、地點標記是店名的當店名（2026-12-23）
 // 72：餐廳的料理「台式小吃」改成「台式料理」，台菜餐廳、湯包分在這裡，不分到中式港式（2026-12-28 使用者說的）
-export const PLAN_VERSION = 72;
+// 73：公民雷達收在台灣某個地點辦的統戰活動，分到「統戰」類型（2026-12-29 使用者說的；只是談論、沒寫地點的評論照舊不收）
+export const PLAN_VERSION = 73;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
