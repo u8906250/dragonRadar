@@ -24,7 +24,7 @@ import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { RAT_OPEN, RAT_STAGES, type RatStageId } from './rat-rules';
-import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, lockTravel, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setGame, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
+import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setGame, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
 import { activityKey, MAX_DAYS, mergeDays } from './edit-days';
 import { type RadarItem, DEEP_FROM_KM, FLAT_PAN_KM, labelSpanEm, LY_KM, Radar, SPACE_FROM_KM, startClarity, type RadarLabel, type RadarNightStars, type RadarRegion, type RadarRoute, type RadarMetro, type RadarStreets, type RadarStreetTile, type SpaceView } from './radar';
@@ -32,6 +32,7 @@ import { DEFAULT_THEME_ID, getTheme, THEMES, type Theme } from './themes';
 import type { WoofBottleMark } from './space';
 import { inTaipeiCity } from './taipei-outline';
 import { HOST_3D, NEW_ORIGIN } from './site-move';
+import { LS_NEWS, newsBanner, newsHtml, NEWS, readNews, unreadNews, untoldNews } from './whats-new';
 import { ALL_STORE_TYPES, CUSTOM_ICONS, customTypeList, glyphSvg, NOTICE_TYPES, registerCustomTypes, subGlyph, subLabel, topicChipSvg, topicGlyph, TOPIC_TYPES, type CustomType } from './topic-icons';
 import type { BottleOut, BottleProof, EventKind, EventOut, IssueUpdate, Item, SupportOffer, TaipaiSupport, KeywordInfo, KeywordRules, MyBottles, MyReport, Origin, Phase, PickedBottle, RelatedPost, RouteOut, PreviewItem, RouteStop, RoutePreview, SubmitResult, FailedItem, EditItem, EditInput } from './types';
 
@@ -845,11 +846,19 @@ const bottleResult = $('#bottle-result');
 /** 選單的「收藏」（v1.645 使用者說漂流瓶畫面裡的收藏按鈕改放到選單）：漂流瓶收藏、我丟的瓶子 */
 const lettersBtn = $<HTMLButtonElement>('#letters-btn');
 /** 選單上的小紅點：許願有新進度、自己丟的瓶子被收藏了；收進「⋯」時「⋯」也亮 */
-const menuNews = { wish: false, letters: false };
+const menuNews = { wish: false, letters: false, fresh: 0 };
+const newsBtn = $<HTMLButtonElement>('#news-btn');
 function paintMenuNews(): void {
   $('#wishes-btn').classList.toggle('has-news', menuNews.wish);
   lettersBtn.classList.toggle('has-news', menuNews.letters);
-  $('#more-btn').classList.toggle('has-news', menuNews.wish || menuNews.letters);
+  const n = menuNews.fresh;
+  newsBtn.hidden = n === 0;
+  newsBtn.setAttribute('aria-label', `新功能，${n} 則還沒看`);
+  // 還沒看的新功能寫幾則，其他的只有一個紅點
+  for (const b of [newsBtn, $('#more-btn')])
+    if (n) b.dataset.n = String(n);
+    else delete b.dataset.n;
+  $('#more-btn').classList.toggle('has-news', !n && (menuNews.wish || menuNews.letters));
 }
 const lettersMine = $('#letters-mine');
 const bottlePhotoFig = $('#bottle-photo');
@@ -1623,46 +1632,10 @@ const woofStreets: import('./space').WoofStreets = (lat, lng, km, rangeKm) => {
 /**
  * 直接進 3D 的連結（/w → /?open=3d，functions/w.ts；2026-12-21 使用者問能不能從別的網站直接連到汪星的 3D，同一天改成進地球的 3D 國館；
  * 先前轉過去的網址 open=woof3d 也一樣進地球的）。
- * 從這些網站連進來的（連結帶 from=代號、或從那個網站點過來）整個分頁待在 3D：不顯示「離開」、不能瞬間移動到別的星球、不能搭火箭
- * （使用者說從 taipeiopen.com 連進去不要顯示離開，選了這幾樣也拿掉）；記在這個分頁，重新整理照樣，關掉分頁就沒了
+ * 從 taipeiopen.com 連進來整個分頁待在 3D（沒有「離開」、不能瞬間移動）那個模式，2026-12-29 使用者說先拿掉：現在哪裡來的都一樣
  */
-const STAY_SITES: Record<string, RegExp> = { taipeiopen: /(^|\.)taipeiopen\.com$/i };
-const SS_STAY3D = 'dr.stay3d';
 const OPEN_3D = ['3d', 'woof3d'];
-function stayIn3D(): boolean {
-  // 3d.taipeiopen.com（2026-12-21）：打開就進地球的 3D 國館、整個分頁待在 3D（跟從 taipeiopen.com 連進來一樣）
-  if (location.hostname === HOST_3D) {
-    try {
-      sessionStorage.setItem(SS_STAY3D, 'taipeiopen');
-    } catch {
-      // 不能記：這次照樣待在 3D
-    }
-    return true;
-  }
-  const p = new URLSearchParams(location.search);
-  if (OPEN_3D.includes(p.get('open') ?? '')) {
-    const from = p.get('from') ?? '';
-    let ref = '';
-    try {
-      ref = document.referrer ? new URL(document.referrer).hostname : '';
-    } catch {
-      ref = '';
-    }
-    const site = (Object.keys(STAY_SITES).includes(from) ? from : '') || Object.keys(STAY_SITES).find((k) => STAY_SITES[k].test(ref)) || '';
-    if (site)
-      try {
-        sessionStorage.setItem(SS_STAY3D, site);
-      } catch {
-        // 不能記：這次照樣待在 3D
-        return true;
-      }
-  }
-  try {
-    return !!sessionStorage.getItem(SS_STAY3D);
-  } catch {
-    return false;
-  }
-}
+const openIn3D = (): boolean => location.hostname === HOST_3D || OPEN_3D.includes(new URLSearchParams(location.search).get('open') ?? '');
 
 /**
  * 公民雷達的市政問題在地球的 3D 走得到的地方（大安區、信義區、中山區，earth-area.ts）的，卡片有「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）；
@@ -1680,7 +1653,7 @@ function nearFor3D(): { lat: number; lng: number } | undefined {
   return !lsGet('dr.park3dEarth') && inEarth3D(origin.lat, origin.lng) ? { lat: origin.lat, lng: origin.lng } : undefined;
 }
 
-/** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球（stay：待在 3D，見 stayIn3D） */
+/** 走進 3D 的中山公園（汪星的國館和附近的街道、地球的國父紀念館）；開著、載入中不重複開；連結直接進來的指定地球 */
 let opening3D = false;
 /**
  * 點了 3D 馬上蓋上去的「載入中」（2026-12-23 使用者說「點3D 可以直接進入載入中 不要停在那邊沒反應 然後才進去」）：
@@ -1716,7 +1689,7 @@ const painted = (): Promise<void> =>
     window.setTimeout(res, 2000);
   });
 // 連結直接進 3D（/w；open3D 在最下面，雷達準備好才開）：一打開就是「載入中」，不先看到雷達；15 秒還沒開始就收起來
-if (stayIn3D() || OPEN_3D.includes(new URLSearchParams(location.search).get('open') ?? '')) {
+if (openIn3D()) {
   showLoading3D();
   window.setTimeout(() => !opening3D && hideLoading3D(), 15_000);
 }
@@ -1732,7 +1705,7 @@ function cover3D(on: boolean): void {
   radar.setCovered(on);
   if (!on) render();
 }
-function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: number; lng: number; ask?: boolean }): void {
+function open3D(to?: 'woof' | 'earth', look?: { id: number; lat: number; lng: number; ask?: boolean }): void {
   if (opening3D) return;
   opening3D = true;
   const token = lsGet(LS_ADMIN_TOKEN) ?? undefined;
@@ -1748,7 +1721,7 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
     cover3D(false);
     hideLoading3D();
   };
-  showLoading3D(stay ? undefined : () => (close3D ?? done)());
+  showLoading3D(() => (close3D ?? done)());
   void painted()
     .then(() => import('./park3d'))
     .then((m) => {
@@ -1761,9 +1734,8 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
       close3D = m.openPark3D({
         token,
         world: into,
-        stay,
         look,
-        near: into === 'earth' && !stay && !look ? nearFor3D() : undefined,
+        near: into === 'earth' && !look ? nearFor3D() : undefined,
         onReady: hideLoading3D,
         onExit: (at, w) => {
           done();
@@ -1771,8 +1743,8 @@ function open3D(to?: 'woof' | 'earth', stay = false, look?: { id: number; lat: n
           if (at && w === 'woof' && youOn === 'woof') void woofViewAt(at);
         },
         onWorld: (to) => void landIn3D(to),
-        // 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」）；待在 3D 的分頁不能離開 3D，就沒有
-        game: !stay && (RAT_OPEN || token) ? { issues: Object.values(RAT_STAGES).map((s) => s.issue), play: (id) => openRat(ratStageOf({ id })!) } : undefined,
+        // 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」）
+        game: RAT_OPEN || token ? { issues: Object.values(RAT_STAGES).map((s) => s.issue), play: (id) => openRat(ratStageOf({ id })!) } : undefined,
         onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
         onDogHome: () => showBanner(bannerEl, '小法回國館了', 3000),
       });
@@ -6642,6 +6614,44 @@ async function checkAdminNews(): Promise<void> {
   for (const k of untold) adminTold.add(k);
 }
 
+/** 新功能（whats-new.ts，2026-12-29 使用者說「在進入首頁後顯示未讀取」）：「⋯」和選單寫幾則還沒看 */
+const newsSeen = readNews(lsGet(LS_NEWS), FIRST_VISIT);
+const saveNews = (): void => lsSet(LS_NEWS, JSON.stringify(newsSeen));
+function paintNews(): void {
+  menuNews.fresh = unreadNews(newsSeen).length;
+  paintMenuNews();
+}
+/** 打開新功能的清單：打開就算看過 */
+function openNews(): void {
+  const unread = unreadNews(newsSeen).map((n) => n.id);
+  newsSeen.read = newsSeen.told = NEWS.map((n) => n.id);
+  saveNews();
+  paintNews();
+  const el = overlay('tc-news', newsHtml(unread));
+  el.addEventListener('click', (e) => {
+    const to = (e.target as HTMLElement).closest<HTMLElement>('[data-news-go]')?.dataset.newsGo;
+    if (!to) return;
+    for (const q of document.querySelectorAll<HTMLElement>('.tc-news, .tc-help')) q.querySelector<HTMLElement>('[data-close]')?.click();
+    if (to === 'rat') openRat('minquan60');
+    else if (to === '3d') open3D('earth');
+    else {
+      if (!mod.sights) switchModule('sights');
+      if (!planUi?.composing()) void newPlan();
+    }
+  });
+}
+/** 進首頁跳一次橫幅（每則新功能只跳一次）；別的橫幅還在、開著別的畫面就等一下再跳 */
+function tellNews(tries = 12): void {
+  if (!untoldNews(newsSeen).length) return;
+  if (!bannerEl.hidden || opening3D || document.hidden || document.querySelector('.tc-overlay')) {
+    if (tries > 0) window.setTimeout(() => tellNews(tries - 1), 4000);
+    return;
+  }
+  showBanner(bannerEl, newsBanner(unreadNews(newsSeen)), 8000, openNews);
+  newsSeen.told = NEWS.map((n) => n.id);
+  saveNews();
+}
+
 /** 丟過瓶子才去問（打開網頁、回到網頁時） */
 async function checkBottleNews(): Promise<void> {
   if (!bottlesOn() || !lsGet(LS_BOTTLE_DROPPED)) return;
@@ -7653,7 +7663,7 @@ function renderDetail(items: Item[], now: number): void {
   for (const b of detailEl.querySelectorAll<HTMLButtonElement>('[data-iu-del]')) b.addEventListener('click', () => void removeIssueUpdate(b));
   detailEl.querySelector('[data-act="center"]')?.addEventListener('click', () => centerOnEvent(ev));
   detailEl.querySelector('[data-act="rat"]')?.addEventListener('click', () => openRat(ratStageOf(ev)!));
-  detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng }));
+  detailEl.querySelector('[data-act="view-3d"]')?.addEventListener('click', () => open3D('earth', { id: ev.id, lat: ev.lat, lng: ev.lng }));
   // 市政小幫手的建議（2026-12-22 使用者說「可以詢問 市政小幫手 有什麼建議」）：列出大家問過的、評分（civic-advice.ts）；
   // 問建議只在 3D 裡問（使用者說的）：3D 走得到的那一塊裡的才有，按「到 3D 問小幫手」進 3D、打開小幫手面板的問建議
   const adviceBox = detailEl.querySelector<HTMLElement>('.civic-advice-box');
@@ -7662,7 +7672,7 @@ function renderDetail(items: Item[], now: number): void {
       issue: ev.id,
       token: lsGet(LS_ADMIN_TOKEN) ?? undefined,
       closed: issueClosedAt(ev) !== null,
-      onAsk: () => open3D('earth', false, { id: ev.id, lat: ev.lat, lng: ev.lng, ask: true }),
+      onAsk: () => open3D('earth', { id: ev.id, lat: ev.lat, lng: ev.lng, ask: true }),
       askLabel: '到 3D 問小幫手',
       msg: (t) => showBanner(bannerEl, t, 4000),
     });
@@ -13951,7 +13961,10 @@ function wireControls(): void {
     void refresh();
   });
   // 說明：使用說明（照目前的雷達）、換裝置（引繼碼）
-  $('#help-btn').addEventListener('click', () => openHelp(mod.helpPage));
+  $('#help-btn').addEventListener('click', () => openHelp(mod.helpPage, openNews));
+  newsBtn.addEventListener('click', openNews);
+  if (FIRST_VISIT) saveNews();
+  paintNews();
   // 3D 的中山公園（大家都進得來；存了管理 token 的才能標記路燈、長椅）：右上角的「3D」，汪星一直有、地球在台北市裡面才有（updateStreets）
   $('#park3d-btn').addEventListener('click', () => open3D());
   kwForm.addEventListener('submit', (e) => {
@@ -14167,14 +14180,12 @@ async function boot(): Promise<void> {
       if (v && !savedHome && radar.spaceFocusKey !== youOn) radar.setSpaceView(v);
     });
   setOrigin(origin);
-  // 連結直接進地球的 3D 國館（/w）：網址用過就清掉（離開 3D 再重新整理不會又進去）；待在 3D 的分頁看不到雷達，不問定位
-  const stay3d = stayIn3D();
-  if (stay3d || OPEN_3D.includes(new URLSearchParams(location.search).get('open') ?? '')) {
+  // 連結直接進地球的 3D 國館（/w）：網址用過就清掉（離開 3D 再重新整理不會又進去）
+  if (openIn3D()) {
     history.replaceState(null, '', location.pathname);
-    lockTravel(stay3d);
-    open3D('earth', stay3d);
+    open3D('earth');
   }
-  if (!stay3d) startGeolocation();
+  startGeolocation();
   showVersion(null);
   try {
     const h = await fetchHealth();
@@ -14240,6 +14251,8 @@ async function boot(): Promise<void> {
     lsSet(LS_PUSH_HINT, '1');
     showBanner(bannerEl, '新功能：網頁關掉也能收到附近 1 公里的發放、活動通知。按「通知」關掉再打開一次就能啟用', 10_000);
   }
+  // 新功能：進首頁才跳橫幅（用連結打開特定的活動、規劃、漂流瓶、3D 的不跳，「⋯」上照樣寫幾則）
+  if (!eventParam && !planParam && !shared && !(sharedBottle > 0) && !openParam && !opening3D) window.setTimeout(tellNews, 2500);
   window.setInterval(tick, TICK_MS);
 }
 

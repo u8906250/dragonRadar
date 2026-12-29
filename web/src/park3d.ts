@@ -545,11 +545,6 @@ export interface Park3DOptions {
   /** 第一個看得到的畫面畫好了（街道要等的話是載入以後）：外面的「載入中」收起來 */
   onReady?: () => void;
   /**
-   * 從合作網站（taipeiopen.com）連進來、整個分頁待在 3D（2026-12-21 使用者說的）：不顯示「離開」、點銅像不叫火箭、不能搭火箭；
-   * 道具裡的瞬間移動 main.ts 那邊拿掉（cards.ts lockTravel），大地圖上點一點在汪星裡移動照舊
-   */
-  stay?: boolean;
-  /**
    * 公民雷達的市政問題卡片點「在 3D 看」（2026-12-22 使用者說公民雷達也放 3D 連結）：進地球的 3D，不管上次停在哪，
    * 站到那則問題前面看得到它的地方、面向它（lookSpot）；ask：卡片的「到 3D 問小幫手」（問建議只在 3D 裡問，2026-12-22），小幫手出來就打開問建議
    */
@@ -4945,13 +4940,12 @@ export function openPark3D(o: Park3DOptions): () => void {
     while (g && g !== statue && g !== rk.group && g !== dogRoot) g = g.parent;
     if (g === dogRoot) return petTheDog();
     if (g === statue) {
-      if (o.stay) return;
       const now = rocketNow();
       if (now.world !== world) return msg(`火箭現在在${now.world === 'woof' ? '汪星' : '地球'}`);
       if (summonRocket(world)) msg('發射口打開了，火箭升上來');
       else if (stowRocket(world)) msg('火箭收回發射口');
       dirty = true;
-    } else if (g === rk.group && !o.stay && rocketNow().phase === 'parked' && window.confirm(world === 'earth' ? '是否要到汪星球？' : '是否要回地球？')) startFlight();
+    } else if (g === rk.group && rocketNow().phase === 'parked' && window.confirm(world === 'earth' ? '是否要到汪星球？' : '是否要回地球？')) startFlight();
   }
 
   // ---- 搭火箭：鏡頭在火箭裡、從圓窗看出去——點火、往上飛（公園越來越小、穿過雲）、太空（回頭看著出發的那一顆變小、轉向另一顆越來越大）、
@@ -5447,7 +5441,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     }
     bigMap.hidden = false;
     // 開車的時候點地圖是選目的地；待在 3D 的（從 taipeiopen.com 連進來）不能瞬間移動，走路的時候地圖只看
-    const tap = picking ? '點地圖或「常去的地方」，車子自動開過去；' : o.stay ? '' : `點一個點瞬間移動過去（${TELEPORT_COST} 枚順幣）；`;
+    const tap = picking ? '點地圖或「常去的地方」，車子自動開過去；' : `點一個點瞬間移動過去（${TELEPORT_COST} 枚順幣）；`;
     bigMap.querySelector('small')!.textContent = `${tap}拖曳移動、滾輪或兩指縮放，點旁邊收起來`;
     drawMaps(true);
     return true;
@@ -5571,7 +5565,6 @@ export function openPark3D(o: Park3DOptions): () => void {
     if (riding()) return driveTo(place?.go ?? tap, place?.name);
     // 點到地標：站到門口（公園、廣場站到裡面）
     const p = place ? (place.stand ?? place.go) : tap;
-    if (o.stay) return msg('這裡不能瞬間移動');
     if (!inside(p, outline) && !earthCity.inReach(p)) return msg('那裡還沒做好，換近一點的地方');
     // 還沒讀到那裡：先過去，讀到了再找旁邊站得住的地方（checkEarth）
     const to = canStand(p) || !earthCity.ready(p, 45) ? p : nearestStand(p);
@@ -6759,7 +6752,6 @@ export function openPark3D(o: Park3DOptions): () => void {
   window.addEventListener('pagehide', onHide);
 
   $('.p3d-exit').addEventListener('click', () => close());
-  if (o.stay) $<HTMLElement>('.p3d-exit').style.display = 'none';
   // 跳、蹲下的按鈕：點了把焦點拿掉，空白鍵才不會又按到按鈕
   for (const [cls, act] of [
     ['.p3d-jump', jump],

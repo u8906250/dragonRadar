@@ -181,7 +181,7 @@ button, select, a { touch-action: manipulation; }
 #park3d-btn[hidden] { display: none; }
 .controls > #more-btn { order: 2; }
 @media (min-width: 861px) {
-  #app:not(.full) .controls-more > :is(#letters-btn, #wishes-btn, #account-btn, #help-btn) { order: 1; }
+  #app:not(.full) .controls-more > :is(#letters-btn, #wishes-btn, #account-btn, #news-btn, #help-btn) { order: 1; }
   #app:not(.full) .controls > #view-btn { order: 2; }
 }
 #more-btn, #list-btn { display: none; }
@@ -3152,6 +3152,14 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-help .tc-box, .tc-account .tc-box { align-items: stretch; }
 .tc-help-row { display: flex; align-items: center; gap: 10px; color: #f3eee4; font-size: 13px; }
 .tc-help-row .chip { flex: none; }
+/* 新功能的清單（whats-new.ts） */
+.tc-news .tc-box { align-items: stretch; max-width: 420px; }
+.tc-news-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.tc-news-list li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; color: #f3eee4; background: rgba(18, 22, 28, 0.94); border: 1px solid rgba(243, 238, 228, 0.3); border-radius: var(--card-radius, 12px); font-size: 14px; line-height: 1.6; }
+.tc-news-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tc-news-top time { color: #c9c1b2; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tc-news-top i { padding: 0 7px; border-radius: 9px; background: #e5484d; color: #fff; font-size: 12px; font-style: normal; font-weight: 800; line-height: 18px; }
+.tc-news-list p { margin: 0; }
 .tc-move-box { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 12px; color: #f3eee4; background: rgba(18, 22, 28, 0.94); border: 1px solid rgba(243, 238, 228, 0.3); border-radius: var(--card-radius, 12px); font-size: 13px; line-height: 1.55; }
 .tc-move-box[hidden] { display: none; }
 .tc-move-box p { margin: 0; }
@@ -3216,7 +3224,9 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-wish-acts .chip:disabled { opacity: 0.5; cursor: default; }
 .tc-tweak-form { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; }
 /* 小紅點：許願有新進度還沒看（道具按鈕、收起來時的「⋯」、道具欄裡的「我的願望」） */
-.chip.has-news { position: relative; }
+.chip.has-news, .chip[data-n] { position: relative; }
+/* 還沒看的新功能有幾則 */
+.chip[data-n]::after { content: attr(data-n); position: absolute; top: -7px; right: -7px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; background: #e5484d; color: #fff; font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
 .chip.has-news::after { content: ''; position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 2px #fff; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .tc-inner, .tc-pick-opt { transition: none; } .tc-picked { animation: none; } }
 

@@ -1,0 +1,63 @@
+/**
+ * 新功能（2026-12-29 使用者說「新增新功能通知 例如新增遊戲 在進入首頁後顯示未讀取」）：
+ * 進首頁時「⋯」和選單的「新功能」掛著還沒看的有幾則，第一次看到的那則跳一次橫幅；點開是清單，打開就算看過（記在這個瀏覽器）。
+ * 之後上線大家用得到的新功能，在 NEWS 最上面加一則（id 不要重複、不要改）。
+ */
+export interface NewsItem {
+  id: string;
+  /** 上線的日期（台灣，YYYY-MM-DD） */
+  date: string;
+  title: string;
+  text: string;
+  /** 按了直接過去 */
+  go?: { to: 'rat' | '3d' | 'plan'; label: string };
+}
+
+export const NEWS: readonly NewsItem[] = [
+  { id: 'rat', date: '2026-12-29', title: '小遊戲「滅鼠行動」', text: '在民權東路三段60巷噴水、撒網抓老鼠，把鼠洞全部封好才過關。第一次過關有 3 枚順幣，每週還有排行榜。', go: { to: 'rat', label: '去玩' } },
+  { id: '3d-zhongshan', date: '2026-12-28', title: '3D 走得到中山區', text: '行天宮、中山站、圓山大飯店、大直、美麗華都走得到，懶得走可以在馬路邊叫車。', go: { to: '3d', label: '走進 3D' } },
+  { id: 'plan-ask', date: '2026-12-28', title: '排行程可以問 AI', text: '說想去哪裡、喜歡什麼、幾天，AI 排出草稿給你挑；排好的行程也可以用一句話請它改。一次 1 枚順幣。', go: { to: 'plan', label: '排行程' } },
+  { id: 'plan-tools', date: '2026-12-24', title: '行程可以播放、匯出 PDF', text: '在地圖上照順序播放一整天，也可以匯出 PDF，或貼上別人寫好的文字變成行程。', go: { to: 'plan', label: '排行程' } },
+];
+
+export const LS_NEWS = 'dr.news';
+/** 這個功能上線以前的不算沒看過（不要一打開就一堆紅點） */
+const SINCE = '2026-12-29';
+
+interface Seen {
+  read: string[];
+  told: string[];
+}
+function parse(raw: string | null): Seen | null {
+  try {
+    const j = JSON.parse(raw ?? 'null') as Partial<Seen> | null;
+    const ids = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string') : []);
+    return j && typeof j === 'object' && !Array.isArray(j) ? { read: ids(j.read), told: ids(j.told) } : null;
+  } catch {
+    return null;
+  }
+}
+/** 看過哪些、橫幅跳過哪些；第一次來的人什麼都是新的，全部當看過 */
+export function readNews(raw: string | null, firstVisit: boolean, list: readonly NewsItem[] = NEWS): Seen {
+  const old = list.filter((n) => firstVisit || n.date < SINCE).map((n) => n.id);
+  return parse(raw) ?? { read: old, told: old };
+}
+export const unreadNews = (s: Seen, list: readonly NewsItem[] = NEWS): NewsItem[] => list.filter((n) => !s.read.includes(n.id));
+/** 還沒跳過橫幅的 */
+export const untoldNews = (s: Seen, list: readonly NewsItem[] = NEWS): NewsItem[] => unreadNews(s, list).filter((n) => !s.told.includes(n.id));
+
+export const newsBanner = (items: readonly NewsItem[]): string => (items.length === 1 ? `新功能：${items[0].title}，點這裡看` : `有 ${items.length} 個新功能還沒看，點這裡看`);
+
+/** 12/29 */
+const dayText = (d: string): string => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+/** 清單；unread 的標「新」 */
+export function newsHtml(unread: readonly string[], list: readonly NewsItem[] = NEWS): string {
+  return `<div class="tc-box">
+      <div class="tc-head"><h2>新功能</h2><button type="button" class="chip" data-close>關閉</button></div>
+      <ul class="tc-news-list">${list
+        .map(
+          (n) => `<li><div class="tc-news-top"><time datetime="${n.date}">${dayText(n.date)}</time>${unread.includes(n.id) ? '<i>新</i>' : ''}<b>${n.title}</b></div><p>${n.text}</p>${n.go ? `<button type="button" class="chip" data-news-go="${n.go.to}">${n.go.label}</button>` : ''}</li>`,
+        )
+        .join('')}</ul>
+    </div>`;
+}

@@ -7,7 +7,7 @@
  */
 export const OLD_HOST = 'current-radar.pages.dev';
 export const NEW_ORIGIN = 'https://current.taipeiopen.com';
-/** 3D 的網址（打開就進地球的 3D 國館、待在 3D，main.ts stayIn3D） */
+/** 3D 的網址（打開就進地球的 3D 國館，main.ts openIn3D；網域先不加） */
 export const HOST_3D = '3d.taipeiopen.com';
 /** 舊網址搬過了（之後打開舊網址直接轉過去，不再搬一次） */
 export const LS_MOVED_TO = 'dr.movedTo';

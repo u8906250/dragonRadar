@@ -406,13 +406,14 @@ export function openAlbum(onAction?: (id: string) => void, onClose?: () => void)
 /**
  * 選單的「說明」：使用說明（照目前的雷達，helpPage）和「換裝置」（引繼碼，卡冊、道具、漂流瓶收藏一起搬；v1.467 起從卡冊搬過來，原本叫「換手機」；v1.634 加漂流瓶收藏）
  */
-export function openHelp(helpPage: string): void {
+export function openHelp(helpPage: string, onNews?: () => void): void {
   const signedIn = !!accountToken();
   const el = overlay(
     'tc-help',
     `<div class="tc-box">
       <div class="tc-head"><h2>說明</h2><button type="button" class="chip" data-close>關閉</button></div>
       <div class="tc-help-row"><a class="chip" href="${esc(helpPage)}">使用說明</a><span>怎麼回報活動、卡冊的小趣味</span></div>
+      ${onNews ? '<div class="tc-help-row"><button type="button" class="chip" data-news>新功能</button><span>最近上線的新功能</span></div>' : ''}
       <div class="tc-help-row"><a class="chip" href="numbers.html">雷達統計</a><span>最近 30 天有幾場活動、都在哪裡、什麼時候</span></div>
       <div class="tc-help-row"><button type="button" class="chip" data-move aria-expanded="false" aria-controls="tc-move-box">換裝置</button><span>可轉移卡冊、道具及收藏的漂流瓶</span></div>
       <div class="tc-move-box" id="tc-move-box" hidden>
@@ -435,6 +436,7 @@ export function openHelp(helpPage: string): void {
     m.textContent = text;
     m.classList.toggle('bad', bad);
   };
+  el.querySelector('[data-news]')?.addEventListener('click', () => onNews?.());
   const box = el.querySelector<HTMLElement>('#tc-move-box')!;
   el.querySelector<HTMLButtonElement>('[data-move]')?.addEventListener('click', (e) => {
     box.hidden = !box.hidden;
@@ -549,9 +551,8 @@ export function setGame(h: typeof gameHook): void {
   gameHook = h;
 }
 const RAT_SVG = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M35 34c6 0 8-3 7-7" fill="none" stroke="#e3a59d" stroke-width="2.6" stroke-linecap="round"/><circle cx="14.5" cy="16" r="7.500" fill="#a08872"/><circle cx="33.5" cy="16" r="7.500" fill="#a08872"/><circle cx="14.500" cy="16" r="4.300" fill="#e8a7a0"/><circle cx="33.500" cy="16" r="4.300" fill="#e8a7a0"/><path d="M24 13c9 0 14 7 14 14 0 8-7 13-14 13s-14-5-14-13c0-7 5-14 14-14z" fill="#a08872"/><ellipse cx="24" cy="33" rx="7.500" ry="5.500" fill="#d9c8b4"/><circle cx="18" cy="26" r="2.300" fill="#17151a"/><circle cx="30" cy="26" r="2.300" fill="#17151a"/><circle cx="18.800" cy="25.200" r=".8" fill="#fff"/><circle cx="30.800" cy="25.200" r=".8" fill="#fff"/><circle cx="24" cy="31" r="2" fill="#e8848c"/></svg>';
-/** 待在 3D 的分頁不能離開 3D，就不列 */
 const gameCell = (): string =>
-  gameHook?.on() && !travelLocked ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-game title="玩滅鼠行動"><span class="tc-item-icon tc-item-game">${RAT_SVG}</span><span class="tc-item-name">滅鼠行動</span></button></li>` : '';
+  gameHook?.on() ? `<li class="tc-item"><button type="button" class="tc-item-tap" data-game title="玩滅鼠行動"><span class="tc-item-icon tc-item-game">${RAT_SVG}</span><span class="tc-item-name">滅鼠行動</span></button></li>` : '';
 
 /**
  * 道具欄列哪些道具：認得的；順幣一枚都沒有也列（×0），點了看得到怎麼拿到
@@ -655,14 +656,6 @@ let teleportHook: TeleportHook | null = null;
 export function setTeleport(h: TeleportHook): void {
   teleportHook = h;
 }
-/**
- * 從合作網站連進汪星 3D、整個分頁待在 3D 的（main.ts stayIn3D，2026-12-21 使用者說從 taipeiopen.com 連進去的不能瞬間移動到別的星球）：
- * 順幣不給瞬間移動（3D 大地圖上點一點、在汪星裡面移動照舊）
- */
-let travelLocked = false;
-export function lockTravel(on: boolean): void {
-  travelLocked = on;
-}
 /** 瞬間移動要幾枚順幣（跟伺服器的 TELEPORT_COST 一樣）、可以去哪裡（之後可以再加；不能去自己在的那一顆）。2026-12-23 使用者說「瞬間移動改成5枚順幣」（原本 1 枚） */
 export const TELEPORT_COST = 5;
 
@@ -730,17 +723,13 @@ function openCoin(onDone?: () => void): void {
         <div class="tc-coin-what"><b>許願</b><small>花 ${WISH_COST} 枚：寫下你希望留下什麼在活動雷達${short(WISH_COST)}</small></div>
         <button type="button" class="chip primary" data-coin-wish ${n < WISH_COST ? 'disabled' : ''}>許願</button>
       </div>
-      ${
-        travelLocked
-          ? ''
-          : `<div class="tc-coin-opt">
+      <div class="tc-coin-opt">
         <div class="tc-coin-what"><b>瞬間移動</b><small>花 ${TELEPORT_COST} 枚：一閃就到${short(TELEPORT_COST)}</small></div>
         <div class="tc-coin-places">${places.map((p) => `<button type="button" class="chip primary" data-teleport="${p.to}" ${n < TELEPORT_COST ? 'disabled' : ''}>${esc(p.name)}</button>`).join('')}${
           // 在汪星：也可以在雷達上的汪星選一點（國館附近 2 公里內，v1.819）
           (teleportHook?.canPick?.() ?? where === 'woof') ? `<button type="button" class="chip primary" data-teleport-pick ${n < TELEPORT_COST ? 'disabled' : ''}>地圖上選一點</button>` : ''
         }</div>
-      </div>`
-      }
+      </div>
       <div class="tc-coin-opt">
         <img class="tc-coin-pic" src="${ITEM_DEFS.find((d) => d.id === 'jerky')!.img}" alt="" draggable="false">
         <div class="tc-coin-what"><b>雞肉乾</b><small>花 ${JERKY_COST} 枚：一包五根${short(JERKY_COST)}</small></div>
@@ -759,7 +748,7 @@ function openCoin(onDone?: () => void): void {
       });
       return;
     }
-    if (t.closest('[data-teleport-pick]') && teleportHook && !travelLocked) {
+    if (t.closest('[data-teleport-pick]') && teleportHook) {
       for (const o of [...document.querySelectorAll<HTMLElement>('.tc-coin, .tc-bag')]) o.querySelector<HTMLElement>('[data-close]')?.click();
       teleportHook.pick();
       return;
@@ -776,7 +765,7 @@ function openCoin(onDone?: () => void): void {
       return;
     }
     const btn = t.closest<HTMLButtonElement>('[data-teleport]');
-    if (!btn || busy || !teleportHook || travelLocked) return;
+    if (!btn || busy || !teleportHook) return;
     const to = btn.dataset.teleport as 'woof' | 'earth' | 'kepler22b';
     const name = TELEPORT_PLACES.find((p) => p.to === to)?.name ?? '';
     if (!window.confirm(`花 ${TELEPORT_COST} 枚順幣瞬間移動到${name}？`)) return;
