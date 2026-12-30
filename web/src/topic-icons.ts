@@ -158,7 +158,7 @@ export interface SubType {
   label: string;
   hint?: string;
 }
-/** 料理（台派雷達、寵物友善的餐廳；美食雷達的餐廳少早午餐、冰品、台式料理，modules.ts 的 subTypes） */
+/** 料理（台派雷達、寵物友善的餐廳；美食雷達的餐廳少早午餐、冰品、甜品、台式料理，modules.ts 的 subTypes） */
 export const CUISINE_SUBS: SubType[] = [
   { key: 'c_italian', label: '義式', hint: '義大利麵、披薩' },
   { key: 'c_american', label: '美式', hint: '漢堡、炸雞、美式餐廳' },
@@ -173,11 +173,12 @@ export const CUISINE_SUBS: SubType[] = [
   { key: 'c_noodle', label: '拉麵麵食', hint: '拉麵、牛肉麵、麵館' },
   { key: 'c_veg', label: '素食' },
   { key: 'c_brunch', label: '早午餐' },
-  { key: 'c_ice', label: '冰品' },
+  { key: 'c_ice', label: '冰品', hint: '剉冰、冰淇淋' },
+  { key: 'c_sweet', label: '甜品', hint: '豆花、甜湯、湯圓、仙草' },
   { key: 'c_other', label: '其他' },
 ];
 /** 美食雷達的餐廳沒有的料理細類：美食雷達本來就有早午餐、甜點、小吃這幾個類型 */
-export const FOOD_RESTAURANT_EXCLUDES = ['c_brunch', 'c_ice', 'c_taiwanese'];
+export const FOOD_RESTAURANT_EXCLUDES = ['c_brunch', 'c_ice', 'c_sweet', 'c_taiwanese'];
 /** 美容（台派雷達的美容） */
 export const BEAUTY_SUBS: SubType[] = [
   { key: 'b_hair', label: '理髮', hint: '美髮、剪髮、理容' },
@@ -659,6 +660,7 @@ export function glyphSvg(key: string, c: string): string {
     // 2026-12-01 新增的（蛋糕、音符、愛心用上面內建的）
     case 'cookie': // 一塊圓餅乾，右上角咬了一口，上面幾顆巧克力豆
       return `<path d="M6.2 -3.4 A7 7 0 1 1 3.4 -6.2 A2.6 2.6 0 0 0 6.2 -3.4 Z" fill="${c}"/><circle cx="-2.6" cy="-2" r="1.2" fill="#00000055"/><circle cx="1.8" cy="1.2" r="1.2" fill="#00000055"/><circle cx="-2.2" cy="3.4" r="1" fill="#00000055"/><circle cx="3.6" cy="-1.4" r="0.9" fill="#00000055"/><circle cx="-4.6" cy="0.8" r="0.8" fill="#00000055"/>`;
+    case 'c_sweet': // 甜品（餐廳細類）跟新增類型的豆花同一個圖
     case 'douhua': // 一碗豆花：碗口下一道弧線是滑滑的豆花面，上面三顆芋圓、粉圓，右邊斜插一支湯匙
       return `<path d="M-7.4 -0.6 H7.4 C7.4 4 4 6.4 0 6.4 C-4 6.4 -7.4 4 -7.4 -0.6 Z" fill="${c}"/><rect x="-2.6" y="6.6" width="5.2" height="1.3" rx="0.6" fill="${c}"/><path d="M-5.6 1.2 C-2.4 2.6 2.4 2.6 5.6 1.2" stroke="#00000044" stroke-width="1.1" fill="none" stroke-linecap="round"/><circle cx="-3.8" cy="-2.6" r="1.9" fill="${c}"/><circle cx="-0.2" cy="-3.2" r="2" fill="${c}"/><circle cx="-2" cy="-5.6" r="1.4" fill="${c}"/><path d="M2.6 -1.4 L6.6 -7.4" ${s} stroke-width="1.5"/><ellipse cx="2.2" cy="-1.2" rx="1.6" ry="1" transform="rotate(-56 2.2 -1.2)" fill="${c}"/>`;
     case 'foodsafe': // 食品安全：一碗飯（上面一球白飯），右下角一個小盾牌、裡面打勾；盾牌外一圈深色細縫跟碗分開

@@ -205,7 +205,7 @@ MODULES.push({
   notEventText: '這則看起來不是出攤、推薦或揪團吃飯的貼文。要寫出店名、攤位或地點，雷達才會收。',
   noPlaceText: '看得出是吃的，但貼文沒寫店名、地點（或查不到），所以還沒放上雷達。知道在哪裡的話，可以在下面補上地點。',
   shopTypes: FOOD_SHOP_TYPES,
-  // 2026-12-03 使用者說餐廳分細類：美食雷達本來就有早午餐、甜點、小吃這幾個類型，餐廳的料理不列早午餐、冰品、台式料理
+  // 2026-12-03 使用者說餐廳分細類：美食雷達本來就有早午餐、甜點、小吃這幾個類型，餐廳的料理不列早午餐、冰品、甜品、台式料理
   subTypes: { restaurant: CUISINE_SUBS.filter((s) => !FOOD_RESTAURANT_EXCLUDES.includes(s.key)) },
   manualShops: true,
   shopTagGroups: [

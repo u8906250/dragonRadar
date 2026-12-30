@@ -4,7 +4,7 @@
  * 已經在雷達上的店家自動分細類（2026-12-03 使用者說餐廳、美容分細類，舊的店家選了「用 AI 分」）：
  * 不重新判讀整則貼文（店名、地點、營業時間可能會變），另外問 AI 一個小問題，只分細類（subtypes.ts），其他都不動。
  * - 排程每 10 分鐘挑最多 SUB_CLASSIFY_PER_RUN 家：台派雷達的餐廳、美容，寵物友善的餐廳，美食雷達的餐廳，
- *   還有台派雷達的咖啡（冰品、早午餐以前算咖啡，現在算餐廳：AI 說主要是冰店、早午餐店的改成餐廳）；
+ *   還有台派雷達的咖啡（冰品、甜品、早午餐以前算咖啡，現在算餐廳：AI 說主要是冰店、豆花甜湯店、早午餐店的改成餐廳）；
  *   還沒有細類、也還沒看過（extra.sub_checked）的才挑
  * - 一家問一次：店名、類型、關鍵字、貼文節錄（名單、市民之夜、複製的店家只有店名、地址，也照問）
  * - 信心 SUB_MIN_CONFIDENCE 以上、是那個類型的細類才寫進 extra.sub；不管有沒有分出來都記 extra.sub_checked（分不出來的不會一直重問）
@@ -44,14 +44,14 @@ export interface ClassifyResult {
   checked: number;
   /** 分出細類的 */
   set: number;
-  /** 台派的咖啡改成餐廳的（冰品、早午餐） */
+  /** 台派的咖啡改成餐廳的（冰品、甜品、早午餐） */
   moved: number;
   /** 模型連不上、壞掉時停在哪裡 */
   failed?: string;
 }
 
-/** 台派雷達的咖啡：冰店、早午餐店改算餐廳（2026-12-03） */
-const CAFE_TO_EAT = ['c_ice', 'c_brunch'] as const;
+/** 台派雷達的咖啡：冰店、早午餐店改算餐廳（2026-12-03）；豆花、甜湯店也是（2026-12-30） */
+const CAFE_TO_EAT = ['c_ice', 'c_sweet', 'c_brunch'] as const;
 
 const SYSTEM = `你是店家分類助手。你會收到一家實體店家的店名、現在的類型、關鍵字、介紹這家店的貼文節錄，和可以選的細類。
 照店名、關鍵字、貼文看得出來的，選一個最符合的細類；看不出來、不確定就填 null，不要猜。貼文介紹好幾家店時，只看這一家。
@@ -66,11 +66,11 @@ export function excerptFor(text: string | null, name: string): string {
   return [...t.slice(from)].slice(0, EXCERPT_MAX).join('');
 }
 
-/** 問 AI 的內容：可以選的細類（台派的咖啡只問是不是冰店、早午餐店） */
+/** 問 AI 的內容：可以選的細類（台派的咖啡只問是不是冰店、豆花甜湯店、早午餐店） */
 export function subQuestion(row: Pick<Row, 'title' | 'text'>, module: ModuleId, type: string, tags: string[], options: Record<string, string>, fromCafe: boolean): string {
   const typeName = storeTypesOf(module)[type] ?? type;
   const choose = fromCafe
-    ? `這家現在算「咖啡」（咖啡廳、甜點、豆花、麵包）。主要是冰店（刨冰、冰品）或早午餐店才選：${subPromptList(options)}；咖啡廳、甜點店兼賣冰品、早午餐的不算，填 null`
+    ? `這家現在算「咖啡」（咖啡廳、甜點、麵包）。主要是冰店（刨冰、冰品）、豆花甜湯店或早午餐店才選：${subPromptList(options)}；咖啡廳、甜點店兼賣冰品、豆花、早午餐的不算，填 null`
     : `可以選的細類：${subPromptList(options)}`;
   return `店名：${row.title}
 類型：${typeName}

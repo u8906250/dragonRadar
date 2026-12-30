@@ -161,6 +161,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類；20
     const drawn = ALL.filter((x) => subGlyph(x.key)).map((x) => glyphSvg(x.key, '#fff'));
     expect(new Set(drawn).size).toBe(drawn.length);
     expect(glyphSvg('c_taiwanese', '#fff')).toBe(glyphSvg('snack', '#fff'));
+    expect(glyphSvg('c_sweet', '#fff')).toBe(glyphSvg('douhua', '#fff'));
     expect(glyphSvg('g_clothes', '#fff')).toBe(glyphSvg('shirt', '#fff'));
     expect(glyphSvg('g_food', '#fff')).toBe(glyphSvg('gift', '#fff'));
     expect(glyphSvg('g_sport', '#fff')).toBe(glyphSvg('ball', '#fff'));
@@ -183,7 +184,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類；20
     expect(subTypesFor('taipai', 'cafe')).toBeNull();
     expect(subTypesFor('dog', 'eat')).toBe(CUISINE_SUBS);
     expect(subTypesFor('dog', 'groom')).toBeNull();
-    expect(subTypesFor('food', 'restaurant')?.map((x) => x.key)).toEqual(CUISINE_SUBS.map((x) => x.key).filter((k) => !['c_brunch', 'c_ice', 'c_taiwanese'].includes(k)));
+    expect(subTypesFor('food', 'restaurant')?.map((x) => x.key)).toEqual(CUISINE_SUBS.map((x) => x.key).filter((k) => !['c_brunch', 'c_ice', 'c_sweet', 'c_taiwanese'].includes(k)));
     expect(subTypesFor('food', 'brunch')).toBeNull();
     for (const m of ['current', 'books', 'sights', 'work', 'badminton', 'party']) expect(subTypesFor(m, 'eat')).toBeNull();
     expect(subTypesFor('taipai', null)).toBeNull();

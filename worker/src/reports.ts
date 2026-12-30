@@ -529,7 +529,8 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 74：公民雷達的判讀說明開頭改寫成「市政問題、統戰活動兩種都收」（有地點的一國兩制論壇、沒寫地點的托育名額被擋掉）、貼文沒寫的區不要自己加（2026-12-29）
 // 75：公民雷達寫清楚服務不夠、制度不好也是市政問題，沒有特定地點不是不收的理由（2026-12-29）
 // 76：沒寫地點的市政問題真的放進市政府大樓（原本拿標題當地點去查、查不到就沒有位置，2026-12-29）
-export const PLAN_VERSION = 76;
+// 77：餐廳的料理多了「甜品」（豆花、甜湯、湯圓、仙草），原本豆花店有的分到咖啡、有的分到冰品（2026-12-30 使用者說的）
+export const PLAN_VERSION = 77;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {

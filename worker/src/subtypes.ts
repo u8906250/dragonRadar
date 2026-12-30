@@ -2,7 +2,7 @@
  * 店家的細類（2026-12-03 使用者說餐廳、美容分細類）：類型不變（類型按鈕不會變多），類型下面多一層「細類」，
  * 卡片寫「餐廳｜義式」「美容｜美甲」，選了有細類的類型按鈕，下面多一排細類按鈕；圖示照細類換（顏色照類型）。
  * - 台派雷達：餐廳（eat）分料理、美容（beauty）分美容細類、選物雜貨（shop）分賣什麼（2026-12-21 使用者說選物雜貨新增細類，例如花藝、眼鏡行、文具）
- * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、台式料理
+ * - 美食雷達：餐廳（restaurant）分料理，但美食雷達自己有早午餐、甜點、小吃這些類型，料理不放早午餐、冰品、甜品、台式料理
  * - 寵物友善：餐廳（eat）分料理（全部）
  * 存在 events.extra.sub（細類的 key）；代碼前面加 c_（料理）、b_（美容）、g_（選物雜貨），不跟店家類型、活動主題、新增類型的圖示重複。
  * 跟網頁的 topic-icons.ts 一樣（名稱、順序都要一樣）。
@@ -25,6 +25,7 @@ export const CUISINE_SUBS: Record<string, string> = {
   c_veg: '素食',
   c_brunch: '早午餐',
   c_ice: '冰品',
+  c_sweet: '甜品', // 2026-12-30 使用者說餐廳新增甜品
   c_other: '其他',
 };
 
@@ -55,8 +56,8 @@ export const SHOP_SUBS: Record<string, string> = {
   g_other: '其他',
 };
 
-/** 美食雷達的餐廳不分的料理：美食雷達本來就有早午餐（brunch）、甜點（dessert，冰品算這裡）、小吃（snack）類型 */
-export const FOOD_RESTAURANT_EXCLUDES: readonly string[] = ['c_brunch', 'c_ice', 'c_taiwanese'];
+/** 美食雷達的餐廳不分的料理：美食雷達本來就有早午餐（brunch）、甜點（dessert，冰品、甜品算這裡）、小吃（snack）類型 */
+export const FOOD_RESTAURANT_EXCLUDES: readonly string[] = ['c_brunch', 'c_ice', 'c_sweet', 'c_taiwanese'];
 const FOOD_RESTAURANT_SUBS: Record<string, string> = Object.fromEntries(Object.entries(CUISINE_SUBS).filter(([k]) => !FOOD_RESTAURANT_EXCLUDES.includes(k)));
 
 /** 判讀說明裡細類後面的補充（使用者給的例子），名稱看不出來的才加 */
@@ -75,8 +76,9 @@ const SUB_HINTS: Record<string, string> = {
   c_noodle: '拉麵、牛肉麵、麵館、餃子館',
   c_veg: '素食、蔬食、純素',
   c_brunch: '早午餐、早餐店',
-  // 2026-12-09 使用者照建議把台派的「豆花」「剉冰」類型併進餐廳的冰品：豆花店、甜湯也算
-  c_ice: '冰店、刨冰、剉冰、豆花、甜湯、霜淇淋',
+  // 2026-12-09 使用者照建議把台派的「豆花」「剉冰」類型併進餐廳的冰品；2026-12-30 有了甜品，豆花、甜湯改算甜品
+  c_ice: '冰店、刨冰、剉冰、雪花冰、冰淇淋、霜淇淋',
+  c_sweet: '豆花、甜湯、糖水、湯圓、芋圓、仙草、港式甜品；蛋糕、西式甜點不算',
   c_other: '上面都不是的料理，例如印度、墨西哥、中東、法式',
   b_hair: '美髮、剪髮、染燙、理容、男士理髮',
   b_nail: '美甲、手足保養',

@@ -14,7 +14,7 @@ import type { ExtractedEvent } from '../src/extract';
 
 describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）', () => {
   it('has the sub-types the user listed, with keys that clash with nothing else', () => {
-    expect(Object.values(CUISINE_SUBS)).toEqual(['義式', '美式', '日式', '韓式', '泰式東南亞', '中式港式', '台式料理', '熱炒', '火鍋', '燒烤', '拉麵麵食', '素食', '早午餐', '冰品', '其他']);
+    expect(Object.values(CUISINE_SUBS)).toEqual(['義式', '美式', '日式', '韓式', '泰式東南亞', '中式港式', '台式料理', '熱炒', '火鍋', '燒烤', '拉麵麵食', '素食', '早午餐', '冰品', '甜品', '其他']);
     expect(Object.values(BEAUTY_SUBS)).toEqual(['理髮', '美甲', '美睫', '美容護膚', '按摩', '刺青', '其他']);
     // 2026-12-21 使用者說選物雜貨新增細類（花藝、眼鏡行、文具…），照建議的 12 個
     expect(Object.values(SHOP_SUBS)).toEqual(['花藝', '眼鏡鐘錶', '文具', '服飾', '生活選物', '香氛美妝', '玩具動漫', '家電3C', '食品伴手禮', '手作工藝', '運動戶外', '其他']);
@@ -33,6 +33,11 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     expect(subPromptList(CUISINE_SUBS)).toMatch(/c_chinese（中式港式：[^）]*；台菜、湯包不算，選 c_taiwanese）/);
     // 美食雷達的餐廳沒有台式料理：中式港式的說明照舊
     expect(subPromptList(subTypesOf('food', 'restaurant') ?? {})).toContain('c_chinese（中式港式：中式合菜、港式茶餐廳、點心、川菜、湘菜）');
+    // 2026-12-30 使用者說餐廳新增甜品：豆花、甜湯從冰品移過來
+    expect(subPromptList(CUISINE_SUBS)).toMatch(/c_sweet（甜品：豆花、甜湯[^）]*蛋糕、西式甜點不算）/);
+    expect(subPromptList(CUISINE_SUBS)).not.toMatch(/c_ice（[^）]*豆花/);
+    expect(isSubOf('taipai', 'eat', 'c_sweet') && isSubOf('dog', 'eat', 'c_sweet')).toBe(true);
+    expect(isSubOf('food', 'restaurant', 'c_sweet')).toBe(false);
     expect(subTypeName('g_glasses')).toBe('眼鏡鐘錶');
     expect(subTypeName('eat')).toBeUndefined();
   });
@@ -50,7 +55,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
     expect(subTypesOf('current', 'eat')).toBeNull();
     // 美食雷達的餐廳：早午餐、冰品、台式料理（小吃）有自己的類型
     expect(Object.keys(subTypesOf('food', 'restaurant') ?? {})).toEqual(Object.keys(CUISINE_SUBS).filter((k) => !FOOD_RESTAURANT_EXCLUDES.includes(k)));
-    expect(FOOD_RESTAURANT_EXCLUDES).toEqual(['c_brunch', 'c_ice', 'c_taiwanese']);
+    expect(FOOD_RESTAURANT_EXCLUDES).toEqual(['c_brunch', 'c_ice', 'c_sweet', 'c_taiwanese']);
     expect(isSubOf('food', 'restaurant', 'c_italian')).toBe(true);
     expect(isSubOf('food', 'restaurant', 'c_ice')).toBe(false);
     expect(isSubOf('food', 'snack', 'c_taiwanese')).toBe(false);
@@ -70,7 +75,7 @@ describe('店家的細類（2026-12-03 使用者說餐廳、美容分細類）',
 
 describe('判讀時一起分細類', () => {
   it('asks the taipai radar for eat and beauty sub-types, and ice and brunch are restaurants now', () => {
-    expect(TAIPAI_SPEC.system).toContain('eat（餐廳、小吃、便當、早餐店、早午餐、冰品）、cafe（咖啡廳、甜點、豆花、麵包）');
+    expect(TAIPAI_SPEC.system).toContain('eat（餐廳、小吃、便當、早餐店、早午餐、冰品、豆花甜湯）、cafe（咖啡廳、甜點、麵包）');
     expect(TAIPAI_SPEC.system).toContain('c_italian（義式');
     expect(TAIPAI_SPEC.system).toContain('b_massage（按摩');
     const items = (TAIPAI_SPEC.schema as { properties: { events: { items: { properties: Record<string, { enum?: unknown[] }>; required: string[] } } } }).properties.events.items;
@@ -400,7 +405,7 @@ describe('舊的店家自動分細類（排程）', () => {
     const { ask, asked } = asker({ 冰冰: { sub: 'c_ice', confidence: 0.8 }, 咖咖: { sub: null, confidence: 0.9 }, 手改: { sub: 'c_ice', confidence: 0.9 } });
     expect(await classifyStoreSubs(env, 1000, 20, ask)).toEqual({ checked: 3, set: 1, moved: 1 });
     expect(asked).toHaveLength(2);
-    expect(asked[0]).toContain('咖啡廳、甜點店兼賣冰品、早午餐的不算');
+    expect(asked[0]).toContain('咖啡廳、甜點店兼賣冰品、豆花、早午餐的不算');
     expect(writes[0].q).toContain("'$.type', ?");
     expect(writes[0].b).toEqual([1000, 'c_ice', 'eat', 1000, 'link-1.taipai', '地點1', 'cafe']);
     expect(writes[2].q).not.toContain("'$.type', ?");
