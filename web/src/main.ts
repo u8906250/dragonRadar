@@ -6904,11 +6904,11 @@ let openLetter: number | null = null;
  * 收藏還沒滿 24 小時的瓶子還在原地，不放進櫃子（v1.653、v1.654 使用者說的）
  */
 function renderLettersPage(): void {
-  // 卡冊（2026-11-30 使用者說把卡冊放到收藏裡面；原本在選單）：收集了幾張，按了打開卡冊
+  // 卡冊（2026-11-30 使用者說把卡冊放到收藏裡面；原本在選單）：收集了幾張，按了打開卡冊；2026-12-31 使用者說標題不用寫「尋找小法」
   const got = CARD_DEFS.filter((d) => myCards().some((c) => c.card === d.id)).length;
   $('#letters-album').innerHTML = `<h3>卡冊</h3><button type="button" class="album-entry" data-open-album aria-label="打開卡冊，已收集 ${got} / ${CARD_DEFS.length} 張">
       <svg class="album-ic" viewBox="0 0 40 40" aria-hidden="true"><rect x="9" y="5" width="21" height="29" rx="3" transform="rotate(-10 20 20)" fill="#c8a96b"/><rect x="12" y="6" width="21" height="29" rx="3" fill="#f3e2b8" stroke="#8a6a3c" stroke-width="1.4"/><path d="M22.5 25.5 c-3.2 -2.1 -4.8 -3.7 -4.8 -5.7 a2.4 2.4 0 0 1 4.8 -0.8 a2.4 2.4 0 0 1 4.8 0.8 c0 2 -1.6 3.6 -4.8 5.7 z" fill="#d96a6a"/></svg>
-      <span class="album-text"><b>尋找小法</b><small>已收集 ${got} / ${CARD_DEFS.length} 張</small></span>
+      <span class="album-text"><b>已收集 ${got} / ${CARD_DEFS.length} 張</b></span>
       <span class="album-go" aria-hidden="true">打開 ›</span>
     </button>`;
   const data = myBottlesData;
