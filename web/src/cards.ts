@@ -414,34 +414,104 @@ export function openPick(fresh = true, onClose?: () => void): void {
   });
 }
 
+/** 卡冊那一頁的一格：拿到的是小卡片（照片），還沒拿到的是虛線的空位；下面寫編號、名字 */
+function pocketHtml(d: CardDef, i: number, has: boolean): string {
+  return `<button type="button" class="tc-pocket${has ? '' : ' missing'}" data-card="${i}" aria-label="${noText(d)} ${has ? esc(d.name) : '還沒拿到，看提示'}">
+      <span class="tc-mini">${has ? `<img src="${d.img}" alt="" draggable="false">` : '？'}</span>
+      <small>${noText(d)}</small><b>${has ? esc(d.name) : '？？？'}</b>
+    </button>`;
+}
+
 /**
- * 卡冊（2026-11-30 起在選單的「收藏」裡，原本是選單的「卡冊」）：拿到的卡、還沒拿到的（背面加問號和一點點提示）。打開時再跟伺服器對一次（syncMine）；
- * 換裝置（引繼碼）在選單的「說明」裡（openHelp）。卡片有 action 的在下面放按鈕，按了收起卡冊、呼叫 onAction（卡片 id）
+ * 卡冊（2026-11-30 起在選單的「收藏」裡，原本是選單的「卡冊」）。打開時再跟伺服器對一次（syncMine）。
+ * 2026-12-31 使用者說排列方式再好一點（原本大卡片一張一張往下排，6 張要滑很久）：先看到整本，像卡冊的一頁一排三張小卡；
+ * 點一張放大看（還沒拿到的是背面加問號、一點點提示），按左右、滑、鍵盤左右鍵換下一張，按「‹ 卡冊」、點旁邊、Esc 回到整本。
+ * 卡片有 action 的在放大的卡片下面放按鈕，按了收起卡冊、呼叫 onAction（卡片 id）
  */
 /** onClose：關起來的時候（收藏頁重畫收集了幾張） */
 export function openAlbum(onAction?: (id: string) => void, onClose?: () => void): void {
-  const list = (): string => {
-    const mine = myCards();
-    const got = CARD_DEFS.filter((d) => mine.some((c) => c.card === d.id)).length;
-    const slots = CARD_DEFS.map((d) => {
-      const c = mine.find((x) => x.card === d.id);
-      const act = d.action && onAction ? `<button type="button" class="chip tc-action" data-action="${esc(d.id)}" title="${esc(d.action.title)}">${esc(d.action.label)}</button>` : '';
-      return `<div class="tc-slot${c ? '' : ' missing'}"><div class="tc-card">${c ? frontHtml(d, c) : backHtml(d, true)}</div>${act}</div>`;
-    });
+  /** 放大看第幾張；null 是整本 */
+  let at: number | null = null;
+  const claimOf = (d: CardDef): CardClaim | undefined => myCards().find((c) => c.card === d.id);
+  const pageHtml = (): string => {
+    const got = CARD_DEFS.filter((d) => claimOf(d)).length;
     return `<div class="tc-head"><h2>卡冊</h2><span class="tc-count">已收集 ${got} / ${CARD_DEFS.length}</span><button type="button" class="chip" data-close>關閉</button></div>
-      <div class="tc-list">${slots.join('')}</div>`;
+      <div class="tc-page">${CARD_DEFS.map((d, i) => pocketHtml(d, i, !!claimOf(d))).join('')}</div>`;
   };
-  const el = overlay('tc-album', `<div class="tc-box"><div class="tc-main">${list()}</div></div>`, onClose);
+  const bigHtml = (i: number, from: string): string => {
+    const d = CARD_DEFS[i];
+    const c = claimOf(d);
+    const act = d.action && onAction ? `<button type="button" class="chip tc-action" data-action="${esc(d.id)}" title="${esc(d.action.title)}">${esc(d.action.label)}</button>` : '';
+    return `<div class="tc-head"><button type="button" class="chip" data-page>‹ 卡冊</button><span class="tc-count"></span><button type="button" class="chip" data-close>關閉</button></div>
+      <div class="tc-slot ${from}${c ? '' : ' missing'}"><div class="tc-card">${c ? frontHtml(d, c) : backHtml(d, true)}</div>${act}</div>
+      <div class="tc-turn"><button type="button" class="chip" data-turn="-1" aria-label="上一張">‹</button><span>${i + 1} / ${CARD_DEFS.length}</span><button type="button" class="chip" data-turn="1" aria-label="下一張">›</button></div>`;
+  };
+  const el = overlay('tc-album', `<div class="tc-box" tabindex="-1"><div class="tc-main">${pageHtml()}</div></div>`, onClose);
+  const main = el.querySelector<HTMLElement>('.tc-main')!;
+  /** from：放大的卡片從哪裡出來（點開 open、下一張 next、上一張 prev；對過伺服器重畫的不動） */
+  const draw = (from = ''): void => {
+    main.innerHTML = at === null ? pageHtml() : bigHtml(at, from);
+  };
+  const back = (): void => {
+    const was = at;
+    at = null;
+    draw();
+    main.querySelector<HTMLElement>(`[data-card="${was}"]`)?.focus();
+  };
+  const turn = (by: number): void => {
+    if (at === null) return;
+    at = (at + by + CARD_DEFS.length) % CARD_DEFS.length;
+    draw(by > 0 ? 'next' : 'prev');
+    main.querySelector<HTMLElement>(`[data-turn="${by}"]`)?.focus();
+  };
+  // 放大看的時候點旁邊：先回到整本（比 overlay 的「點旁邊收起來」早收到）
+  el.addEventListener(
+    'click',
+    (e) => {
+      if (at === null || e.target !== el) return;
+      e.stopImmediatePropagation();
+      back();
+    },
+    true,
+  );
   el.addEventListener('click', (e) => {
-    const id = (e.target as Element).closest<HTMLElement>('[data-action]')?.dataset.action;
-    if (!id) return;
-    el.querySelector<HTMLElement>('[data-close]')?.click();
-    onAction?.(id);
+    const t = e.target as Element;
+    const id = t.closest<HTMLElement>('[data-action]')?.dataset.action;
+    if (id) {
+      el.querySelector<HTMLElement>('[data-close]')?.click();
+      onAction?.(id);
+      return;
+    }
+    const card = t.closest<HTMLElement>('[data-card]');
+    if (card) {
+      at = Number(card.dataset.card);
+      draw('open');
+      main.querySelector<HTMLElement>('[data-page]')?.focus();
+      return;
+    }
+    if (t.closest('[data-page]')) return back();
+    const by = t.closest<HTMLElement>('[data-turn]');
+    if (by) turn(Number(by.dataset.turn));
   });
-  syncMine(el, () => {
-    const main = el.querySelector('.tc-main');
-    if (main) main.innerHTML = list();
+  el.addEventListener('keydown', (e) => {
+    if (at === null) return;
+    if (e.key === 'ArrowLeft') turn(-1);
+    else if (e.key === 'ArrowRight') turn(1);
+    else if (e.key === 'Escape') {
+      // 不讓 overlay 整個收起來
+      e.stopPropagation();
+      back();
+    }
   });
+  // 左右滑換一張
+  let x0 = 0;
+  let y0 = 0;
+  el.addEventListener('touchstart', (e) => ([x0, y0] = [e.touches[0].clientX, e.touches[0].clientY]), { passive: true });
+  el.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - x0;
+    if (at !== null && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(e.changedTouches[0].clientY - y0)) turn(dx < 0 ? 1 : -1);
+  });
+  syncMine(el, () => draw());
 }
 
 /**

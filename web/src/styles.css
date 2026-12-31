@@ -3094,7 +3094,28 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-head { align-self: stretch; display: flex; align-items: center; gap: 10px; color: #fff; }
 .tc-head h2 { margin: 0; font-size: 20px; }
 .tc-count { flex: 1; font-size: 13px; opacity: 0.85; }
-.tc-list { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+/* 卡冊（2026-12-31）：一頁米色的紙、一圈縫線，一排三格；放大看一張時下面左右換 */
+.tc-album .tc-box { max-width: 580px; outline: none; }
+.tc-album .tc-main { align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.tc-page { align-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(12px, 3vw, 20px) clamp(8px, 2.6vw, 20px); padding: clamp(14px, 4vw, 26px) clamp(12px, 3.6vw, 26px); border-radius: 16px; background: linear-gradient(165deg, #f3e6c8, #e3cfa3); outline: 1.5px dashed rgba(138, 106, 60, 0.45); outline-offset: -6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.tc-pocket { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 0; border: 0; background: none; color: #3b2f22; font: inherit; line-height: 1.3; text-align: center; cursor: pointer; }
+.tc-pocket small { margin-top: 6px; color: #8a6a3c; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
+.tc-pocket b { font-size: 13px; text-wrap: balance; }
+.tc-mini { box-sizing: border-box; display: grid; place-items: center; width: 100%; aspect-ratio: 5 / 7; border: 2.5px solid #d9a441; border-radius: 10px; overflow: hidden; background: #e9e2d4; box-shadow: 0 3px 8px rgba(70, 48, 16, 0.32); transition: transform 0.15s; }
+.tc-mini img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tc-pocket.missing .tc-mini { border: 2px dashed rgba(138, 106, 60, 0.6); background: rgba(138, 106, 60, 0.12); box-shadow: none; color: rgba(138, 106, 60, 0.75); font-size: 30px; font-weight: 800; }
+.tc-pocket.missing b { color: #8a6a3c; }
+.tc-pocket:hover .tc-mini { transform: translateY(-3px); }
+.tc-pocket:focus-visible { outline: none; }
+.tc-pocket:focus-visible .tc-mini { outline: 3px solid #1f3a52; outline-offset: 2px; }
+@media (min-width: 560px) { .tc-pocket small { font-size: 12px; } .tc-pocket b { font-size: 15px; } }
+.tc-turn { display: flex; align-items: center; gap: 14px; color: #f3eee4; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tc-turn .chip { min-width: 52px; min-height: 44px; font-size: 20px; line-height: 1; }
+.tc-slot.open { animation: tc-open 0.2s ease-out; }
+.tc-slot.next { animation: tc-turn 0.2s ease-out; }
+.tc-slot.prev { --from: -36px; animation: tc-turn 0.2s ease-out; }
+@keyframes tc-open { from { opacity: 0; transform: scale(0.8); } }
+@keyframes tc-turn { from { opacity: 0; transform: translateX(var(--from, 36px)); } }
 .tc-slot { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .tc-slot.missing .tc-face { filter: saturate(0.6); }
 /* 卡片下面的按鈕（v1.867「你的市長」的「看政策」） */
