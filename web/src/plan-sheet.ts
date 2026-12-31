@@ -561,12 +561,12 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     const who = p.public ? '公開：大家在景點雷達上看得到（不顯示出發日期）' : '不公開：只有拿到連結的人看得到';
     return `<div class="sheet-head"><div class="sheet-title"><strong>${esc(p.title || '（還沒取名稱）')}</strong><span class="sheet-meta">${daysText(p)}</span></div><button type="button" class="chip" data-act="close" aria-label="關閉">關閉</button></div>
       <div class="sheet-body">
-      ${saved && readDraft()?.base === saved.id ? '<p class="ps-resume">有還沒存的修改。<button type="button" class="chip small" data-act="edit">接著改</button><button type="button" class="chip small" data-act="drop">不要這次的修改</button></p>' : ''}${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${giftsHtml(p)}${p.stops.length > 1 || saved?.mine ? `<p class="ps-play">${p.stops.length > 1 ? '<button type="button" class="btn" data-act="play">▶ 播放行程</button>' : ''}${saved?.mine ? '<button type="button" class="btn" data-act="ask">問 AI</button>' : ''}</p>` : ''}${tabs}${list}${legNote(p)}
+      ${saved && readDraft()?.base === saved.id ? '<p class="ps-resume">有還沒存的修改。<button type="button" class="chip small" data-act="edit">接著改</button><button type="button" class="chip small" data-act="drop">不要這次的修改</button></p>' : ''}${p.note?.trim() ? `<p class="ps-about">${esc(p.note.trim())}</p>` : ''}${todosHtml(p)}${giftsHtml(p)}${p.stops.length > 1 || saved?.mine ? `<p class="ps-play">${p.stops.length > 1 ? '<button type="button" class="btn" data-act="play">▶ 播放行程</button>' : ''}${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="ask">問 AI</button>' : ''}</p>` : ''}${tabs}${list}${legNote(p)}
       ${!saved || saved.mine ? `<p class="muted sheet-note small">${who}</p>` : '<p class="muted sheet-note small">朋友自己排的規劃，沒有查證過，出發前可以再確認一下。</p>'}
       <div class="sheet-actions">${
         preview
           ? `<button type="button" class="btn primary" data-act="save">儲存</button><button type="button" class="btn" data-act="unpreview">回去改</button>`
-          : `<button type="button" class="btn primary" data-act="share">分享連結</button><button type="button" class="btn" data-act="pdf"${pdfBusy ? ' disabled' : ''}>${pdfBusy ? '匯出中…' : '匯出 PDF'}</button><button type="button" class="btn" data-act="text">匯出文字</button>${saved?.mine ? '<button type="button" class="btn" data-act="edit">修改</button><button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
+          : `<button type="button" class="btn primary" data-act="share">分享連結</button><button type="button" class="btn" data-act="pdf"${pdfBusy ? ' disabled' : ''}>${pdfBusy ? '匯出中…' : '匯出 PDF'}</button><button type="button" class="btn" data-act="text">匯出文字</button>${saved?.mine ? '<button type="button" class="btn" data-act="delete">刪掉</button>' : ''}`
       }</div></div>`;
   }
 
