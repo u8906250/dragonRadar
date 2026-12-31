@@ -15,7 +15,9 @@ import { SIGHTS_SPEC } from './sights';
 import { cityHallSpot, NO_PLACE_TEXT, otherPlaces, PARTY_SPEC } from './party';
 import { addMergedPost, approvedUpdates, issuePostCode, moveIssueUpdates, placeKeyOfIssue, rekeyIssueUpdates, updateKey, type IssueUpdate } from './issueUpdates';
 import { approvedSupports, supportsOf, type TaipaiSupport } from './taipaiSupports';
+import { knownStores, matchStore, storeAtAddress, storeOnStreet, type KnownStore } from './knownStores';
 import { storeTypesOf } from './stores';
+import { nameCore, storeKey } from './storeNames';
 import { isSubOf } from './subtypes';
 import { DEFAULT_MODULE, isStoreModule, moduleOf, type ModuleId } from './modules';
 import { adminArea, cityLevel, cityOfDistrict, cityOfRoad, countryOfPlace, foreignAddress, geocode, geocodeFirst, geocodeStreet, geocodeWorld, isAreaOnly, placeCandidates, placeCity, regionOfPlace, type GeoPoint } from './geocode';
@@ -379,6 +381,8 @@ export function addressWithCity(a: TwAddress, city: string): { address: TwAddres
  * 定位一個地點。貼文有寫門牌就只用門牌查：查不到退到鄉鎮區中心當作約略位置，
  * 不拿店名或「XX服務處」去猜（會查到同名的別的機構，例如「佳里服務處」查到家扶中心的佳里服務處）。
  * 沒有門牌才照舊用地名查。
+ * stores（2026-12-31 使用者說活動雷達查地址也可以參考台派雷達的地圖）：地點就是台派雷達上的店，先用那家店的位置；
+ * 門牌、地名在地圖上查不到的，也看有沒有同一個門牌、地點裡有寫到的店家（knownStores.ts）
  */
 export async function locatePlaceForEvent(
   env: Env,
@@ -387,12 +391,17 @@ export async function locatePlaceForEvent(
   deadline: number,
   /** 國外的活動：國家代碼（ISO 兩碼），只在那個國家查；沒給的（店家、徵人、刊登沒有判讀國家）看地點是不是寫國外的地址 */
   country?: string | null,
+  /** 參考台派雷達的店家：活動雷達才用（店家雷達的店自己查，才看得出是不是重複） */
+  stores = false,
 ): Promise<Located> {
   const abroad = country ?? foreignAddress(placeText, placeQuery);
   if (abroad) {
     const hit = await geocodeWorld(env, placeQuery, placeText, abroad);
     return { point: hit?.point ?? null, approxArea: hit?.approxArea ?? null, country: abroad, region: hit?.region ?? null };
   }
+  // 讀不到店家的照舊只查地圖
+  const known = stores ? await knownStores(env).catch(() => []) : [];
+  const atStore = (s: KnownStore): Located => ({ point: { lat: s.lat, lng: s.lng, displayName: s.title }, approxArea: null });
   // 沒有門牌但寫了「N巷口」：當成大路的 N 號查
   const lane = addressOf(placeQuery, placeText) ? null : (laneMouth(placeQuery) ?? laneMouth(placeText));
   let addr = lane ? addressOf(lane.asAddress, placeText) : addressOf(placeQuery, placeText);
@@ -412,6 +421,9 @@ export async function locatePlaceForEvent(
         hit = await geocodeAddress(env, addr.text, undefined, { overpass: Date.now() < deadline });
       }
     }
+    // 地圖上沒有這個門牌：台派雷達上有同一個門牌、或同一條路上同名的店家，用那家店的位置（巷口不算，那不是門牌）
+    const store = hit || lane || known.length === 0 ? null : (storeAtAddress(known, addr.address, addr.city ?? null) ?? storeOnStreet(known, addr.address, placeQuery, placeText));
+    if (store) return atStore(store);
     // 門牌查不到：先退到那條路（巷口的先退到那條巷子；同一個縣市、鄉鎮區），再退到鄉鎮區中心，都標成約略位置
     const street = lane ? `${addr.address.street}${lane.lane.replace(/^.*?(\d+巷)$/, '$1')}` : addr.address.street;
     let road = !hit && addr.city ? await geocodeStreet(env, addr.city, addr.address.district, street) : null;
@@ -432,7 +444,10 @@ export async function locatePlaceForEvent(
   }
   // 只寫了行政區（「中正萬華區」）不拿去查，不然會對到某個區的中心、看起來像精確地點
   const vague = isAreaOnly(placeQuery) && isAreaOnly(placeText ?? placeQuery);
+  const named = vague || known.length === 0 ? null : matchStore(known, placeQuery, placeText);
+  if (named?.exact) return atStore(named.store);
   let point = vague ? null : await geocodeFirst(env, placeCandidates(placeQuery, placeText), placeCity(placeQuery, placeText));
+  if (!point && named) return atStore(named.store);
   // 精確地點查不到時退到鄉鎮區中心，標成約略位置
   const area = point ? null : adminArea(placeQuery, placeText);
   if (area) point = await geocode(env, area);
@@ -457,13 +472,13 @@ const RELOCATE_EVERY_SEC = 3 * 3600;
  */
 export async function relocateApprox(env: Env, now: number): Promise<{ checked: number; improved: number }> {
   const { results } = await env.DB.prepare(
-    `SELECT post_id, place_query, place_text, MAX(approx_area) AS approx_area FROM events
+    `SELECT post_id, place_query, place_text, MAX(approx_area) AS approx_area, (SELECT module FROM posts WHERE id = events.post_id) AS module FROM events
       WHERE status IN ('upcoming', 'active') AND approx_area IS NOT NULL AND lat IS NOT NULL AND kind != 'notice'
         AND (locate_checked_at IS NULL OR locate_checked_at < ?)
       GROUP BY post_id, place_query, place_text ORDER BY MIN(start_at) LIMIT 20`,
   )
     .bind(now - RELOCATE_EVERY_SEC)
-    .all<{ post_id: string; place_query: string; place_text: string; approx_area: string }>();
+    .all<{ post_id: string; place_query: string; place_text: string; approx_area: string; module: string | null }>();
   let checked = 0;
   let improved = 0;
   for (const r of results) {
@@ -473,7 +488,7 @@ export async function relocateApprox(env: Env, now: number): Promise<{ checked: 
     const same = "post_id = ? AND place_query IS ? AND place_text IS ? AND status IN ('upcoming', 'active')";
     if (hasAddress) {
       checked++;
-      const loc = await locatePlaceForEvent(env, r.place_query, r.place_text, Date.now() + ADDRESS_BUDGET_MS);
+      const loc = await locatePlaceForEvent(env, r.place_query, r.place_text, Date.now() + ADDRESS_BUDGET_MS, null, moduleOf(r.module) === 'current');
       if (loc.point && approxRank(loc.approxArea) > approxRank(r.approx_area)) {
         await env.DB.prepare(`UPDATE events SET lat = ?, lng = ?, approx_area = ?, updated_at = ? WHERE ${same}`)
           .bind(loc.point.lat, loc.point.lng, loc.approxArea, now, r.post_id, r.place_query, r.place_text)
@@ -692,7 +707,7 @@ async function planEvent(
   const placeText = ex.place_text ?? ex.place_query;
   if (!placeQuery || !placeText) return { plan: null, reason: 'no_place', ...draft };
 
-  const { point, approxArea } = located ?? (await locatePlaceForEvent(env, placeQuery, ex.place_text, deadline, ex.country));
+  const { point, approxArea } = located ?? (await locatePlaceForEvent(env, placeQuery, ex.place_text, deadline, ex.country, module === 'current'));
   if (point && !approxArea) {
     const dup = await findDuplicate(env, ex.kind, start, point.lat, point.lng, excludePost, module ? { module } : undefined);
     if (dup !== null) return { plan: null, reason: `duplicate_of_${dup}` };
@@ -1041,7 +1056,7 @@ async function planOneOffs(env: Env, post: PostRow, events: ExtractedEvent[], te
     if (sessions.length === 0) items.push({ group, plan: null, reason: 'already_over' });
     // 每天一個時段，地點都一樣：只定位一次
     const placeQuery = ex.place_query ?? ex.place_text;
-    const located = sessions.length > 0 && placeQuery ? await locatePlaceForEvent(env, placeQuery, ex.place_text ?? ex.place_query, deadline) : undefined;
+    const located = sessions.length > 0 && placeQuery ? await locatePlaceForEvent(env, placeQuery, ex.place_text ?? ex.place_query, deadline, null, module === 'current') : undefined;
     // 雷達上已經有這個據點：同一個帳號的新貼文取代它，別人的貼文附上去；舊據點的時段不算重複
     const old = located?.point && !located.approxArea ? await findSpotAt(env, ex.kind, located.point.lat, located.point.lng, post.id) : null;
     const merge: SpotMerge | undefined = old
@@ -1190,9 +1205,11 @@ export async function locateTypedPlace(
   env: Env,
   place: string,
   deadline: number,
+  /** 活動雷達的：也參考台派雷達的店家 */
+  stores = false,
 ): Promise<{ point: GeoPoint | null; approxArea: string | null; country: string | null; tz: string | null }> {
   const country = countryOfPlace(place);
-  if (!country) return { ...(await locatePlaceForEvent(env, place, place, deadline)), country: null, tz: null };
+  if (!country) return { ...(await locatePlaceForEvent(env, place, place, deadline, null, stores)), country: null, tz: null };
   const hit = await geocodeWorld(env, place, place, country);
   const tz = timeZoneOf({ country, timezone: regionTimeZone(regionOfPlace(place) ?? hit?.region) });
   return { point: hit?.point ?? null, approxArea: hit?.approxArea ?? null, country, tz };
@@ -1231,7 +1248,7 @@ export async function planManual(env: Env, acts: ManualActivity[], now: number, 
   const looked = new Map<string, ReturnType<typeof locateTypedPlace>>();
   const locate = (place: string): ReturnType<typeof locateTypedPlace> => {
     let r = looked.get(place);
-    if (!r) looked.set(place, (r = locateTypedPlace(env, place, deadline)));
+    if (!r) looked.set(place, (r = locateTypedPlace(env, place, deadline, true)));
     return r;
   };
   for (const [group, a] of acts.entries()) {
@@ -2790,9 +2807,6 @@ export function followHint(title: string): string {
   return `【景點規劃的後續貼文】這則是同一個帳號的景點規劃「${title}」的後續貼文：貼文寫到要去的每一站都要列（is_event 為 true），照走的順序；咖啡、餐廳、小吃、商店也算一站，住宿不列。plan_title 寫「${title}」。`;
 }
 
-/** 店名比對用：小寫、拿掉空白和符號、臺台不分 */
-const storeKey = (s: string): string => s.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '').replace(/臺/g, '台');
-
 /** 雷達上的一家店（比對同一家店用）：username 是放上雷達的那則貼文的帳號 */
 interface RadarStore {
   id: number;
@@ -2853,16 +2867,6 @@ export function sameTaipaiName(a: string, b: string): boolean {
   return brandLong(short) && long.startsWith(short);
 }
 
-/** 很多店都有的字、地名：比店名有沒有一段一樣之前先拿掉，不然附近兩家咖啡店、兩家「大稻埕…」會被當成同一家 */
-const COMMON_HAN =
-  /咖啡[廳館店]?|珈琲|喫茶|(?:二手|獨立)?書店|書[房屋]|冊店|餐酒館|餐廳|食堂|小吃|早午餐|早餐|甜點|烘焙|麵包|麵[店館]|飯店|酒吧|茶[館屋]|飲料|花[藝店]|選物|眼鏡|光學|美[髮甲容睫]|髮[廊型]|瑜[伽珈]|健身|工作室|教室|專[賣門]店|有限公司|企業社|[總本分]店|門市|店|[台新]北市?|桃園|新竹|台[中南東]市?|高雄|基隆|宜蘭|花蓮|大稻埕|西門町|[^街路]{2}[街路]|夜市|市場|商圈/gu;
-const COMMON_LATIN = /\b(?:coffee|caf[eé]|kaffe|roasters?|studio|bar|bistro|kitchen|restaurant|bakery|dessert|books?|bookstore|shop|store|house|salon|hair|nails?|florist|space|lab|the|and|taipei|taiwan)\b/g;
-/** 店名裡認得出是哪一家的字：有中文名稱的只看中文 */
-function nameCore(title: string): string {
-  const t = title.normalize('NFKC').toLowerCase().replace(/臺/g, '台').replace(/\([^)]*\)/g, ' ').replace(COMMON_LATIN, ' ');
-  const han = t.replace(/[^\p{Script=Han}]/gu, '').replace(COMMON_HAN, '');
-  return [...han].length >= 2 ? han : storeKey(t).replace(COMMON_HAN, '');
-}
 /**
  * 台派雷達：地點跟店名一起看（2026-12-25 使用者說的）。位置在附近（約 500 m：貼文常常只寫「寧夏夜市」，離店家 250 m）時店名不用整個包含：
  * 拿掉通用的字之後一樣（「杏源咖啡」和「杏源珈琲 Sing yuan coffee」），或開頭 3 個中文字一樣（「牛下來滷肉飯」和「牛下來牛滷飯店」）；

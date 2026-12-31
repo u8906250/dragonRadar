@@ -530,7 +530,7 @@ export function notListedWhy(items: PlanItem[]): NotListedWhy | undefined {
 // 75：公民雷達寫清楚服務不夠、制度不好也是市政問題，沒有特定地點不是不收的理由（2026-12-29）
 // 76：沒寫地點的市政問題真的放進市政府大樓（原本拿標題當地點去查、查不到就沒有位置，2026-12-29）
 // 77：餐廳的料理多了「甜品」（豆花、甜湯、湯圓、仙草），原本豆花店有的分到咖啡、有的分到冰品（2026-12-30 使用者說的）
-export const PLAN_VERSION = 77;
+export const PLAN_VERSION = 78;
 
 /** 判讀好、還沒寫進雷達的資料，存在 posts.confirm_plan */
 interface StoredPlan {
@@ -1361,10 +1361,10 @@ async function pinByVenue(env: Env, acts: PageActivity[]): Promise<void> {
     const key = `${a.place}|${a.venue}`;
     if (!done.has(key)) {
       let pin: { lat: number; lng: number } | null = null;
-      const byAddress = await locateTypedPlace(env, a.place, deadline);
+      const byAddress = await locateTypedPlace(env, a.place, deadline, true);
       if (!byAddress.point || byAddress.approxArea) {
         for (const name of [...new Set([a.venue, venueBuilding(a.venue)])]) {
-          const byVenue = await locateTypedPlace(env, name, deadline);
+          const byVenue = await locateTypedPlace(env, name, deadline, true);
           const near = !byAddress.point || (byVenue.point && distKm(byVenue.point, byAddress.point) <= 15);
           if (byVenue.point && !byVenue.approxArea && near) {
             pin = { lat: byVenue.point.lat, lng: byVenue.point.lng };
@@ -1774,7 +1774,7 @@ export async function locateForEdit(env: Env, body: { postId?: unknown; token?: 
   await env.DB.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
     .bind(key, String(times + 1), now)
     .run();
-  const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS);
+  const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS, moduleOf(post.module) === 'current');
   return { found: !!r.point, lat: r.point?.lat ?? null, lng: r.point?.lng ?? null, name: r.point?.displayName ?? null, approxArea: r.approxArea, tz: r.tz };
 }
 

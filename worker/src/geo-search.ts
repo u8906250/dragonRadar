@@ -5,11 +5,14 @@
  * 1. 門牌（parseTwAddress 認得的）：用回報系統的門牌定位（只問 Photon、Nominatim，不等很慢的 Overpass）
  * 2. Photon（komoot 架的 OpenStreetMap 地址搜尋）查地名、路名、地標；照畫面的大概位置排，近的先
  * 3. 都沒有再問 Nominatim（使用規範不能邊打邊查，所以網頁按 Enter 才查）
+ * 4. 台派雷達上的店家（2026-12-31 使用者說查地址也可以參考台派雷達的地圖；knownStores.ts）：打的就是店名的排最前面，
+ *    店名裡有那幾個字的排在後面（最多 STORE_MAX 家）；門牌查不到的看有沒有同一個門牌的店家。每次都看現在雷達上的，不快取
  * 結果（含查不到）快取在 geo_search，不記是誰查的；沒快取、真的去查的才算次數（geo_search_counts，只記次數，2 小時內刪掉）
  */
 import { geocodeAddress, parseTwAddress } from './address';
 import type { Env } from './env';
 import { cleanWorldAddress, countryZh, foreignAddress, geocodeWorld, PHOTON_SKIP, politeDelay } from './geocode';
+import { findStores, knownStores, storeAtAddress, type KnownStore } from './knownStores';
 import { ReportError } from './reports';
 
 export interface PlaceHit {
@@ -46,6 +49,9 @@ export const SEARCH_PER_MIN = 40;
 const SAME_KM = 0.5;
 /** 同名的路段離這條路已經有的路段這麼近才合成一條（同一個縣市可能有好幾條同名的路） */
 const ROAD_JOIN_KM = 2;
+/** 店名裡有那幾個字的最多列幾家；寫在結果旁邊的種類（web/src/find.ts 的 STORE_KIND 也是這個） */
+const STORE_MAX = 3;
+const STORE_KIND = '台派店家';
 /** 門牌、小地點飛過去的範圍；路、大地方照外框 */
 const SPOT_KM = 0.3;
 const STREET_MIN_KM = 0.5;
@@ -320,10 +326,41 @@ export function worldHit(q: string, country: string, found: { lat: number; lng: 
   return { name: first, area, kind: house ? '門牌' : '', ...at, km: SPOT_KM };
 }
 
-/** 搜尋地址、地名、路名（台灣；國外的要寫完整的地址）；ip 是 IP 的加鹽雜湊，只用來算次數 */
+/** 「臺北市大同區」，從店家的地點讀 */
+function storeHit(s: KnownStore): PlaceHit {
+  // 縣市寫在哪裡都可以（「捷運新埔站一號出口…\n新北市板橋區…」），沒寫縣市的只看開頭的鄉鎮區
+  const m = /([台臺][北中南]市|新北市|桃園市|高雄市|基隆市|(?:新竹|嘉義)[市縣]|(?:苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|[台臺]東|澎湖|金門|連江)縣)\s*([\u4e00-\u9fff]{1,3}?[區鄉鎮市](?!場))?/.exec(s.place) ?? /^()([\u4e00-\u9fff]{2}(?:[區鄉鎮]|市(?!場)))/.exec(s.place);
+  return { name: s.title, area: areaOf([m?.[1]?.replace(/台/, '臺'), m?.[2]]), kind: STORE_KIND, lat: s.lat, lng: s.lng, km: SPOT_KM };
+}
+
+/** 搜尋地址、地名、路名（台灣；國外的要寫完整的地址），加上台派雷達的店家；ip 是 IP 的加鹽雜湊，只用來算次數 */
 export async function searchPlaces(env: Env, rawQuery: string, lat: number | undefined, lng: number | undefined, ip: string, now: number): Promise<PlaceHit[]> {
   const q = cleanQuery(rawQuery);
   if (!q) throw new ReportError(400, '請輸入地址或地名');
+  const near = lat !== undefined && lng !== undefined && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  // 國外的地址不用看；讀不到店家的照舊只查地圖
+  const stores = foreignAddress(q) ? [] : await knownStores(env).catch(() => []);
+  const { exact, some } = findStores(stores, q, near, STORE_MAX);
+  const addr = parseTwAddress(q);
+  let failed: unknown = null;
+  let hits = await searchMaps(env, q, lat, lng, ip, now).catch((e: unknown) => {
+    failed = e;
+    return [] as PlaceHit[];
+  });
+  if (addr && !hits.some((h) => h.kind === '門牌')) {
+    const s = storeAtAddress(stores, addr, null);
+    if (s) hits = [{ ...storeHit(s), name: `${addr.street}${addr.raw}號`, kind: '門牌' }, ...hits];
+  }
+  // 畫面在國外：附近找到的先
+  const first = exact ? [storeHit(exact)] : [];
+  const more = some.map(storeHit);
+  const out = abroadCell(nearCell(lat, lng)) ? [...hits, ...first] : [...first, ...hits.slice(0, MAX_HITS - first.length - more.length), ...more];
+  if (out.length === 0 && failed) throw failed;
+  return dedupe(out).slice(0, MAX_HITS);
+}
+
+/** 地圖上的（門牌、Photon、Nominatim） */
+async function searchMaps(env: Env, q: string, lat: number | undefined, lng: number | undefined, ip: string, now: number): Promise<PlaceHit[]> {
   const near = nearCell(lat, lng);
   const key = `${CACHE_VERSION}|${q}|${near ? `${near.lat},${near.lng}` : ''}`;
   const cached = await env.DB.prepare('SELECT results, resolved_at FROM geo_search WHERE query = ?').bind(key).first<{ results: string; resolved_at: number }>();

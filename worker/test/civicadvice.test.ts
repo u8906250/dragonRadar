@@ -132,8 +132,8 @@ describe('市政小幫手的建議', () => {
     await give('amy', 1);
     const never: AdviceAsk = () => new Promise(() => undefined);
     void askAdvice(env, { issue: 2771, question: '斷掉' }, T0, 'amy', never, ok);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(await coins('amy')).toBe(0);
+    // 同時跑很多測試時 0.3 秒不一定扣得完：等到扣了為止
+    await expect.poll(() => coins('amy'), { timeout: 10_000 }).toBe(0);
     expect((await listAdvice(env, 'amy', 2771, T0))[0]).toMatchObject({ status: 'think' });
     await expect(askAdvice(env, { issue: 2771, question: '再問' }, T0 + 1, 'amy', fake().ask, ok)).rejects.toThrow('還在想你上一個問題');
     expect((await listAdvice(env, 'amy', 2771, T0 + 301))[0]).toMatchObject({ status: 'done' });

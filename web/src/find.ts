@@ -3,7 +3,7 @@
  * （選了點放大鏡可以收起來，記住）。一般雷達、全螢幕都有：
  * - 打字就篩雷達和清單（跟以前清單的搜尋一樣，不連網），下拉列雷達上符合的前幾筆，點了選到那一筆
  * - 地點：網頁裡就有的縣市、鄉鎮市區、地標邊打邊列（places-tw、pois-tw、pois-chiangmai，不連網）；伺服器查的（Photon、Nominatim，台灣；國外的要寫完整的地址）
- *   要點「查地址、地名」，或雷達上沒有符合的時候按 Enter 才查（Nominatim 的使用規範不能邊打邊查）。
+ *   加上台派雷達上的店家（2026-12-31）；要點「查地址、地名」，或雷達上沒有符合的時候按 Enter 才查（Nominatim 的使用規範不能邊打邊查）。
  *   點一個地點雷達飛過去、插一根針，篩選清掉，框裡寫那個地點的名字
  * - 你在汪星、Kepler-22b：只篩，不查地點
  */
@@ -15,6 +15,8 @@ export type FoundPlace = PlaceHit;
 /** 網頁裡就有的最多列幾筆、全部最多幾筆 */
 const LOCAL_MAX = 3;
 const ALL_MAX = 8;
+/** 伺服器查到的台派雷達店家（worker 的 geo-search.ts 寫的種類） */
+const STORE_KIND = '台派店家';
 /** 同名、這麼近就當成同一個 */
 const SAME_KM = 0.5;
 
@@ -315,7 +317,9 @@ function renderDrop(): void {
   }
   if (h.canPlace()) {
     const searched = placeFor === q;
-    const places = searched ? placeHits : local ? localMatches(q, local, h.center()) : [];
+    // 在台派雷達上：上面「符合的」已經有的店家不重複列
+    const listed = new Set(m.list.map((x) => fold(x.title)));
+    const places = (searched ? placeHits : local ? localMatches(q, local, h.center()) : []).filter((p) => p.kind !== STORE_KIND || !listed.has(fold(p.name)));
     if (places.length > 0) rows.push(headRow('地點'));
     for (const p of places) rows.push(hitRow(p.name, [p.kind, p.area].filter(Boolean).join(' · '), () => goPlace(p)));
     if (!searched) rows.push(hitRow(`查地址、地名「${q}」`, '', () => searchPlace(q), 'find-ask'));

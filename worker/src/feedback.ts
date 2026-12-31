@@ -69,15 +69,16 @@ export function parseLatLng(s: string): { lat: number; lng: number } | null {
 
 /**
  * 管理者給的新位置：有 lat、lng（在小地圖上標的）就用標的，place 當地點名稱；沒有就照 place 查
- * （地址、店名照修改表單「查地點」的方式，查到約略位置不算；或「緯度, 經度」）。placeText 是 null 時地點名稱不變
+ * （地址、店名照修改表單「查地點」的方式，查到約略位置不算；或「緯度, 經度」）。placeText 是 null 時地點名稱不變。
+ * stores：活動雷達的，也參考台派雷達的店家
  */
-async function newPlace(env: Env, rawPlace: unknown, lat: unknown, lng: unknown, what: string): Promise<{ point: { lat: number; lng: number }; placeText: string | null }> {
+async function newPlace(env: Env, rawPlace: unknown, lat: unknown, lng: unknown, what: string, stores = false): Promise<{ point: { lat: number; lng: number }; placeText: string | null }> {
   const place = cleanNote(rawPlace);
   const coord = place ? parseLatLng(place) : null;
   const pinned = pinOf(lat, lng);
   let point = pinned ?? coord;
   if (!point && place) {
-    const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS);
+    const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS, stores);
     if (!r.point) throw new PushError(400, '查不到這個地點，請寫完整地址，或貼 Google 地圖的座標（例如 25.0478, 121.5170）');
     if (r.approxArea) throw new PushError(400, `只查到約略位置（${r.approxArea}），請寫完整地址，或貼 Google 地圖的座標`);
     point = { lat: r.point.lat, lng: r.point.lng };
@@ -527,7 +528,7 @@ async function bump(env: Env, key: string, now: number): Promise<number> {
 export async function locateForFeedback(env: Env, eventId: number, body: unknown, device: string | null, ip: string, now: number): Promise<{ found: boolean; lat: number | null; lng: number | null; name: string | null; approxArea: string | null }> {
   const place = cleanNote((body as { place?: unknown } | null)?.place);
   if (!place || [...place].length < 2 || [...place].length > PLACE_MAX) throw new PushError(400, `請寫 2 到 ${PLACE_MAX} 個字的地址或店名`);
-  const ev = await env.DB.prepare('SELECT id FROM events WHERE id = ?').bind(eventId).first<{ id: number }>();
+  const ev = await env.DB.prepare('SELECT id, (SELECT module FROM posts WHERE id = events.post_id) AS module FROM events WHERE id = ?').bind(eventId).first<{ id: number; module: string | null }>();
   if (!ev) throw new PushError(404, '找不到這個發放或活動，可能已經下架了');
   const coord = parseLatLng(place);
   if (coord) return { found: true, ...coord, name: null, approxArea: null };
@@ -535,7 +536,7 @@ export async function locateForFeedback(env: Env, eventId: number, body: unknown
   await env.DB.prepare("DELETE FROM settings WHERE key LIKE 'flocate:%' AND updated_at < ?").bind(now - 7200).run();
   if (device && (await bump(env, `flocate:d:${device}:${hour}`, now)) > LOCATES_PER_DEVICE_HOUR) throw new PushError(429, '查太多次了，請直接在地圖上點出位置');
   if ((await bump(env, `flocate:i:${ip}:${hour}`, now)) > LOCATES_PER_IP_HOUR) throw new PushError(429, '查太多次了，請直接在地圖上點出位置');
-  const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS);
+  const r = await locateTypedPlace(env, place, Date.now() + ADDRESS_BUDGET_MS, moduleOf(ev.module) === 'current');
   return { found: !!r.point, lat: r.point?.lat ?? null, lng: r.point?.lng ?? null, name: r.point?.displayName ?? null, approxArea: r.approxArea };
 }
 
@@ -652,12 +653,12 @@ export async function applyFeedback(
     removed = await takeDown(env, fb.event_id, b.scope === 'post' ? 'post' : 'event', 'feedback', now);
   } else if (b.action === 'stop_place') {
     if (!fb.stop) throw new PushError(400, '這筆回報沒有指定哪一站');
-    const { point, placeText } = await newPlace(env, b.place, b.lat, b.lng, '這一站');
+    const { point, placeText } = await newPlace(env, b.place, b.lat, b.lng, '這一站', true);
     changed = await setRouteStopPlace(env, postId, fb.stop, fb.stop_at, point, placeText, now);
     if (changed === 0) throw new PushError(400, '路線上已經沒有這一站了');
   } else if (b.action === 'event_place') {
     if (fb.stop) throw new PushError(400, '車掃的站請用「修改這一站的地點」');
-    const { point, placeText } = await newPlace(env, b.place, b.lat, b.lng, '這個活動');
+    const { point, placeText } = await newPlace(env, b.place, b.lat, b.lng, '這個活動', moduleOf((await getPost(env, postId))?.module) === 'current');
     const target = await liveId();
     if (target === null) throw new PushError(400, '這則已經不在雷達上了');
     changed = await setEventPlace(env, target, point, placeText, now);
