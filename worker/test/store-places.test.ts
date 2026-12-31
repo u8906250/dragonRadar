@@ -111,6 +111,10 @@ describe('雷達上的搜尋', () => {
     maps({ 角公園: [25.03, 121.5] });
     expect((await search('角公園')).map((h) => h.kind)).toEqual(['', '台派店家'].map((k, i) => (i ? k : expect.any(String))));
   });
+  it('地圖只查到名字不像的：店名裡有那幾個字的先', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ features: [{ geometry: { coordinates: [120.68, 24.14] }, properties: { type: 'house', osm_key: 'amenity', osm_value: 'school', name: '日新國小', city: '臺中市' } }] }));
+    expect((await search('小日子')).map((h) => h.name)).toEqual(['小日子書店', '小日子書店', '日新國小']);
+  });
   it('地圖連不上：有店家就列店家，沒有才說連不上', async () => {
     vi.stubGlobal('fetch', async () => new Response('', { status: 503 }));
     expect((await search('角公園咖啡')).map((h) => h.name)).toEqual(['角公園咖啡']);

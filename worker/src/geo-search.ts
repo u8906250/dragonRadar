@@ -6,7 +6,7 @@
  * 2. Photon（komoot 架的 OpenStreetMap 地址搜尋）查地名、路名、地標；照畫面的大概位置排，近的先
  * 3. 都沒有再問 Nominatim（使用規範不能邊打邊查，所以網頁按 Enter 才查）
  * 4. 台派雷達上的店家（2026-12-31 使用者說查地址也可以參考台派雷達的地圖；knownStores.ts）：打的就是店名的排最前面，
- *    店名裡有那幾個字的排在後面（最多 STORE_MAX 家）；門牌查不到的看有沒有同一個門牌的店家。每次都看現在雷達上的，不快取
+ *    店名裡有那幾個字的（最多 STORE_MAX 家）排在地圖上名字也有那幾個字的後面、只是有點像的（打「小食光」查到「光復國小」）前面；門牌查不到的看有沒有同一個門牌的店家。每次都看現在雷達上的，不快取
  * 結果（含查不到）快取在 geo_search，不記是誰查的；沒快取、真的去查的才算次數（geo_search_counts，只記次數，2 小時內刪掉）
  */
 import { geocodeAddress, parseTwAddress } from './address';
@@ -14,6 +14,7 @@ import type { Env } from './env';
 import { cleanWorldAddress, countryZh, foreignAddress, geocodeWorld, PHOTON_SKIP, politeDelay } from './geocode';
 import { findStores, knownStores, storeAtAddress, type KnownStore } from './knownStores';
 import { ReportError } from './reports';
+import { storeKey } from './storeNames';
 
 export interface PlaceHit {
   /** 「臺北大巨蛋」「信義路四段399號」「永康街」 */
@@ -354,7 +355,9 @@ export async function searchPlaces(env: Env, rawQuery: string, lat: number | und
   // 畫面在國外：附近找到的先
   const first = exact ? [storeHit(exact)] : [];
   const more = some.map(storeHit);
-  const out = abroadCell(nearCell(lat, lng)) ? [...hits, ...first] : [...first, ...hits.slice(0, MAX_HITS - first.length - more.length), ...more];
+  const has = (h: PlaceHit): boolean => storeKey(h.name).includes(storeKey(q));
+  const likely = more.length > 0 ? hits.filter(has).slice(0, MAX_HITS - first.length - more.length) : hits;
+  const out = abroadCell(nearCell(lat, lng)) ? [...hits, ...first] : [...first, ...likely, ...more, ...(more.length > 0 ? hits.filter((h) => !has(h)) : [])];
   if (out.length === 0 && failed) throw failed;
   return dedupe(out).slice(0, MAX_HITS);
 }
