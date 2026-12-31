@@ -226,9 +226,12 @@ export interface AccountOut {
   nickname: string | null;
   createdAt: number;
   passkeys: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number | null; synced: boolean }>;
-  /** 登入中的裝置（current：這台） */
-  devices: Array<{ label: string; createdAt: number; lastUsedAt: number; current: boolean }>;
+  /** 登入中的裝置（current：這台）；id 只用來指定要登出哪一台（登入代碼雜湊的前面一段，不能拿來登入） */
+  devices: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number; current: boolean }>;
 }
+
+/** 登入中的裝置的代號：登入代碼雜湊的前幾個字 */
+const DEVICE_REF_LEN = 16;
 
 async function accountOut(env: Env, s: Session): Promise<AccountOut | null> {
   const [acc, keys, devs] = await env.DB.batch([
@@ -250,6 +253,7 @@ async function accountOut(env: Env, s: Session): Promise<AccountOut | null> {
       synced: k.backed_up === 1,
     })),
     devices: (devs.results as Array<{ token_hash: string; label: string | null; created_at: number; last_used_at: number }>).map((d) => ({
+      id: d.token_hash.slice(0, DEVICE_REF_LEN),
       label: d.label ?? '瀏覽器',
       createdAt: d.created_at,
       lastUsedAt: d.last_used_at,
@@ -450,10 +454,19 @@ export async function setNickname(env: Env, req: Request, body: unknown, now: nu
 
 // ---- 登出、刪除 ----
 
-/** 登出這台；others：登出其他所有裝置（這台留著） */
+/** 登出這台；others：登出其他所有裝置（這台留著）；device：只登出那一台（2026-12-31 使用者說可以選哪一台單獨登出） */
 export async function logout(env: Env, req: Request, body: unknown): Promise<{ account: AccountOut | null }> {
   const s = await needSession(env, req);
-  if ((body as { others?: unknown } | null)?.others === true) {
+  const { others, device } = (body ?? {}) as { others?: unknown; device?: unknown };
+  // 有寫要登出哪一台、但寫錯的：不能變成登出這台
+  if (device !== undefined) {
+    if (typeof device !== 'string' || !new RegExp(`^[0-9a-f]{${DEVICE_REF_LEN}}$`).test(device)) throw new ReportError(400, '不知道要登出哪一台，請重新整理再試一次');
+    if (s.tokenHash.startsWith(device)) throw new ReportError(400, '這是你正在用的這台，請按「登出這台」');
+    // 已經不在了（那台自己登出了）也一樣回現在的清單
+    await env.DB.prepare(`DELETE FROM account_sessions WHERE account_id = ? AND substr(token_hash, 1, ${DEVICE_REF_LEN}) = ?`).bind(s.accountId, device).run();
+    return { account: await accountOut(env, s) };
+  }
+  if (others === true) {
     await env.DB.prepare('DELETE FROM account_sessions WHERE account_id = ? AND token_hash != ?').bind(s.accountId, s.tokenHash).run();
     return { account: await accountOut(env, s) };
   }

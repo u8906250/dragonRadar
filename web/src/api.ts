@@ -908,7 +908,8 @@ export interface AccountInfo {
   nickname: string | null;
   createdAt: number;
   passkeys: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number | null; synced: boolean }>;
-  devices: Array<{ label: string; createdAt: number; lastUsedAt: number; current: boolean }>;
+  /** id：要單獨登出哪一台時送的代號 */
+  devices: Array<{ id: string; label: string; createdAt: number; lastUsedAt: number; current: boolean }>;
 }
 /** passkey 的設定（給 @simplewebauthn/browser）和這一輪的代號 */
 export interface PasskeyFlow<O> {
@@ -924,6 +925,8 @@ export const accountLoginVerify = (flow: string, response: unknown): Promise<Res
   deviceJson('/api/account/login/verify', 'POST', { flow, response });
 export const accountSetNickname = (nickname: string): Promise<Result<{ account: AccountInfo | null }>> => deviceJson('/api/account/nickname', 'POST', { nickname });
 export const accountLogout = (others = false): Promise<Result<{ account: AccountInfo | null }>> => deviceJson('/api/account/logout', 'POST', others ? { others: true } : {});
+/** 只登出其中一台（不是這台） */
+export const accountLogoutDevice = (device: string): Promise<Result<{ account: AccountInfo | null }>> => deviceJson('/api/account/logout', 'POST', { device });
 export const accountDeletePasskey = (id: string): Promise<Result<{ account: AccountInfo | null }>> => deviceJson(`/api/account/passkeys/${encodeURIComponent(id)}`, 'DELETE');
 export const accountDelete = (flow: string, response: unknown): Promise<Result<{ passkeys: string[]; rpID: string }>> => deviceJson('/api/account/delete', 'POST', { flow, response });
 

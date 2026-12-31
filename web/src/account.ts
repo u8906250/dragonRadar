@@ -5,7 +5,7 @@
  * （建立帳號不用：帳號裡的就是這台的東西）。建立帳號後接著請他取暱稱，之後在這裡改
  */
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
-import { accountDelete, accountDeletePasskey, accountLoginOptions, accountLoginVerify, accountLogout, accountRegisterOptions, accountRegisterVerify, accountSetNickname, accountToken, cacheNickname, fetchAccount, setAccountToken, type AccountInfo } from './api';
+import { accountDelete, accountDeletePasskey, accountLoginOptions, accountLoginVerify, accountLogout, accountLogoutDevice, accountRegisterOptions, accountRegisterVerify, accountSetNickname, accountToken, cacheNickname, fetchAccount, setAccountToken, type AccountInfo } from './api';
 import { overlay, resyncMine } from './cards';
 
 /** passkey 綁的網域（跟 worker 的 RP_ID 一樣） */
@@ -160,7 +160,15 @@ function mountAccount(box: HTMLElement): void {
           }</li>`,
       )
       .join('');
-    const devs = a.devices.map((d) => `<li><span>${esc(d.label)}${d.current ? '（這台）' : ''}</span><small>${day(d.lastUsedAt)}</small></li>`).join('');
+    // 哪天登入的也寫：好幾台都是「iPhone · Safari」時認得出是哪一台
+    const devs = a.devices
+      .map(
+        (d, i) =>
+          `<li><span>${esc(d.label)}${d.current ? '（這台）' : ''}</span><small>${day(d.createdAt)} 登入${day(d.lastUsedAt) === day(d.createdAt) ? '' : ` · ${day(d.lastUsedAt)} 用過`}</small>${
+            d.current || !d.id ? '' : `<button type="button" class="chip" data-logout-one="${i}" aria-label="登出 ${esc(d.label)}">登出</button>`
+          }</li>`,
+      )
+      .join('');
     box.innerHTML = `<div class="tc-acct-who">${
       a.nickname ? `<b class="tc-acct-nickname">${esc(a.nickname)}</b><button type="button" class="chip" data-edit-nick>改暱稱</button>` : '<span>還沒有暱稱</span><button type="button" class="chip primary" data-edit-nick>取暱稱</button>'
     }</div>
@@ -171,7 +179,7 @@ function mountAccount(box: HTMLElement): void {
       <p class="tc-acct-small">用手機掃 QR code 登入的電腦、另一個牌子的手機，可以加一把存在那台的，下次直接用那台登入。</p>
       <h3>登入中的裝置</h3>
       <ul class="tc-acct-list">${devs}</ul>
-      <div class="tc-acct-actions">${a.devices.length > 1 ? '<button type="button" class="chip" data-logout-others>登出其他裝置</button>' : ''}<button type="button" class="chip" data-logout>登出這台</button><button type="button" class="chip tc-acct-danger" data-delete>刪除帳號</button></div>
+      <div class="tc-acct-actions">${a.devices.length > 2 ? '<button type="button" class="chip" data-logout-others>登出其他全部</button>' : ''}<button type="button" class="chip" data-logout>登出這台</button><button type="button" class="chip tc-acct-danger" data-delete>刪除帳號</button></div>
       <p class="tc-move-msg" role="status"></p>`;
   };
 
@@ -184,7 +192,7 @@ function mountAccount(box: HTMLElement): void {
       return;
     }
     if (r.data.account) return loggedIn(r.data.account);
-    // 在別台按了「登出其他裝置」、帳號刪掉了、太久沒用：這台已經登出，存的卡、道具照伺服器重存
+    // 在別台把這台登出、帳號刪掉了、太久沒用：這台已經登出，存的卡、道具照伺服器重存
     setAccountToken(null);
     await resyncMine().catch(() => undefined);
     loggedOut('這台已經登出了（可能在別的裝置登出了這台，或帳號刪除了）。');
@@ -310,6 +318,19 @@ function mountAccount(box: HTMLElement): void {
       void forget(rpID, [id]);
       if (r.data.account) loggedIn(r.data.account);
       return msg('刪掉了');
+    }
+    if (t.matches('[data-logout-one]')) {
+      const d = current?.devices[Number(t.dataset.logoutOne)];
+      if (!d) return;
+      if (!confirm(`登出「${d.label}」（${day(d.createdAt)} 登入）？那台要再登入才看得到帳號裡的東西。`)) return;
+      busy(true);
+      const r = await accountLogoutDevice(d.id);
+      if (!r.ok) {
+        busy(false);
+        return msg(r.message, true);
+      }
+      if (r.data.account) loggedIn(r.data.account);
+      return msg(`${d.label} 登出了`);
     }
     if (t.matches('[data-logout-others]')) {
       if (!confirm('登出其他所有裝置？那些裝置要再登入才看得到帳號裡的東西。')) return;
