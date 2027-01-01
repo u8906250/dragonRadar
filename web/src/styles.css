@@ -180,8 +180,8 @@ button, select, a { touch-action: manipulation; }
 .controls > #park3d-btn, .controls > #items-btn, .controls > #view-btn, .controls > #list-btn { order: 1; }
 #park3d-btn[hidden] { display: none; }
 .controls > #more-btn { order: 2; }
-@media (min-width: 861px) {
-  #app:not(.full) .controls-more > :is(#letters-btn, #wishes-btn, #account-btn, #news-btn, #help-btn) { order: 1; }
+@media (min-width: 971px) {
+  #app:not(.full) .controls-more > :is(#letters-btn, #wishes-btn, #games-btn, #account-btn, #news-btn, #help-btn) { order: 1; }
   #app:not(.full) .controls > #view-btn { order: 2; }
 }
 #more-btn, #list-btn { display: none; }
@@ -1620,8 +1620,8 @@ path.map-seam-walkers { --p: 15px; }
 #app.full .controls-more { display: none; }
 #app.full .controls.open .controls-more { display: flex; flex-direction: column; align-items: stretch; gap: 6px; position: absolute; top: calc(100% + 6px); right: 0; }
 #app.full .controls.open .controls-more .chip { justify-content: center; }
-/* 窄的畫面（加了卡冊、道具、收藏、願望、帳號排不下，名稱會被擠掉）：平常也把主題、通知、卡冊、道具、收藏、願望、帳號、說明收進「⋯」（v1.765 加了帳號，800 改 860） */
-@media (max-width: 860px) {
+/* 窄的畫面（加了卡冊、道具、收藏、願望、帳號排不下，名稱會被擠掉）：平常也把主題、通知、卡冊、道具、收藏、願望、帳號、說明收進「⋯」（v1.765 加了帳號，800 改 860；2027-01-01 加了小遊戲，最擠要 968，改 970） */
+@media (max-width: 970px) {
   .controls #more-btn { display: inline-flex; }
   .controls { position: relative; }
   .controls-more { display: none; }
@@ -3187,6 +3187,7 @@ div.bottle-pick .sheet-actions { justify-content: flex-end; }
 .tc-news-top time { color: #c9c1b2; font-size: 13px; font-variant-numeric: tabular-nums; }
 .tc-news-top i { padding: 0 7px; border-radius: 9px; background: #e5484d; color: #fff; font-size: 12px; font-style: normal; font-weight: 800; line-height: 18px; }
 .tc-news-list p { margin: 0; }
+.tc-games-note { margin: 0; color: #c9c1b2; font-size: 13px; }
 .tc-move-box { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 12px; color: #f3eee4; background: rgba(18, 22, 28, 0.94); border: 1px solid rgba(243, 238, 228, 0.3); border-radius: var(--card-radius, 12px); font-size: 13px; line-height: 1.55; }
 .tc-move-box[hidden] { display: none; }
 .tc-move-box p { margin: 0; }

@@ -24,6 +24,7 @@ import { watchHead } from './header-fit';
 import { shortAddress, splitPlace } from './place';
 import { beep, ensureNotificationPermission, iosNeedsHomeScreen, notificationState, pushSubscription, pushSupported, registerServiceWorker, showBanner, systemNotify, unlockAudio, unsubscribePush } from './notify';
 import { type GamePrize, RAT_OPEN, RAT_STAGES, type RatStageId } from './rat-rules';
+import { type GameItem, gamesHtml } from './games';
 import { TD_OPEN, TD_STAGES, TD_TITLE, type TdStageId } from './td-rules';
 import { CARD_DEFS, checkWishNews, coinsNow, findCard, gotReward, myCards, onWishNews, openAlbum, openHelp, openItems, openWishes, overlay, setBottle, setCoins, setTeleport, spendTeleportCoin, TELEPORT_COST, teleportFlash } from './cards';
 import { mountAdvice } from './civic-advice';
@@ -1760,7 +1761,7 @@ function open3D(to?: 'woof' | 'earth', look?: { id: number; lat: number; lng: nu
 }
 
 /**
- * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、「新功能」、連結 /rat 進去（「道具」裡的 2026-12-29 使用者說不用放）；
+ * 小遊戲「滅鼠行動」（2026-12-28 使用者說的，rat-game3d.ts）：從那則市政問題的卡片、選單的「小遊戲」、「新功能」、連結 /rat 進去（「道具」裡的 2026-12-29 使用者說不用放）；
  * 在 3D 裡（走到那條巷子附近、點那則的圖示）按的先離開 3D，玩完回到 3D 原本站的地方。
  * 2026-12-29 開放給大家（rat-rules.ts RAT_OPEN；關掉的話只有管理者看得到按鈕）
  */
@@ -6660,14 +6661,24 @@ function openNews(): void {
     const to = (e.target as HTMLElement).closest<HTMLElement>('[data-news-go]')?.dataset.newsGo;
     if (!to) return;
     for (const q of document.querySelectorAll<HTMLElement>('.tc-news, .tc-help')) q.querySelector<HTMLElement>('[data-close]')?.click();
-    if (to === 'rat') openRat('minquan60');
-    else if (to === 'td') openTd('market');
+    if (to === 'rat' || to === 'td') playGame(to);
     else if (to === '3d') open3D('earth');
     else if (to === 'album') showAlbum();
     else {
       if (!mod.sights) switchModule('sights');
       if (!planUi?.composing()) void newPlan();
     }
+  });
+}
+const playGame = (id: GameItem['id']): void => (id === 'rat' ? openRat('minquan60') : openTd('market'));
+/** 選單的「小遊戲」（games.ts）：列出開放中的，選一個進去 */
+function openGames(): void {
+  const el = overlay('tc-news tc-games', gamesHtml());
+  el.addEventListener('click', (e) => {
+    const id = (e.target as HTMLElement).closest<HTMLElement>('[data-play]')?.dataset.play as GameItem['id'] | undefined;
+    if (!id) return;
+    el.querySelector<HTMLElement>('[data-close]')?.click();
+    playGame(id);
   });
 }
 /** 進首頁跳一次橫幅（每則新功能只跳一次）；別的橫幅還在、開著別的畫面就等一下再跳 */
@@ -13975,6 +13986,7 @@ function wireControls(): void {
   // 願望（v1.636 從道具欄獨立出來）：許願、我的願望
   $('#wishes-btn').addEventListener('click', () => openWishes());
   // 帳號（選用，passkey 登入；account.ts 按了才載入）
+  $('#games-btn').addEventListener('click', openGames);
   $('#account-btn').addEventListener('click', () => void import('./account').then((m) => m.openAccount()));
   // 登入了：開網頁時跟伺服器對一次暱稱（卡片、許願、漂流瓶的署名用；別台改了、這台被登出了）
   if (accountToken()) void import('./account').then((m) => m.checkAccount());
