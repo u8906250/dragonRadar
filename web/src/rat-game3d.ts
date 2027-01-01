@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { ratBoard, ratFinish, ratStart } from './api';
 import { buildEarthCity, type EarthCell, type EarthCity, type EarthIndex } from './earth-city3d';
 import { FramePace } from './frame-pace';
+import { boardHtml, esc } from './game-board';
 import { cage, fence, holeTex, netTex, pipe, plainMaterial, ratGeometry, ratMaterial, sealedTex, softTex, trashBin, trashPile, wallLamp, waterGun } from './rat-models3d';
 import { BAG_S, FIRST_COINS, PRIZE_PLAYERS, PRIZES, RAT_STAGES, type RatBoard, type RatFinish, type RatRow, type RatStage, type RatStageId, ROUND_S, ROUNDS, RUN_MPS, SHOES, WEEK_COINS } from './rat-rules';
 import { NET, PIPE_Z, type P2, type P3, type RatKind, RATS, RatSim, SHOP, type ShopId, WATER } from './rat-sim';
@@ -36,7 +37,6 @@ export interface RatGameOptions {
 
 const EYE = 1.6;
 const NIGHT = skyLook(-6);
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** 標示用的小圖示：鼠洞、垃圾袋、老鼠 */
@@ -45,18 +45,6 @@ const ICON = {
   trash: '<svg viewBox="0 0 24 24"><path d="M9.5 6.5 8 3l4 1.5L16 3l-1.5 3.5C19 9 21 13 20 18c-.5 3-3 3.500-8 3.500S4.500 21 4 18C3 13 5 9 9.500 6.500z" fill="currentColor"/></svg>',
   rat: '<svg viewBox="0 0 24 24"><circle cx="7.500" cy="7.500" r="4" fill="currentColor"/><circle cx="16.500" cy="7.500" r="4" fill="currentColor"/><path d="M12 6c5 0 7.500 4 7.500 8S15 21 12 21s-7.500-3-7.500-7S7 6 12 6z" fill="currentColor"/><circle cx="9.300" cy="13" r="1.300" fill="#fff"/><circle cx="14.700" cy="13" r="1.300" fill="#fff"/></svg>',
 };
-
-/** 排行榜：這週、全部 */
-function boardHtml(b: RatBoard | null, tab: 'week' | 'all', msg = ''): string {
-  const rows = b?.[tab] ?? [];
-  const row = (r: RatRow): string => `<li class="${r.me ? 'me' : ''}"><i class="r${r.rank}">${r.rank}</i><span>${r.name ? esc(r.name) : '沒取名字的玩家'}${r.me ? '（你）' : ''}</span><b>${r.score.toLocaleString()}</b></li>`;
-  const ends = b ? new Date((b.ends + 8 * 3600) * 1000) : null;
-  return `<div class="rg-board">
-    <div class="rg-tabs" role="tablist"><button type="button" role="tab" data-tab="week" aria-selected="${tab === 'week'}">這週排行</button><button type="button" role="tab" data-tab="all" aria-selected="${tab === 'all'}">歷來最高</button></div>
-    ${rows.length ? `<ol>${rows.map(row).join('')}</ol>` : `<p class="rg-none">${msg || (b ? '還沒有人上榜，第一名等你' : '排行榜讀取中…')}</p>`}
-    ${b && tab === 'week' && ends ? `<small>${ends.getUTCMonth() + 1}/${ends.getUTCDate()}（一）0 點結算，前三名 ${PRIZES.join('、')} 枚順幣：要登入帳號，那週滿 ${PRIZE_PLAYERS} 個人玩過才發${b.account ? '' : '。在選單的「帳號」登入、取暱稱，名字就會出現在這裡'}</small>` : ''}
-  </div>`;
-}
 
 export function openRatGame(o: RatGameOptions): () => void {
   const S = STAGE_DATA[o.stage];

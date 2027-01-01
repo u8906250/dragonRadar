@@ -15,7 +15,6 @@ export const RAT_STAGES: Record<RatStageId, { name: string; issue: number }> = {
   // issue：公民雷達上的那則市政問題
   minquan60: { name: '民權東路三段60巷', issue: 2673 },
 };
-export const isRatStage = (s: unknown): s is RatStageId => typeof s === 'string' && Object.prototype.hasOwnProperty.call(RAT_STAGES, s);
 
 /** web/src/rat-stages/<關>.json（gen-rat-stage.py）；座標是公尺 [往東, 往北]，跟 3D 街道同一個原點 */
 export interface RatStage {
@@ -221,7 +220,8 @@ export interface RatBoard {
   /** 登入帳號了嗎（前三名的獎勵要帳號） */
   account: boolean;
 }
-export interface RatFinish extends RatResult {
+/** 送成績後的順幣、名次（兩個小遊戲一樣：滅鼠行動、守住果菜市場） */
+export interface GamePrize {
   /** 這次拿到幾枚順幣；沒拿到的原因 */
   coins: number;
   why?: string;
@@ -234,3 +234,4 @@ export interface RatFinish extends RatResult {
   best: boolean;
   board: RatBoard;
 }
+export type RatFinish = RatResult & GamePrize;

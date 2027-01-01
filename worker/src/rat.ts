@@ -1,6 +1,7 @@
 /**
- * 小遊戲「滅鼠行動」的成績、順幣、排行榜（2026-12-28 使用者說「幫我提供順幣獎勵 但盡量避免刷順幣 並提供排行榜」）。
- * 規則、分數在 web/src/rat-rules.ts（網頁和這裡同一份）。
+ * 小遊戲的成績、順幣、排行榜：「滅鼠行動」（rat-rules.ts）、「守住果菜市場」（2027-01-01，td-sim.ts）同一套，一關一個 stage（GAMES）。
+ * 「滅鼠行動」（2026-12-28 使用者說「幫我提供順幣獎勵 但盡量避免刷順幣 並提供排行榜」）。
+ * 規則、分數在 web/src/rat-rules.ts、td-sim.ts（網頁和這裡同一份）。
  *
  * 避免刷順幣：
  * - 開始的時候跟伺服器要一場（鼠洞在哪是伺服器的種子決定的），結束送來「幾秒的時候做了什麼」，分數由這裡重算；
@@ -13,18 +14,20 @@ import type { Env } from './env';
 import { ReportError } from './reports';
 import { giveCard, taipeiDayStart } from './cards';
 import minquan60 from '../../web/src/rat-stages/minquan60.json';
+import market from '../../web/src/td-stages/market.json';
+import { TD_OPEN, TD_TITLE } from '../../web/src/td-rules';
+import { FASTEST, judgeTd, WAVES } from '../../web/src/td-sim';
 import {
   COINS_PER_IP_DAY,
   COINS_PER_WEEK,
   FIRST_COINS,
-  isRatStage,
+  type GamePrize,
   judgeRun,
   PRIZE_PLAYERS,
   PRIZES,
   RAT_OPEN,
   RAT_STAGES,
   type RatBoard,
-  type RatFinish,
   type RatRow,
   type RatStage,
   type RatStageId,
@@ -34,6 +37,36 @@ import {
 } from '../../web/src/rat-rules';
 
 export const STAGE_DATA: Record<RatStageId, RatStage> = { minquan60 };
+
+/** 重算出來的成績：分數、過關了嗎、遊戲裡幾秒 */
+interface GameResult {
+  score: number;
+  clear: boolean;
+  sec: number;
+}
+interface Game {
+  title: string;
+  open: boolean;
+  /** 照紀錄重算；不合理的是原因（字串） */
+  judge: (seed: number, log: unknown) => GameResult | string;
+  /** 抓到幾隻、打掉幾個（只是記著） */
+  count: (r: GameResult) => number;
+  /** 可以開幾倍速：遊戲裡的時間最快是真的時間的幾倍 */
+  speed: number;
+  /** 沒過關的說明 */
+  miss: string;
+  /** 第一次過關的收集卡、寫在哪裡拿到的 */
+  card?: { id: 'rat'; place: string };
+}
+export const GAMES: Readonly<Record<string, Game>> = {
+  ...Object.fromEntries(
+    (Object.keys(RAT_STAGES) as RatStageId[]).map((id): [string, Game] => [
+      id,
+      { title: '滅鼠行動', open: RAT_OPEN, judge: (seed, log) => judgeRun(STAGE_DATA[id], seed, log), count: (r) => (r as { rats?: number }).rats ?? 0, speed: 1, miss: '三回合都過關才有順幣', card: { id: 'rat', place: RAT_STAGES[id].name } },
+    ]),
+  ),
+  market: { title: TD_TITLE, open: TD_OPEN, judge: (seed, log) => judgeTd(market, seed, log), count: (r) => (r as { kills?: number }).kills ?? 0, speed: FASTEST, miss: `${WAVES} 波都守住才有順幣` },
+};
 /** 一台、同一個網路一小時最多開幾場（2026-12-29 開放給大家，換裝置代碼一直開也擋得住），一場多久以內要送成績（秒） */
 export const RUNS_PER_HOUR = 40;
 export const RUNS_PER_IP_HOUR = 200;
@@ -46,9 +79,9 @@ export interface RatPlayer {
   ip: string;
   admin: boolean;
 }
-const stageOf = (raw: unknown, p: { admin: boolean }): RatStageId => {
-  if (!isRatStage(raw)) throw new ReportError(404, '沒有這一關');
-  if (!RAT_OPEN && !p.admin) throw new ReportError(403, '滅鼠行動還沒開放');
+const stageOf = (raw: unknown, p: { admin: boolean }): string => {
+  if (typeof raw !== 'string' || !Object.prototype.hasOwnProperty.call(GAMES, raw)) throw new ReportError(404, '沒有這一關');
+  if (!GAMES[raw].open && !p.admin) throw new ReportError(403, `「${GAMES[raw].title}」還沒開放`);
   return raw;
 };
 const need = (dev: string | null): string => {
@@ -77,7 +110,7 @@ const best = (week: number | null): string => `SELECT device_id, MAX(score) AS s
     AND NOT EXISTS (SELECT 1 FROM rat_runs o WHERE o.device_id = r.device_id AND o.stage = r.stage AND o.score > r.score ${week === null ? '' : 'AND o.week = r.week'})
   GROUP BY device_id`;
 
-async function rowsOf(env: Env, stage: RatStageId, week: number | null, dev: string | null): Promise<RatRow[]> {
+async function rowsOf(env: Env, stage: string, week: number | null, dev: string | null): Promise<RatRow[]> {
   const r = await env.DB.prepare(
     `SELECT b.device_id AS dev, b.score, b.clear, a.nickname AS name FROM (${best(week)}) b LEFT JOIN accounts a ON a.id = b.device_id AND a.nickname_checked = 1 ORDER BY b.score DESC, b.at LIMIT ${BOARD_ROWS}`,
   )
@@ -87,7 +120,7 @@ async function rowsOf(env: Env, stage: RatStageId, week: number | null, dev: str
 }
 
 /** 拿過第一次過關、這週過關的順幣了嗎 */
-async function gotCoins(env: Env, stage: RatStageId, dev: string, week: number): Promise<{ first: boolean; week: boolean }> {
+async function gotCoins(env: Env, stage: string, dev: string, week: number): Promise<{ first: boolean; week: boolean }> {
   const r = await env.DB.prepare("SELECT reason FROM item_grants WHERE device_id = ? AND item = 'coin' AND reason IN (?, ?)").bind(dev, `rat:${stage}:first`, `rat:${stage}:w${week}`).all<{ reason: string }>();
   const has = (s: string): boolean => r.results.some((x) => x.reason === s);
   // 第一次過關的那週不另外給
@@ -125,7 +158,7 @@ const coinsOf = async (env: Env, dev: string): Promise<number> =>
   (await env.DB.prepare("SELECT COUNT(*) AS n FROM item_grants WHERE device_id = ? AND item = 'coin' AND used_at IS NULL").bind(dev).first<{ n: number }>())?.n ?? 0;
 
 /** 送成績：重算分數、照規則給順幣，回傳這週第幾名 */
-export async function finishRat(env: Env, body: unknown, p: RatPlayer & { account?: boolean }, now: number): Promise<RatFinish> {
+export async function finishRat(env: Env, body: unknown, p: RatPlayer & { account?: boolean }, now: number): Promise<GameResult & GamePrize> {
   const dev = need(p.dev);
   const b = (body ?? {}) as { run?: unknown; log?: unknown };
   if (typeof b.run !== 'string' || !/^[0-9a-f-]{36}$/.test(b.run)) throw new ReportError(400, '沒有這一場');
@@ -134,18 +167,19 @@ export async function finishRat(env: Env, body: unknown, p: RatPlayer & { accoun
   const stage = stageOf(run.stage, p);
   if (run.ended_at) throw new ReportError(400, '這一場的成績已經送過了');
   if (now - run.created_at > RUN_TTL) throw new ReportError(400, '這一場放太久了，成績不算');
-  const r = judgeRun(STAGE_DATA[stage], run.seed, b.log);
+  const game = GAMES[stage];
+  const r = game.judge(run.seed, b.log);
   if (typeof r === 'string') throw new ReportError(400, `這一場的成績不算：${r}`);
   // 遊戲裡的時間不會比真的時間長（伺服器只記到秒，多給 2 秒）
-  if (r.sec > now - run.created_at + 2) throw new ReportError(400, '這一場的成績不算：時間不對');
+  if (r.sec / game.speed > now - run.created_at + 2) throw new ReportError(400, '這一場的成績不算：時間不對');
   const week = weekOf(now);
   const before = await env.DB.prepare('SELECT MAX(score) AS n FROM rat_runs WHERE device_id = ? AND stage = ? AND week = ?').bind(dev, stage, week).first<{ n: number | null }>();
   // 先標成送過了（同時送兩次只有一次算）
-  const done = await env.DB.prepare('UPDATE rat_runs SET ended_at = ?, week = ?, score = ?, clear = ?, rats = ?, sec = ? WHERE id = ? AND ended_at IS NULL').bind(now, week, r.score, r.clear ? 1 : 0, r.rats, r.sec, b.run).run();
+  const done = await env.DB.prepare('UPDATE rat_runs SET ended_at = ?, week = ?, score = ?, clear = ?, rats = ?, sec = ? WHERE id = ? AND ended_at IS NULL').bind(now, week, r.score, r.clear ? 1 : 0, game.count(r), r.sec, b.run).run();
   if (!done.meta.changes) throw new ReportError(400, '這一場的成績已經送過了');
   let [coins, why]: [number, string | undefined] = [0, undefined];
   const got = await gotCoins(env, stage, dev, week);
-  if (!r.clear) why = '三回合都過關才有順幣';
+  if (!r.clear) why = game.miss;
   else if (got.week) why = '這週過關的順幣已經拿過了，下星期一再來';
   else {
     const want = got.first ? WEEK_COINS : FIRST_COINS;
@@ -161,7 +195,7 @@ export async function finishRat(env: Env, body: unknown, p: RatPlayer & { accoun
     }
   }
   // 第一次過關有一張收集卡（No.004；順幣發完了、同一個網路拿太多次的照樣有）
-  const card = r.clear ? await giveCard(env, dev, 'rat', RAT_STAGES[stage].name, now) : undefined;
+  const card = r.clear && game.card ? await giveCard(env, dev, game.card.id, game.card.place, now) : undefined;
   const board = await ratBoard(env, stage, p, now);
   const mine = Math.max(r.score, before?.n ?? 0);
   const above = await env.DB.prepare('SELECT COUNT(DISTINCT device_id) AS n FROM rat_runs WHERE stage = ? AND week = ? AND score > ? AND device_id <> ?').bind(stage, week, mine, dev).first<{ n: number }>();
@@ -172,7 +206,7 @@ export async function finishRat(env: Env, body: unknown, p: RatPlayer & { accoun
 export async function settleRat(env: Env, now: number): Promise<number> {
   const week = weekOf(now) - 1;
   let gave = 0;
-  for (const stage of Object.keys(RAT_STAGES) as RatStageId[]) {
+  for (const stage of Object.keys(GAMES).filter((k) => GAMES[k].open)) {
     const n = (await env.DB.prepare('SELECT COUNT(DISTINCT device_id) AS n FROM rat_runs WHERE stage = ? AND week = ? AND score > 0').bind(stage, week).first<{ n: number }>())?.n ?? 0;
     const first = await env.DB.prepare('INSERT OR IGNORE INTO rat_weeks (stage, week, settled_at, players) VALUES (?, ?, ?, ?)').bind(stage, week, now, n).run();
     if (!first.meta.changes || n < PRIZE_PLAYERS) continue;

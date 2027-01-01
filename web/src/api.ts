@@ -431,7 +431,7 @@ export async function askPlan(body: unknown, adminToken?: string): Promise<Resul
 // ---- 小遊戲「滅鼠行動」（2026-12-28，worker/src/rat.ts；2026-12-29 開放給大家）----
 const asAdmin = (t?: string): Record<string, string> => (t ? { authorization: `Bearer ${t}` } : {});
 export const ratStart = (stage: string, adminToken?: string): Promise<Result<{ run: string; seed: number }>> => deviceJson('/api/rat/start', 'POST', { stage }, false, asAdmin(adminToken));
-export const ratFinish = (run: string, log: unknown, adminToken?: string): Promise<Result<RatFinish>> => deviceJson('/api/rat/finish', 'POST', { run, log }, false, asAdmin(adminToken));
+export const ratFinish = <T = RatFinish>(run: string, log: unknown, adminToken?: string): Promise<Result<T>> => deviceJson('/api/rat/finish', 'POST', { run, log }, false, asAdmin(adminToken));
 export const ratBoard = (stage: string, adminToken?: string): Promise<Result<RatBoard>> => deviceJson(`/api/rat/board?stage=${encodeURIComponent(stage)}`, 'GET', undefined, false, asAdmin(adminToken));
 
 /** 看規劃時打勾一件待辦 */

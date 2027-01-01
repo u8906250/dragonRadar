@@ -4,7 +4,7 @@ import { myCards } from '../src/cards';
 import type { Env } from '../src/env';
 import { finishRat, purgeRat, ratBoard, type RatPlayer, RUNS_PER_HOUR, RUNS_PER_IP_HOUR, settleRat, STAGE_DATA, startRat } from '../src/rat';
 import { ReportError } from '../src/reports';
-import { COINS_PER_IP_DAY, FIRST_COINS, PRIZES, REACH_M, roundSpots, RUN_MPS, SEAL_S, WEEK_COINS, weekOf, weekStart } from '../../web/src/rat-rules';
+import { COINS_PER_IP_DAY, FIRST_COINS, PRIZES, type RatFinish, REACH_M, roundSpots, RUN_MPS, SEAL_S, WEEK_COINS, weekOf, weekStart } from '../../web/src/rat-rules';
 
 /** 滅鼠行動（2026-12-28）：成績、順幣、排行榜用真的 D1 */
 const files = import.meta.glob('../migrations/*.sql', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -48,12 +48,12 @@ function honest(seed: number, rounds = 3, extra = 1): { log: Array<{ t: number; 
   });
   return { log, sec };
 }
-async function play(p: RatPlayer & { account: boolean }, now: number, extra = 1, rounds = 3): ReturnType<typeof finishRat> {
+async function play(p: RatPlayer & { account: boolean }, now: number, extra = 1, rounds = 3): Promise<RatFinish> {
   const { run } = await startRat(env, { stage: STAGE }, p, now);
   // 每場同一組鼠洞，分數才比得出快慢
   await env.DB.prepare('UPDATE rat_runs SET seed = 77 WHERE id = ?').bind(run).run();
   const h = honest(77, rounds, extra);
-  return finishRat(env, { run, log: h.log }, p, now + Math.ceil(h.sec) + 1);
+  return (await finishRat(env, { run, log: h.log }, p, now + Math.ceil(h.sec) + 1)) as RatFinish;
 }
 const fail = (p: Promise<unknown>): Promise<string> => p.then(() => 'ok', (e: unknown) => (e instanceof ReportError ? e.message : `!! ${String(e)}`));
 

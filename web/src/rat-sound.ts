@@ -1,7 +1,7 @@
-/** 滅鼠行動的音效（2026-12-28）：都是現算的（沒有音檔）；可以關，記在這個瀏覽器 */
+/** 小遊戲的音效（滅鼠行動 2026-12-28、守住果菜市場 2027-01-01）：都是現算的（沒有音檔）；可以關，記在這個瀏覽器 */
 const LS_MUTE = 'dr.ratMute';
 
-export type RatSound = 'squeak' | 'puff' | 'net' | 'seal' | 'bite' | 'bag' | 'empty' | 'reload' | 'go' | 'win' | 'lose' | 'tick' | 'buy';
+export type RatSound = 'squeak' | 'puff' | 'net' | 'seal' | 'bite' | 'bag' | 'empty' | 'reload' | 'go' | 'win' | 'lose' | 'tick' | 'buy' | 'pop' | 'bark' | 'shout';
 export class RatSounds {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
@@ -135,6 +135,19 @@ export class RatSounds {
       case 'buy':
         this.tone('square', 990, 990, t, 0.06, 0.08);
         this.tone('square', 1480, 1480, t + 0.07, 0.12, 0.08);
+        break;
+      case 'pop':
+        this.tone('sine', 620 + Math.random() * 160, 180, t, 0.09, 0.16 * vol);
+        break;
+      case 'bark':
+        for (const k of [0, 0.16]) {
+          this.tone('sawtooth', 620, 300, t + k, 0.09, 0.1 * vol);
+          this.hiss(1100, 1.2, t + k, 0.08, 0.16 * vol);
+        }
+        break;
+      case 'shout':
+        this.tone('square', 190, 150, t, 0.5, 0.1 * vol);
+        this.hiss(700, 0.9, t, 0.5, 0.2 * vol);
         break;
       case 'win':
         [523, 659, 784, 1046].forEach((f, k) => this.tone('triangle', f, f, t + k * 0.12, 0.22, 0.24));
