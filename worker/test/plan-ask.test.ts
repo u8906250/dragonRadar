@@ -1,7 +1,7 @@
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
-import { ASK_MONTH_CAP, ASK_PER_DAY, askPlan, type PlanAsk, planLines, readAnswer } from '../src/planAsk';
+import { ASK_MONTH_CAP, ASK_PER_DAY, askPlan, pastLines, type PlanAsk, planLines, readAnswer } from '../src/planAsk';
 import { readPlan } from '../src/plans';
 import { ReportError } from '../src/reports';
 
@@ -149,6 +149,28 @@ describe('問一次', () => {
     expect(await code(askPlan(env, q({ question: ' ' }), BOSS, NOW, GOOD))).toBe(400);
     expect(await code(askPlan(env, q({ plan: { ...PLAN, stops: undefined } }), BOSS, NOW, GOOD))).toBe(400);
     expect(await code(askPlan(env, q({ plan: { ...PLAN, title: '' } }), BOSS, NOW, GOOD))).toBe(200);
+  });
+});
+
+describe('接著問', () => {
+  const turn = (n: number, items: unknown = []) => ({ q: `問題${n}`, a: `回答${n}`, items });
+  it('前幾次的問答、每項放進去了沒有跟新的問題一起送；沒有前面的照舊', async () => {
+    const sent: string[] = [];
+    const spy: PlanAsk = (e, p) => {
+      sent.push(p.user);
+      return GOOD(e, p);
+    };
+    await askPlan(env, q(), BOSS, NOW, spy);
+    await askPlan(env, q({ question: '第二個換近一點的', past: [turn(1, [{ text: '比較不趕：改 按摩', put: true }, { text: '換 夜市 → 瓦洛洛\n市場', put: false }])] }), BOSS, NOW, spy);
+    expect(sent[0]).toMatch(/\n\n使用者說：「第二天輕鬆一點」$/);
+    expect(sent[1]).toMatch(/前面問過的（舊的在前）：\n使用者：「問題1」\n你：回答1\n你建議的：\n {2}1\. （放進去了）比較不趕：改 按摩\n {2}2\. （沒有放）換 夜市 → 瓦洛洛 ／ 市場\n\n使用者現在說：「第二個換近一點的」$/);
+  });
+  it('只帶最後 5 次，太長的切短，亂寫的不要', () => {
+    const t = pastLines([...Array.from({ length: 7 }, (_, i) => turn(i + 1)), turn(8, [{ text: '長'.repeat(900) }, null])]);
+    expect(t).not.toContain('問題3');
+    expect(t.match(/使用者：/g)).toHaveLength(5);
+    expect(t.length).toBeLessThan(400);
+    for (const bad of [undefined, null, 'x', [], [null, 3, {}, { q: '只有問題' }]]) expect(pastLines(bad)).toBe('');
   });
 });
 

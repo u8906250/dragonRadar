@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAdvice, daysIn, editLine, type PlanAdvice, type PlanEdit } from '../src/plan-edits';
+import { adviceText, applyAdvice, daysIn, editLine, type PlanAdvice, type PlanEdit } from '../src/plan-edits';
 import { emptyPlan, type PlanBody, type PlanStop } from '../src/plans';
 
 /** 規劃「問 AI」的建議怎麼寫、怎麼放進行程（2026-12-28） */
@@ -86,6 +86,11 @@ describe('寫給人看的', () => {
     expect(text({ op: 'add', day: 2, after: 'c', name: '咖啡', type: 'cafe', find: [], time: '14:00', what: '休息' })).toBe('加｜第 2 天 14:00 咖啡｜做什麼：休息');
     expect(text({ op: 'add', day: 2, after: 'c', name: '咖啡', type: 'cafe', find: [] })).toBe('加｜第 2 天 咖啡，排在第 2 天 按摩後面');
     expect(text({ op: 'todo', text: '換泰銖', due: '2026-12-31' })).toBe('待辦｜換泰銖（12/31（週四））');
+  });
+  it('一項寫成一行（接著問的時候送給 AI）', () => {
+    const edits: PlanEdit[] = [{ op: 'remove', id: 'b' }, { op: 'change', id: 'a', stay: 90 }];
+    expect(adviceText({ why: '太趕', edits }, edits.map((e) => editLine(p, e)))).toMatch(/^太趕：拿掉 第 1 天 18:00 夜市；改 第 1 天 帕辛寺：停留 .+ → .+$/);
+    expect(adviceText({ why: '', edits: [edits[0]] }, [editLine(p, edits[0])])).toBe('拿掉 第 1 天 18:00 夜市');
   });
   it('只有一天的不寫第幾天', () => {
     expect(editLine({ ...p, days: 1 }, { op: 'remove', id: 'a' }).text).toBe('10:00 帕辛寺');

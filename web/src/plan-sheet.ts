@@ -19,6 +19,7 @@ import { type PickedPlace, wirePlaceSearch } from './place-search';
 import type { LegBy } from './road-leg';
 import { clockText, dayClock, type StopClock } from './plan-clock';
 import { type AiDraft, createAsk } from './plan-ask';
+import type { AskTurn } from './plan-edits';
 import { createPaste } from './plan-paste';
 import { planToText } from './plan-text';
 import { createPlayer, type Mover, type Player } from './plan-play';
@@ -168,6 +169,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   let paste: { stop: () => void } | null = null;
   /** AI 從零排好、還沒放進去的草稿：不小心關掉可以接著看，不用再問一次 */
   let aiDraft: AiDraft | null = null;
+  /** 問 AI 問過的（哪一份規劃、前幾次），接著問用；只留在這個網頁裡 */
+  let talk: { id: string | null; turns: AskTurn[] } = { id: null, turns: [] };
   /** 設定住宿打開著：第幾晚到第幾晚 */
   let hotel: { from: number; to: number } | null = null;
   /** 編輯時待辦清單打開著（平常收起來，才不會把「加一站」推很遠） */
@@ -806,9 +809,16 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
   function openAsk(at: number, back: Plan | null): void {
     if (!draft || busy) return;
     openStop = hotel = bad = null;
+    if (talk.id !== draft.base) talk = { id: draft.base, turns: [] };
     paste = createAsk({
       sheet,
       plan: () => draft!.plan,
+      turns: talk.turns,
+      put: (p) => {
+        draft!.plan = p;
+        keep();
+        h.changed();
+      },
       day: at,
       sights: h.sights,
       facts: async () => {
@@ -1054,6 +1064,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
       return;
     }
     if (draft === d || readDraft()?.base === d.base) writeDraft(null);
+    // 新的規劃存好了，問過的照樣接得下去
+    if (talk.id === d.base) talk.id = r.data.plan.id;
     if (draft === d) {
       draft = null;
       view = r.data.plan;
@@ -1089,6 +1101,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     endPaste();
     hotel = null;
     todosOpen = giftsOpen = false;
+    // 重新開始一份：前面問的不算
+    if (!isResumed && d.base === null) talk = { id: null, turns: [] };
     draft = { base: d.base, rev: d.rev, plan: { ...d.plan, stops: sorted(d.plan.stops) } };
     view = null;
     preview = false;
@@ -1116,6 +1130,8 @@ export function createPlanSheet(h: PlanSheetHooks): PlanSheet {
     if (!id || busy) return;
     if ((!draft || touched) && !window.confirm('要丟掉還沒存的修改嗎？存好的行程不會變。')) return;
     writeDraft(null);
+    // 前面問的寫著「放進去了」，已經不對了
+    talk = { id: null, turns: [] };
     if (!draft) {
       render();
       h.changed();

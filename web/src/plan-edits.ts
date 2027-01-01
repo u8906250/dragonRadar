@@ -82,6 +82,15 @@ export function editLine(p: PlanBody, e: PlanEdit): EditLine {
   }
 }
 
+/** 問過的一次：接著問的時候一起送，AI 才知道「第二個」是哪一個、哪些已經改了 */
+export interface AskTurn {
+  q: string;
+  a: string;
+  items: Array<{ text: string; put: boolean }>;
+}
+/** 一項建議寫成一行 */
+export const adviceText = (it: PlanAdvice, lines: EditLine[]): string => `${it.why ? `${it.why}：` : ''}${lines.map((l) => `${l.tag} ${l.text}`).join('；')}`;
+
 const NONE = { by: null, photos: [] };
 /** 放在 after 後面；同一項裡連著加在同一站後面的，照順序排（last 記著上一個放在哪） */
 function insert(stops: PlanStop[], s: PlanStop, after: string | null, last: Map<string, string>): PlanStop[] {

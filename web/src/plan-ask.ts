@@ -1,19 +1,22 @@
 /**
  * 規劃「問 AI」的畫面（2026-12-28 使用者說好）：打一句話 → AI 回答、列出建議改的 → 勾要的 → 放進行程（還沒儲存）。
  * 規劃還沒有任何一站時是從零排（使用者說「一開始從0開始規劃 也提供問AI」）：說想去哪裡、幾天，草稿接到「貼上文字變成行程」的畫面看過才放。
+ * 可以接著問（2027-01-01 使用者問的）：前幾次的問答留在這個網頁裡（plan-sheet.ts 的 talk），跟新的問題一起送；勾了的先放進行程再問。
  * 新加的地方在地圖上找到位置才能勾；AI 只提議，沒勾的都不動。怎麼放在 plan-edits.ts，伺服器在 worker/src/planAsk.ts；plan-sheet.ts 用
  */
 import { askPlan, searchPlaces } from './api';
 import { loadLocal } from './find';
 import type { LatLng } from './geo';
 import { type PickedPlace, wirePlaceSearch } from './place-search';
-import { applyAdvice, daysIn, editLine, needsSpot, type PlanAnswer, type PlanEdit } from './plan-edits';
+import { adviceText, applyAdvice, type AskTurn, daysIn, type EditLine, editLine, needsSpot, type PlanAnswer, type PlanEdit } from './plan-edits';
 import { createFinder, type Spot, type TextPlan } from './plan-locate';
-import { type PlanBody, PLAN_DAYS_MAX, stopsOfDay } from './plans';
+import { PLAN_DAY_STOPS, type PlanBody, PLAN_DAYS_MAX, stopsOfDay } from './plans';
 
 /** 跟伺服器一樣（worker/src/planAsk.ts） */
 const ASK_MAX = 300;
 const ASK_COINS = 1;
+/** 接著問最多帶前面幾次 */
+const PAST_MAX = 5;
 
 /** 從零排的草稿 */
 export interface AiDraft {
@@ -24,6 +27,10 @@ export interface AiDraft {
 export interface AskHooks {
   sheet: HTMLElement;
   plan: () => PlanBody;
+  /** 這份規劃前面問過的（新的在後面）；這裡會加、會清掉 */
+  turns: AskTurn[];
+  /** 接著問之前，勾的先放進行程（還沒儲存） */
+  put: (p: PlanBody) => void;
   /** 正在看第幾天（0 是全部） */
   day: number;
   sights: (q: string, max: number) => PickedPlace[];
@@ -63,6 +70,8 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   let step: 'write' | 'wait' | 'answer' = 'write';
   let bad = '';
   let got: PlanAnswer | null = null;
+  /** 建議的每個動作怎麼寫（照回答的那時候；放進去後行程變了也一樣） */
+  let lines: EditLine[][] = [];
   let use = new Set<number>();
   let spots = new Map<string, Found>();
   let finding: string | null = null;
@@ -79,7 +88,11 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   const head = '<div class="sheet-head"><strong>問 AI</strong><button type="button" class="chip" data-a="cancel">取消</button></div>';
   const spotOf = (i: number, j: number): Found | undefined => spots.get(`${i}.${j}`);
   /** 這一項新加的地方都有位置了 */
-  const ready = (i: number): boolean => got!.items[i].edits.every((e, j) => !needsSpot(e) || spotOf(i, j)?.at);
+  const ready = (i: number): boolean => !isPut(i) && got!.items[i].edits.every((e, j) => !needsSpot(e) || spotOf(i, j)?.at);
+  /** 這一次（畫面上的回答）是最後一筆 */
+  const turn = (): AskTurn | undefined => h.turns[h.turns.length - 1];
+  /** 接著問的時候已經放進去了 */
+  const isPut = (i: number): boolean => turn()?.items[i]?.put === true;
 
   const costHtml = (): string => `<p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚；沒問成會退回。</p>`;
   const daysHtml = (): string => `<option value="">選幾天</option>${Array.from({ length: PLAN_DAYS_MAX }, (_, i) => `<option value="${i + 1}"${i + 1 === days ? ' selected' : ''}>${i + 1} 天</option>`).join('')}`;
@@ -93,8 +106,20 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">幫我排草稿（${ASK_COINS} 枚順幣）</button></div>
       ${costHtml()}
       <p class="muted sheet-note small">知道幾點到、幾點離開、住哪裡，寫進去會排得比較準。按了才會把你寫的話、天數、日期交給 AI（Claude），不會另外存下來；訂位代號、電話不用寫。排好先給你看，你按了才放進規劃。</p></div>`;
+  /** 前面問的：收成一行，點開看 */
+  function pastHtml(list: AskTurn[]): string {
+    if (list.length === 0) return '';
+    return `<details class="pa-past"><summary>前面問的（${list.length}）</summary><ul>${list
+      .map((t) => `<li><b>${esc(t.q)}</b><p>${esc(t.a)}</p>${t.items.map((i) => `<small>${i.put ? '✓ 放進去了' : '沒有放'}　${esc(i.text)}</small>`).join('')}</li>`)
+      .join('')}</ul></details>`;
+  }
+  const badHtml = (): string => (bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : '');
+  /** 接著問的格子 */
+  const nextHtml = (): string => `<label>接著問<textarea class="pa-text" rows="2" maxlength="${ASK_MAX}" placeholder="例如：第二個換近一點的；那第三天呢？">${esc(kept)}</textarea></label>${badHtml()}
+      <div class="sheet-actions"><button type="button" class="btn${step === 'write' ? ' primary' : ''}" data-a="ask"></button><button type="button" class="btn" data-a="again">問新的</button></div>`;
   function writeHtml(): string {
     if (blank) return blankHtml();
+    if (h.turns.length > 0) return `${head}<div class="sheet-body ps-edit">${pastHtml(h.turns)}${nextHtml()}${costHtml()}</div>`;
     const p = h.plan();
     const d = h.day > 0 ? h.day : Math.min(2, p.days);
     const day = p.days > 1 ? `第 ${d} 天` : '';
@@ -104,7 +129,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     return `${head}<div class="sheet-body ps-edit">
       <label>想怎麼改？想問什麼？<textarea class="pa-text" rows="3" maxlength="${ASK_MAX}" placeholder="例如：第二天下午輕鬆一點">${esc(kept)}</textarea></label>
       <p class="pa-eg">${eg.map((t) => `<button type="button" class="chip" data-a="eg">${esc(t)}</button>`).join('')}</p>
-      ${bad ? `<p class="ps-bad" role="alert">${esc(bad)}</p>` : ''}
+      ${badHtml()}
       <div class="sheet-actions"><button type="button" class="btn primary" data-a="ask">問 AI（${ASK_COINS} 枚順幣）</button></div>
       ${costHtml()}
       <p class="muted sheet-note small">按了才會把整份行程（時間、備註、待辦）交給 AI（Claude）讀，不會另外存下來；備註裡的訂位代號、電話請先刪掉。AI 只提議，你勾了才會改。</p></div>`;
@@ -120,31 +145,37 @@ export function createAsk(h: AskHooks): { stop: () => void } {
   }
   function answerHtml(): string {
     const a = got!;
-    const p = h.plan();
-    return `${head}<div class="sheet-body ps-edit">
-      <p class="pa-q">${esc(kept.trim())}</p>
+    return `${head}<div class="sheet-body ps-edit">${pastHtml(h.turns.slice(0, -1))}
+      <p class="pa-q">${esc(turn()!.q)}</p>
       <p class="ps-about pa-answer">${esc(a.answer)}</p>
       ${a.items.length > 0 ? `<p class="pa-pick"><b>建議改的，勾要的才會改</b>${a.items.length > 1 ? '<button type="button" class="chip small" data-a="all"></button>' : ''}</p>` : ''}
       <ul class="pa-items">${a.items
         .map(
-          (it, i) => `<li><label><input type="checkbox" data-use="${i}" aria-label="${esc(it.why || '這一項')}"><b>${esc(it.why || '建議')}</b></label><ul>${it.edits
-            .map((e, j) => {
-              const l = editLine(p, e);
-              const f = spotOf(i, j);
+          (it, i) => `<li${isPut(i) ? ' class="put"' : ''}><label><input type="checkbox" data-use="${i}" aria-label="${esc(it.why || '這一項')}"><b>${esc(it.why || '建議')}${isPut(i) ? '（放進去了）' : ''}</b></label><ul>${it.edits
+            .map((_, j) => {
+              const l = lines[i][j];
+              const f = isPut(i) ? undefined : spotOf(i, j);
               return `<li><i>${l.tag}</i><div><span>${esc(l.text)}</span>${l.more.map((m) => `<small>${esc(m)}</small>`).join('')}${f ? spotHtml(f) : ''}</div></li>`;
             })
             .join('')}</ul></li>`,
         )
         .join('')}</ul>
-      <div class="sheet-actions">${a.items.length > 0 ? '<button type="button" class="btn primary" data-a="go"></button>' : ''}<button type="button" class="btn" data-a="again">再問別的</button></div>
-      <p class="muted sheet-note small">${a.items.length > 0 ? '放進去後還可以再改，按「儲存」才會存。' : ''}AI 可能記錯店家的營業時間、公休、價格，出發前請再確認。${a.left === undefined ? '' : `這個月的額度剩 ${a.left}%。`}</p></div>`;
+      ${a.items.length > 0 ? '<div class="sheet-actions"><button type="button" class="btn primary" data-a="go"></button></div>' : ''}
+      <div class="pa-next">${nextHtml()}</div>
+      <p class="muted sheet-note small">問一次 ${ASK_COINS} 枚順幣，你有 ${h.coins()} 枚。${a.items.length > 0 ? '放進去後還可以再改，按「儲存」才會存。' : ''}AI 可能記錯店家的營業時間、公休、價格，出發前請再確認。${a.left === undefined ? '' : `這個月的額度剩 ${a.left}%。`}</p></div>`;
   }
   function draw(focus = ''): void {
     if (gone) return;
     root.innerHTML = step === 'write' ? writeHtml() : step === 'wait' ? waitHtml() : answerHtml();
     h.sheet.scrollTop = 0;
     if (step === 'answer') sync();
+    else askText();
     if (focus) root.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
+  }
+  /** 接著問的按鈕：有勾的先放進去，寫清楚 */
+  function askText(): void {
+    const b = root.querySelector<HTMLElement>('[data-a="ask"]');
+    if (b && !blank && h.turns.length > 0) b.textContent = step === 'answer' && use.size > 0 ? `放進勾的 ${use.size} 項，接著問` : `接著問（${ASK_COINS} 枚順幣）`;
   }
   /** 勾選、按鈕的字；別的不重畫（正在找位置的那格還在打字） */
   function sync(): void {
@@ -153,7 +184,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       const box = root.querySelector<HTMLInputElement>(`[data-use="${i}"]`)!;
       if (!ready(i)) use.delete(i);
       box.disabled = !ready(i);
-      box.checked = use.has(i);
+      box.checked = use.has(i) || isPut(i);
     });
     const can = a.items.map((_, i) => i).filter(ready);
     const all = root.querySelector<HTMLButtonElement>('[data-a="all"]');
@@ -166,6 +197,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       go.textContent = use.size > 0 ? `放進行程（${use.size} 項）` : '放進行程';
       go.disabled = use.size === 0;
     }
+    askText();
   }
   function paint(f: Found): void {
     const el = root.querySelector<HTMLElement>(`[data-k="${f.k}"]`);
@@ -223,7 +255,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     const question = kept.trim();
     bad = '';
     if ([...question].length < 2) {
-      bad = blank ? '先寫想去哪裡，例如「清邁，喜歡寺廟和在地小吃」' : '先寫想怎麼改，例如「第二天下午輕鬆一點」';
+      bad = blank ? '先寫想去哪裡，例如「清邁，喜歡寺廟和在地小吃」' : step === 'answer' ? '先寫想接著問什麼' : '先寫想怎麼改，例如「第二天下午輕鬆一點」';
       return draw('.pa-text');
     }
     if (blank && !days) {
@@ -234,6 +266,18 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       bad = `順幣不夠：問一次要 ${ASK_COINS} 枚。回報活動或店家放上雷達就有`;
       return draw('.pa-text');
     }
+    const was = step === 'answer' ? 'answer' : 'write';
+    // 勾了還沒放的：先放進行程，AI 看到的才是新的
+    if (was === 'answer' && use.size > 0) {
+      const r = applyAdvice(h.plan(), got!.items, use, (i, j) => spotOf(i, j)?.at ?? null);
+      if (r.left.length > 0) {
+        bad = `${lostText(r.left)}。先不要勾，再問`;
+        return draw('.pa-text');
+      }
+      markPut(r.left);
+      use = new Set();
+      h.put(r.plan);
+    }
     step = 'wait';
     draw();
     const p = h.plan();
@@ -241,7 +285,7 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     if (gone) return;
     token ||= newToken();
     const plan = blank ? { days, startDate: start || null, stops: [] } : { title: p.title, days: p.days, startDate: p.startDate, note: p.note, dayNotes: p.dayNotes, todos: p.todos, stops: p.stops };
-    const r = await askPlan({ plan, question, ...facts, local: localNow(new Date()), token }, h.admin());
+    const r = await askPlan({ plan, question, ...(blank || h.turns.length === 0 ? {} : { past: h.turns }), ...facts, local: localNow(new Date()), token }, h.admin());
     // 問的時候關掉了：照樣算問過
     if (r.ok) h.spent();
     if (gone) return;
@@ -249,12 +293,20 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       // 斷線（沒有狀態碼）、上一次的還在想：伺服器可能已經收了，留著代碼，再問一次不會多收
       if (r.status !== undefined && r.status !== 409) token = '';
       bad = r.message;
-      step = 'write';
+      step = was;
       return draw('.pa-text');
     }
     token = '';
-    if (r.data.draft) return h.drafted({ plan: r.data.draft, answer: r.data.answer, left: r.data.left });
+    if (r.data.draft) {
+      // 放進規劃之後可以接著問
+      h.turns.splice(0, h.turns.length, { q: question, a: r.data.answer, items: [] });
+      return h.drafted({ plan: r.data.draft, answer: r.data.answer, left: r.data.left });
+    }
     got = r.data;
+    lines = got.items.map((it) => it.edits.map((e) => editLine(p, e)));
+    h.turns.push({ q: question, a: got.answer, items: got.items.map((it, i) => ({ text: adviceText(it, lines[i]), put: false })) });
+    h.turns.splice(0, h.turns.length - PAST_MAX);
+    kept = '';
     use = new Set();
     finding = null;
     spots = new Map(got.items.flatMap((it, i) => it.edits.flatMap((e, j): Array<[string, Found]> => (needsSpot(e) ? [[`${i}.${j}`, { k: `${i}.${j}`, e, state: 'wait', at: null }]] : []))));
@@ -262,6 +314,11 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     draw();
     void findAll();
   }
+  const lostText = (left: number[]): string => `放不進去的：${left.map((i) => got!.items[i].why || `第 ${i + 1} 項`).join('、')}（那天滿 ${PLAN_DAY_STOPS} 站，或那一站剛才已經改掉了）`;
+  /** 勾的放進去了（放不進去的不算） */
+  const markPut = (left: number[]): void => {
+    for (const i of use) if (!left.includes(i)) turn()!.items[i].put = true;
+  };
   /** 正在改了：剛才缺什麼的紅字拿掉 */
   function clearBad(): void {
     bad = '';
@@ -318,7 +375,8 @@ export function createAsk(h: AskHooks): { stop: () => void } {
     } else if (act === 'ask') void ask();
     else if (act === 'again') {
       step = 'write';
-      kept = bad = '';
+      kept = bad = token = '';
+      h.turns.length = 0;
       got = null;
       spots = new Map();
       draw('.pa-text');
@@ -335,9 +393,8 @@ export function createAsk(h: AskHooks): { stop: () => void } {
       if (finding) wireFind(f);
     } else if (act === 'go' && use.size > 0) {
       const r = applyAdvice(h.plan(), got!.items, use, (i, j) => spotOf(i, j)?.at ?? null);
-      kept = '';
-      const lost = r.left.map((i) => got!.items[i].why || `第 ${i + 1} 項`);
-      h.done({ plan: r.plan, text: [r.done > 0 ? `改了 ${r.done} 項，看過沒問題再按「儲存」` : '', lost.length > 0 ? `放不進去的：${lost.join('、')}（那天滿 10 站，或那一站剛才已經改掉了）` : ''].filter(Boolean).join('。') });
+      markPut(r.left);
+      h.done({ plan: r.plan, text: [r.done > 0 ? `改了 ${r.done} 項，看過沒問題再按「儲存」` : '', r.left.length > 0 ? lostText(r.left) : ''].filter(Boolean).join('。') });
     }
   });
 
