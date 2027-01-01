@@ -1746,8 +1746,8 @@ function open3D(to?: 'woof' | 'earth', look?: { id: number; lat: number; lng: nu
           if (at && w === 'woof' && youOn === 'woof') void woofViewAt(at);
         },
         onWorld: (to) => void landIn3D(to),
-        // 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」）
-        game: RAT_OPEN || token ? { issues: Object.values(RAT_STAGES).map((s) => s.issue), play: (id) => openRat(ratStageOf({ id })!) } : undefined,
+        // 小遊戲（2026-12-28 使用者說「也可以從3D進入遊戲」）：滅鼠行動、守住果菜市場
+        game: { name: (id) => gameOf(id)?.name ?? null, play: (id) => gameOf(id)?.play() },
         onPetDog: (id) => void import('./park').then((p) => foundDog(p, id)),
         onTop101: () => void findCard('tower101', '台北 101 頂端', (msg) => showBanner(bannerEl, msg, 4000)),
         onDogHome: () => showBanner(bannerEl, '小法回國館了', 3000),
@@ -1769,11 +1769,18 @@ const ratStageOf = (ev: { id: number }): RatStageId | null =>
 const openRat = (stage: RatStageId): void => openGame('滅鼠行動', () => import('./rat-game3d').then((m) => (o) => m.openRatGame({ stage, ...o })));
 /**
  * 小遊戲「守住果菜市場」（2027-01-01 使用者說的，td-game3d.ts）：從那則市政問題的卡片進去。
- * 先只有管理者看得到（td-rules.ts TD_OPEN），使用者試過說好再開放
+ * 3D 裡走到附近、「新功能」也進得去；2027-01-01 使用者試過後說「可以開放遊戲」（td-rules.ts TD_OPEN）
  */
 const tdStageOf = (ev: { id: number }): TdStageId | null =>
   TD_OPEN || lsGet(LS_ADMIN_TOKEN) ? ((Object.keys(TD_STAGES) as TdStageId[]).find((k) => TD_STAGES[k].issue === ev.id) ?? null) : null;
 const openTd = (stage: TdStageId): void => openGame(TD_TITLE, () => import('./td-game3d').then((m) => (o) => m.openTdGame({ stage, ...o })));
+
+/** 這則市政問題有的小遊戲（3D 裡用） */
+function gameOf(id: number): { name: string; play: () => void } | null {
+  const rat = ratStageOf({ id });
+  const td = tdStageOf({ id });
+  return rat ? { name: '滅鼠行動', play: () => openRat(rat) } : td ? { name: TD_TITLE, play: () => openTd(td) } : null;
+}
 
 interface GameHooks {
   token?: string;
@@ -6643,6 +6650,8 @@ function paintNews(): void {
 /** 打開新功能的清單：打開就算看過 */
 function openNews(): void {
   const unread = unreadNews(newsSeen).map((n) => n.id);
+  // 從選單打開的：「有幾個新功能」的橫幅還在就收起來，不要蓋住第一則
+  if (bannerEl.textContent?.includes('新功能')) bannerEl.hidden = true;
   newsSeen.read = newsSeen.told = NEWS.map((n) => n.id);
   saveNews();
   paintNews();
@@ -6652,6 +6661,7 @@ function openNews(): void {
     if (!to) return;
     for (const q of document.querySelectorAll<HTMLElement>('.tc-news, .tc-help')) q.querySelector<HTMLElement>('[data-close]')?.click();
     if (to === 'rat') openRat('minquan60');
+    else if (to === 'td') openTd('market');
     else if (to === '3d') open3D('earth');
     else if (to === 'album') showAlbum();
     else {

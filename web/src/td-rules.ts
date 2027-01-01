@@ -4,8 +4,8 @@
  * 對手是話術（大聲公、氣球、布條、紙團），不是人；畫面上不寫店名、不畫哪一個人。這裡沒有 DOM、three.js
  */
 
-/** 大家都能玩了嗎（使用者試過說好才打開；關著的時候只有管理者看得到、玩得到） */
-export const TD_OPEN = false;
+/** 大家都能玩了嗎（2027-01-01 使用者試過說「可以開放遊戲」；關著的時候只有管理者看得到、玩得到） */
+export const TD_OPEN = true;
 
 export const TD_TITLE = '守住果菜市場';
 export type TdStageId = 'market';

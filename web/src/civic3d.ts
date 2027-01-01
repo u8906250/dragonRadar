@@ -523,8 +523,8 @@ function pinSprite(ev: EventOut): THREE.Sprite {
  */
 export const issueView = (id: number, lat: number, lng: number): { at: Pt; y: number } => ({ at: MODELS[id]?.pin ?? toEN(lat, lng), y: MODELS[id] ? 4.5 : 2.4 });
 
-/** game：這一則有小遊戲（滅鼠行動，2026-12-28 使用者說也可以從 3D 進入遊戲）就回傳開始玩的函式，卡片多一個按鈕 */
-export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void; floor?: (p: Pt) => number; proposals?: CivicProposals; game?: (issue: number) => (() => void) | null }): Civic3D {
+/** game：這一則有小遊戲（滅鼠行動、守住果菜市場；2026-12-28 使用者說也可以從 3D 進入遊戲）就有名稱，卡片多一個按鈕 */
+export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen?: () => void; floor?: (p: Pt) => number; proposals?: CivicProposals; game?: { name: (issue: number) => string | null; play: (issue: number) => void } }): Civic3D {
   const A = o.anisotropy;
   const lam = (p: THREE.MeshLambertMaterialParameters): THREE.MeshLambertMaterial => new THREE.MeshLambertMaterial(p);
   const m: Mats = {
@@ -572,7 +572,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
     const P = o.proposals;
     if (pin && t.closest('[data-game]')) {
       close();
-      return o.game?.(pin.ev.id)?.();
+      return o.game?.play(pin.ev.id);
     }
     if (!pin || !P) return;
     const view = t.closest<HTMLElement>('[data-view]');
@@ -618,7 +618,7 @@ export function createCivic3d(o: { root: HTMLElement; anisotropy: number; onOpen
       <div class="p3d-c-meta">公民雷達・${esc(type)}</div>
       <div><b>地點</b><ul>${[ev.placeText, ...more].map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
       ${model ? `<div><b>3D 裡畫的進度（${esc(model.asOf)}）</b><div class="p3d-c-note">${esc(model.note)}</div></div>` : ''}
-      ${o.game?.(ev.id) ? '<button type="button" class="chip primary" data-game>玩「滅鼠行動」</button>' : ''}
+      ${o.game?.name(ev.id) ? `<button type="button" class="chip primary" data-game>玩「${o.game.name(ev.id)}」</button>` : ''}
       ${o.proposals?.here(pin.at) ? proposalsHtml(ev.id) : ''}
       ${o.proposals?.here(pin.at) && o.proposals.advice ? '<div class="p3d-c-advice"></div>' : ''}
       ${ups.length ? `<div><b>後續進度</b><ul>${ups.map((u) => `<li>${esc(when(u.postedAt))}　${link(u.permalink, u.title)}${u.username ? `<small>　@${esc(u.username)}</small>` : ''}</li>`).join('')}</ul></div>` : ''}

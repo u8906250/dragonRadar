@@ -3,11 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
 import { finishRat, GAMES, purgeRat, ratBoard, type RatPlayer, settleRat, startRat } from '../src/rat';
 import { ReportError } from '../src/reports';
-import { COINS_PER_IP_DAY, FIRST_COINS, WEEK_COINS } from '../../web/src/rat-rules';
+import { COINS_PER_IP_DAY, FIRST_COINS, PRIZES, WEEK_COINS, weekOf, weekStart } from '../../web/src/rat-rules';
 import market from '../../web/src/td-stages/market.json';
 import { TD_OPEN } from '../../web/src/td-rules';
 import { FASTEST, HZ } from '../../web/src/td-sim';
-import { playTd } from '../../web/test/td-bot';
+import { GOOD_PLAN, playTd } from '../../web/test/td-bot';
 
 /** 守住果菜市場（2027-01-01）：成績、順幣跟滅鼠行動同一套，用真的 D1 */
 const files = import.meta.glob('../migrations/*.sql', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -60,14 +60,17 @@ describe('守住果菜市場：成績和順幣', () => {
     for (let i = 1; i < COINS_PER_IP_DAY; i++) expect((await play(who(`d${i}`, true, 'ip-a'), NOW + i)).coins).toBe(FIRST_COINS);
     expect((await play(who('z', true, 'ip-a'), NOW + 9)).why).toContain('同一個網路');
   });
-  it('還沒開放：不是管理者不能玩、不結算；沒有這一關的 404', async () => {
-    expect(GAMES.market.open).toBe(TD_OPEN);
-    if (!TD_OPEN) {
-      expect(await fail(startRat(env, { stage: 'market' }, who('a', false), NOW))).toBe('「守住果菜市場」還沒開放');
-      await play(who('a'), NOW);
-      await settleRat(env, NOW + 7 * 86400);
-      expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM rat_weeks WHERE stage = 'market'").first('n')).toBe(0);
+  it('開放給大家（2027-01-01 使用者說的）：不是管理者也能玩，每週滿 5 個人前三名有順幣；沒有這一關的 404', async () => {
+    expect([TD_OPEN, GAMES.market.open]).toEqual([true, true]);
+    const sets = [GOOD_PLAN, ['0p'], ['7p'], ['3p'], ['4c']];
+    for (const [i, plan] of sets.entries()) {
+      const g = i ? playTd(market, 77, plan) : good;
+      await play({ ...who(`p${i}`, false), account: true }, NOW + i, g.log.join(','), g.tick / HZ);
+      await env.DB.prepare("INSERT INTO accounts (id, user_handle, nickname, nickname_checked, created_at) VALUES (?, ?, ?, 1, 0)").bind(`p${i}`, `h${i}`, `玩家${i}`).run();
     }
+    const top = (await ratBoard(env, 'market', who('p0', false), NOW + 2000)).week;
+    expect([top.length, top[0].name, top[0].me]).toEqual([5, '玩家0', true]);
+    expect(await settleRat(env, weekStart(weekOf(NOW) + 1) + 60)).toBe(PRIZES[0] + PRIZES[1] + PRIZES[2]);
     for (const s of ['constructor', 'x', null]) expect(await fail(startRat(env, { stage: s }, who('a'), NOW))).toBe('沒有這一關');
     expect(await purgeRat(env, NOW + 40 * 86400, NOW + 10 * 86400)).toBeGreaterThanOrEqual(0);
   });

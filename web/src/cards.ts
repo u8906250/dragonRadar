@@ -833,7 +833,7 @@ const COIN_HOW = `<div class="tc-coin-how"><b>怎麼拿到順幣</b><ul>
   <li>回報新的活動（活動雷達）、新的台派店家（台派雷達）放上雷達：一則 ${NEW_COINS} 枚</li>
   <li>回報到其他雷達、放上雷達：一則一枚</li>
   <li>台派雷達的補充貼文通過、算進台派分數：一則一枚</li>
-  <li>請市政小幫手提的建議、3D 提案被管理員採用：${ADOPT_COINS} 枚</li>${RAT_OPEN ? `\n  <li>「滅鼠行動」第一次過關 ${FIRST_COINS} 枚，之後每週第一次過關 ${WEEK_COINS} 枚；每週前三名 ${PRIZES.join('、')} 枚</li>` : ''}
+  <li>請市政小幫手提的建議、3D 提案被管理員採用：${ADOPT_COINS} 枚</li>${RAT_OPEN ? `\n  <li>小遊戲「滅鼠行動」、「守住果菜市場」：各自第一次過關 ${FIRST_COINS} 枚，之後每週第一次過關 ${WEEK_COINS} 枚；每週前三名 ${PRIZES.join('、')} 枚</li>` : ''}
 </ul><small>回報和補充一天最多算 20 則</small></div>`;
 
 /**

@@ -10,10 +10,11 @@ export interface NewsItem {
   title: string;
   text: string;
   /** 按了直接過去 */
-  go?: { to: 'rat' | '3d' | 'plan' | 'album'; label: string };
+  go?: { to: 'rat' | 'td' | '3d' | 'plan' | 'album'; label: string };
 }
 
 export const NEWS: readonly NewsItem[] = [
+  { id: 'td-market', date: '2027-01-01', title: '小遊戲「守住果菜市場」', text: '請蕃薯、洋蔥、辣椒站上屋頂，擋住往第二果菜市場來的話術，再派小法把事實卡片拿回來。第一次過關有 3 枚順幣，每週有排行榜。', go: { to: 'td', label: '去玩' } },
   { id: 'plan-ask-more', date: '2027-01-01', title: '問 AI 可以接著問', text: 'AI 看完行程後，可以接著說「第二個換近一點的」「那第三天呢」，不用從頭講一次。一次一樣 1 枚順幣。', go: { to: 'plan', label: '排行程' } },
   { id: 'plan-gifts', date: '2026-12-29', title: '行程可以列伴手禮', text: '在規劃行程裡寫下想買什麼、去哪買，到了當地按一下就打開地圖，買到了打勾。貼上 Threads 貼文，AI 會讀文字和照片、幫你抓重點。', go: { to: 'plan', label: '排行程' } },
   { id: 'leash', date: '2026-12-29', title: '牽著小法散步', text: '在汪星的 3D 餵小法一根雞肉乾、帶牠走出國館，出門 5 次就會拿到一條綠色的牽繩和一張收集卡。之後點小法就能扣上牽繩，不會用完。牽著牠開飛船，牠也會跳上去一起飛。' },

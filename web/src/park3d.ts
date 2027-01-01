@@ -556,10 +556,10 @@ export interface Park3DOptions {
   /** 地球：從這附近的路上開始（雷達中間在走得到的範圍裡面，而且離上次進 3D 的時候挪過了；沒有的話接著上次停的地方、國館） */
   near?: { lat: number; lng: number };
   /**
-   * 小遊戲「滅鼠行動」（2026-12-28 使用者說「也可以從3D進入遊戲」，rat-game3d.ts）：哪幾則市政問題有得玩。
+   * 小遊戲（2026-12-28 使用者說「也可以從3D進入遊戲」，滅鼠行動、守住果菜市場）：name 是那則市政問題的遊戲叫什麼，沒有的是 null。
    * 走到它附近下面出現按鈕（電腦按 G）、點它的圖示卡片上也有；離開 3D、玩完再回來由 main.ts 做
    */
-  game?: { issues: readonly number[]; play: (issue: number) => void };
+  game?: { name: (issue: number) => string | null; play: (issue: number) => void };
 }
 
 /**
@@ -761,7 +761,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       <button type="button" class="p3d-feed" hidden></button>
       <!-- 牽繩（2026-12-29）：有牽繩、小法跟著你的時候，點牠就出現 -->
       <button type="button" class="p3d-feed p3d-leash" hidden></button>
-      <button type="button" class="p3d-trail p3d-game" hidden>玩「滅鼠行動」</button>
+      <button type="button" class="p3d-trail p3d-game" hidden></button>
     </div>
     <!-- 調速度（2026-12-23 使用者說「坐進車內可以調速度」）：在車上才有（CSS） -->
     <div class="p3d-speed"><div class="p3d-now"><i>目前速度</i><strong>0</strong><small>km/h</small></div><div class="p3d-alt"><i>離地</i><strong>0</strong><small>公尺</small></div><div class="p3d-limit" role="group" aria-label="上限速度：最快開多快"><button type="button" class="p3d-slower" aria-label="上限慢一點">−</button><b aria-live="polite"><i>上限速度</i><span></span><small>km/h</small></b><button type="button" class="p3d-faster" aria-label="上限快一點">＋</button></div></div>
@@ -3359,7 +3359,7 @@ export function openPark3D(o: Park3DOptions): () => void {
     taxiBtn.innerHTML = label === '叫車' ? '叫車<small>1 枚順幣</small>' : label;
     taxiBtn.title = label ? `${label}${label === '叫車' ? '：1 枚順幣' : ''}${touch ? '' : '（E）'}` : '';
   }
-  /** 小遊戲「滅鼠行動」：走到那則市政問題 45 公尺內才出現（開車、爬牆的時候不出現） */
+  /** 小遊戲：走到有得玩的那則市政問題 45 公尺內才出現（開車、爬牆的時候不出現） */
   const gameBtn = $<HTMLButtonElement>('.p3d-game');
   gameBtn.title = touch ? '' : '（G）';
   let gameIssue = 0;
@@ -3368,7 +3368,8 @@ export function openPark3D(o: Park3DOptions): () => void {
     // 市政問題晚一點才讀到，所以每 0.3 秒看一次（不是走動了才看）
     if (!o.game || now - gameLook < 300) return;
     gameLook = now;
-    const near = world === 'earth' && !flight && !hold && !aboard() && bigMap.hidden && civic?.issues().find((q) => o.game!.issues.includes(q.id) && Math.hypot(q.at[0] - pos[0], q.at[1] - pos[1]) < 45);
+    const near = world === 'earth' && !flight && !hold && !aboard() && bigMap.hidden && civic?.issues().find((q) => o.game!.name(q.id) && Math.hypot(q.at[0] - pos[0], q.at[1] - pos[1]) < 45);
+    if (near && near.id !== gameIssue) gameBtn.textContent = `玩「${o.game.name(near.id)}」`;
     gameIssue = near ? near.id : 0;
     if (gameBtn.hidden !== !gameIssue) gameBtn.hidden = !gameIssue;
   }
@@ -6298,7 +6299,7 @@ export function openPark3D(o: Park3DOptions): () => void {
       root,
       anisotropy: ANISO,
       floor: (p) => earthCity?.heightAt(p) ?? 0,
-      game: (issue) => (o.game?.issues.includes(issue) ? () => o.game!.play(issue) : null),
+      game: o.game,
       onOpen: () => {
         keys.clear();
         spots?.close();
@@ -7182,7 +7183,7 @@ export function openPark3D(o: Park3DOptions): () => void {
         e.preventDefault();
         if (!e.repeat) (climbWhat() ? climbPress : taxiPress)();
       }
-      // G 玩「滅鼠行動」（走到那條巷子附近才有，2026-12-28）
+      // G 玩小遊戲（走到那則市政問題附近才有，2026-12-28）
       if (k === 'g' && gameIssue && !e.repeat) {
         e.preventDefault();
         return playGame();
